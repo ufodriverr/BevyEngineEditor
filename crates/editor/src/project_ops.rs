@@ -1,0 +1,346 @@
+//! Project-level operations: scenes (new/open/save), building the game, assets.
+
+use std::path::{Path, PathBuf};
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use editor_runtime::scene::{clear_scene, load_scene_file, save_scene_to_file};
+use editor_runtime::*;
+
+use crate::camera::EditorCamera;
+use crate::ops::{self, SpawnKind};
+use crate::state::{EditorMode, EditorState, Selection, set_status};
+
+pub fn assets_dir(world: &World) -> Result<PathBuf, String> {
+    world.resource::<EditorState>().mode.assets_dir().ok_or_else(|| "no project open (attached mode)".to_string())
+}
+
+/// Resolve a user-given scene path: absolute, or relative to the assets folder.
+pub fn resolve_scene_path(world: &World, path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path.replace('\\', "/"));
+    let p = if p.is_absolute() { p } else { assets_dir(world)?.join(p) };
+    let mut s = p.to_string_lossy().to_string();
+    if !s.ends_with(".scn.ron") {
+        s = format!("{}.scn.ron", s.trim_end_matches(".ron").trim_end_matches(".scn"));
+    }
+    Ok(PathBuf::from(s))
+}
+
+pub fn save_scene(world: &mut World) -> Result<PathBuf, String> {
+    let path = world.resource::<EditorState>().scene_path.clone().ok_or("the scene has no file yet; use save as")?;
+    save_scene_as(world, path)
+}
+
+pub fn save_scene_as(world: &mut World, path: PathBuf) -> Result<PathBuf, String> {
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        return Err("stop Play mode before saving".into());
+    }
+    save_scene_to_file(world, &path)?;
+    world.resource_mut::<EditorState>().scene_path = Some(path.clone());
+    crate::history::mark_saved(world);
+    set_status(world, format!("Saved {}", path.display()));
+    Ok(path)
+}
+
+pub fn open_scene(world: &mut World, path: &Path) -> Result<usize, String> {
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        crate::playmode::stop(world)?;
+    }
+    let entities = load_scene_file(world, path)?;
+    world.resource_mut::<Selection>().clear();
+    world.resource_mut::<EditorState>().scene_path = Some(path.to_path_buf());
+    crate::history::reset(world);
+    frame_scene(world);
+    set_status(world, format!("Opened {} ({} objects)", path.display(), entities.len()));
+    Ok(entities.len())
+}
+
+/// Replace the scene with a fresh default one (environment, sun, camera, ground).
+pub fn new_scene(world: &mut World) {
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        let _ = crate::playmode::stop(world);
+    }
+    clear_scene(world);
+    populate_default_scene(world);
+    world.resource_mut::<Selection>().clear();
+    world.resource_mut::<EditorState>().scene_path = None;
+    crate::history::reset(world);
+    reset_editor_camera(world);
+    set_status(world, "New scene");
+}
+
+pub fn populate_default_scene(world: &mut World) {
+    ops::spawn_object(world, SpawnKind::Environment, None, Some(Transform::default()), None);
+    ops::spawn_object(
+        world,
+        SpawnKind::DirectionalLight,
+        Some("Sun".into()),
+        Some(Transform::from_xyz(4.0, 8.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y)),
+        None,
+    );
+    ops::spawn_object(
+        world,
+        SpawnKind::Camera,
+        Some("Main Camera".into()),
+        Some(Transform::from_xyz(0.0, 4.0, 10.0).looking_at(Vec3::new(0.0, 0.5, 0.0), Vec3::Y)),
+        None,
+    );
+    let ground = ops::spawn_object(
+        world,
+        SpawnKind::Primitive(MeshPrimitive::Plane { size: Vec2::splat(20.0) }),
+        Some("Ground".into()),
+        Some(Transform::default()),
+        None,
+    );
+    world.entity_mut(ground).insert(MaterialSpec::with_color(Color::srgb(0.35, 0.42, 0.35)));
+}
+
+pub fn reset_editor_camera(world: &mut World) {
+    let mut q = world.query::<&mut EditorCamera>();
+    for mut cam in q.iter_mut(world) {
+        cam.look_from(Vec3::new(8.0, 6.0, 10.0), Vec3::ZERO);
+    }
+}
+
+/// Point the editor camera at the whole scene.
+pub fn frame_scene(world: &mut World) {
+    let roots: Vec<Entity> = editor_runtime::scene::collect_scene_entities(world)
+        .into_iter()
+        .filter(|e| world.get::<MeshPrimitive>(*e).is_some() || world.get::<GltfModel>(*e).is_some())
+        .filter(|e| !matches!(world.get::<MeshPrimitive>(*e), Some(MeshPrimitive::Plane { .. })))
+        .collect();
+    if roots.is_empty() || !ops::frame_entities(world, &roots) {
+        reset_editor_camera(world);
+    }
+}
+
+/// All scene files in the assets folder: (relative path, absolute path).
+pub fn list_scenes(world: &World) -> Vec<(String, PathBuf)> {
+    let Ok(root) = assets_dir(world) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.to_string_lossy().ends_with(".scn.ron") {
+                let rel = p.strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                out.push((rel, p));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// List files under the assets folder (relative paths), optionally inside `sub`.
+pub fn list_assets(world: &World, sub: Option<&str>) -> Result<Vec<String>, String> {
+    let root = assets_dir(world)?;
+    let start = match sub {
+        Some(s) if !s.is_empty() => root.join(s),
+        _ => root.clone(),
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![start];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if let Ok(rel) = p.strip_prefix(&root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+            if out.len() > 5000 {
+                break;
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+pub fn set_startup_scene(world: &mut World) {
+    let (dir, rel) = {
+        let st = world.resource::<EditorState>();
+        (st.mode.project_dir().cloned(), st.scene_asset_path())
+    };
+    let (Some(dir), Some(rel)) = (dir, rel) else {
+        set_status(world, "Save the scene inside the assets folder first");
+        return;
+    };
+    let mut cfg = editor_runtime::project::load_project(&dir);
+    cfg.startup_scene = rel.clone();
+    match editor_runtime::project::save_project(&dir, &cfg) {
+        Ok(()) => {
+            if let EditorMode::Standalone { config, .. } = &mut world.resource_mut::<EditorState>().mode {
+                *config = cfg;
+            }
+            set_status(world, format!("Startup scene: {rel}"));
+        }
+        Err(e) => set_status(world, format!("Could not save project.ron: {e}")),
+    }
+}
+
+pub fn open_in_file_manager(path: &Path) {
+    #[cfg(target_os = "windows")]
+    let cmd = "explorer";
+    #[cfg(target_os = "macos")]
+    let cmd = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let cmd = "xdg-open";
+    let _ = std::process::Command::new(cmd).arg(path).spawn();
+}
+
+pub fn default_build_dir(world: &World) -> PathBuf {
+    let st = world.resource::<EditorState>();
+    match &st.mode {
+        EditorMode::Standalone { project_dir, config } => {
+            let safe: String = config
+                .name
+                .chars()
+                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            project_dir.join("build").join(if safe.is_empty() { "game".into() } else { safe })
+        }
+        EditorMode::Attached => PathBuf::from("build"),
+    }
+}
+
+/// Copy the player executable, project.ron and assets into `out_dir`.
+/// Returns the path of the game executable.
+pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> {
+    let project_dir = world.resource::<EditorState>().mode.project_dir().cloned().ok_or("no project open")?;
+    if world.resource::<crate::history::History>().is_dirty() && world.resource::<EditorState>().scene_path.is_some() {
+        crate::project_ops::save_scene(world)?;
+    }
+    let exe_name = if cfg!(windows) { "bevy-player.exe" } else { "bevy-player" };
+    let editor_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let player = editor_exe.parent().map(|d| d.join(exe_name)).ok_or("cannot locate the editor folder")?;
+    if !player.exists() {
+        return Err(format!(
+            "{} not found next to the editor. Build it with `cargo build -p editor_runtime --bin bevy-player` (same profile as the editor).",
+            player.display()
+        ));
+    }
+    let cfg = editor_runtime::project::load_project(&project_dir);
+    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    let game_exe_name = {
+        let safe: String = cfg.name.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
+        let base = if safe.is_empty() { "game".to_string() } else { safe };
+        if cfg!(windows) { format!("{base}.exe") } else { base }
+    };
+    let game_exe = out_dir.join(&game_exe_name);
+    std::fs::copy(&player, &game_exe).map_err(|e| format!("copy player: {e}"))?;
+    std::fs::copy(project_dir.join(editor_runtime::project::PROJECT_FILE), out_dir.join(editor_runtime::project::PROJECT_FILE))
+        .or_else(|_| editor_runtime::project::save_project(out_dir, &cfg).map(|_| 0).map_err(std::io::Error::other))
+        .map_err(|e| format!("copy project.ron: {e}"))?;
+    let src_assets = editor_runtime::project::assets_dir(&project_dir);
+    let dst_assets = out_dir.join("assets");
+    copy_dir(&src_assets, &dst_assets).map_err(|e| format!("copy assets: {e}"))?;
+    set_status(world, format!("Built {}", game_exe.display()));
+    Ok(game_exe)
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let p = entry.path();
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir(&p, &target)?;
+        } else {
+            std::fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Spawn an asset (model) into the scene; returns the new entity.
+pub fn spawn_asset(world: &mut World, rel: &str, position: Option<Vec3>) -> Option<Entity> {
+    let lower = rel.to_ascii_lowercase();
+    if lower.ends_with(".glb") || lower.ends_with(".gltf") {
+        let transform = position.map(Transform::from_translation);
+        let e = ops::spawn_object(world, SpawnKind::Model(rel.to_string()), None, transform, None);
+        world.resource_mut::<Selection>().set(e);
+        crate::history::commit(world, "Add Model");
+        set_status(world, format!("Added {rel}"));
+        Some(e)
+    } else if lower.ends_with(".scn.ron") {
+        if let Ok(root) = assets_dir(world) {
+            crate::ui::request_open_scene(world, root.join(rel));
+        }
+        None
+    } else if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        apply_texture_to_selection(world, rel);
+        None
+    } else {
+        set_status(world, format!("Don't know how to add {rel} to the scene"));
+        None
+    }
+}
+
+/// Drop target: spawn where the cursor ray hits the ground plane (y = 0).
+pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
+    let pos = cursor_ground_point(world);
+    spawn_asset(world, rel, pos);
+}
+
+pub fn cursor_ground_point(world: &mut World) -> Option<Vec3> {
+    let window_entity = world.resource::<crate::EditorWindow>().0;
+    let cursor = match window_entity {
+        Some(w) => world.get::<Window>(w).and_then(|w| w.cursor_position()),
+        None => world
+            .query_filtered::<&Window, With<PrimaryWindow>>()
+            .iter(world)
+            .next()
+            .and_then(|w| w.cursor_position()),
+    }?;
+    let (camera, cam_t) = world
+        .query_filtered::<(&Camera, &GlobalTransform), With<EditorCamera>>()
+        .iter(world)
+        .next()?;
+    let ray = camera.viewport_to_world(cam_t, cursor).ok()?;
+    let t = ray.intersect_plane(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y))?;
+    let p = ray.get_point(t);
+    Some((p * 2.0).round() / 2.0)
+}
+
+pub fn apply_texture_to_selection(world: &mut World, rel: &str) {
+    let sel = world.resource::<Selection>().entities.clone();
+    let mut n = 0;
+    for e in sel {
+        if let Some(mut m) = world.get_mut::<MaterialSpec>(e) {
+            m.texture = rel.to_string();
+            n += 1;
+        }
+    }
+    if n > 0 {
+        crate::history::commit(world, "Set Texture");
+        set_status(world, format!("Applied {rel} to {n} object(s)"));
+    } else {
+        set_status(world, "Select an object with a MaterialSpec first");
+    }
+}
+
+/// Keep the window title in sync: "Bevy Editor — project — scene*".
+pub fn update_window_title(world: &mut World) {
+    let st = world.resource::<EditorState>();
+    let title = match &st.mode {
+        EditorMode::Standalone { config, .. } => {
+            let dirty = world.resource::<crate::history::History>().is_dirty();
+            format!("Bevy Editor — {} — {}{}", config.name, st.scene_name(), if dirty { " *" } else { "" })
+        }
+        EditorMode::Attached => return,
+    };
+    let window_entity = world.resource::<crate::EditorWindow>().0;
+    let mut q = world.query_filtered::<(Entity, &mut Window), With<PrimaryWindow>>();
+    for (e, mut w) in q.iter_mut(world) {
+        if (window_entity.is_none() || window_entity == Some(e)) && w.title != title {
+            w.title = title.clone();
+        }
+    }
+}

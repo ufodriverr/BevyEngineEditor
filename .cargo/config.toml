@@ -1,0 +1,11 @@
+[build]
+jobs = 2
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[alias]
+# Always build the whole workspace: building one crate alone resolves a different
+# Bevy feature set and triggers a full Bevy rebuild.
+b = "build --workspace"
+ck = "check --workspace"

@@ -1,0 +1,462 @@
+//! Scene operations shared by the UI, keyboard shortcuts and the remote (LLM) API.
+//! Each function performs the change immediately; callers commit history.
+
+use std::any::TypeId;
+
+use bevy::camera::primitives::Aabb;
+use bevy::prelude::*;
+use bevy::reflect::{PartialReflect, ReflectFromPtr};
+use editor_runtime::scene::SceneComponentRegistry;
+use editor_runtime::*;
+
+use crate::camera::EditorCamera;
+use crate::state::Selection;
+
+/// What to create.
+#[derive(Clone, Debug)]
+pub enum SpawnKind {
+    Empty,
+    Primitive(MeshPrimitive),
+    DirectionalLight,
+    PointLight,
+    SpotLight,
+    Camera,
+    Model(String),
+    Environment,
+}
+
+impl SpawnKind {
+    /// Parse names like "cube", "sphere", "point_light", "camera", "empty", "model".
+    pub fn from_name(name: &str) -> Option<Self> {
+        let n = name.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        if let Some(p) = MeshPrimitive::from_name(&n) {
+            return Some(SpawnKind::Primitive(p));
+        }
+        Some(match n.as_str() {
+            "empty" | "empty_object" | "group" | "folder" => SpawnKind::Empty,
+            "directional_light" | "sun" | "directionallight" => SpawnKind::DirectionalLight,
+            "point_light" | "pointlight" | "light" | "lamp" => SpawnKind::PointLight,
+            "spot_light" | "spotlight" => SpawnKind::SpotLight,
+            "camera" | "game_camera" => SpawnKind::Camera,
+            "environment" => SpawnKind::Environment,
+            _ => return None,
+        })
+    }
+
+    pub fn default_name(&self) -> String {
+        match self {
+            SpawnKind::Empty => "Empty".into(),
+            SpawnKind::Primitive(p) => p.kind_name().into(),
+            SpawnKind::DirectionalLight => "Directional Light".into(),
+            SpawnKind::PointLight => "Point Light".into(),
+            SpawnKind::SpotLight => "Spot Light".into(),
+            SpawnKind::Camera => "Camera".into(),
+            SpawnKind::Model(path) => std::path::Path::new(path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().trim_end_matches(".gltf").to_string())
+                .unwrap_or_else(|| "Model".into()),
+            SpawnKind::Environment => "Environment".into(),
+        }
+    }
+}
+
+/// Make a name unique among scene entities ("Cube", "Cube (1)", …).
+pub fn unique_name(world: &mut World, base: &str) -> String {
+    let mut q = world.query_filtered::<&Name, Without<EditorOnly>>();
+    let names: std::collections::HashSet<String> = q.iter(world).map(|n| n.as_str().to_string()).collect();
+    if !names.contains(base) {
+        return base.to_string();
+    }
+    let stem = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '(' || c == ')' || c == ' ');
+    let stem = if stem.is_empty() { base } else { stem };
+    (1..)
+        .map(|i| format!("{stem} ({i})"))
+        .find(|n| !names.contains(n))
+        .unwrap()
+}
+
+/// A good default spawn position: in front of the editor camera, on the ground plane if visible.
+pub fn default_spawn_position(world: &mut World) -> Vec3 {
+    let mut q = world.query::<&EditorCamera>();
+    let Some(cam) = q.iter(world).next() else { return Vec3::ZERO };
+    let pivot = cam.pivot;
+    // Snap the pivot to a 0.5 grid so new objects land on tidy coordinates.
+    (pivot * 2.0).round() / 2.0
+}
+
+pub fn spawn_object(
+    world: &mut World,
+    kind: SpawnKind,
+    name: Option<String>,
+    transform: Option<Transform>,
+    parent: Option<Entity>,
+) -> Entity {
+    let name = unique_name(world, &name.unwrap_or_else(|| kind.default_name()));
+    let transform = transform.unwrap_or_else(|| {
+        let pos = if parent.is_some() { Vec3::ZERO } else { default_spawn_position(world) };
+        match kind {
+            SpawnKind::DirectionalLight => {
+                Transform::from_translation(pos + Vec3::Y * 5.0).looking_at(pos + Vec3::new(-0.5, 0.0, -0.8), Vec3::Y)
+            }
+            SpawnKind::Camera => Transform::from_translation(pos + Vec3::new(0.0, 3.0, 8.0)).looking_at(pos, Vec3::Y),
+            SpawnKind::PointLight | SpawnKind::SpotLight => {
+                let t = Transform::from_translation(pos + Vec3::Y * 3.0);
+                if matches!(kind, SpawnKind::SpotLight) { t.looking_at(pos, Vec3::Z) } else { t }
+            }
+            SpawnKind::Primitive(MeshPrimitive::Plane { .. }) => Transform::from_translation(pos),
+            SpawnKind::Primitive(_) => Transform::from_translation(pos + Vec3::Y * 0.5),
+            _ => Transform::from_translation(pos),
+        }
+    });
+    let mut ec = world.spawn((Name::new(name), transform, Visibility::default()));
+    match kind {
+        SpawnKind::Empty => {}
+        SpawnKind::Primitive(p) => {
+            ec.insert((p, MaterialSpec::default()));
+        }
+        SpawnKind::DirectionalLight => {
+            ec.insert(DirectionalLight { shadow_maps_enabled: true, illuminance: 8000.0, ..default() });
+        }
+        SpawnKind::PointLight => {
+            ec.insert(PointLight { shadow_maps_enabled: true, intensity: 400_000.0, range: 20.0, ..default() });
+        }
+        SpawnKind::SpotLight => {
+            ec.insert(SpotLight { shadow_maps_enabled: true, intensity: 800_000.0, range: 30.0, ..default() });
+        }
+        SpawnKind::Camera => {
+            ec.insert(GameCamera::default());
+        }
+        SpawnKind::Model(path) => {
+            ec.insert(GltfModel { path, scene: 0 });
+        }
+        SpawnKind::Environment => {
+            ec.insert(Environment::default());
+        }
+    }
+    let id = ec.id();
+    if let Some(p) = parent
+        && world.get_entity(p).is_ok()
+    {
+        world.entity_mut(id).insert(ChildOf(p));
+    }
+    id
+}
+
+pub fn delete_entities(world: &mut World, entities: &[Entity]) -> usize {
+    let mut n = 0;
+    for &e in entities {
+        if world.get::<EditorOnly>(e).is_some() {
+            continue;
+        }
+        if let Ok(ec) = world.get_entity_mut(e) {
+            ec.despawn();
+            n += 1;
+        }
+    }
+    world.resource_mut::<Selection>().entities.retain(|e| !entities.contains(e));
+    n
+}
+
+pub fn duplicate(world: &mut World, entities: &[Entity]) -> Result<Vec<Entity>, String> {
+    let copies = editor_runtime::scene::duplicate_entities(world, entities)?;
+    for &c in &copies {
+        if let Some(name) = world.get::<Name>(c).map(|n| n.as_str().to_string()) {
+            let n = unique_name(world, &name);
+            world.entity_mut(c).insert(Name::new(n));
+        }
+    }
+    Ok(copies)
+}
+
+/// Is `ancestor` an ancestor of (or equal to) `e`?
+pub fn is_ancestor_or_self(world: &World, ancestor: Entity, e: Entity) -> bool {
+    let mut cur = Some(e);
+    while let Some(c) = cur {
+        if c == ancestor {
+            return true;
+        }
+        cur = world.get::<ChildOf>(c).map(|p| p.parent());
+    }
+    false
+}
+
+/// Move `e` under `new_parent` (None = make it a root), keeping its world transform.
+/// `index` places it at that position among the parent's children.
+pub fn reparent(world: &mut World, e: Entity, new_parent: Option<Entity>, index: Option<usize>) -> Result<(), String> {
+    if world.get_entity(e).is_err() {
+        return Err(format!("entity {e} does not exist"));
+    }
+    if let Some(p) = new_parent {
+        if world.get_entity(p).is_err() {
+            return Err(format!("parent {p} does not exist"));
+        }
+        if is_ancestor_or_self(world, e, p) {
+            return Err("cannot parent an entity to itself or its own descendant".into());
+        }
+    }
+    let global = world.get::<GlobalTransform>(e).copied().unwrap_or_default();
+    match new_parent {
+        Some(p) => {
+            let parent_global = world.get::<GlobalTransform>(p).copied().unwrap_or_default();
+            let local = global.reparented_to(&parent_global);
+            world.entity_mut(e).insert((ChildOf(p), local));
+            if let Some(i) = index {
+                place_child(world, p, e, i);
+            }
+        }
+        None => {
+            world.entity_mut(e).remove::<ChildOf>();
+            world.entity_mut(e).insert(global.compute_transform());
+        }
+    }
+    Ok(())
+}
+
+/// Reorder `child` to position `index` in `parent`'s children.
+pub fn place_child(world: &mut World, parent: Entity, child: Entity, index: usize) {
+    let Some(children) = world.get::<Children>(parent) else { return };
+    let mut order: Vec<Entity> = children.iter().filter(|c| *c != child).collect();
+    let i = index.min(order.len());
+    order.insert(i, child);
+    // Re-inserting ChildOf appends to the end, so re-add all in the wanted order.
+    for c in order {
+        world.entity_mut(c).insert(ChildOf(parent));
+    }
+}
+
+pub fn rename(world: &mut World, e: Entity, name: &str) -> Result<(), String> {
+    let mut ec = world.get_entity_mut(e).map_err(|_| format!("entity {e} does not exist"))?;
+    ec.insert(Name::new(name.to_string()));
+    Ok(())
+}
+
+/// Resolve a component name (short name or full path) to a registered type.
+/// Scene components are checked first, then every reflected component.
+pub fn resolve_component_type(world: &World, name: &str) -> Result<(TypeId, String), String> {
+    if let Some(info) = world.resource::<SceneComponentRegistry>().find(name) {
+        return Ok((info.type_id, info.type_path.clone()));
+    }
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let n = name.trim();
+    let found = registry
+        .iter()
+        .filter(|r| r.data::<ReflectComponent>().is_some())
+        .find(|r| {
+            let t = r.type_info().type_path_table();
+            t.path() == n || t.short_path() == n
+        })
+        .or_else(|| {
+            registry.iter().filter(|r| r.data::<ReflectComponent>().is_some()).find(|r| {
+                let t = r.type_info().type_path_table();
+                t.path().eq_ignore_ascii_case(n) || t.short_path().eq_ignore_ascii_case(n)
+            })
+        });
+    found
+        .map(|r| (r.type_id(), r.type_info().type_path().to_string()))
+        .ok_or_else(|| format!("unknown component type '{name}'"))
+}
+
+/// Add a component with its default value.
+pub fn add_component_default(world: &mut World, e: Entity, type_id: TypeId) -> Result<(), String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let reg = registry.get(type_id).ok_or("type is not registered")?;
+    let rc = reg.data::<ReflectComponent>().ok_or("type is not a reflected component")?;
+    let default = reg
+        .data::<ReflectDefault>()
+        .ok_or_else(|| format!("{} has no reflected Default", reg.type_info().type_path()))?
+        .default();
+    let mut ec = world.get_entity_mut(e).map_err(|_| format!("entity {e} does not exist"))?;
+    if rc.contains(ec.as_readonly()) {
+        return Ok(());
+    }
+    rc.insert(&mut ec, default.as_partial_reflect(), &registry);
+    Ok(())
+}
+
+/// Insert (or replace) a component from a reflected value.
+pub fn insert_component_value(
+    world: &mut World,
+    e: Entity,
+    type_id: TypeId,
+    value: &dyn PartialReflect,
+) -> Result<(), String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let reg = registry.get(type_id).ok_or("type is not registered")?;
+    let rc = reg.data::<ReflectComponent>().ok_or("type is not a reflected component")?;
+    let mut ec = world.get_entity_mut(e).map_err(|_| format!("entity {e} does not exist"))?;
+    rc.apply_or_insert_mapped(
+        &mut ec,
+        value,
+        &registry,
+        &mut bevy::ecs::entity::EntityHashMap::<Entity>::default(),
+        bevy::ecs::relationship::RelationshipHookMode::Run,
+    );
+    Ok(())
+}
+
+pub fn remove_component(world: &mut World, e: Entity, type_id: TypeId) -> Result<(), String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let reg = registry.get(type_id).ok_or("type is not registered")?;
+    let rc = reg.data::<ReflectComponent>().ok_or("type is not a reflected component")?;
+    let mut ec = world.get_entity_mut(e).map_err(|_| format!("entity {e} does not exist"))?;
+    rc.remove(&mut ec);
+    Ok(())
+}
+
+/// World-space bounding sphere of an entity and its descendants.
+pub fn world_bounds(world: &World, e: Entity) -> Option<(Vec3, f32)> {
+    let mut min = Vec3::splat(f32::MAX);
+    let mut max = Vec3::splat(f32::MIN);
+    let mut any = false;
+    let mut stack = vec![e];
+    let mut visited = 0;
+    while let Some(cur) = stack.pop() {
+        visited += 1;
+        if visited > 20_000 {
+            break;
+        }
+        if let Some(gt) = world.get::<GlobalTransform>(cur) {
+            if let Some(aabb) = world.get::<Aabb>(cur) {
+                let c = Vec3::from(aabb.center);
+                let h = Vec3::from(aabb.half_extents);
+                for corner in [
+                    Vec3::new(-1., -1., -1.),
+                    Vec3::new(1., -1., -1.),
+                    Vec3::new(-1., 1., -1.),
+                    Vec3::new(1., 1., -1.),
+                    Vec3::new(-1., -1., 1.),
+                    Vec3::new(1., -1., 1.),
+                    Vec3::new(-1., 1., 1.),
+                    Vec3::new(1., 1., 1.),
+                ] {
+                    let p = gt.transform_point(c + h * corner);
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                any = true;
+            } else if cur == e {
+                let p = gt.translation();
+                min = min.min(p - Vec3::splat(0.5));
+                max = max.max(p + Vec3::splat(0.5));
+                any = true;
+            }
+        }
+        if let Some(children) = world.get::<Children>(cur) {
+            stack.extend(children.iter());
+        }
+    }
+    any.then(|| ((min + max) * 0.5, ((max - min) * 0.5).length()))
+}
+
+/// Point the editor camera at the selection (or the given entities).
+pub fn frame_entities(world: &mut World, entities: &[Entity]) -> bool {
+    let mut min = Vec3::splat(f32::MAX);
+    let mut max = Vec3::splat(f32::MIN);
+    let mut any = false;
+    for &e in entities {
+        if let Some((c, r)) = world_bounds(world, e) {
+            min = min.min(c - Vec3::splat(r));
+            max = max.max(c + Vec3::splat(r));
+            any = true;
+        }
+    }
+    if !any {
+        return false;
+    }
+    let center = (min + max) * 0.5;
+    let radius = ((max - min) * 0.5).length() / 3f32.sqrt();
+    let mut q = world.query::<(&mut EditorCamera, &Projection)>();
+    if let Some((mut cam, proj)) = q.iter_mut(world).next() {
+        let fov = match proj {
+            Projection::Perspective(p) => p.fov,
+            _ => 1.0,
+        };
+        cam.frame(center, radius, fov);
+    }
+    true
+}
+
+/// Display label for an entity: its `Name`, otherwise a guess from its components.
+pub fn entity_label(world: &World, e: Entity) -> String {
+    if let Some(name) = world.get::<Name>(e) {
+        return name.as_str().to_string();
+    }
+    let Ok(infos) = world.inspect_entity(e) else { return format!("{e}") };
+    let names: Vec<String> = infos.map(|i| i.name().to_string()).collect();
+    // Prefer a component from the game's own crates (not bevy_*/editor internals).
+    let game = names.iter().find(|n| {
+        let n = n.as_str();
+        !(n.starts_with("bevy_")
+            || n.starts_with("editor")
+            || n.starts_with("core::")
+            || n.starts_with("alloc::")
+            || n.starts_with("std::")
+            || n.starts_with("egui")
+            || n.starts_with("bevy_egui"))
+    });
+    if let Some(g) = game {
+        return short_type_name(g);
+    }
+    const KNOWN: &[(&str, &str)] = &[
+        ("Window", "Window"),
+        ("Camera3d", "Camera3d"),
+        ("Camera2d", "Camera2d"),
+        ("DirectionalLight", "Directional Light"),
+        ("PointLight", "Point Light"),
+        ("SpotLight", "Spot Light"),
+        ("WorldAssetRoot", "Scene Root"),
+        ("Mesh3d", "Mesh"),
+        ("Sprite", "Sprite"),
+        ("Text", "Text"),
+        ("Text2d", "Text2d"),
+        ("Button", "Button"),
+        ("ImageNode", "Image"),
+        ("Node", "UI Node"),
+        ("Observer", "Observer"),
+        ("AudioPlayer", "Audio"),
+        ("PointerId", "Pointer"),
+        ("Monitor", "Monitor"),
+    ];
+    for (needle, label) in KNOWN {
+        if names.iter().any(|n| short_type_name(n) == *needle) {
+            return label.to_string();
+        }
+    }
+    "Entity".into()
+}
+
+/// `a::b::Foo<c::Bar>` → `Foo<Bar>`.
+pub fn short_type_name(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut segment = String::new();
+    for c in path.chars() {
+        match c {
+            '<' | '>' | ',' | ' ' | '(' | ')' | '[' | ']' | ';' | '&' => {
+                out.push_str(segment.rsplit("::").next().unwrap_or(&segment));
+                segment.clear();
+                out.push(c);
+            }
+            _ => segment.push(c),
+        }
+    }
+    out.push_str(segment.rsplit("::").next().unwrap_or(&segment));
+    out
+}
+
+/// Read a reflected component as `&dyn Reflect` via its registration (for read-only display).
+pub fn reflect_component<'w>(
+    world: &'w World,
+    e: Entity,
+    type_id: TypeId,
+) -> Option<&'w dyn bevy::reflect::Reflect> {
+    let component_id = world.components().get_id(type_id)?;
+    let ptr = world.get_entity(e).ok()?.get_by_id(component_id).ok()?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let from_ptr = registry.get_type_data::<ReflectFromPtr>(type_id)?.clone();
+    drop(registry);
+    // SAFETY: `ptr` points to a component of type `type_id`, matching `from_ptr`.
+    Some(unsafe { from_ptr.as_reflect(ptr) })
+}

@@ -1,0 +1,117 @@
+//! Shared runtime for the Bevy Engine Editor.
+//!
+//! Contains the scene authoring components, the systems that turn them into
+//! renderable Bevy components, scene file IO, the simulation state and the
+//! built-in behaviours. Used by both the editor and the standalone player, and
+//! usable from any Bevy 0.19 game that wants to load editor scenes:
+//!
+//! ```ignore
+//! app.add_plugins(editor_runtime::RuntimePlugin)
+//!    .add_systems(Startup, |world: &mut World| {
+//!        editor_runtime::scene::load_scene_file(world, "assets/scenes/main.scn.ron".as_ref()).unwrap();
+//!    });
+//! ```
+
+pub mod components;
+pub mod play;
+pub mod project;
+pub mod scene;
+pub mod sync;
+
+use bevy::prelude::*;
+
+pub use components::*;
+pub use play::SimulationState;
+pub use scene::{SceneAppExt, SceneComponentRegistry};
+pub use sync::GameCamerasActive;
+
+pub mod prelude {
+    pub use crate::RuntimePlugin;
+    pub use crate::components::*;
+    pub use crate::play::SimulationState;
+    pub use crate::scene::{SceneAppExt, SceneComponentRegistry};
+}
+
+/// System sets of the runtime, for ordering game systems relative to them.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RuntimeSystems {
+    /// Authoring components → render components.
+    Sync,
+    /// Built-in behaviours (Play mode only).
+    Behaviours,
+}
+
+pub struct RuntimePlugin;
+
+impl Plugin for RuntimePlugin {
+    fn build(&self, app: &mut App) {
+        use play::*;
+        use sync::*;
+
+        if !app.is_plugin_added::<bevy::state::app::StatesPlugin>() {
+            app.add_plugins(bevy::state::app::StatesPlugin);
+        }
+        app.init_state::<SimulationState>()
+            .register_type::<SimulationState>()
+            .init_resource::<SceneComponentRegistry>()
+            .init_resource::<PrimitiveMeshCache>()
+            .init_resource::<GameCamerasActive>();
+
+        // Bevy built-ins that are saved in scenes.
+        app.register_hidden_scene_component::<Name>("Core")
+            .register_hidden_scene_component::<Transform>("Core")
+            .register_hidden_scene_component::<ChildOf>("Core")
+            .register_scene_component::<Visibility>("Core")
+            .register_scene_component::<DirectionalLight>("Light")
+            .register_scene_component::<PointLight>("Light")
+            .register_scene_component::<SpotLight>("Light");
+
+        // Editor authoring components.
+        app.register_type::<EditorOnly>()
+            .register_type::<UsesCustomMaterial>()
+            .register_scene_component::<MeshPrimitive>("Rendering")
+            .register_scene_component::<MaterialSpec>("Rendering")
+            .register_scene_component::<GltfModel>("Rendering")
+            .register_scene_component::<GameCamera>("Rendering")
+            .register_scene_component::<Environment>("Scene")
+            .register_scene_component::<Rotator>("Behaviour")
+            .register_scene_component::<Oscillator>("Behaviour")
+            .register_scene_component::<Mover>("Behaviour")
+            .register_scene_component::<KeyboardController>("Behaviour")
+            .register_scene_component::<FollowTarget>("Behaviour");
+
+        app.configure_sets(
+            Update,
+            RuntimeSystems::Behaviours.run_if(in_state(SimulationState::Playing)),
+        );
+        app.configure_sets(PostUpdate, RuntimeSystems::Sync.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
+
+        app.add_systems(
+            PostUpdate,
+            (
+                sync_primitives,
+                sync_materials,
+                sync_models,
+                sync_game_cameras,
+                update_game_camera_activity,
+                sync_environment,
+            )
+                .chain()
+                .in_set(RuntimeSystems::Sync),
+        )
+        .add_systems(
+            Update,
+            (
+                run_rotators,
+                (record_oscillator_origins, run_oscillators).chain(),
+                run_movers,
+                run_keyboard_controllers,
+                run_follow_targets,
+            )
+                .in_set(RuntimeSystems::Behaviours),
+        )
+        .add_systems(OnEnter(SimulationState::Playing), unpause_virtual_time)
+        .add_systems(OnEnter(SimulationState::Paused), pause_virtual_time_on_pause)
+        .add_systems(OnEnter(SimulationState::Editing), (clear_oscillator_origins, unpause_virtual_time));
+    }
+}

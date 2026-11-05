@@ -1,0 +1,179 @@
+//! Play / Pause / Stop.
+//!
+//! Standalone: Play snapshots the scene, runs the game systems and switches the
+//! viewport to the game camera; Stop restores the snapshot (like Unity, changes
+//! made while playing are discarded).
+//!
+//! Attached: the game is always "playing"; Pause freezes virtual time and Step
+//! advances one frame.
+
+use std::collections::HashSet;
+
+use bevy::ecs::component::ComponentId;
+use bevy::ecs::entity::EntityHashMap;
+use bevy::prelude::*;
+use editor_runtime::SimulationState;
+use editor_runtime::scene::{collect_scene_entities, restore_snapshot, save_scene_to_string};
+
+use crate::state::{EditorState, Selection, ViewMode, set_status};
+
+#[derive(Resource, Default)]
+pub struct PlaySession {
+    snapshot: Option<String>,
+    components: EntityHashMap<HashSet<ComponentId>>,
+    /// Attached mode: unpause for this many frames, then pause again.
+    pub step_frames: u32,
+}
+
+pub fn sim_state(world: &World) -> SimulationState {
+    *world.resource::<State<SimulationState>>().get()
+}
+
+fn attached_paused(world: &World) -> bool {
+    world.resource::<Time<Virtual>>().is_paused()
+}
+
+pub fn play(world: &mut World) -> Result<(), String> {
+    if !world.resource::<EditorState>().mode.is_standalone() {
+        world.resource_mut::<Time<Virtual>>().unpause();
+        set_status(world, "Resumed");
+        return Ok(());
+    }
+    match sim_state(world) {
+        SimulationState::Playing => return Ok(()),
+        SimulationState::Paused => {
+            world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+            set_status(world, "Resumed");
+            return Ok(());
+        }
+        SimulationState::Editing => {}
+    }
+    crate::history::commit(world, "edit");
+    let snapshot = save_scene_to_string(world)?;
+    let mut components = EntityHashMap::default();
+    for e in collect_scene_entities(world) {
+        if let Ok(ec) = world.get_entity(e) {
+            components.insert(e, ec.archetype().components().iter().copied().collect());
+        }
+    }
+    {
+        let mut session = world.resource_mut::<PlaySession>();
+        session.snapshot = Some(snapshot);
+        session.components = components;
+    }
+    world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+    world.resource_mut::<EditorState>().view = ViewMode::Game;
+    set_status(world, "Playing");
+    Ok(())
+}
+
+pub fn pause(world: &mut World) -> Result<(), String> {
+    if !world.resource::<EditorState>().mode.is_standalone() {
+        let paused = attached_paused(world);
+        let mut t = world.resource_mut::<Time<Virtual>>();
+        if paused {
+            t.unpause();
+        } else {
+            t.pause();
+        }
+        set_status(world, if paused { "Resumed" } else { "Paused" });
+        return Ok(());
+    }
+    match sim_state(world) {
+        SimulationState::Playing => {
+            world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Paused);
+            set_status(world, "Paused");
+        }
+        SimulationState::Paused => {
+            world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+            set_status(world, "Resumed");
+        }
+        SimulationState::Editing => return Err("not playing".into()),
+    }
+    Ok(())
+}
+
+/// Advance a single frame while paused.
+pub fn step(world: &mut World) -> Result<(), String> {
+    if world.resource::<EditorState>().mode.is_standalone() {
+        if sim_state(world) != SimulationState::Paused {
+            return Err("step only works while paused".into());
+        }
+        world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+        world.resource_mut::<PlaySession>().step_frames = 1;
+    } else {
+        world.resource_mut::<Time<Virtual>>().unpause();
+        world.resource_mut::<PlaySession>().step_frames = 1;
+    }
+    Ok(())
+}
+
+/// Exclusive system: re-pause after a single-frame step.
+pub fn handle_step(world: &mut World) {
+    let frames = world.resource::<PlaySession>().step_frames;
+    if frames == 0 {
+        return;
+    }
+    // Wait one frame after the state change took effect.
+    let running = if world.resource::<EditorState>().mode.is_standalone() {
+        sim_state(world) == SimulationState::Playing
+    } else {
+        !attached_paused(world)
+    };
+    if !running {
+        return;
+    }
+    let mut session = world.resource_mut::<PlaySession>();
+    session.step_frames -= 1;
+    if session.step_frames == 0 {
+        if world.resource::<EditorState>().mode.is_standalone() {
+            world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Paused);
+        } else {
+            world.resource_mut::<Time<Virtual>>().pause();
+        }
+    }
+}
+
+pub fn stop(world: &mut World) -> Result<(), String> {
+    if !world.resource::<EditorState>().mode.is_standalone() {
+        return Err("stop is not available when attached to a game".into());
+    }
+    if sim_state(world) == SimulationState::Editing {
+        return Ok(());
+    }
+    let (snapshot, components) = {
+        let mut session = world.resource_mut::<PlaySession>();
+        (session.snapshot.take(), std::mem::take(&mut session.components))
+    };
+    world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Editing);
+    world.resource_mut::<EditorState>().view = ViewMode::Scene;
+    if let Some(snapshot) = snapshot {
+        let map = restore_snapshot(world, &snapshot)?;
+        // Remove components that were added while playing (runtime state, physics…).
+        for (old, before) in &components {
+            let Some(&e) = map.get(old) else { continue };
+            let Ok(ec) = world.get_entity(e) else { continue };
+            let extra: Vec<ComponentId> =
+                ec.archetype().components().iter().copied().filter(|c| !before.contains(c)).collect();
+            if !extra.is_empty() {
+                let mut ec = world.entity_mut(e);
+                for c in extra {
+                    ec.remove_by_id(c);
+                }
+            }
+        }
+        let mut sel = world.resource::<Selection>().clone();
+        sel.entities = sel.entities.iter().filter_map(|e| map.get(e).copied()).collect();
+        *world.resource_mut::<Selection>() = sel;
+    }
+    set_status(world, "Stopped");
+    Ok(())
+}
+
+pub fn is_running(world: &World) -> bool {
+    if world.resource::<EditorState>().mode.is_standalone() {
+        sim_state(world) != SimulationState::Editing
+    } else {
+        !attached_paused(world)
+    }
+}

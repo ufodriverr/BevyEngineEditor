@@ -1,0 +1,354 @@
+//! LLM / remote control: `editor.*` methods on top of the Bevy Remote Protocol.
+//!
+//! The editor serves JSON-RPC 2.0 over HTTP (default `http://127.0.0.1:15702`).
+//! Bevy's built-in methods (`world.query`, `world.get_components`, `registry.schema`,
+//! `schedule.list` …) are available too. Every `editor.*` method is implemented
+//! as `fn(&mut World, Option<Value>) -> Result<Value, String>` and listed in
+//! [`IMPLS`]. Names, help texts, parameter schemas and the "mutates the scene"
+//! flag come from `editor_api_spec::METHODS` (shared with the MCP server).
+
+use std::any::TypeId;
+
+use bevy::prelude::*;
+use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+use bevy::reflect::{PartialReflect, ReflectFromPtr, TypeRegistry};
+use bevy::remote::{BrpError, BrpResult, RemotePlugin};
+use serde::de::DeserializeSeed;
+use serde_json::{Value, json};
+
+use crate::ops;
+use crate::state::{EditorState, Selection};
+
+/// Where the remote API listens.
+#[derive(Resource, Clone, Debug)]
+pub struct RemoteInfo {
+    pub port: u16,
+}
+
+pub type MethodFn = fn(&mut World, Option<Value>) -> Result<Value, String>;
+
+fn not_implemented(_world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    Err("this method is not implemented in this editor build yet".into())
+}
+
+fn implementation(name: &str) -> MethodFn {
+    IMPLS.iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or(not_implemented)
+}
+
+/// Build the `RemotePlugin` with Bevy's default methods plus all `editor.*` methods.
+pub fn remote_plugin() -> RemotePlugin {
+    let mut plugin = RemotePlugin::default();
+    for spec in editor_api_spec::METHODS {
+        let func = implementation(spec.name);
+        let mutates = spec.mutates;
+        let name = spec.name;
+        plugin = plugin.with_method_main(name, move |In(params): In<Option<Value>>, world: &mut World| -> BrpResult {
+            call(world, name, func, mutates, params).map_err(BrpError::internal)
+        });
+    }
+    plugin
+}
+
+fn call(world: &mut World, name: &str, func: MethodFn, mutates: bool, params: Option<Value>) -> Result<Value, String> {
+    let result = func(world, params);
+    if mutates && result.is_ok() {
+        crate::history::commit(world, &format!("LLM {}", name.trim_start_matches("editor.")));
+    }
+    result
+}
+
+/// Run a method by name (used by `editor.batch`).
+pub fn dispatch(world: &mut World, method: &str, params: Option<Value>) -> Result<Value, String> {
+    let method = if method.starts_with("editor.") { method.to_string() } else { format!("editor.{method}") };
+    if editor_api_spec::find(&method).is_none() {
+        return Err(format!("unknown method '{method}'"));
+    }
+    implementation(&method)(world, params)
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+pub fn p<'a>(params: &'a Option<Value>, key: &str) -> Option<&'a Value> {
+    params.as_ref().and_then(|v| v.get(key)).filter(|v| !v.is_null())
+}
+
+pub fn p_str(params: &Option<Value>, key: &str) -> Option<String> {
+    p(params, key).and_then(|v| v.as_str()).map(|s| s.to_string())
+}
+
+pub fn p_f32(params: &Option<Value>, key: &str) -> Option<f32> {
+    p(params, key).and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+pub fn p_bool(params: &Option<Value>, key: &str) -> Option<bool> {
+    p(params, key).and_then(|v| v.as_bool())
+}
+
+pub fn json_vec3(v: &Value) -> Result<Vec3, String> {
+    if let Some(a) = v.as_array() {
+        if a.len() == 3 {
+            let f = |i: usize| a[i].as_f64().map(|x| x as f32).ok_or("vector components must be numbers");
+            return Ok(Vec3::new(f(0)?, f(1)?, f(2)?));
+        }
+    } else if let Some(o) = v.as_object() {
+        let f = |k: &str| o.get(k).and_then(|x| x.as_f64()).map(|x| x as f32).unwrap_or(0.0);
+        return Ok(Vec3::new(f("x"), f("y"), f("z")));
+    } else if let Some(n) = v.as_f64() {
+        return Ok(Vec3::splat(n as f32));
+    }
+    Err(format!("expected [x, y, z], got {v}"))
+}
+
+pub fn vec3_json(v: Vec3) -> Value {
+    json!([round(v.x), round(v.y), round(v.z)])
+}
+
+fn round(x: f32) -> f64 {
+    ((x as f64) * 10000.0).round() / 10000.0
+}
+
+/// Parse a color: "#rrggbb[aa]", a CSS name ("red"), [r, g, b(, a)] in 0..1, or {"r","g","b","a"}.
+pub fn json_color(v: &Value) -> Result<Color, String> {
+    if let Some(s) = v.as_str() {
+        let s = s.trim();
+        if let Ok(c) = Srgba::hex(s.trim_start_matches('#')) {
+            return Ok(c.into());
+        }
+        return named_color(s).ok_or_else(|| format!("unknown color '{s}' (use #rrggbb, a CSS name or [r,g,b])"));
+    }
+    if let Some(a) = v.as_array() {
+        let f = |i: usize| a.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+        let (r, g, b) = (f(0).ok_or("bad color")?, f(1).ok_or("bad color")?, f(2).ok_or("bad color")?);
+        let a = f(3).unwrap_or(1.0);
+        let scale = if r > 1.0 || g > 1.0 || b > 1.0 { 255.0 } else { 1.0 };
+        return Ok(Color::srgba(r / scale, g / scale, b / scale, a));
+    }
+    if let Some(o) = v.as_object() {
+        let f = |k: &str| o.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+        return Ok(Color::srgba(f("r").unwrap_or(0.0), f("g").unwrap_or(0.0), f("b").unwrap_or(0.0), f("a").unwrap_or(1.0)));
+    }
+    Err(format!("expected a color, got {v}"))
+}
+
+fn named_color(name: &str) -> Option<Color> {
+    use bevy::color::palettes::css;
+    let c = match name.to_ascii_lowercase().replace([' ', '_'], "").as_str() {
+        "red" => css::RED,
+        "green" => css::LIME,
+        "darkgreen" => css::GREEN,
+        "blue" => css::BLUE,
+        "yellow" => css::YELLOW,
+        "orange" => css::ORANGE,
+        "purple" => css::PURPLE,
+        "pink" => css::PINK,
+        "white" => css::WHITE,
+        "black" => css::BLACK,
+        "gray" | "grey" => css::GRAY,
+        "lightgray" | "lightgrey" => css::LIGHT_GRAY,
+        "darkgray" | "darkgrey" => css::DARK_GRAY,
+        "cyan" | "aqua" => css::AQUA,
+        "magenta" | "fuchsia" => css::FUCHSIA,
+        "brown" => css::BROWN,
+        "gold" => css::GOLD,
+        "silver" => css::SILVER,
+        "navy" => css::NAVY,
+        "teal" => css::TEAL,
+        "olive" => css::OLIVE,
+        "maroon" => css::MAROON,
+        "skyblue" => css::SKY_BLUE,
+        "beige" => css::BEIGE,
+        "tan" => css::TAN,
+        _ => return None,
+    };
+    Some(c.into())
+}
+
+pub fn color_json(c: Color) -> Value {
+    let s = c.to_srgba();
+    json!({ "hex": s.to_hex(), "rgba": [round(s.red), round(s.green), round(s.blue), round(s.alpha)] })
+}
+
+/// Resolve an entity reference: id number (Entity bits), "12v3", or a name / "Parent/Child" path.
+pub fn resolve_entity(world: &mut World, v: &Value) -> Result<Entity, String> {
+    if let Some(n) = v.as_u64() {
+        let e = Entity::try_from_bits(n).ok_or_else(|| format!("invalid entity id {n}"))?;
+        return world.get_entity(e).map(|_| e).map_err(|_| format!("entity {n} does not exist"));
+    }
+    let s = v.as_str().ok_or_else(|| format!("expected an entity id or name, got {v}"))?.trim();
+    if let Ok(n) = s.parse::<u64>() {
+        return resolve_entity(world, &json!(n));
+    }
+    if let Some((i, g)) = s.split_once('v')
+        && let (Ok(i), Ok(g)) = (i.parse::<u32>(), g.parse::<u32>())
+    {
+        let mut q = world.query::<Entity>();
+        if let Some(e) = q.iter(world).find(|e| e.index_u32() == i && e.generation().to_bits() == g) {
+            return Ok(e);
+        }
+    }
+    // Name or path.
+    let parts: Vec<&str> = s.split('/').filter(|p| !p.is_empty()).collect();
+    let mut q = world.query_filtered::<(Entity, &Name, Option<&ChildOf>), Without<editor_runtime::EditorOnly>>();
+    let named: Vec<(Entity, String, Option<Entity>)> =
+        q.iter(world).map(|(e, n, c)| (e, n.as_str().to_string(), c.map(|c| c.parent()))).collect();
+    let last = *parts.last().ok_or("empty entity name")?;
+    let mut candidates: Vec<&(Entity, String, Option<Entity>)> = named.iter().filter(|(_, n, _)| n == last).collect();
+    if candidates.is_empty() {
+        candidates = named.iter().filter(|(_, n, _)| n.eq_ignore_ascii_case(last)).collect();
+    }
+    if parts.len() > 1 {
+        candidates.retain(|(e, _, _)| {
+            let mut cur = Some(*e);
+            for part in parts.iter().rev() {
+                let Some(c) = cur else { return false };
+                let name_ok = named.iter().find(|(x, _, _)| *x == c).is_some_and(|(_, n, _)| n.eq_ignore_ascii_case(part));
+                if !name_ok {
+                    return false;
+                }
+                cur = named.iter().find(|(x, _, _)| *x == c).and_then(|(_, _, p)| *p);
+            }
+            true
+        });
+    }
+    match candidates.len() {
+        0 => Err(format!("no entity named '{s}'")),
+        1 => Ok(candidates[0].0),
+        n => {
+            candidates.sort_by_key(|c| c.0.index());
+            warn!("{n} entities are named '{s}'; using the first ({})", candidates[0].0);
+            Ok(candidates[0].0)
+        }
+    }
+}
+
+pub fn entity_param(world: &mut World, params: &Option<Value>) -> Result<Entity, String> {
+    let v = p(params, "entity").ok_or("missing 'entity' (id or name)")?.clone();
+    resolve_entity(world, &v)
+}
+
+pub fn entities_param(world: &mut World, params: &Option<Value>) -> Result<Vec<Entity>, String> {
+    if let Some(list) = p(params, "entities").and_then(|v| v.as_array()).cloned() {
+        return list.iter().map(|v| resolve_entity(world, v)).collect();
+    }
+    Ok(vec![entity_param(world, params)?])
+}
+
+pub fn entity_ref_json(world: &World, e: Entity) -> Value {
+    json!({ "id": e.to_bits(), "name": ops::entity_label(world, e) })
+}
+
+pub fn reflect_to_json(value: &dyn PartialReflect, registry: &TypeRegistry) -> Result<Value, String> {
+    serde_json::to_value(TypedReflectSerializer::new(value, registry)).map_err(|e| e.to_string())
+}
+
+pub fn json_to_reflect(type_id: TypeId, value: &Value, registry: &TypeRegistry) -> Result<Box<dyn PartialReflect>, String> {
+    let reg = registry.get(type_id).ok_or("type not registered")?;
+    TypedReflectDeserializer::new(reg, registry).deserialize(value).map_err(|e| e.to_string())
+}
+
+/// Recursively merge `patch` into `base` (objects merge; everything else replaces).
+pub fn merge_json(base: &mut Value, patch: &Value) {
+    match (base, patch) {
+        (Value::Object(b), Value::Object(p)) => {
+            for (k, v) in p {
+                match b.get_mut(k) {
+                    Some(existing) => merge_json(existing, v),
+                    None => {
+                        b.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (b, p) => *b = p.clone(),
+    }
+}
+
+/// A component's value as JSON (None if not reflected / not serializable).
+pub fn component_json(world: &World, e: Entity, type_id: TypeId) -> Option<Value> {
+    let value = ops::reflect_component(world, e, type_id)?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    reflect_to_json(value.as_partial_reflect(), &registry).ok()
+}
+
+/// Debug string of a resource's value (for the States panel).
+pub fn resource_debug_string(world: &World, type_id: TypeId) -> Option<String> {
+    let cid = world.components().get_id(type_id)?;
+    let ptr = world.get_resource_by_id(cid)?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let from_ptr = registry.get_type_data::<ReflectFromPtr>(type_id)?;
+    // SAFETY: the pointer is a resource of `type_id`.
+    let value = unsafe { from_ptr.as_reflect(ptr) };
+    Some(format!("{value:?}"))
+}
+
+pub fn resource_json(world: &World, type_id: TypeId) -> Option<Value> {
+    let cid = world.components().get_id(type_id)?;
+    let ptr = world.get_resource_by_id(cid)?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let from_ptr = registry.get_type_data::<ReflectFromPtr>(type_id)?;
+    // SAFETY: the pointer is a resource of `type_id`.
+    let value = unsafe { from_ptr.as_reflect(ptr) };
+    reflect_to_json(value.as_partial_reflect(), &registry).ok()
+}
+
+// ---------------------------------------------------------------------------
+// Methods
+// ---------------------------------------------------------------------------
+
+fn m_help(_world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    Ok(Value::Array(
+        editor_api_spec::METHODS
+            .iter()
+            .map(|m| {
+                json!({
+                    "method": m.name,
+                    "mutates_scene": m.mutates,
+                    "implemented": IMPLS.iter().any(|(n, _)| *n == m.name),
+                    "help": m.help,
+                    "params": serde_json::from_str::<Value>(m.params_schema).unwrap_or(Value::Null),
+                })
+            })
+            .collect(),
+    ))
+}
+
+fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    let st = world.resource::<EditorState>().clone();
+    let sim = format!("{:?}", crate::playmode::sim_state(world));
+    let paused = world.resource::<Time<Virtual>>().is_paused();
+    let h = world.resource::<crate::history::History>();
+    let (undo, redo, dirty) = (h.undo_count(), h.redo_count(), h.is_dirty());
+    let selection: Vec<Value> =
+        world.resource::<Selection>().entities.clone().iter().map(|e| entity_ref_json(world, *e)).collect();
+    let cam = world
+        .query::<&crate::camera::EditorCamera>()
+        .iter(world)
+        .next()
+        .map(|c| json!({ "position": vec3_json(c.position()), "pivot": vec3_json(c.pivot), "distance": c.distance }));
+    let scene_entities = if st.mode.is_standalone() { editor_runtime::scene::collect_scene_entities(world).len() } else { 0 };
+    Ok(json!({
+        "mode": if st.mode.is_standalone() { "standalone" } else { "attached" },
+        "project_dir": st.mode.project_dir().map(|p| p.display().to_string()),
+        "scene_path": st.scene_path.as_ref().map(|p| p.display().to_string()),
+        "scene_asset_path": st.scene_asset_path(),
+        "unsaved_changes": dirty,
+        "simulation": sim,
+        "virtual_time_paused": paused,
+        "view": format!("{:?}", st.view),
+        "tool": st.tool.name(),
+        "selection": selection,
+        "scene_entities": scene_entities,
+        "total_entities": world.entities().count_spawned(),
+        "undo_steps": undo,
+        "redo_steps": redo,
+        "editor_camera": cam,
+    }))
+}
+
+/// Implementations of the methods declared in `editor_api_spec::METHODS`.
+pub static IMPLS: &[(&str, MethodFn)] = &[
+    ("editor.help", m_help),
+    ("editor.info", m_info),
+];

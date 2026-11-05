@@ -1,0 +1,588 @@
+//! Single source of truth for the editor's `editor.*` remote API.
+//!
+//! The editor serves these methods over the Bevy Remote Protocol (JSON-RPC 2.0
+//! over HTTP, default `http://127.0.0.1:15702`). The MCP server
+//! (`bevy-editor-mcp`) turns every entry of [`METHODS`] into an MCP tool, using
+//! [`MethodSpec::help`] as the tool description and [`MethodSpec::params_schema`]
+//! as its input schema, so keep both written for an LLM reader.
+//!
+//! Conventions shared by all methods:
+//! - **Entity references** are a numeric id (Bevy `Entity::to_bits`, a u64), a
+//!   name like `"Cube"`, or a path like `"Parent/Child"`.
+//! - **Vectors** are `[x, y, z]`.
+//! - **Rotations** are Euler angles in degrees `[x, y, z]` (pitch, yaw, roll),
+//!   applied in YXZ order.
+//! - **Colors** are `"#rrggbb"`, a CSS name (`"red"`), or `[r, g, b(, a)]` in 0..1.
+//! - **Component values** use Bevy's reflect JSON format (`Vec3` = `[x, y, z]`,
+//!   `Quat` = `[x, y, z, w]`, `Color` = `{"Srgba": {"red": .., "green": .., "blue": .., "alpha": ..}}`,
+//!   enums = `{"Variant": {...}}` or `"Variant"`).
+//!
+//! This crate has no dependencies so the editor, the MCP server and tools can
+//! all share it.
+
+/// One `editor.*` method.
+#[derive(Debug, Clone, Copy)]
+pub struct MethodSpec {
+    /// JSON-RPC method name, e.g. `"editor.spawn"`.
+    pub name: &'static str,
+    /// Short description written for an LLM (used as the MCP tool description).
+    pub help: &'static str,
+    /// JSON Schema (an object schema) for the `params` object, as a JSON string.
+    pub params_schema: &'static str,
+    /// The method changes the scene (the editor records one undo step for it).
+    pub mutates: bool,
+}
+
+/// Look up a method by its JSON-RPC name.
+pub fn find(name: &str) -> Option<&'static MethodSpec> {
+    METHODS.iter().find(|m| m.name == name)
+}
+
+/// MCP tool name for a method: `editor.spawn` -> `editor_spawn`.
+pub fn tool_name(method: &str) -> String {
+    method.replace('.', "_")
+}
+
+/// Look up a method by its MCP tool name (`editor_spawn`).
+pub fn find_by_tool_name(tool: &str) -> Option<&'static MethodSpec> {
+    METHODS.iter().find(|m| tool_name(m.name) == tool)
+}
+
+/// The method list as a Markdown table (`| Method | Scene | Description |`).
+/// `docs/LLM_CONTROL.md` embeds this table; a unit test keeps them in sync.
+pub fn methods_markdown() -> String {
+    let mut out = String::from("| Method | Changes scene | Description |\n|---|---|---|\n");
+    for m in METHODS {
+        let help = m.help.replace('|', "\\|").replace('\n', " ");
+        out.push_str(&format!("| `{}` | {} | {} |\n", m.name, if m.mutates { "yes" } else { "" }, help));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Schema building blocks (compile-time string concatenation).
+// Descriptions must not contain double quotes or backslashes; a unit test
+// parses every schema.
+// ---------------------------------------------------------------------------
+
+macro_rules! string {
+    ($d:literal) => {
+        concat!(r#"{"type":"string","description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! boolean {
+    ($d:literal) => {
+        concat!(r#"{"type":"boolean","description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! integer {
+    ($d:literal) => {
+        concat!(r#"{"type":"integer","minimum":0,"description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! number {
+    ($d:literal) => {
+        concat!(r#"{"type":"number","description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! any {
+    ($d:literal) => {
+        concat!(r#"{"description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! entity {
+    ($d:literal) => {
+        concat!(
+            r#"{"type":["integer","string"],"description":"Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). "#,
+            $d,
+            r#""}"#
+        )
+    };
+}
+macro_rules! entities {
+    ($d:literal) => {
+        concat!(
+            r#"{"type":"array","items":{"type":["integer","string"]},"description":"Entities: numeric ids, names or 'Parent/Child' paths. "#,
+            $d,
+            r#""}"#
+        )
+    };
+}
+macro_rules! vec3 {
+    ($d:literal) => {
+        concat!(r#"{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! vec3_or_entity {
+    ($d:literal) => {
+        concat!(r#"{"type":["array","integer","string"],"items":{"type":"number"},"description":""#, $d, r#""}"#)
+    };
+}
+macro_rules! color {
+    ($d:literal) => {
+        concat!(
+            r#"{"type":["string","array"],"items":{"type":"number"},"minItems":3,"maxItems":4,"description":"Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. "#,
+            $d,
+            r#""}"#
+        )
+    };
+}
+macro_rules! enumeration {
+    ($d:literal, [$($v:literal),+ $(,)?]) => {
+        concat!(r#"{"type":"string","enum":["#, enumeration!(@list $($v),+), r#"],"description":""#, $d, r#""}"#)
+    };
+    (@list $v0:literal $(, $v:literal)*) => {
+        concat!("\"", $v0, "\"" $(, ",\"", $v, "\"")*)
+    };
+}
+macro_rules! props {
+    ($k:literal : $v:expr $(, $kk:literal : $vv:expr)* $(,)?) => {
+        concat!("\"", $k, "\":", $v $(, ",\"", $kk, "\":", $vv)*)
+    };
+}
+/// `schema!({ "key": <schema>, ... }, required: ["key", ...])` or `schema!()` (no params).
+macro_rules! schema {
+    () => {
+        r#"{"type":"object","properties":{}}"#
+    };
+    ({ $($p:tt)* } $(, required: [$r0:literal $(, $r:literal)*])? $(,)?) => {
+        concat!(
+            r#"{"type":"object","properties":{"#,
+            props!($($p)*),
+            "}"
+            $(, ",\"required\":[\"", $r0, "\"" $(, ",\"", $r, "\"")*, "]")?,
+            "}"
+        )
+    };
+}
+
+// ---------------------------------------------------------------------------
+// The API
+// ---------------------------------------------------------------------------
+
+pub static METHODS: &[MethodSpec] = &[
+    // --- Status ------------------------------------------------------------
+    MethodSpec {
+        name: "editor.help",
+        help: "List every editor.* method with its description and whether it changes the scene.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.info",
+        help: "Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, \
+               selection, editor camera pose and undo/redo depth. Call this first to orient yourself.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    // --- Inspecting the scene ---------------------------------------------------
+    MethodSpec {
+        name: "editor.scene_tree",
+        help: "The scene hierarchy as a nested tree: [{id, name, components?, children: [...]}]. By default only \
+               scene entities (what gets saved) are listed; all=true adds engine/editor entities.",
+        params_schema: schema!({
+            "all": boolean!("Also include non-scene entities (engine, editor UI, cameras the editor owns). Default false."),
+            "max_entities": integer!("Stop after this many entities (default 1000); the result says if it was truncated."),
+            "components": boolean!("Include each entity's component short names. Default false."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.find",
+        help: "Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}].",
+        params_schema: schema!({
+            "name": string!("Case-insensitive substring of the entity name."),
+            "component": string!("Only entities with this component (short name like 'PointLight' or full type path)."),
+            "limit": integer!("Maximum results (default 100)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.entity",
+        help: "Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, \
+               value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts \
+               (null if the type is not reflected).",
+        params_schema: schema!({ "entity": entity!("The entity to inspect.") }, required: ["entity"]),
+        mutates: false,
+    },
+    // --- Creating / deleting ----------------------------------------------------
+    MethodSpec {
+        name: "editor.spawn",
+        help: "Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, \
+               torus) get their own StandardMaterial; color sets its base color (or the light color for lights). \
+               kind=model loads a glTF scene from path. environment adds sky/ambient lighting. Returns {id, name}.",
+        params_schema: schema!({
+            "kind": enumeration!("What to spawn.", [
+                "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
+                "directional_light", "point_light", "spot_light", "camera", "environment", "model"
+            ]),
+            "name": string!("Entity name (default: derived from kind)."),
+            "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),
+            "rotation": vec3!("Euler degrees [pitch, yaw, roll], applied YXZ."),
+            "scale": r#"{"type":["array","number"],"items":{"type":"number"},"description":"[x, y, z], or one number for uniform scale."}"#,
+            "parent": entity!("Parent entity (default: scene root)."),
+            "color": color!("Base color for meshes, light color for lights."),
+            "path": string!("kind=model only: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'."),
+            "select": boolean!("Select the new entity (default true)."),
+        }, required: ["kind"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.delete",
+        help: "Delete entities together with all their children. Pass entity or entities. Returns {deleted: count}.",
+        params_schema: schema!({
+            "entity": entity!("One entity to delete."),
+            "entities": entities!("Several entities to delete."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.duplicate",
+        help: "Duplicate entities including their children and components; the copies get the same parent and become \
+               the selection. Pass entity or entities. Returns {ids: [new ids]}.",
+        params_schema: schema!({
+            "entity": entity!("One entity to duplicate."),
+            "entities": entities!("Several entities to duplicate."),
+        }),
+        mutates: true,
+    },
+    // --- Hierarchy / transform --------------------------------------------------
+    MethodSpec {
+        name: "editor.rename",
+        help: "Rename an entity (sets its Name component).",
+        params_schema: schema!({
+            "entity": entity!("The entity to rename."),
+            "name": string!("New name."),
+        }, required: ["entity", "name"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.reparent",
+        help: "Move an entity under a new parent (null = scene root), optionally at a sibling index. The world \
+               transform is kept, so the entity does not jump.",
+        params_schema: schema!({
+            "entity": entity!("The entity to move."),
+            "parent": r#"{"type":["integer","string","null"],"description":"New parent entity (id, name or path), or null to make it a root entity."}"#,
+            "index": integer!("Position among the new parent's children (default: last)."),
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.set_transform",
+        help: "Set an entity's local transform (relative to its parent). Any of position, rotation (Euler degrees, \
+               YXZ), scale; look_at turns it to face a point or entity. relative=true adds position/rotation to the \
+               current values and multiplies scale. Returns the new {position, rotation, scale}.",
+        params_schema: schema!({
+            "entity": entity!("The entity to move."),
+            "position": vec3!("Local position [x, y, z]."),
+            "rotation": vec3!("Euler degrees [pitch, yaw, roll], applied YXZ."),
+            "scale": r#"{"type":["array","number"],"items":{"type":"number"},"description":"[x, y, z], or one number for uniform scale."}"#,
+            "look_at": vec3_or_entity!("Rotate so the entity's forward (-Z) faces this world point [x, y, z] or entity. Applied after position."),
+            "relative": boolean!("Add to position/rotation and multiply scale instead of replacing them. Default false."),
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    // --- Components -------------------------------------------------------------
+    MethodSpec {
+        name: "editor.set_component",
+        help: "Set a component's value on an entity (inserted if missing). component is a short name ('PointLight') \
+               or full type path; value is Bevy reflect JSON. With merge=true (default) value is deep-merged into the \
+               current (or default) value, so you can pass only the fields to change, e.g. {\"intensity\": 2000}. \
+               Use editor.entity to see current values and formats.",
+        params_schema: schema!({
+            "entity": entity!("Target entity."),
+            "component": string!("Component short name like 'PointLight' or full type path like 'bevy_light::point_light::PointLight'."),
+            "value": any!("Component value in Bevy reflect JSON: Vec3 = [x, y, z], Quat = [x, y, z, w], Color = {'Srgba': {'red': 1, 'green': 0, 'blue': 0, 'alpha': 1}} (with double quotes in real JSON), enums = {'Variant': {...}} or 'Variant'."),
+            "merge": boolean!("Deep-merge value into the current value (default true). false replaces the whole component."),
+        }, required: ["entity", "component", "value"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.add_component",
+        help: "Add a component to an entity. Without value it gets its default; a given value is merged over the \
+               default. Fails if the type is not a reflected component (see editor.component_types).",
+        params_schema: schema!({
+            "entity": entity!("Target entity."),
+            "component": string!("Component short name or full type path."),
+            "value": any!("Optional initial value (Bevy reflect JSON), merged over the default."),
+        }, required: ["entity", "component"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.remove_component",
+        help: "Remove a component from an entity.",
+        params_schema: schema!({
+            "entity": entity!("Target entity."),
+            "component": string!("Component short name or full type path."),
+        }, required: ["entity", "component"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.set_material",
+        help: "Edit the StandardMaterial of a mesh entity. Only the given properties change. If the material is shared \
+               with other entities it is copied first, so only this entity changes.",
+        params_schema: schema!({
+            "entity": entity!("Mesh entity whose material to edit."),
+            "color": color!("Base color."),
+            "metallic": number!("0 (dielectric) .. 1 (metal)."),
+            "roughness": number!("Perceptual roughness 0 (mirror) .. 1 (matte)."),
+            "emissive": color!("Emitted light color (black = none)."),
+            "emissive_strength": number!("Multiplier for emissive (e.g. 1..50 for a visible glow with bloom)."),
+            "texture": r#"{"type":["string","null"],"description":"Base color texture path relative to assets/ (e.g. 'textures/brick.png'); empty string or null removes it."}"#,
+            "unlit": boolean!("Ignore lighting (flat color)."),
+            "transparent": boolean!("Alpha blending on (use with a color alpha below 1)."),
+            "double_sided": boolean!("Render back faces too (also disables back-face culling)."),
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.component_types",
+        help: "Component types that can be added: [{name, type_path, category, default}] where default is the default \
+               value in reflect JSON (a template for set_component). By default only scene-friendly components; \
+               all=true lists every reflected component.",
+        params_schema: schema!({
+            "filter": string!("Case-insensitive substring of the name or type path."),
+            "all": boolean!("Every reflected component, not only the curated scene components. Default false."),
+        }),
+        mutates: false,
+    },
+    // --- Selection / camera / screenshots ---------------------------------------
+    MethodSpec {
+        name: "editor.select",
+        help: "Set the editor selection (what the inspector and gizmo show). An empty array clears it.",
+        params_schema: schema!({ "entities": entities!("New selection; [] clears it.") }, required: ["entities"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.focus",
+        help: "Frame an entity (default: the current selection) in the editor camera, like pressing F in the viewport.",
+        params_schema: schema!({ "entity": entity!("Entity to frame (default: the selection).") }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.camera",
+        help: "Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch}. It \
+               orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. Call with no params to read it.",
+        params_schema: schema!({
+            "position": vec3!("Camera position [x, y, z]."),
+            "look_at": vec3_or_entity!("Point [x, y, z] or entity to look at (becomes the orbit pivot)."),
+            "pivot": vec3!("Orbit pivot [x, y, z]."),
+            "distance": number!("Distance from the pivot."),
+            "yaw": number!("Yaw in degrees around +Y (0 = looking toward -Z)."),
+            "pitch": number!("Pitch in degrees (negative = looking down)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.screenshot",
+        help: "Save a PNG screenshot of the 3D viewport (or the whole editor window). Returns {path, pending: true}; the \
+               file is written 1-3 frames later. Through MCP the image is waited for and returned inline.",
+        params_schema: schema!({
+            "path": string!("Output .png path, absolute or relative to the project dir (default <project>/screenshots/shot-<n>.png)."),
+            "region": enumeration!("viewport = only the 3D view (default); window = the whole editor UI.", ["viewport", "window"]),
+        }),
+        mutates: false,
+    },
+    // --- Scenes / assets --------------------------------------------------------
+    MethodSpec {
+        name: "editor.new_scene",
+        help: "Close the current scene and start an empty one. Unsaved changes are lost: check editor.info \
+               unsaved_changes and editor.save_scene first.",
+        params_schema: schema!(),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.open_scene",
+        help: "Open a scene file (.scn.ron). Unsaved changes in the current scene are lost.",
+        params_schema: schema!({
+            "path": string!("Scene path relative to the project's assets/ folder (e.g. 'scenes/main.scn.ron') or absolute; .scn.ron is added if missing."),
+        }, required: ["path"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.save_scene",
+        help: "Save the scene. Without path it saves to the current file; with path it saves as a new file (relative to \
+               assets/, .scn.ron added) and makes that the current file. Not allowed during Play mode. Returns {path}.",
+        params_schema: schema!({
+            "path": string!("Save-as path relative to assets/ (e.g. 'scenes/level1') or absolute."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.list_scenes",
+        help: "List the .scn.ron scene files in the project's assets/ folder (paths relative to assets/).",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.list_assets",
+        help: "List files and folders in the project's assets/ folder (or a subfolder) with their kind (model, texture, \
+               scene, audio, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture.",
+        params_schema: schema!({
+            "dir": string!("Subfolder relative to assets/ (default: the whole assets folder)."),
+        }),
+        mutates: false,
+    },
+    // --- Play mode --------------------------------------------------------------
+    MethodSpec {
+        name: "editor.play",
+        help: "Enter Play mode (run the game's systems on a copy of the scene) or resume when paused. Scene edits made \
+               during play are discarded by editor.stop.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.pause",
+        help: "Pause Play mode (time stops; use editor.step to advance frame by frame).",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.stop",
+        help: "Leave Play mode and restore the scene as it was before editor.play.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.step",
+        help: "While paused in Play mode, advance the simulation by one frame.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    // --- History ----------------------------------------------------------------
+    MethodSpec {
+        name: "editor.undo",
+        help: "Undo the last scene change (each mutating editor.* call, or a whole editor.batch, is one step).",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.redo",
+        help: "Redo the last undone change.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    // --- Diagnostics ------------------------------------------------------------
+    MethodSpec {
+        name: "editor.logs",
+        help: "Recent log lines from the editor and game: [{seq, level, target, message}] plus next_seq. Pass since = \
+               the previous next_seq to get only new lines. Check after play or when something fails.",
+        params_schema: schema!({
+            "since": integer!("Only lines with a sequence number greater than or equal to this (use next_seq from the previous call)."),
+            "level": enumeration!("Minimum level (default info).", ["error", "warn", "info", "debug"]),
+            "limit": integer!("Maximum lines, newest kept (default 100)."),
+            "filter": string!("Case-insensitive substring of the message or target."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.systems",
+        help: "List schedules and their systems (game systems by default). Useful to check that game code is \
+               registered and running.",
+        params_schema: schema!({
+            "schedule": string!("Only this schedule, e.g. 'Update' or 'FixedUpdate'."),
+            "filter": string!("Case-insensitive substring of the system name."),
+            "include_engine": boolean!("Also list Bevy/editor systems. Default false."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.resources",
+        help: "List resources (game resources by default) and optionally their values in reflect JSON. Change one \
+               with the built-in world.mutate_resources through bevy_rpc.",
+        params_schema: schema!({
+            "filter": string!("Case-insensitive substring of the type name."),
+            "include_engine": boolean!("Also list Bevy/editor resources. Default false."),
+            "values": boolean!("Include each resource's value (reflect JSON). Default false."),
+        }),
+        mutates: false,
+    },
+    // --- UI / build -------------------------------------------------------------
+    MethodSpec {
+        name: "editor.set_view",
+        help: "Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own \
+               camera, as the player sees it).",
+        params_schema: schema!({ "view": enumeration!("Which view to show.", ["scene", "game"]) }, required: ["view"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.build",
+        help: "Build the game (cargo build of the project's player) and report the output path; run=true also starts \
+               it. Building runs in the background: follow progress with editor.logs.",
+        params_schema: schema!({ "run": boolean!("Start the built game when the build succeeds. Default false.") }),
+        mutates: false,
+    },
+    // --- Batching ---------------------------------------------------------------
+    MethodSpec {
+        name: "editor.batch",
+        help: "Run several editor.* calls in one request, in order, as ONE undo step. Returns [{ok: result} | \
+               {error: message}] per command. Stops at the first error unless continue_on_error=true. Use it for \
+               multi-step edits like building a small scene.",
+        params_schema: schema!({
+            "commands": r#"{"type":"array","description":"Calls to run in order, e.g. [{'method': 'editor.spawn', 'params': {'kind': 'cube'}}] (with double quotes in real JSON).","items":{"type":"object","properties":{"method":{"type":"string","description":"An editor.* method name."},"params":{"type":"object","description":"That method's params."}},"required":["method"]}}"#,
+            "continue_on_error": boolean!("Keep going after a failing command. Default false."),
+        }, required: ["commands"]),
+        mutates: true,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn every_schema_is_a_valid_object_schema() {
+        for m in METHODS {
+            let v: Value = serde_json::from_str(m.params_schema)
+                .unwrap_or_else(|e| panic!("{}: params_schema is not valid JSON: {e}\n{}", m.name, m.params_schema));
+            assert_eq!(v["type"], "object", "{}: schema must have type object", m.name);
+            let props = v["properties"].as_object().unwrap_or_else(|| panic!("{}: missing properties object", m.name));
+            for (k, p) in props {
+                assert!(p.is_object(), "{}: property {k} must be an object schema", m.name);
+                assert!(
+                    p.get("description").and_then(|d| d.as_str()).is_some_and(|d| !d.is_empty()),
+                    "{}: property {k} needs a description",
+                    m.name
+                );
+            }
+            if let Some(req) = v.get("required") {
+                for r in req.as_array().expect("required must be an array") {
+                    let r = r.as_str().expect("required entries are strings");
+                    assert!(props.contains_key(r), "{}: required '{r}' is not a property", m.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_are_unique_and_well_formed() {
+        let mut seen = std::collections::HashSet::new();
+        for m in METHODS {
+            assert!(m.name.starts_with("editor."), "{}", m.name);
+            assert!(seen.insert(m.name), "duplicate method {}", m.name);
+            assert!(!m.help.is_empty(), "{}: empty help", m.name);
+            assert!(!m.help.contains("  "), "{}: help has a double space (line continuation?)", m.name);
+            assert_eq!(find_by_tool_name(&tool_name(m.name)).map(|f| f.name), Some(m.name));
+        }
+    }
+
+    /// `docs/LLM_CONTROL.md` embeds `methods_markdown()` between marker comments.
+    /// Regenerate with `bevy-editor-mcp docs` if this fails.
+    #[test]
+    fn docs_method_table_is_up_to_date() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/LLM_CONTROL.md");
+        let Ok(doc) = std::fs::read_to_string(path) else { return };
+        let doc = doc.replace("\r\n", "\n");
+        let start = "<!-- methods:start -->\n";
+        let end = "<!-- methods:end -->";
+        let (Some(a), Some(b)) = (doc.find(start), doc.find(end)) else {
+            panic!("docs/LLM_CONTROL.md lacks the methods:start/methods:end markers");
+        };
+        assert_eq!(
+            &doc[a + start.len()..b],
+            methods_markdown(),
+            "docs/LLM_CONTROL.md method table is stale: replace it with the output of `bevy-editor-mcp docs`"
+        );
+    }
+}

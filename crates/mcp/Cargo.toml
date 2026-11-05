@@ -1,0 +1,14 @@
+[package]
+name = "editor_mcp"
+description = "MCP (Model Context Protocol) server + CLI that lets an LLM drive the Bevy editor over its remote API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bevy-editor-mcp"
+path = "src/main.rs"
+
+[dependencies]
+editor_api_spec = { workspace = true }
+serde_json = { workspace = true }
