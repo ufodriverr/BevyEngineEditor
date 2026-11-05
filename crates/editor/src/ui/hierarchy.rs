@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use bevy::ecs::observer::Observer;
 use bevy::ecs::resource::IsResource;
+use bevy::ecs::system::SystemIdMarker;
 use bevy::prelude::*;
 use bevy::window::Monitor;
 use bevy_egui::egui;
@@ -54,8 +55,8 @@ fn visible_entity(world: &World, e: Entity, show_all: bool) -> bool {
         return false;
     }
     if show_all {
-        // Skip noise: observers, monitors, and bevy_egui/editor internals.
-        !(er.contains::<Observer>() || er.contains::<Monitor>())
+        // Skip noise: observers, one-shot systems (every BRP method is one), monitors.
+        !(er.contains::<Observer>() || er.contains::<Monitor>() || er.contains::<SystemIdMarker>())
     } else {
         er.contains::<Transform>()
     }
@@ -76,7 +77,18 @@ fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
         .map(|(e, _)| e)
         .collect();
     roots.retain(|e| visible_entity(world, *e, show_all));
-    roots.sort_by_key(|e| e.index());
+    // Scene objects (with a Transform) first, then named entities, then the rest.
+    roots.sort_by_cached_key(|e| {
+        let er = world.entity(*e);
+        let rank = if er.contains::<Transform>() {
+            0
+        } else if er.contains::<Name>() {
+            1
+        } else {
+            2
+        };
+        (rank, e.index())
+    });
     roots
 }
 

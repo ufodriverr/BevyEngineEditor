@@ -385,21 +385,20 @@ pub fn entity_label(world: &World, e: Entity) -> String {
         return name.as_str().to_string();
     }
     let Ok(infos) = world.inspect_entity(e) else { return format!("{e}") };
-    let names: Vec<String> = infos.map(|i| i.name().to_string()).collect();
-    // Prefer a component from the game's own crates (not bevy_*/editor internals).
-    let game = names.iter().find(|n| {
-        let n = n.as_str();
-        !(n.starts_with("bevy_")
-            || n.starts_with("editor")
-            || n.starts_with("core::")
-            || n.starts_with("alloc::")
-            || n.starts_with("std::")
-            || n.starts_with("egui")
-            || n.starts_with("bevy_egui"))
-    });
-    if let Some(g) = game {
-        return short_type_name(g);
+    let infos: Vec<_> = infos.collect();
+    let names: Vec<String> = infos.iter().map(|i| i.name().to_string()).collect();
+    // Prefer a component from the game's own crates, reflected ones first
+    // (marker/data types like `Enemy` beat plain helpers like `Health`).
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let game: Vec<_> = infos.iter().filter(|i| !is_engine_type(&i.name().to_string())).collect();
+    if let Some(g) = game
+        .iter()
+        .find(|i| i.type_id().is_some_and(|t| registry.contains(t)))
+        .or_else(|| game.first())
+    {
+        return short_type_name(&g.name().to_string());
     }
+    drop(registry);
     const KNOWN: &[(&str, &str)] = &[
         ("Window", "Window"),
         ("Camera3d", "Camera3d"),
@@ -426,6 +425,13 @@ pub fn entity_label(world: &World, e: Entity) -> String {
         }
     }
     "Entity".into()
+}
+
+/// Is this a type from Bevy, the editor or std (as opposed to the game's own code)?
+pub fn is_engine_type(path: &str) -> bool {
+    const PREFIXES: &[&str] =
+        &["bevy", "editor", "core::", "alloc::", "std::", "egui", "transform_gizmo", "avian", "parry", "rhai", "wgpu"];
+    PREFIXES.iter().any(|p| path.starts_with(p))
 }
 
 /// `a::b::Foo<c::Bar>` → `Foo<Bar>`.

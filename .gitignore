@@ -4,3 +4,5 @@ target-mcp/
 /sample_project/build/
 /dist/
 /sample_project/screenshots/
+target-*/
+/screenshots/
