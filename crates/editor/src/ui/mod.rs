@@ -4,6 +4,7 @@ mod assets;
 mod console;
 mod hierarchy;
 mod inspector;
+mod profiler;
 mod viewport;
 pub mod world_panels;
 
@@ -43,6 +44,7 @@ pub enum EditorTab {
     Console,
     Systems,
     Resources,
+    Profiler,
 }
 
 impl EditorTab {
@@ -55,6 +57,7 @@ impl EditorTab {
             EditorTab::Console => "🖹 Console",
             EditorTab::Systems => "⚙ Systems",
             EditorTab::Resources => "🗄 Resources",
+            EditorTab::Profiler => "📈 Profiler",
         }
     }
 }
@@ -88,6 +91,7 @@ pub struct EditorUiState {
     pub console: ConsoleState,
     pub world_panels: world_panels::WorldPanelsState,
     pub inspector: inspector::InspectorState,
+    pub profiler_stats: profiler::WorldStats,
     pub themed: bool,
     pub pixels_per_point: f32,
     pub actions: Vec<UiAction>,
@@ -104,6 +108,7 @@ impl EditorUiState {
             console: ConsoleState::default(),
             world_panels: Default::default(),
             inspector: Default::default(),
+            profiler_stats: Default::default(),
             themed: false,
             pixels_per_point: 1.0,
             actions: Vec::new(),
@@ -139,9 +144,9 @@ pub fn default_layout(standalone: bool) -> DockState<EditorTab> {
         },
     );
     let bottom = if standalone {
-        vec![EditorTab::Assets, EditorTab::Console, EditorTab::Systems, EditorTab::Resources]
+        vec![EditorTab::Assets, EditorTab::Console, EditorTab::Systems, EditorTab::Resources, EditorTab::Profiler]
     } else {
-        vec![EditorTab::Console, EditorTab::Assets]
+        vec![EditorTab::Console, EditorTab::Assets, EditorTab::Profiler]
     };
     let [_scene, _bottom] = tree.split_below(scene, 0.70, bottom);
     state
@@ -172,6 +177,7 @@ pub fn editor_ui_system(world: &mut World) {
         return;
     };
     let ctx = egui_context.get_mut().clone();
+    let started = std::time::Instant::now();
 
     world.resource_scope::<EditorUiState, _>(|world, mut ui_state| {
         if !ui_state.themed {
@@ -237,6 +243,9 @@ pub fn editor_ui_system(world: &mut World) {
             action(world);
         }
     });
+    if let Some(mut p) = world.get_resource_mut::<crate::profiler::FrameProfiler>() {
+        p.record_editor_ui(started.elapsed().as_secs_f32() * 1000.0);
+    }
 }
 
 struct EditorTabViewer<'a> {
@@ -260,6 +269,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Console => console::console_tab(ui, self.world, self.ui),
             EditorTab::Systems => world_panels::systems_tab(ui, self.world, self.ui),
             EditorTab::Resources => world_panels::resources_tab(ui, self.world, self.ui),
+            EditorTab::Profiler => profiler::profiler_tab(ui, self.world, self.ui),
         }
     }
 
@@ -364,6 +374,7 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 EditorTab::Console,
                 EditorTab::Systems,
                 EditorTab::Resources,
+                EditorTab::Profiler,
             ] {
                 if ui.button(tab.title()).clicked() {
                     s.open_tab(tab);

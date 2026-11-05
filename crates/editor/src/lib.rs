@@ -17,6 +17,7 @@ pub mod log_capture;
 pub mod ops;
 pub mod picking;
 pub mod playmode;
+pub mod profiler;
 pub mod project_ops;
 pub mod remote;
 pub mod remote_core;
@@ -93,6 +94,9 @@ impl Plugin for EditorPlugin {
         if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
         }
+        if !app.is_plugin_added::<bevy::diagnostic::SystemInformationDiagnosticsPlugin>() {
+            app.add_plugins(bevy::diagnostic::SystemInformationDiagnosticsPlugin);
+        }
         if let Some(port) = self.remote_port {
             app.add_plugins((remote::remote_plugin(), bevy::remote::http::RemoteHttpPlugin::default().with_port(port)));
             app.insert_resource(remote::RemoteInfo { port });
@@ -135,6 +139,7 @@ impl Plugin for EditorPlugin {
                 project_ops::update_window_title,
                 cleanup_selection,
                 remote_core::cleanup_screenshot_jobs,
+                project_ops::apply_pending_frame_scene,
             ),
         )
         .add_systems(First, ui::world_panels::capture_schedules)
@@ -144,6 +149,11 @@ impl Plugin for EditorPlugin {
             PostUpdate,
             camera::update_viewports.after(EguiPostUpdateSet::EndPass).before(CameraUpdateSystems),
         );
+    }
+
+    fn finish(&self, app: &mut App) {
+        // After every plugin added its schedules to the main order.
+        profiler::install(app);
     }
 }
 
@@ -156,6 +166,9 @@ fn setup_editor(mut commands: Commands, state: Res<EditorState>, mut editor_wind
                 Window {
                     title: "Bevy Editor (attached)".into(),
                     resolution: WindowResolution::new(1600, 900),
+                    // The game window's vsync already paces the app; a second
+                    // vsync'd window would halve the frame rate.
+                    present_mode: bevy::window::PresentMode::AutoNoVsync,
                     ..default()
                 },
                 EditorOnly,
