@@ -1,0 +1,211 @@
+//! Systems that turn authoring components into the runtime components Bevy renders.
+
+use std::collections::HashMap;
+
+use bevy::camera::ScalingMode;
+use bevy::gltf::GltfAssetLabel;
+use bevy::light::GlobalAmbientLight;
+use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
+
+use crate::components::*;
+use crate::play::SimulationState;
+
+/// Shared meshes for identical primitives (keyed by their debug string).
+#[derive(Resource, Default)]
+pub struct PrimitiveMeshCache(pub HashMap<String, Handle<Mesh>>);
+
+pub fn sync_primitives(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut cache: ResMut<PrimitiveMeshCache>,
+    changed: Query<(Entity, &MeshPrimitive, Has<MaterialSpec>, Has<UsesCustomMaterial>), Changed<MeshPrimitive>>,
+    mut removed: RemovedComponents<MeshPrimitive>,
+    still_has: Query<(), With<MeshPrimitive>>,
+) {
+    for (entity, primitive, has_material, custom_material) in &changed {
+        let key = format!("{primitive:?}");
+        let handle = cache
+            .0
+            .entry(key)
+            .or_insert_with(|| meshes.add(primitive.to_mesh()))
+            .clone();
+        let mut ec = commands.entity(entity);
+        ec.insert(Mesh3d(handle));
+        if !has_material && !custom_material {
+            ec.insert(MaterialSpec::default());
+        }
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<Mesh3d>();
+        }
+    }
+}
+
+pub fn material_from_spec(spec: &MaterialSpec, asset_server: &AssetServer) -> StandardMaterial {
+    let emissive = spec.emissive.to_linear() * spec.emissive_strength;
+    StandardMaterial {
+        base_color: spec.base_color,
+        base_color_texture: if spec.texture.trim().is_empty() {
+            None
+        } else {
+            Some(asset_server.load(spec.texture.trim().to_string()))
+        },
+        metallic: spec.metallic.clamp(0.0, 1.0),
+        perceptual_roughness: spec.roughness.clamp(0.0, 1.0),
+        emissive,
+        unlit: spec.unlit,
+        double_sided: spec.double_sided,
+        cull_mode: if spec.double_sided { None } else { Some(bevy::render::render_resource::Face::Back) },
+        alpha_mode: if spec.transparent { AlphaMode::Blend } else { AlphaMode::Opaque },
+        ..default()
+    }
+}
+
+pub fn sync_materials(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    changed: Query<
+        (Entity, &MaterialSpec, Option<&MeshMaterial3d<StandardMaterial>>),
+        (Changed<MaterialSpec>, Without<UsesCustomMaterial>),
+    >,
+    mut removed: RemovedComponents<MaterialSpec>,
+    still_has: Query<(), With<MaterialSpec>>,
+) {
+    for (entity, spec, existing) in &changed {
+        let material = material_from_spec(spec, &asset_server);
+        if let Some(existing) = existing
+            && let Some(mut target) = materials.get_mut(&existing.0)
+        {
+            *target = material;
+            continue;
+        }
+        commands.entity(entity).insert(MeshMaterial3d(materials.add(material)));
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<MeshMaterial3d<StandardMaterial>>();
+        }
+    }
+}
+
+pub fn sync_models(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    changed: Query<(Entity, &GltfModel, Option<&WorldAssetRoot>), Changed<GltfModel>>,
+    mut removed: RemovedComponents<GltfModel>,
+    still_has: Query<(), With<GltfModel>>,
+) {
+    for (entity, model, existing) in &changed {
+        let path = model.path.trim();
+        if path.is_empty() {
+            if existing.is_some() {
+                commands.entity(entity).remove::<WorldAssetRoot>();
+            }
+            continue;
+        }
+        let handle = asset_server.load(GltfAssetLabel::Scene(model.scene).from_asset(path.to_string()));
+        if existing.is_some_and(|e| e.0 == handle) {
+            continue;
+        }
+        commands.entity(entity).insert(WorldAssetRoot(handle));
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<WorldAssetRoot>();
+        }
+    }
+}
+
+/// Builds `Camera3d` + `Projection` for [`GameCamera`] entities.
+pub fn sync_game_cameras(
+    mut commands: Commands,
+    changed: Query<(Entity, &GameCamera, Option<&Camera>), Changed<GameCamera>>,
+    mut removed: RemovedComponents<GameCamera>,
+    still_has: Query<(), With<GameCamera>>,
+) {
+    for (entity, cam, existing) in &changed {
+        let projection = if cam.orthographic {
+            Projection::Orthographic(OrthographicProjection {
+                near: cam.near,
+                far: cam.far,
+                scaling_mode: ScalingMode::FixedVertical { viewport_height: cam.ortho_height.max(0.01) },
+                ..OrthographicProjection::default_3d()
+            })
+        } else {
+            Projection::Perspective(PerspectiveProjection {
+                fov: cam.fov_degrees.clamp(1.0, 179.0).to_radians(),
+                near: cam.near.max(0.001),
+                far: cam.far.max(cam.near + 0.01),
+                ..default()
+            })
+        };
+        let mut camera = existing.cloned().unwrap_or_default();
+        camera.order = cam.order;
+        commands.entity(entity).insert((Camera3d::default(), camera, projection));
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<(Camera3d, Camera, Projection)>();
+        }
+    }
+}
+
+/// Whether game cameras should render. The editor turns this off while editing;
+/// a standalone game leaves it on.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct GameCamerasActive(pub bool);
+
+impl Default for GameCamerasActive {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+pub fn update_game_camera_activity(
+    active: Res<GameCamerasActive>,
+    state: Res<State<SimulationState>>,
+    mut cams: Query<(&GameCamera, &mut Camera)>,
+) {
+    let should_render = active.0 || *state.get() != SimulationState::Editing;
+    for (gc, mut cam) in &mut cams {
+        let want = should_render && gc.primary;
+        if cam.is_active != want {
+            cam.is_active = want;
+        }
+    }
+}
+
+pub fn sync_environment(
+    changed: Query<&Environment, Changed<Environment>>,
+    mut removed: RemovedComponents<Environment>,
+    remaining: Query<&Environment>,
+    mut clear: ResMut<ClearColor>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+) {
+    let apply = |env: &Environment, clear: &mut ClearColor, ambient: &mut GlobalAmbientLight| {
+        clear.0 = env.clear_color;
+        ambient.color = env.ambient_color;
+        ambient.brightness = env.ambient_brightness;
+    };
+    if let Some(env) = changed.iter().last() {
+        apply(env, &mut clear, &mut ambient);
+    } else if removed.read().count() > 0 {
+        let env = remaining.iter().next().cloned().unwrap_or_default();
+        apply(&env, &mut clear, &mut ambient);
+    }
+}

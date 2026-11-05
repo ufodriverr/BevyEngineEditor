@@ -1,0 +1,5 @@
+target/
+target-mcp/
+*.log
+/sample_project/build/
+/dist/

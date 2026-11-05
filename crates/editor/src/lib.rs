@@ -1,0 +1,224 @@
+//! Bevy Engine Editor: a Unity-like editor for Bevy 0.19.
+//!
+//! Two ways to use it:
+//! * **Standalone** (`bevy-editor` binary): edit scenes of a project folder,
+//!   press Play to run them, build a standalone game.
+//! * **Attached**: add [`EditorPlugin::attached`] to any Bevy 0.19 game to
+//!   inspect it live in a second window (hierarchy, inspector, systems,
+//!   resources, free camera, pause/step).
+//!
+//! In both modes the editor serves a JSON-RPC API (Bevy Remote Protocol plus
+//! `editor.*` methods) so an LLM can drive it. See `docs/LLM_CONTROL.md`.
+
+pub mod camera;
+pub mod helpers;
+pub mod history;
+pub mod log_capture;
+pub mod ops;
+pub mod picking;
+pub mod playmode;
+pub mod project_ops;
+pub mod remote;
+pub mod state;
+pub mod ui;
+
+use std::path::PathBuf;
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{CameraOutputMode, CameraUpdateSystems, RenderTarget};
+use bevy::prelude::*;
+use bevy::render::render_resource::BlendState;
+use bevy::window::{WindowCloseRequested, WindowRef, WindowResolution};
+use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPostUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext};
+use editor_runtime::{EditorOnly, GameCamerasActive, RuntimePlugin};
+
+pub use state::{EditorMode, EditorState, Selection};
+
+/// The window that hosts the editor UI (`None` = the primary window).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct EditorWindow(pub Option<Entity>);
+
+/// Default port of the remote (LLM) API.
+pub const DEFAULT_PORT: u16 = bevy::remote::http::DEFAULT_PORT;
+
+pub struct EditorPlugin {
+    pub mode: EditorMode,
+    /// Port for the remote API; `None` disables it.
+    pub remote_port: Option<u16>,
+}
+
+impl EditorPlugin {
+    /// Standalone editor for a project folder (with `project.ron` and `assets/`).
+    pub fn standalone(project_dir: impl Into<PathBuf>) -> Self {
+        let project_dir = editor_runtime::project::absolute(&project_dir.into());
+        let config = editor_runtime::project::load_project(&project_dir);
+        Self { mode: EditorMode::Standalone { project_dir, config }, remote_port: Some(DEFAULT_PORT) }
+    }
+
+    /// Attach to a running game: the editor opens in its own window.
+    pub fn attached() -> Self {
+        Self { mode: EditorMode::Attached, remote_port: Some(DEFAULT_PORT) }
+    }
+
+    /// `Some(attached())` only when `--editor` is on the command line or `BEVY_EDITOR=1`
+    /// is set, so automated / hidden runs of a game stay untouched.
+    pub fn attached_if_requested() -> Option<Self> {
+        let flag = std::env::args().any(|a| a == "--editor");
+        let env = std::env::var("BEVY_EDITOR").is_ok_and(|v| v != "0" && !v.is_empty());
+        (flag || env).then(Self::attached)
+    }
+
+    pub fn with_port(mut self, port: Option<u16>) -> Self {
+        self.remote_port = port;
+        self
+    }
+}
+
+impl Plugin for EditorPlugin {
+    fn build(&self, app: &mut App) {
+        let standalone = self.mode.is_standalone();
+
+        // egui: we place the primary context ourselves (on a dedicated UI camera).
+        app.insert_resource(EguiGlobalSettings { auto_create_primary_context: false, ..default() });
+        if !app.is_plugin_added::<EguiPlugin>() {
+            app.add_plugins(EguiPlugin::default());
+        }
+        if !app.is_plugin_added::<bevy_inspector_egui::DefaultInspectorConfigPlugin>() {
+            app.add_plugins(bevy_inspector_egui::DefaultInspectorConfigPlugin);
+        }
+        if !app.is_plugin_added::<RuntimePlugin>() {
+            app.add_plugins(RuntimePlugin);
+        }
+        if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
+            app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
+        }
+        if let Some(port) = self.remote_port {
+            app.add_plugins((remote::remote_plugin(), bevy::remote::http::RemoteHttpPlugin::default().with_port(port)));
+            app.insert_resource(remote::RemoteInfo { port });
+        }
+
+        app.insert_resource(EditorState::new(self.mode.clone()))
+            .insert_resource(GameCamerasActive(!standalone))
+            .init_resource::<Selection>()
+            .init_resource::<history::History>()
+            .init_resource::<playmode::PlaySession>()
+            .init_resource::<picking::PickRequest>()
+            .init_resource::<ui::EguiFocus>()
+            .init_resource::<ui::world_panels::ScheduleInfo>()
+            .init_resource::<EditorWindow>()
+            .init_resource::<camera::EditorInput>()
+            .insert_resource(ui::EditorUiState::new(standalone))
+            .register_type::<camera::EditorCamera>()
+            .init_gizmo_group::<helpers::EditorGizmos>();
+
+        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos));
+        if standalone {
+            app.add_systems(PostStartup, load_startup_scene);
+        }
+        app.add_systems(PreUpdate, camera::capture_editor_input.after(bevy::input::InputSystems));
+        app.add_systems(
+            Update,
+            (
+                camera::editor_camera_controls,
+                picking::process_pick,
+                (helpers::draw_grid, helpers::draw_selection, helpers::draw_icons),
+                handle_close_requests,
+            ),
+        )
+        .add_systems(Last, (history::commit_pending, playmode::handle_step, project_ops::update_window_title, cleanup_selection))
+        .add_systems(First, ui::world_panels::capture_schedules)
+        .add_systems(Last, ui::world_panels::capture_schedules.after(history::commit_pending))
+        .add_systems(EguiPrimaryContextPass, ui::editor_ui_system)
+        .add_systems(
+            PostUpdate,
+            camera::update_viewports.after(EguiPostUpdateSet::EndPass).before(CameraUpdateSystems),
+        );
+    }
+}
+
+fn setup_editor(mut commands: Commands, state: Res<EditorState>, mut editor_window: ResMut<EditorWindow>) {
+    let window = if state.mode.is_standalone() {
+        None
+    } else {
+        let w = commands
+            .spawn((
+                Window {
+                    title: "Bevy Editor (attached)".into(),
+                    resolution: WindowResolution::new(1600, 900),
+                    ..default()
+                },
+                EditorOnly,
+                Name::new("Editor Window"),
+            ))
+            .id();
+        Some(w)
+    };
+    editor_window.0 = window;
+
+    // Full-window camera that only draws egui.
+    let mut ui_cam = commands.spawn((
+        Name::new("Editor UI Camera"),
+        EditorOnly,
+        Camera2d,
+        PrimaryEguiContext,
+        RenderLayers::none(),
+        Camera {
+            order: 1000,
+            output_mode: CameraOutputMode::Write {
+                blend_state: Some(BlendState::ALPHA_BLENDING),
+                clear_color: ClearColorConfig::None,
+            },
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            ..default()
+        },
+    ));
+    if let Some(w) = window {
+        ui_cam.insert(RenderTarget::Window(WindowRef::Entity(w)));
+    }
+    camera::spawn_editor_camera(&mut commands, window);
+}
+
+fn load_startup_scene(world: &mut World) {
+    let (path, project_dir) = {
+        let st = world.resource::<EditorState>();
+        match &st.mode {
+            EditorMode::Standalone { project_dir, config } => {
+                (editor_runtime::project::assets_dir(project_dir).join(&config.startup_scene), project_dir.clone())
+            }
+            EditorMode::Attached => return,
+        }
+    };
+    if path.exists() {
+        if let Err(e) = project_ops::open_scene(world, &path) {
+            error!("could not open startup scene {}: {e}", path.display());
+            project_ops::new_scene(world);
+        }
+    } else {
+        info!("no startup scene at {}; creating a default scene", path.display());
+        let _ = editor_runtime::project::create_project(&project_dir, "New Project");
+        project_ops::new_scene(world);
+        world.resource_mut::<EditorState>().scene_path = Some(path);
+    }
+}
+
+fn handle_close_requests(
+    mut reader: MessageReader<WindowCloseRequested>,
+    editor_window: Res<EditorWindow>,
+    state: Res<EditorState>,
+    mut ui: ResMut<ui::EditorUiState>,
+) {
+    for ev in reader.read() {
+        if state.mode.is_standalone() && editor_window.0.is_none_or(|w| w == ev.window) {
+            ui.queue(ui::request_exit);
+        }
+    }
+}
+
+fn cleanup_selection(world: &mut World) {
+    let needs = world.resource::<Selection>().entities.iter().any(|e| world.get_entity(*e).is_err());
+    if needs {
+        let mut sel = world.resource::<Selection>().clone();
+        sel.retain_alive(world);
+        *world.resource_mut::<Selection>() = sel;
+    }
+}

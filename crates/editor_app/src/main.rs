@@ -1,0 +1,73 @@
+//! `bevy-editor`: the standalone Bevy Engine Editor.
+//!
+//! Usage: `bevy-editor [--project <dir>] [--port <n>] [--no-remote]`
+//! Without `--project` it opens the bundled `sample_project`.
+
+use std::path::PathBuf;
+
+use bevy::log::LogPlugin;
+use bevy::prelude::*;
+use bevy::window::WindowResolution;
+use bevy::winit::{UpdateMode, WinitSettings};
+use editor::EditorPlugin;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+
+    let project_dir = value("--project").map(PathBuf::from).unwrap_or_else(default_project_dir);
+    let project_dir = editor_runtime::project::absolute(&project_dir);
+    if !project_dir.join(editor_runtime::project::PROJECT_FILE).exists() {
+        let name = project_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "New Project".into());
+        if let Err(e) = editor_runtime::project::create_project(&project_dir, &name) {
+            eprintln!("could not create project at {}: {e}", project_dir.display());
+        }
+    }
+    let port = if args.iter().any(|a| a == "--no-remote") {
+        None
+    } else {
+        Some(value("--port").and_then(|p| p.parse().ok()).unwrap_or(editor::DEFAULT_PORT))
+    };
+    let assets = editor_runtime::project::assets_dir(&project_dir);
+
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: assets.to_string_lossy().to_string(),
+                    watch_for_changes_override: Some(true),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Bevy Editor".into(),
+                        resolution: WindowResolution::new(1600, 900),
+                        ..default()
+                    }),
+                    close_when_requested: false,
+                    ..default()
+                })
+                .set(LogPlugin {
+                    custom_layer: editor::log_capture::capture_layer,
+                    filter: "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn".into(),
+                    ..default()
+                }),
+        )
+        // Full speed while focused; ~20 FPS in the background (still serves the LLM API).
+        .insert_resource(WinitSettings {
+            focused_mode: UpdateMode::Continuous,
+            unfocused_mode: UpdateMode::reactive(std::time::Duration::from_millis(50)),
+        })
+        .add_plugins(editor_scripting::ScriptingPlugin { assets_dir: assets.clone() })
+        .add_plugins(EditorPlugin::standalone(project_dir).with_port(port))
+        .run();
+}
+
+/// `sample_project` next to the current directory, else the one in the editor repository.
+fn default_project_dir() -> PathBuf {
+    let cwd = PathBuf::from("sample_project");
+    if cwd.join(editor_runtime::project::PROJECT_FILE).exists() {
+        return cwd;
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sample_project")
+}

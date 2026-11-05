@@ -1,0 +1,81 @@
+# Bevy Engine Editor
+
+A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can drive.
+
+* **Scene editor** – dockable Scene / Hierarchy / Inspector / Assets / Console /
+  Systems / Resources panels, a translate/rotate/scale gizmo, click-to-select,
+  drag-and-drop reparenting, undo/redo, and multi-object duplicate/delete.
+* **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
+  scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
+  scene exactly as it was before Play.
+* **Components** – primitives, PBR materials, glTF models, lights, cameras,
+  environment, built-in behaviours (Rotator, Oscillator, Mover,
+  KeyboardController, FollowTarget) and **Rhai scripts**. Any reflected Bevy
+  component can also be added from the inspector.
+* **Understand existing games** – attach the editor to any Bevy 0.19 game and see
+  its live entities, components, resources, states and every system of every
+  schedule in run order, with a free camera and pause/step.
+* **LLM control** – a JSON-RPC API (Bevy Remote Protocol plus `editor.*` methods)
+  and an MCP server, so Claude can build scenes, take screenshots, play, read
+  logs and inspect systems. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md).
+* **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
+  into `<project>/build/<name>/`.
+
+## Quick start
+
+```sh
+cargo run -p editor_app --release                    # opens sample_project/
+cargo run -p editor_app --release -- --project ../my_game
+cargo run -p player --release -- --project sample_project   # run the game without the editor
+```
+
+Controls: right mouse + WASD to fly, Alt + left mouse to orbit, middle mouse to pan,
+wheel to zoom, F to frame, Q/W/E/R for tools, Ctrl+Z/Y undo/redo, Ctrl+S save,
+Ctrl+P play. Help ▸ Controls lists them all.
+
+## A project
+
+```
+my_game/
+  project.ron            name, startup scene, window size
+  assets/
+    scenes/main.scn.ron  scenes (Bevy dynamic-world RON, small and readable)
+    models/*.glb         drag into the Scene view or double-click
+    textures/*.png       right-click ▸ Apply as texture
+    scripts/*.rhai       attach with a Script component
+```
+
+## Attach to an existing Bevy 0.19 game
+
+```toml
+# game Cargo.toml
+[features]
+editor = ["dep:editor"]
+[dependencies]
+editor = { path = "../BevyEngineEditor/crates/editor", optional = true }
+```
+
+```rust
+// after DefaultPlugins
+#[cfg(feature = "editor")]
+if let Some(editor) = editor::EditorPlugin::attached_if_requested() {
+    app.add_plugins(editor);
+}
+```
+
+Run with `cargo run --features editor -- --editor` (or set `BEVY_EDITOR=1`).
+The editor opens in its own window. Without the flag or env var, nothing changes,
+so automated runs stay untouched. Build editor-enabled games with their own
+target dir (`--target-dir target-editor`), because the editor turns on
+`bevy_remote` and `serialize`, which makes Cargo rebuild Bevy.
+To capture logs in the Console, also set
+`LogPlugin { custom_layer: editor::log_capture::capture_layer, .. }`.
+
+Components only show editable fields if they `#[derive(Reflect)]` and
+`#[reflect(Component)]`; others still appear with their name and size.
+
+## Layout
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crate structure, the
+scene format, and how undo and play mode work. Scripting is covered in
+[docs/SCRIPTING.md](docs/SCRIPTING.md).

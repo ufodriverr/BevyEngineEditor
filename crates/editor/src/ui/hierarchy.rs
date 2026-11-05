@@ -1,0 +1,390 @@
+//! Hierarchy panel: a virtualized entity tree with selection, rename,
+//! drag-and-drop reparenting and context menus.
+
+use std::collections::HashSet;
+
+use bevy::ecs::observer::Observer;
+use bevy::ecs::resource::IsResource;
+use bevy::prelude::*;
+use bevy::window::Monitor;
+use bevy_egui::egui;
+use editor_runtime::EditorOnly;
+
+use super::EditorUiState;
+use crate::ops;
+use crate::state::{EditorState, Selection};
+
+#[derive(Default)]
+pub struct HierarchyState {
+    pub search: String,
+    pub expanded: HashSet<Entity>,
+    pub renaming: Option<(Entity, String, bool)>,
+    /// Cached root list (refreshed periodically for big worlds).
+    roots_cache: Vec<Entity>,
+    roots_cache_time: f64,
+    /// Scroll to this entity once.
+    reveal: Option<Entity>,
+    /// Search results, refreshed when the query changes or every second.
+    search_cache: Vec<Entity>,
+    search_key: String,
+    search_time: f64,
+    last_primary: Option<Entity>,
+}
+
+impl HierarchyState {
+    pub fn start_rename(&mut self, world: &World, e: Entity) {
+        let name = world.get::<Name>(e).map(|n| n.as_str().to_string()).unwrap_or_default();
+        self.renaming = Some((e, name, true));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DragEntity(Entity);
+
+struct Row {
+    entity: Entity,
+    depth: usize,
+    has_children: bool,
+}
+
+/// Is this entity shown in the hierarchy?
+fn visible_entity(world: &World, e: Entity, show_all: bool) -> bool {
+    let Ok(er) = world.get_entity(e) else { return false };
+    if er.contains::<EditorOnly>() || er.contains::<IsResource>() {
+        return false;
+    }
+    if show_all {
+        // Skip noise: observers, monitors, and bevy_egui/editor internals.
+        !(er.contains::<Observer>() || er.contains::<Monitor>())
+    } else {
+        er.contains::<Transform>()
+    }
+}
+
+fn shown_children(world: &World, e: Entity, show_all: bool) -> Vec<Entity> {
+    match world.get::<Children>(e) {
+        Some(children) => children.iter().filter(|c| visible_entity(world, *c, show_all)).collect(),
+        None => Vec::new(),
+    }
+}
+
+fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
+    let mut q = world.query_filtered::<(Entity, Option<&ChildOf>), (Without<EditorOnly>, Without<IsResource>)>();
+    let mut roots: Vec<Entity> = q
+        .iter(world)
+        .filter(|(_, parent)| parent.is_none())
+        .map(|(e, _)| e)
+        .collect();
+    roots.retain(|e| visible_entity(world, *e, show_all));
+    roots.sort_by_key(|e| e.index());
+    roots
+}
+
+pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    let standalone = world.resource::<EditorState>().mode.is_standalone();
+    let mut show_all = world.resource::<EditorState>().show_all_entities;
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+
+    ui.horizontal(|ui| {
+        if standalone {
+            ui.menu_button("➕", |ui| super::create_menu(ui, s, None)).response.on_hover_text("Create");
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut s.hierarchy.search)
+                .hint_text("🔍 Search")
+                .desired_width(ui.available_width() - 70.0),
+        );
+        if ui.toggle_value(&mut show_all, "All").on_hover_text("Show every entity, not only scene objects").changed() {
+            world.resource_mut::<EditorState>().show_all_entities = show_all;
+            s.hierarchy.roots_cache_time = -1.0;
+        }
+    });
+    ui.separator();
+
+    // Roots (cache for large worlds).
+    let roots = {
+        let h = &mut s.hierarchy;
+        let refresh = h.roots_cache.len() < 5000 || now - h.roots_cache_time > 0.5 || h.roots_cache_time < 0.0;
+        if refresh {
+            h.roots_cache = compute_roots(world, show_all);
+            h.roots_cache_time = now;
+        }
+        h.roots_cache.clone()
+    };
+
+    // Auto-expand ancestors of a newly selected entity.
+    let primary = world.resource::<Selection>().primary();
+    if primary != s.hierarchy.last_primary {
+        s.hierarchy.last_primary = primary;
+        if let Some(p) = primary {
+            let mut cur = world.get::<ChildOf>(p).map(|c| c.parent());
+            while let Some(a) = cur {
+                s.hierarchy.expanded.insert(a);
+                cur = world.get::<ChildOf>(a).map(|c| c.parent());
+            }
+            s.hierarchy.reveal = Some(p);
+        }
+    }
+
+    // Flatten the visible tree.
+    let search = s.hierarchy.search.trim().to_lowercase();
+    let mut rows: Vec<Row> = Vec::new();
+    if search.is_empty() {
+        let mut stack: Vec<(Entity, usize)> = roots.iter().rev().map(|e| (*e, 0)).collect();
+        while let Some((e, depth)) = stack.pop() {
+            let children = shown_children(world, e, show_all);
+            rows.push(Row { entity: e, depth, has_children: !children.is_empty() });
+            if s.hierarchy.expanded.contains(&e) {
+                for c in children.into_iter().rev() {
+                    stack.push((c, depth + 1));
+                }
+            }
+            if rows.len() > 200_000 {
+                break;
+            }
+        }
+    } else {
+        // Flat list of matches (names, or the guessed label for unnamed entities).
+        let h = &mut s.hierarchy;
+        if h.search_key != search || now - h.search_time > 1.0 {
+            h.search_key = search.clone();
+            h.search_time = now;
+            h.search_cache.clear();
+            let mut q = world.query_filtered::<Entity, (Without<EditorOnly>, Without<IsResource>)>();
+            let all: Vec<Entity> = q.iter(world).collect();
+            for e in all {
+                if !visible_entity(world, e, show_all) {
+                    continue;
+                }
+                let label = ops::entity_label(world, e).to_lowercase();
+                if label.contains(&search) || format!("{e}").contains(&search) {
+                    h.search_cache.push(e);
+                }
+                if h.search_cache.len() >= 5000 {
+                    break;
+                }
+            }
+        }
+        h.search_cache.retain(|e| world.get_entity(*e).is_ok());
+        rows.extend(h.search_cache.iter().map(|&e| Row { entity: e, depth: 0, has_children: false }));
+    }
+
+    let row_height = 20.0;
+    let selection = world.resource::<Selection>().clone();
+    let mut select_action: Option<(Entity, bool)> = None;
+    let mut toggle_expand: Option<Entity> = None;
+    let mut reparent: Option<(Entity, Option<Entity>)> = None;
+    let mut double_clicked: Option<Entity> = None;
+    let reveal_index = s.hierarchy.reveal.take().and_then(|r| rows.iter().position(|row| row.entity == r));
+
+    let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("hierarchy_scroll");
+    if let Some(i) = reveal_index {
+        scroll = scroll.vertical_scroll_offset((i as f32 * (row_height + ui.spacing().item_spacing.y) - 100.0).max(0.0));
+    }
+    let output = scroll.show_rows(ui, row_height, rows.len(), |ui, range| {
+        for row in &rows[range] {
+            let e = row.entity;
+            ui.horizontal(|ui| {
+                ui.set_height(row_height);
+                ui.add_space(row.depth as f32 * 14.0);
+                if row.has_children {
+                    let open = s.hierarchy.expanded.contains(&e);
+                    if ui.add(egui::Button::new(if open { "⏷" } else { "⏵" }).frame(false).small()).clicked() {
+                        toggle_expand = Some(e);
+                    }
+                } else {
+                    ui.add_space(16.0);
+                }
+
+                if let Some((re, buf, first)) = &mut s.hierarchy.renaming
+                    && *re == e
+                {
+                    let r = ui.add(egui::TextEdit::singleline(buf).desired_width(f32::INFINITY));
+                    if *first {
+                        r.request_focus();
+                        *first = false;
+                    }
+                    if r.lost_focus() {
+                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let name = buf.clone();
+                            s.actions.push(Box::new(move |w: &mut World| {
+                                let _ = ops::rename(w, e, &name);
+                                crate::history::commit(w, "Rename");
+                            }));
+                        }
+                        s.hierarchy.renaming = None;
+                    }
+                    return;
+                }
+
+                let label = ops::entity_label(world, e);
+                let dim = world.get::<Name>(e).is_none();
+                let hidden = world.get::<Visibility>(e).is_some_and(|v| *v == Visibility::Hidden);
+                let icon = entity_icon(world, e);
+                let mut text = egui::RichText::new(format!("{icon} {label}"));
+                if dim {
+                    text = text.italics();
+                }
+                if hidden {
+                    text = text.weak();
+                }
+                let selected = selection.contains(e);
+                let resp = ui
+                    .add(egui::Button::selectable(selected, text).sense(egui::Sense::click_and_drag()))
+                    .on_hover_text(format!("{e}"));
+                if !dim {
+                    ui.weak(format!("{}v{}", e.index(), e.generation()));
+                }
+                resp.dnd_set_drag_payload(DragEntity(e));
+                if let Some(p) = resp.dnd_hover_payload::<DragEntity>()
+                    && p.0 != e
+                {
+                    ui.painter().rect_stroke(resp.rect, 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+                }
+                if let Some(p) = resp.dnd_release_payload::<DragEntity>()
+                    && p.0 != e
+                {
+                    reparent = Some((p.0, Some(e)));
+                }
+                if resp.double_clicked() {
+                    double_clicked = Some(e);
+                } else if resp.clicked() {
+                    let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+                    select_action = Some((e, additive));
+                }
+                resp.context_menu(|ui| {
+                    entity_context_menu(ui, world, s, e);
+                });
+            });
+        }
+    });
+
+    // Drop on empty space below the rows → make it a root.
+    let rest = ui.available_rect_before_wrap();
+    let drop_rect = egui::Rect::from_min_max(egui::pos2(rest.min.x, output.inner_rect.max.y.min(rest.max.y - 4.0)), rest.max);
+    if drop_rect.height() > 2.0 {
+        let r = ui.interact(drop_rect, ui.id().with("hier_drop_root"), egui::Sense::click());
+        if let Some(p) = r.dnd_release_payload::<DragEntity>() {
+            reparent = Some((p.0, None));
+        }
+        if r.clicked() {
+            world.resource_mut::<Selection>().clear();
+        }
+        if standalone {
+            r.context_menu(|ui| super::create_menu(ui, s, None));
+        }
+    }
+
+    if let Some(e) = toggle_expand
+        && !s.hierarchy.expanded.remove(&e)
+    {
+        s.hierarchy.expanded.insert(e);
+    }
+    if let Some((e, additive)) = select_action {
+        let mut sel = world.resource_mut::<Selection>();
+        if additive {
+            sel.toggle(e);
+        } else {
+            sel.set(e);
+        }
+    }
+    if let Some(e) = double_clicked {
+        world.resource_mut::<Selection>().set(e);
+        s.queue(move |w| {
+            ops::frame_entities(w, &[e]);
+        });
+    }
+    if let Some((child, parent)) = reparent {
+        if let Some(p) = parent {
+            s.hierarchy.expanded.insert(p);
+        }
+        s.queue(move |w| match ops::reparent(w, child, parent, None) {
+            Ok(()) => crate::history::commit(w, "Reparent"),
+            Err(e) => crate::state::set_status(w, e),
+        });
+    }
+}
+
+fn entity_icon(world: &World, e: Entity) -> &'static str {
+    let Ok(er) = world.get_entity(e) else { return "?" };
+    if er.contains::<Camera>() || er.contains::<editor_runtime::GameCamera>() {
+        "🎥"
+    } else if er.contains::<DirectionalLight>() || er.contains::<PointLight>() || er.contains::<SpotLight>() {
+        "💡"
+    } else if er.contains::<editor_runtime::GltfModel>() {
+        "📦"
+    } else if er.contains::<Mesh3d>() || er.contains::<editor_runtime::MeshPrimitive>() {
+        "◼"
+    } else if er.contains::<Sprite>() {
+        "🖼"
+    } else if er.contains::<editor_runtime::Environment>() {
+        "🌐"
+    } else if er.contains::<Window>() {
+        "🗔"
+    } else if er.contains::<Node>() {
+        "▭"
+    } else {
+        "○"
+    }
+}
+
+fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity) {
+    let standalone = world.resource::<EditorState>().mode.is_standalone();
+    if standalone {
+        ui.menu_button("Create Child", |ui| super::create_menu(ui, s, Some(e)));
+        ui.separator();
+    }
+    if ui.button("Rename (F2)").clicked() {
+        s.hierarchy.start_rename(world, e);
+        ui.close();
+    }
+    if ui.button("Frame (F)").clicked() {
+        s.queue(move |w| {
+            ops::frame_entities(w, &[e]);
+        });
+        ui.close();
+    }
+    if standalone && ui.button("Duplicate (Ctrl+D)").clicked() {
+        s.queue(move |w| {
+            if !w.resource::<Selection>().contains(e) {
+                w.resource_mut::<Selection>().set(e);
+            }
+            super::duplicate_selection(w);
+        });
+        ui.close();
+    }
+    if world.get::<ChildOf>(e).is_some() && ui.button("Unparent").clicked() {
+        s.queue(move |w| {
+            if ops::reparent(w, e, None, None).is_ok() {
+                crate::history::commit(w, "Unparent");
+            }
+        });
+        ui.close();
+    }
+    if world.get::<Visibility>(e).is_some() {
+        let hidden = world.get::<Visibility>(e).is_some_and(|v| *v == Visibility::Hidden);
+        if ui.button(if hidden { "Show" } else { "Hide" }).clicked() {
+            s.queue(move |w| {
+                if let Some(mut v) = w.get_mut::<Visibility>(e) {
+                    *v = if hidden { Visibility::Inherited } else { Visibility::Hidden };
+                }
+                crate::history::commit(w, if hidden { "Show" } else { "Hide" });
+            });
+            ui.close();
+        }
+    }
+    if ui.button("Copy entity id").clicked() {
+        ui.ctx().copy_text(format!("{}", e.to_bits()));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("🗑 Delete (Del)").clicked() {
+        s.queue(move |w| {
+            if !w.resource::<Selection>().contains(e) {
+                w.resource_mut::<Selection>().set(e);
+            }
+            super::delete_selection(w);
+        });
+        ui.close();
+    }
+}

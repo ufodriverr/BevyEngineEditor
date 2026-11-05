@@ -1,0 +1,394 @@
+//! Scene files: which components get saved, and saving / loading / restoring.
+//!
+//! Scene files use Bevy's standard dynamic-world RON format (`.scn.ron`). Only
+//! components registered in [`SceneComponentRegistry`] are written, so files
+//! stay small and readable. Hierarchy is stored as `ChildOf` only; `Children`
+//! is rebuilt on load in file order.
+
+use std::any::TypeId;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
+use bevy::prelude::*;
+use bevy::reflect::{GetTypeRegistration, TypeRegistry};
+use bevy::world_serialization::serde::WorldDeserializer;
+use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder, WorldFilter};
+use serde::de::DeserializeSeed;
+
+use crate::components::{EditorOnly, GltfModel};
+
+/// One component type that can live in (and be saved with) a scene.
+#[derive(Clone, Debug)]
+pub struct SceneComponentInfo {
+    pub type_id: TypeId,
+    /// Full type path, e.g. `editor_runtime::components::Rotator`.
+    pub type_path: String,
+    /// Short name, e.g. `Rotator`.
+    pub name: String,
+    /// Menu category, e.g. "Rendering", "Light", "Behaviour".
+    pub category: String,
+    /// Shown in the inspector's "Add Component" menu.
+    pub addable: bool,
+}
+
+/// The allow-list of component types saved in scene files.
+#[derive(Resource, Default, Clone, Debug)]
+pub struct SceneComponentRegistry {
+    pub entries: Vec<SceneComponentInfo>,
+}
+
+impl SceneComponentRegistry {
+    pub fn contains(&self, id: TypeId) -> bool {
+        self.entries.iter().any(|e| e.type_id == id)
+    }
+
+    pub fn type_ids(&self) -> bevy::platform::collections::HashSet<TypeId> {
+        self.entries.iter().map(|e| e.type_id).collect()
+    }
+
+    /// Find by short name or full type path (case-insensitive).
+    pub fn find(&self, name: &str) -> Option<&SceneComponentInfo> {
+        let n = name.trim();
+        self.entries
+            .iter()
+            .find(|e| e.type_path == n || e.name == n)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .find(|e| e.type_path.eq_ignore_ascii_case(n) || e.name.eq_ignore_ascii_case(n))
+            })
+    }
+
+    pub fn get(&self, id: TypeId) -> Option<&SceneComponentInfo> {
+        self.entries.iter().find(|e| e.type_id == id)
+    }
+}
+
+pub trait SceneAppExt {
+    /// Register a component type as a scene component: it is saved in scene
+    /// files and offered in the inspector's "Add Component" menu.
+    fn register_scene_component<T>(&mut self, category: &str) -> &mut Self
+    where
+        T: Component + GetTypeRegistration + TypePath;
+
+    /// Like [`Self::register_scene_component`] but not offered in "Add Component".
+    fn register_hidden_scene_component<T>(&mut self, category: &str) -> &mut Self
+    where
+        T: Component + GetTypeRegistration + TypePath;
+}
+
+fn register_impl<T>(app: &mut App, category: &str, addable: bool)
+where
+    T: Component + GetTypeRegistration + TypePath,
+{
+    app.register_type::<T>();
+    app.init_resource::<SceneComponentRegistry>();
+    let mut reg = app.world_mut().resource_mut::<SceneComponentRegistry>();
+    let type_id = TypeId::of::<T>();
+    if reg.contains(type_id) {
+        return;
+    }
+    reg.entries.push(SceneComponentInfo {
+        type_id,
+        type_path: T::type_path().to_string(),
+        name: T::short_type_path().to_string(),
+        category: category.to_string(),
+        addable,
+    });
+}
+
+impl SceneAppExt for App {
+    fn register_scene_component<T>(&mut self, category: &str) -> &mut Self
+    where
+        T: Component + GetTypeRegistration + TypePath,
+    {
+        register_impl::<T>(self, category, true);
+        self
+    }
+
+    fn register_hidden_scene_component<T>(&mut self, category: &str) -> &mut Self
+    where
+        T: Component + GetTypeRegistration + TypePath,
+    {
+        register_impl::<T>(self, category, false);
+        self
+    }
+}
+
+/// All scene entities in depth-first hierarchy order (roots sorted by entity index).
+///
+/// A scene entity has a `Transform`, is not [`EditorOnly`], and is not inside a
+/// spawned model (children of a [`GltfModel`] are generated, not saved).
+pub fn collect_scene_entities(world: &mut World) -> Vec<Entity> {
+    let mut q = world.query_filtered::<(Entity, Option<&ChildOf>), (With<Transform>, Without<EditorOnly>)>();
+    let candidates: HashMap<Entity, Option<Entity>> =
+        q.iter(world).map(|(e, c)| (e, c.map(|c| c.parent()))).collect();
+    let mut roots: Vec<Entity> = candidates
+        .iter()
+        .filter(|(_, parent)| parent.is_none_or(|p| !candidates.contains_key(&p)))
+        .map(|(e, _)| *e)
+        .collect();
+    roots.sort_by_key(|e| e.index());
+    let mut out = Vec::with_capacity(candidates.len());
+    let mut stack: Vec<Entity> = roots.into_iter().rev().collect();
+    while let Some(e) = stack.pop() {
+        out.push(e);
+        if world.get::<GltfModel>(e).is_some() {
+            continue;
+        }
+        if let Some(children) = world.get::<Children>(e) {
+            for child in children.iter().rev() {
+                if candidates.contains_key(&child) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Collect `root` and all its scene descendants (depth-first).
+pub fn collect_subtree(world: &World, root: Entity) -> Vec<Entity> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if world.get_entity(e).is_err() || world.get::<EditorOnly>(e).is_some() {
+            continue;
+        }
+        out.push(e);
+        if world.get::<GltfModel>(e).is_some() {
+            continue;
+        }
+        if let Some(children) = world.get::<Children>(e) {
+            for child in children.iter().rev() {
+                stack.push(child);
+            }
+        }
+    }
+    out
+}
+
+/// Build a [`DynamicWorld`] containing the given entities (in the given order),
+/// keeping only scene components.
+pub fn build_dynamic_world(world: &World, entities: &[Entity]) -> DynamicWorld {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let allowed = world.resource::<SceneComponentRegistry>().type_ids();
+    let mut dyn_world = DynamicWorldBuilder::from_world(world, &registry)
+        .with_component_filter(WorldFilter::Allowlist(allowed))
+        .extract_entities(entities.iter().copied())
+        .build();
+    let order: HashMap<Entity, usize> = entities.iter().enumerate().map(|(i, e)| (*e, i)).collect();
+    dyn_world
+        .entities
+        .sort_by_key(|de| order.get(&de.entity).copied().unwrap_or(usize::MAX));
+    dyn_world
+}
+
+/// Serialize the current scene to a RON string.
+pub fn save_scene_to_string(world: &mut World) -> Result<String, String> {
+    let entities = collect_scene_entities(world);
+    serialize_entities(world, &entities)
+}
+
+/// Serialize the given entities (in order) to a RON string.
+pub fn serialize_entities(world: &World, entities: &[Entity]) -> Result<String, String> {
+    let dyn_world = build_dynamic_world(world, entities);
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    dyn_world.serialize(&registry).map_err(|e| format!("failed to serialize scene: {e}"))
+}
+
+pub fn save_scene_to_file(world: &mut World, path: &Path) -> Result<(), String> {
+    let text = save_scene_to_string(world)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Parse a RON scene string into a [`DynamicWorld`].
+pub fn parse_scene(world: &World, text: &str) -> Result<DynamicWorld, String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let mut asset_server = world.resource::<AssetServer>().clone();
+    parse_scene_with(&registry, &mut asset_server, text)
+}
+
+pub fn parse_scene_with(
+    registry: &TypeRegistry,
+    asset_server: &mut AssetServer,
+    text: &str,
+) -> Result<DynamicWorld, String> {
+    let mut de = ron::de::Deserializer::from_str(text).map_err(|e| format!("scene parse error: {e}"))?;
+    let seed = WorldDeserializer { type_registry: registry, load_from_path: asset_server };
+    seed.deserialize(&mut de).map_err(|e| format!("scene parse error: {e}"))
+}
+
+/// Despawn every scene entity.
+pub fn clear_scene(world: &mut World) {
+    let entities = collect_scene_entities(world);
+    for e in entities.into_iter().rev() {
+        if let Ok(ec) = world.get_entity_mut(e) {
+            ec.despawn();
+        }
+    }
+}
+
+/// Spawn the contents of a scene into the world as new entities.
+/// `external` maps entity ids that the scene references but doesn't contain
+/// (e.g. the parent of a pasted object) to live entities.
+/// Returns the map from scene entity ids to the new world entities, in scene order.
+pub fn spawn_dynamic_world(
+    world: &mut World,
+    scene: &DynamicWorld,
+    external: &EntityHashMap<Entity>,
+) -> Result<Vec<(Entity, Entity)>, String> {
+    let mut map: EntityHashMap<Entity> = external.clone();
+    for de in &scene.entities {
+        map.remove(&de.entity);
+    }
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    scene
+        .write_to_world_with(world, &mut map, &registry.read())
+        .map_err(|e| format!("failed to spawn scene: {e}"))?;
+    let pairs: Vec<(Entity, Entity)> =
+        scene.entities.iter().filter_map(|de| map.get(&de.entity).map(|w| (de.entity, *w))).collect();
+    let ordered: Vec<Entity> = pairs.iter().map(|(_, w)| *w).collect();
+    rebuild_children(world, &ordered);
+    Ok(pairs)
+}
+
+/// Replace the current scene with the one in `text`.
+pub fn load_scene_from_str(world: &mut World, text: &str) -> Result<Vec<Entity>, String> {
+    let scene = parse_scene(world, text)?;
+    clear_scene(world);
+    let pairs = spawn_dynamic_world(world, &scene, &EntityHashMap::default())?;
+    Ok(pairs.into_iter().map(|(_, w)| w).collect())
+}
+
+pub fn load_scene_file(world: &mut World, path: &Path) -> Result<Vec<Entity>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    load_scene_from_str(world, &text)
+}
+
+/// Restore a snapshot taken earlier in this session (undo/redo, leaving Play mode).
+///
+/// Entities that still exist keep their ids; components that are not in the
+/// snapshot are removed; entities not in the snapshot are despawned; entities
+/// that were deleted are spawned again (with new ids). Returns the map from
+/// snapshot entity ids to live entities.
+pub fn restore_snapshot(world: &mut World, text: &str) -> Result<EntityHashMap<Entity>, String> {
+    let scene = parse_scene(world, text)?;
+    let current = collect_scene_entities(world);
+    let in_snapshot: EntityHashSet = scene.entities.iter().map(|de| de.entity).collect();
+    let survivors: Vec<Entity> = current.iter().copied().filter(|e| in_snapshot.contains(e)).collect();
+
+    // 1. Detach survivors from their parents (the snapshot re-adds ChildOf).
+    for &e in &survivors {
+        if world.get::<ChildOf>(e).is_some() {
+            world.entity_mut(e).remove::<ChildOf>();
+        }
+    }
+    // 2. Despawn entities that are not in the snapshot.
+    for &e in current.iter().rev() {
+        if !in_snapshot.contains(&e)
+            && let Ok(ec) = world.get_entity_mut(e)
+        {
+            ec.despawn();
+        }
+    }
+    // 3. Remove scene components the snapshot doesn't have.
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let allowed: Vec<TypeId> = world.resource::<SceneComponentRegistry>().entries.iter().map(|e| e.type_id).collect();
+    {
+        let registry = registry.read();
+        for de in &scene.entities {
+            if !survivors.contains(&de.entity) {
+                continue;
+            }
+            let present: HashSet<TypeId> = de
+                .components
+                .iter()
+                .filter_map(|c| c.get_represented_type_info().map(|i| i.type_id()))
+                .collect();
+            for &type_id in &allowed {
+                if present.contains(&type_id) || type_id == TypeId::of::<ChildOf>() {
+                    continue;
+                }
+                let Some(rc) = registry.get(type_id).and_then(|r| r.data::<ReflectComponent>()) else {
+                    continue;
+                };
+                let mut ec = world.entity_mut(de.entity);
+                if rc.contains(ec.as_readonly()) {
+                    rc.remove(&mut ec);
+                }
+            }
+        }
+    }
+    // 4. Write the snapshot onto survivors / new entities.
+    let mut map: EntityHashMap<Entity> = survivors.iter().map(|e| (*e, *e)).collect();
+    scene
+        .write_to_world_with(world, &mut map, &registry.read())
+        .map_err(|e| format!("failed to restore snapshot: {e}"))?;
+    let ordered: Vec<Entity> = scene.entities.iter().filter_map(|de| map.get(&de.entity).copied()).collect();
+    rebuild_children(world, &ordered);
+    Ok(map)
+}
+
+/// Re-insert `ChildOf` (with hooks) for the given entities in order, so that
+/// parents' `Children` lists are correct and follow that order.
+pub fn rebuild_children(world: &mut World, ordered: &[Entity]) {
+    for &e in ordered {
+        let Ok(ec) = world.get_entity(e) else { continue };
+        let Some(parent) = ec.get::<ChildOf>().map(|c| c.parent()) else { continue };
+        if world.get_entity(parent).is_err() || parent == e {
+            world.entity_mut(e).remove::<ChildOf>();
+            continue;
+        }
+        world.entity_mut(e).insert(ChildOf(parent));
+    }
+}
+
+/// Duplicate entities (each with its scene subtree). Copies are placed next to
+/// the originals (same parent). Returns the new root entities.
+pub fn duplicate_entities(world: &mut World, roots: &[Entity]) -> Result<Vec<Entity>, String> {
+    let mut all = Vec::new();
+    let mut seen = EntityHashSet::default();
+    // Skip roots that are descendants of other roots.
+    let root_set: EntityHashSet = roots.iter().copied().collect();
+    let mut top_roots = Vec::new();
+    for &r in roots {
+        let mut anc = world.get::<ChildOf>(r).map(|c| c.parent());
+        let mut nested = false;
+        while let Some(a) = anc {
+            if root_set.contains(&a) {
+                nested = true;
+                break;
+            }
+            anc = world.get::<ChildOf>(a).map(|c| c.parent());
+        }
+        if !nested {
+            top_roots.push(r);
+        }
+    }
+    for &r in &top_roots {
+        for e in collect_subtree(world, r) {
+            if seen.insert(e) {
+                all.push(e);
+            }
+        }
+    }
+    let scene = build_dynamic_world(world, &all);
+    // Anything referenced but not copied (e.g. the roots' parents) maps to itself.
+    let mut external = EntityHashMap::default();
+    for e in collect_scene_entities(world) {
+        if !seen.contains(&e) {
+            external.insert(e, e);
+        }
+    }
+    let pairs = spawn_dynamic_world(world, &scene, &external)?;
+    let map: EntityHashMap<Entity> = pairs.into_iter().collect();
+    Ok(top_roots.iter().filter_map(|r| map.get(r).copied()).collect())
+}

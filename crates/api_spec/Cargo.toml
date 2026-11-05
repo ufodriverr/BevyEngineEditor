@@ -1,0 +1,12 @@
+[package]
+name = "editor_api_spec"
+description = "Single source of truth for the editor.* remote API: method names, help text, parameter JSON Schemas."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+serde_json = { workspace = true }

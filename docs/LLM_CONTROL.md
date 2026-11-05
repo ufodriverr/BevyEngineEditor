@@ -1,0 +1,226 @@
+# Controlling the editor from an LLM
+
+The editor can be driven entirely by an LLM such as Claude: inspect the scene, spawn and edit entities, change
+components and materials, take screenshots to check the result, play/stop, undo, and save.
+
+```
+Claude ──MCP (stdio)──> bevy-editor-mcp ──JSON-RPC over HTTP──> bevy-editor (Bevy Remote Protocol, :15702)
+Shell  ──bevy-editor-mcp call / curl ──────────────────────────^
+```
+
+- The editor serves the **Bevy Remote Protocol** (BRP): JSON-RPC 2.0 over HTTP POST at `http://127.0.0.1:15702`.
+  Besides Bevy's built-in `world.*`, `registry.*`, `schedule.*` and `rpc.discover` methods it adds the `editor.*`
+  methods listed below.
+- `bevy-editor-mcp` (crate `crates/mcp`) is a **Model Context Protocol** server that turns every `editor.*` method into
+  a tool, plus a CLI for shells.
+- The API is defined once in `crates/api_spec` (`editor_api_spec::METHODS`: name, help text, params JSON Schema,
+  whether it mutates the scene). The MCP tool list and the table below are generated from it.
+
+## 1. Start the editor
+
+```sh
+cargo run -p editor_app --release -- --project path/to/my_game   # or: bevy-editor --project <dir>
+```
+
+Flags: `--project <dir>` (created if missing; default: the bundled `sample_project`), `--port <n>` (default 15702),
+`--no-remote` (disable LLM control). Check it answers:
+
+```sh
+bevy-editor-mcp call info
+```
+
+From MCP, the `editor_launch` tool starts the editor (the `bevy-editor` executable next to `bevy-editor-mcp`, else from
+`PATH`) if it is not answering, and waits up to 60 s for it. Its stdout/stderr go to
+`%TEMP%/bevy-editor-mcp-launch.log`.
+
+## 2. Register the MCP server with Claude Code
+
+Build it:
+
+```sh
+cargo build -p editor_mcp            # -> target/debug/bevy-editor-mcp(.exe)
+```
+
+The workspace root has a `.mcp.json` that Claude Code picks up when started in this folder:
+
+```json
+{
+  "mcpServers": {
+    "bevy-editor": {
+      "command": "C:/Users/ufodr/Desktop/Projects/Rust_Bevy/BevyEngineEditor/target/debug/bevy-editor-mcp.exe",
+      "args": []
+    }
+  }
+}
+```
+
+Options: `"args": ["--url", "http://127.0.0.1:15800"]` or the `BEVY_EDITOR_URL` environment variable for a different
+port. Run `/mcp` in Claude Code to see the server and its tools.
+
+Notes:
+
+- While Claude Code is running the server, Windows locks the `.exe`, so `cargo build` of the workspace cannot replace
+  it. Restart the MCP server (`/mcp`) or build it into another target dir / copy it elsewhere and point `.mcp.json`
+  there.
+- `editor_screenshot` returns the PNG inline. If your client rejects large tool results, pass `inline: false` and open
+  the returned file instead (Claude Code: raise `MAX_MCP_OUTPUT_TOKENS`, or Read the PNG).
+
+### MCP tools
+
+- `editor_<name>` for every `editor.<name>` method (for example `editor_spawn`), with the method's help as description
+  and its params schema as input schema.
+- `editor_screenshot` additionally waits (up to 10 s) until the PNG is fully written and returns it as an `image` item,
+  next to a text item with the path.
+- `bevy_rpc {method, params}`: raw passthrough to any BRP method (`world.query`, `registry.schema`, ...).
+  Changes made this way are not recorded for editor undo.
+- `editor_launch {project}`: start the editor if needed, return `editor.info`.
+
+If the editor is not running, every tool returns an error telling the model to call `editor_launch`.
+
+## 3. Without MCP: the CLI and curl
+
+`bevy-editor-mcp call <method> [params]` prints the result JSON (exit code 1 and the message on stderr on error).
+The method can be `editor.spawn`, `editor_spawn` or just `spawn`; any BRP method works (`world.query`). Params are JSON
+text, `@file.json`, or `-` for stdin (easiest on Windows, where quoting JSON on the command line is painful).
+`call screenshot` waits for the file like the MCP tool does.
+
+```sh
+bevy-editor-mcp call info
+bevy-editor-mcp call spawn '{"kind":"cube","name":"Box","position":[0,0.5,0],"color":"orange"}'
+echo '{"entity":"Box","position":[2,0.5,0]}' | bevy-editor-mcp call set_transform -
+bevy-editor-mcp tools        # the MCP tool list as JSON
+bevy-editor-mcp docs         # the method table below as Markdown
+bevy-editor-mcp launch --project sample_project
+```
+
+Raw HTTP (on Windows PowerShell use `curl.exe`, not the `curl` alias):
+
+```sh
+curl -s http://127.0.0.1:15702 -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"editor.spawn","params":{"kind":"sphere","position":[0,1,0]}}'
+# -> {"jsonrpc":"2.0","id":1,"result":{"id":4294967310,"name":"Sphere"}}
+# errors: {"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no entity named 'Foo'"}}
+```
+
+## 4. Conventions and value formats
+
+Parameters of `editor.*` methods:
+
+| What | Format |
+|---|---|
+| Entity reference | numeric id (Bevy `Entity::to_bits`, a u64, as returned by `spawn`, `find`, `scene_tree`), a name `"Cube"`, or a path `"Parent/Child"` |
+| Vector | `[x, y, z]` (`scale` also accepts one number for uniform scale) |
+| Rotation | Euler degrees `[x, y, z]` = (pitch, yaw, roll), applied in YXZ order |
+| Color | `"#rrggbb"`, a CSS name (`"red"`, `"skyblue"`), or `[r, g, b]` / `[r, g, b, a]` in 0..1 |
+| Paths | assets: relative to the project's `assets/` folder (`models/tree.glb`, `scenes/main.scn.ron`); screenshots: relative to the project folder |
+
+Component values (`editor.entity` output, `editor.set_component` / `add_component` input, `world.*` methods) use
+**Bevy's reflect JSON**:
+
+| Type | JSON |
+|---|---|
+| `Vec3` / `Vec2` | `[x, y, z]` / `[x, y]` |
+| `Quat` | `[x, y, z, w]` |
+| `Transform` | `{"translation": [0, 1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}` |
+| `Color` | `{"Srgba": {"red": 1.0, "green": 0.5, "blue": 0.0, "alpha": 1.0}}` (also `"LinearRgba"`, ...) |
+| Enum | `{"Variant": {...fields}}`, `{"Variant": [tuple fields]}`, or `"Variant"` for unit variants |
+| `Entity` | its u64 id |
+| `Option<T>` | the value or `null` |
+
+The easiest way to get a value right: read it with `editor.entity` (or a default from `editor.component_types`), change
+what you need, and pass back only the changed fields (`set_component` deep-merges by default):
+
+```json
+{"entity": "Lamp", "component": "PointLight", "value": {"intensity": 200000, "color": {"Srgba": {"red": 1, "green": 0.8, "blue": 0.6, "alpha": 1}}}}
+```
+
+Every successful mutating call (marked "yes" below) is one undo step; `editor.batch` is a single step for all its
+commands. `editor.undo` reverts.
+
+## 5. Methods
+
+<!-- methods:start -->
+| Method | Changes scene | Description |
+|---|---|---|
+| `editor.help` |  | List every editor.* method with its description and whether it changes the scene. |
+| `editor.info` |  | Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, selection, editor camera pose and undo/redo depth. Call this first to orient yourself. |
+| `editor.scene_tree` |  | The scene hierarchy as a nested tree: [{id, name, components?, children: [...]}]. By default only scene entities (what gets saved) are listed; all=true adds engine/editor entities. |
+| `editor.find` |  | Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}]. |
+| `editor.entity` |  | Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts (null if the type is not reflected). |
+| `editor.spawn` | yes | Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, torus) get their own StandardMaterial; color sets its base color (or the light color for lights). kind=model loads a glTF scene from path. environment adds sky/ambient lighting. Returns {id, name}. |
+| `editor.delete` | yes | Delete entities together with all their children. Pass entity or entities. Returns {deleted: count}. |
+| `editor.duplicate` | yes | Duplicate entities including their children and components; the copies get the same parent and become the selection. Pass entity or entities. Returns {ids: [new ids]}. |
+| `editor.rename` | yes | Rename an entity (sets its Name component). |
+| `editor.reparent` | yes | Move an entity under a new parent (null = scene root), optionally at a sibling index. The world transform is kept, so the entity does not jump. |
+| `editor.set_transform` | yes | Set an entity's local transform (relative to its parent). Any of position, rotation (Euler degrees, YXZ), scale; look_at turns it to face a point or entity. relative=true adds position/rotation to the current values and multiplies scale. Returns the new {position, rotation, scale}. |
+| `editor.set_component` | yes | Set a component's value on an entity (inserted if missing). component is a short name ('PointLight') or full type path; value is Bevy reflect JSON. With merge=true (default) value is deep-merged into the current (or default) value, so you can pass only the fields to change, e.g. {"intensity": 2000}. Use editor.entity to see current values and formats. |
+| `editor.add_component` | yes | Add a component to an entity. Without value it gets its default; a given value is merged over the default. Fails if the type is not a reflected component (see editor.component_types). |
+| `editor.remove_component` | yes | Remove a component from an entity. |
+| `editor.set_material` | yes | Edit the StandardMaterial of a mesh entity. Only the given properties change. If the material is shared with other entities it is copied first, so only this entity changes. |
+| `editor.component_types` |  | Component types that can be added: [{name, type_path, category, default}] where default is the default value in reflect JSON (a template for set_component). By default only scene-friendly components; all=true lists every reflected component. |
+| `editor.select` |  | Set the editor selection (what the inspector and gizmo show). An empty array clears it. |
+| `editor.focus` |  | Frame an entity (default: the current selection) in the editor camera, like pressing F in the viewport. |
+| `editor.camera` |  | Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch}. It orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. Call with no params to read it. |
+| `editor.screenshot` |  | Save a PNG screenshot of the 3D viewport (or the whole editor window). Returns {path, pending: true}; the file is written 1-3 frames later. Through MCP the image is waited for and returned inline. |
+| `editor.new_scene` | yes | Close the current scene and start an empty one. Unsaved changes are lost: check editor.info unsaved_changes and editor.save_scene first. |
+| `editor.open_scene` | yes | Open a scene file (.scn.ron). Unsaved changes in the current scene are lost. |
+| `editor.save_scene` |  | Save the scene. Without path it saves to the current file; with path it saves as a new file (relative to assets/, .scn.ron added) and makes that the current file. Not allowed during Play mode. Returns {path}. |
+| `editor.list_scenes` |  | List the .scn.ron scene files in the project's assets/ folder (paths relative to assets/). |
+| `editor.list_assets` |  | List files and folders in the project's assets/ folder (or a subfolder) with their kind (model, texture, scene, audio, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture. |
+| `editor.play` |  | Enter Play mode (run the game's systems on a copy of the scene) or resume when paused. Scene edits made during play are discarded by editor.stop. |
+| `editor.pause` |  | Pause Play mode (time stops; use editor.step to advance frame by frame). |
+| `editor.stop` |  | Leave Play mode and restore the scene as it was before editor.play. |
+| `editor.step` |  | While paused in Play mode, advance the simulation by one frame. |
+| `editor.undo` |  | Undo the last scene change (each mutating editor.* call, or a whole editor.batch, is one step). |
+| `editor.redo` |  | Redo the last undone change. |
+| `editor.logs` |  | Recent log lines from the editor and game: [{seq, level, target, message}] plus next_seq. Pass since = the previous next_seq to get only new lines. Check after play or when something fails. |
+| `editor.systems` |  | List schedules and their systems (game systems by default). Useful to check that game code is registered and running. |
+| `editor.resources` |  | List resources (game resources by default) and optionally their values in reflect JSON. Change one with the built-in world.mutate_resources through bevy_rpc. |
+| `editor.set_view` |  | Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own camera, as the player sees it). |
+| `editor.build` |  | Build the game (cargo build of the project's player) and report the output path; run=true also starts it. Building runs in the background: follow progress with editor.logs. |
+| `editor.batch` | yes | Run several editor.* calls in one request, in order, as ONE undo step. Returns [{ok: result} \| {error: message}] per command. Stops at the first error unless continue_on_error=true. Use it for multi-step edits like building a small scene. |
+<!-- methods:end -->
+
+## 6. Worked example session
+
+What an LLM does to add a red cube, place it, check it visually and save. MCP tool calls first, the CLI equivalent
+after.
+
+1. Orient: `editor_info {}` -> `{"mode": "standalone", "scene_path": ".../assets/scenes/main.scn.ron", "unsaved_changes": false, "simulation": "Editing", ...}`
+2. Look at the scene: `editor_scene_tree {}` -> `[{"id": 4294967298, "name": "Ground", "children": []}, {"id": 4294967299, "name": "Sun", "children": []}, ...]`
+3. Spawn: `editor_spawn {"kind": "cube", "name": "RedCube", "position": [0, 0.5, 0]}` -> `{"id": 4294967305, "name": "RedCube"}`
+4. Color it: `editor_set_material {"entity": "RedCube", "color": "#d02020", "roughness": 0.4, "metallic": 0.1}`
+5. Move and turn it: `editor_set_transform {"entity": "RedCube", "position": [2, 0.5, -1], "rotation": [0, 30, 0]}`
+6. Frame it and look: `editor_focus {"entity": "RedCube"}`, then `editor_screenshot {}` -> text `{"path": ".../screenshots/shot-1.png", ...}` plus the image. Inspect the image; fix and repeat if needed.
+7. Save: `editor_save_scene {}` -> `{"path": ".../assets/scenes/main.scn.ron"}`
+
+The same from a shell:
+
+```sh
+bevy-editor-mcp call info
+bevy-editor-mcp call scene_tree
+bevy-editor-mcp call spawn '{"kind":"cube","name":"RedCube","position":[0,0.5,0]}'
+bevy-editor-mcp call set_material '{"entity":"RedCube","color":"#d02020","roughness":0.4,"metallic":0.1}'
+bevy-editor-mcp call set_transform '{"entity":"RedCube","position":[2,0.5,-1],"rotation":[0,30,0]}'
+bevy-editor-mcp call focus '{"entity":"RedCube"}'
+bevy-editor-mcp call screenshot            # prints {"path": ..., "pending": false, "bytes": ...} once written
+bevy-editor-mcp call save_scene
+```
+
+Or all edits in one request and one undo step:
+
+```json
+{"commands": [
+  {"method": "editor.spawn", "params": {"kind": "cube", "name": "RedCube", "position": [2, 0.5, -1], "rotation": [0, 30, 0], "color": "#d02020"}},
+  {"method": "editor.spawn", "params": {"kind": "point_light", "name": "Lamp", "position": [2, 3, 1]}},
+  {"method": "editor.focus", "params": {"entity": "RedCube"}}
+]}
+```
+
+## 7. Adding or changing a method
+
+1. Add or edit its `MethodSpec` in `crates/api_spec/src/lib.rs` (name, help written for an LLM, params schema,
+   `mutates`).
+2. Implement it in `crates/editor/src/remote.rs` and list it in `METHODS` there.
+3. Regenerate the table in section 5 with `bevy-editor-mcp docs` (`cargo test -p editor_api_spec` fails while it is
+   stale). The MCP tool list updates by itself after rebuilding `bevy-editor-mcp`.

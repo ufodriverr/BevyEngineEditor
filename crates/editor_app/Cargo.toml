@@ -1,0 +1,14 @@
+[package]
+name = "editor_app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "bevy-editor"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { workspace = true, features = ["default", "bevy_remote", "file_watcher", "jpeg", "reflect_documentation"] }
+editor = { workspace = true }
+editor_runtime = { workspace = true }
+editor_scripting = { workspace = true }

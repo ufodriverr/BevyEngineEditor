@@ -1,0 +1,11 @@
+[package]
+name = "editor_scripting"
+version.workspace = true
+edition.workspace = true
+description = "Rhai scripting for Bevy Engine Editor scenes (Unity-style per-entity scripts)."
+
+[dependencies]
+bevy = { workspace = true, features = ["3d"] }
+editor_runtime = { workspace = true }
+rhai = { version = "1.27", features = ["sync", "serde"] }
+serde_json = { workspace = true }

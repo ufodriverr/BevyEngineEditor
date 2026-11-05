@@ -1,0 +1,17 @@
+[package]
+name = "editor"
+version.workspace = true
+edition.workspace = true
+description = "Unity-like editor for Bevy 0.19: standalone scene editor, or attach to any Bevy game for live inspection. Controllable by LLMs through the Bevy Remote Protocol."
+
+[dependencies]
+bevy = { workspace = true, features = ["2d", "3d", "bevy_remote"] }
+bevy_egui = { workspace = true }
+bevy-inspector-egui = { workspace = true }
+egui_dock = { workspace = true }
+transform-gizmo-egui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ron = { workspace = true }
+editor_runtime = { workspace = true }
+editor_api_spec = { workspace = true }
