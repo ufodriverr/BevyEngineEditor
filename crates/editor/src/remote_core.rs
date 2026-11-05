@@ -1,0 +1,323 @@
+//! Core `editor.*` method implementations: spawn, transform, delete, selection,
+//! scenes, play mode, undo, screenshots. Registered in `remote::IMPLS`.
+
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use bevy::window::PrimaryWindow;
+use editor_runtime::{MaterialSpec, SimulationState};
+use serde_json::{Value, json};
+
+use crate::ops::{self, SpawnKind};
+use crate::remote::*;
+use crate::state::{EditorState, Selection, ViewMode};
+
+fn transform_json(t: &Transform) -> Value {
+    let (y, x, z) = t.rotation.to_euler(EulerRot::YXZ);
+    json!({
+        "position": vec3_json(t.translation),
+        "rotation": vec3_json(Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())),
+        "scale": vec3_json(t.scale),
+    })
+}
+
+fn euler_to_quat(deg: Vec3) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, deg.y.to_radians(), deg.x.to_radians(), deg.z.to_radians())
+}
+
+pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let kind_name = p_str(&params, "kind").ok_or("missing 'kind'")?;
+    let kind = if kind_name.eq_ignore_ascii_case("model") {
+        SpawnKind::Model(p_str(&params, "path").ok_or("kind=model needs 'path' (e.g. models/tree.glb)")?)
+    } else {
+        SpawnKind::from_name(&kind_name).ok_or_else(|| format!("unknown kind '{kind_name}'"))?
+    };
+    let parent = match p(&params, "parent") {
+        Some(v) => Some(resolve_entity(world, &v.clone())?),
+        None => None,
+    };
+    let mut transform: Option<Transform> = None;
+    if let Some(v) = p(&params, "position") {
+        transform.get_or_insert_with(Transform::default).translation = json_vec3(v)?;
+    }
+    if let Some(v) = p(&params, "rotation") {
+        transform.get_or_insert_with(Transform::default).rotation = euler_to_quat(json_vec3(v)?);
+    }
+    if let Some(v) = p(&params, "scale") {
+        transform.get_or_insert_with(Transform::default).scale = json_vec3(v)?;
+    }
+    let is_light = matches!(kind, SpawnKind::PointLight | SpawnKind::SpotLight | SpawnKind::DirectionalLight);
+    let e = ops::spawn_object(world, kind, p_str(&params, "name"), transform, parent);
+    if let Some(c) = p(&params, "color") {
+        let color = json_color(c)?;
+        if is_light {
+            if let Some(mut l) = world.get_mut::<PointLight>(e) {
+                l.color = color;
+            }
+            if let Some(mut l) = world.get_mut::<SpotLight>(e) {
+                l.color = color;
+            }
+            if let Some(mut l) = world.get_mut::<DirectionalLight>(e) {
+                l.color = color;
+            }
+        } else if let Some(mut m) = world.get_mut::<MaterialSpec>(e) {
+            m.base_color = color;
+        }
+    }
+    if p_bool(&params, "select").unwrap_or(true) {
+        world.resource_mut::<Selection>().set(e);
+    }
+    Ok(entity_ref_json(world, e))
+}
+
+pub fn m_set_transform(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let e = entity_param(world, &params)?;
+    let relative = p_bool(&params, "relative").unwrap_or(false);
+    let mut t = world.get::<Transform>(e).copied().ok_or("entity has no Transform")?;
+    if let Some(v) = p(&params, "position") {
+        let v = json_vec3(v)?;
+        t.translation = if relative { t.translation + v } else { v };
+    }
+    if let Some(v) = p(&params, "rotation") {
+        let q = euler_to_quat(json_vec3(v)?);
+        t.rotation = if relative { q * t.rotation } else { q };
+    }
+    if let Some(v) = p(&params, "scale") {
+        let v = json_vec3(v)?;
+        t.scale = if relative { t.scale * v } else { v };
+    }
+    if let Some(v) = p(&params, "look_at").cloned() {
+        let target = match json_vec3(&v) {
+            Ok(p) => p,
+            Err(_) => {
+                let other = resolve_entity(world, &v)?;
+                world.get::<GlobalTransform>(other).map(|g| g.translation()).ok_or("look_at entity has no transform")?
+            }
+        };
+        if (target - t.translation).length_squared() > 1e-8 {
+            t.look_at(target, Vec3::Y);
+        }
+    }
+    *world.get_mut::<Transform>(e).ok_or("entity has no Transform")? = t;
+    Ok(transform_json(&t))
+}
+
+pub fn m_delete(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let entities = entities_param(world, &params)?;
+    let n = ops::delete_entities(world, &entities);
+    Ok(json!({ "deleted": n }))
+}
+
+pub fn m_select(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let list = p(&params, "entities").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let entities: Vec<Entity> = list.iter().map(|v| resolve_entity(world, v)).collect::<Result<_, _>>()?;
+    world.resource_mut::<Selection>().entities = entities.clone();
+    Ok(Value::Array(entities.iter().map(|e| entity_ref_json(world, *e)).collect()))
+}
+
+pub fn m_focus(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let entities = match p(&params, "entity") {
+        Some(v) => vec![resolve_entity(world, &v.clone())?],
+        None => world.resource::<Selection>().entities.clone(),
+    };
+    if entities.is_empty() {
+        return Err("nothing to focus (pass 'entity' or select something)".into());
+    }
+    ops::frame_entities(world, &entities);
+    Ok(json!({ "focused": entities.len() }))
+}
+
+pub fn m_new_scene(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    crate::project_ops::new_scene(world);
+    Ok(json!({ "ok": true }))
+}
+
+pub fn m_open_scene(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let path = p_str(&params, "path").ok_or("missing 'path'")?;
+    let path = crate::project_ops::resolve_scene_path(world, &path)?;
+    let n = crate::project_ops::open_scene(world, &path)?;
+    Ok(json!({ "path": path.display().to_string(), "entities": n }))
+}
+
+pub fn m_save_scene(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let path = match p_str(&params, "path") {
+        Some(p) => crate::project_ops::resolve_scene_path(world, &p)?,
+        None => world
+            .resource::<EditorState>()
+            .scene_path
+            .clone()
+            .ok_or("the scene has no file yet; pass 'path' (e.g. scenes/level1)")?,
+    };
+    let path = crate::project_ops::save_scene_as(world, path)?;
+    Ok(json!({ "path": path.display().to_string() }))
+}
+
+pub fn m_list_scenes(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    Ok(Value::Array(crate::project_ops::list_scenes(world).into_iter().map(|(rel, _)| json!(rel)).collect()))
+}
+
+pub fn m_play(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    crate::playmode::play(world)?;
+    Ok(json!({ "simulation": "Playing" }))
+}
+
+pub fn m_pause(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    crate::playmode::pause(world)?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn m_stop(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    crate::playmode::stop(world)?;
+    Ok(json!({ "simulation": "Editing" }))
+}
+
+pub fn m_step(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    crate::playmode::step(world)?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn m_undo(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    let label = crate::history::undo(world)?;
+    Ok(json!({ "undone": label }))
+}
+
+pub fn m_redo(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    let label = crate::history::redo(world)?;
+    Ok(json!({ "redone": label }))
+}
+
+pub fn m_set_view(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let view = p_str(&params, "view").ok_or("missing 'view' (scene|game)")?;
+    let v = match view.to_ascii_lowercase().as_str() {
+        "scene" => ViewMode::Scene,
+        "game" => ViewMode::Game,
+        _ => return Err("view must be 'scene' or 'game'".into()),
+    };
+    world.resource_mut::<EditorState>().view = v;
+    Ok(json!({ "view": view }))
+}
+
+/// Pending screenshots: (path, crop to viewport?).
+#[derive(Component)]
+pub struct ScreenshotJob {
+    path: PathBuf,
+    crop: Option<(u32, u32, u32, u32)>,
+}
+
+pub fn m_screenshot(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let region = p_str(&params, "region").unwrap_or_else(|| "viewport".into());
+    let base = world
+        .resource::<EditorState>()
+        .mode
+        .project_dir()
+        .cloned()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let path = match p_str(&params, "path") {
+        Some(p) => {
+            let p = PathBuf::from(p);
+            if p.is_absolute() { p } else { base.join(p) }
+        }
+        None => {
+            let n = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            base.join("screenshots").join(format!("shot-{n}.png"))
+        }
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let (rect, ppp, hidden) = {
+        let st = world.resource::<EditorState>();
+        (st.viewport_rect, st.pixels_per_point, st.hidden)
+    };
+    let crop = if region == "window" || hidden {
+        None
+    } else {
+        let r = rect.ok_or("the Scene view is not visible; use region=window")?;
+        Some(((r.min.x * ppp) as u32, (r.min.y * ppp) as u32, (r.width() * ppp) as u32, (r.height() * ppp) as u32))
+    };
+    let window = world.resource::<crate::EditorWindow>().0;
+    let target = match window {
+        Some(w) => Screenshot::window(w),
+        None => {
+            let primary = world
+                .query_filtered::<Entity, With<PrimaryWindow>>()
+                .iter(world)
+                .next()
+                .ok_or("no window")?;
+            Screenshot::window(primary)
+        }
+    };
+    world.spawn((target, ScreenshotJob { path: path.clone(), crop })).observe(save_screenshot);
+    Ok(json!({ "path": path.display().to_string(), "pending": true, "region": region }))
+}
+
+fn save_screenshot(ev: On<ScreenshotCaptured>, jobs: Query<&ScreenshotJob>) {
+    let Ok(job) = jobs.get(ev.entity) else { return };
+    let image = match ev.image.clone().try_into_dynamic() {
+        Ok(img) => img,
+        Err(e) => {
+            error!("screenshot conversion failed: {e:?}");
+            return;
+        }
+    };
+    let image = match job.crop {
+        Some((x, y, w, h)) => {
+            let x = x.min(image.width().saturating_sub(1));
+            let y = y.min(image.height().saturating_sub(1));
+            let w = w.min(image.width() - x).max(1);
+            let h = h.min(image.height() - y).max(1);
+            image.crop_imm(x, y, w, h)
+        }
+        None => image,
+    };
+    // Drop alpha (HDR targets can carry odd alpha values).
+    let rgb = image.to_rgb8();
+    match rgb.save(&job.path) {
+        Ok(()) => info!("screenshot saved to {}", job.path.display()),
+        Err(e) => error!("could not save screenshot {}: {e}", job.path.display()),
+    }
+}
+
+/// Despawn finished screenshot jobs.
+pub fn cleanup_screenshot_jobs(mut commands: Commands, q: Query<Entity, (With<ScreenshotJob>, Without<Screenshot>)>) {
+    for e in &q {
+        commands.entity(e).despawn();
+    }
+}
+
+pub fn m_logs(_world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let since = p(&params, "since").and_then(|v| v.as_u64()).unwrap_or(0);
+    let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+    let filter = p_str(&params, "filter").map(|s| s.to_lowercase());
+    let min_level = match p_str(&params, "level").as_deref() {
+        Some("error") => bevy::log::Level::ERROR,
+        Some("warn") => bevy::log::Level::WARN,
+        Some("debug") => bevy::log::Level::DEBUG,
+        Some("trace") => bevy::log::Level::TRACE,
+        _ => bevy::log::Level::INFO,
+    };
+    let entries = crate::log_capture::entries_since(since);
+    let next_seq = entries.last().map(|e| e.seq + 1).unwrap_or(since);
+    let mut out: Vec<Value> = entries
+        .into_iter()
+        .filter(|e| e.level <= min_level)
+        .filter(|e| filter.as_ref().is_none_or(|f| e.message.to_lowercase().contains(f) || e.target.to_lowercase().contains(f)))
+        .map(|e| json!({ "seq": e.seq, "level": e.level.to_string(), "target": e.target, "message": e.message }))
+        .collect();
+    if out.len() > limit {
+        out = out.split_off(out.len() - limit);
+    }
+    Ok(json!({ "entries": out, "next_seq": next_seq }))
+}
+
+pub fn sim_state_name(world: &World) -> &'static str {
+    match crate::playmode::sim_state(world) {
+        SimulationState::Editing => "Editing",
+        SimulationState::Playing => "Playing",
+        SimulationState::Paused => "Paused",
+    }
+}

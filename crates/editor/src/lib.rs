@@ -19,6 +19,7 @@ pub mod picking;
 pub mod playmode;
 pub mod project_ops;
 pub mod remote;
+pub mod remote_core;
 pub mod state;
 pub mod ui;
 
@@ -120,12 +121,22 @@ impl Plugin for EditorPlugin {
             Update,
             (
                 camera::editor_camera_controls,
+                camera::editor_camera_activity,
                 picking::process_pick,
                 (helpers::draw_grid, helpers::draw_selection, helpers::draw_icons),
                 handle_close_requests,
             ),
         )
-        .add_systems(Last, (history::commit_pending, playmode::handle_step, project_ops::update_window_title, cleanup_selection))
+        .add_systems(
+            Last,
+            (
+                history::commit_pending,
+                playmode::handle_step,
+                project_ops::update_window_title,
+                cleanup_selection,
+                remote_core::cleanup_screenshot_jobs,
+            ),
+        )
         .add_systems(First, ui::world_panels::capture_schedules)
         .add_systems(Last, ui::world_panels::capture_schedules.after(history::commit_pending))
         .add_systems(EguiPrimaryContextPass, ui::editor_ui_system)

@@ -93,12 +93,13 @@ impl Plugin for RuntimePlugin {
                 sync_materials,
                 sync_models,
                 sync_game_cameras,
-                update_game_camera_activity,
                 sync_environment,
             )
                 .chain()
                 .in_set(RuntimeSystems::Sync),
         )
+        // Camera activity must change before PostUpdate (see update_game_camera_activity).
+        .add_systems(Update, update_game_camera_activity.in_set(RuntimeSystems::Sync))
         .add_systems(
             Update,
             (

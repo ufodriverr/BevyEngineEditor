@@ -151,7 +151,10 @@ pub fn sync_game_cameras(
                 ..default()
             })
         };
-        let mut camera = existing.cloned().unwrap_or_default();
+        // New cameras start inactive; `update_game_camera_activity` (in Update)
+        // turns them on. Activating a camera in PostUpdate, after Bevy built the
+        // directional-light cascades, makes the renderer panic.
+        let mut camera = existing.cloned().unwrap_or(Camera { is_active: false, ..default() });
         camera.order = cam.order;
         commands.entity(entity).insert((Camera3d::default(), camera, projection));
     }
