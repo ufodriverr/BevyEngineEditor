@@ -393,7 +393,7 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
 
 /// "Create" menu entries (used by GameObject menu and hierarchy context menus).
 pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Entity>) {
-    let mut item = |ui: &mut egui::Ui, s: &mut EditorUiState, label: &str, kind: SpawnKind| {
+    let item = |ui: &mut egui::Ui, s: &mut EditorUiState, label: &str, kind: SpawnKind| {
         if ui.button(label).clicked() {
             s.queue(move |w| {
                 let e = ops::spawn_object(w, kind, None, None, parent);
@@ -425,9 +425,9 @@ fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             let mut st = world.resource_mut::<EditorState>();
             for (tool, label, tip) in [
                 (GizmoTool::Select, "🖱", "Select (Q)"),
-                (GizmoTool::Translate, "✥", "Move (W)"),
+                (GizmoTool::Translate, "↔", "Move (W)"),
                 (GizmoTool::Rotate, "⟲", "Rotate (E)"),
-                (GizmoTool::Scale, "⤢", "Scale (R)"),
+                (GizmoTool::Scale, "⛶", "Scale (R)"),
             ] {
                 if ui.selectable_label(st.tool == tool, label).on_hover_text(tip).clicked() {
                     st.tool = tool;
@@ -438,7 +438,7 @@ fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             if ui.button(space).on_hover_text("Gizmo orientation (X)").clicked() {
                 st.local_space = !st.local_space;
             }
-            ui.toggle_value(&mut st.snapping, "🧲 Snap").on_hover_text("Snap (hold Ctrl to toggle temporarily)");
+            ui.toggle_value(&mut st.snapping, "⊞ Snap").on_hover_text("Snap (hold Ctrl to toggle temporarily)");
         }
 
         // Play controls in the middle.
@@ -521,7 +521,7 @@ fn status_bar(ui: &mut egui::Ui, world: &mut World, _s: &EditorUiState) {
             ui.weak(format!("{entity_count} entities"));
             ui.separator();
             if let Some(port) = port {
-                ui.label(egui::RichText::new(format!("🤖 LLM API :{port}")).color(egui::Color32::from_rgb(120, 200, 140)))
+                ui.label(egui::RichText::new(format!("● LLM API :{port}")).color(egui::Color32::from_rgb(120, 200, 140)))
                     .on_hover_text(format!("Bevy Remote Protocol at http://127.0.0.1:{port} — see Help ▸ About / LLM Control"));
                 ui.separator();
             }

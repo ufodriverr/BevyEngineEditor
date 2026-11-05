@@ -1,0 +1,10 @@
+[package]
+name = "game_plugins"
+version.workspace = true
+edition.workspace = true
+description = "Everything a game made with the editor needs at runtime, as one plugin group (used by the editor app and the player)."
+
+[dependencies]
+bevy = { workspace = true, features = ["3d"] }
+editor_runtime = { workspace = true }
+editor_scripting = { workspace = true }

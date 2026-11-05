@@ -11,4 +11,4 @@ path = "src/main.rs"
 bevy = { workspace = true, features = ["default", "bevy_remote", "file_watcher", "jpeg", "reflect_documentation"] }
 editor = { workspace = true }
 editor_runtime = { workspace = true }
-editor_scripting = { workspace = true }
+game_plugins = { workspace = true }

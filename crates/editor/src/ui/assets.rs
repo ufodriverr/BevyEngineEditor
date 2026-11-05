@@ -39,7 +39,7 @@ struct FileEntry {
 
 pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
     if is_dir {
-        return "📁";
+        return "🗀";
     }
     let n = name.to_ascii_lowercase();
     if n.ends_with(".scn.ron") || n.ends_with(".scn") {
@@ -144,7 +144,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         .cloned()
         .collect();
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_scroll").show(ui, |ui| {
-        if !s.assets.current.as_os_str().is_empty() && ui.selectable_label(false, "📁 ..").double_clicked() {
+        if !s.assets.current.as_os_str().is_empty() && ui.selectable_label(false, "🗀 ..").double_clicked() {
             s.assets.current.pop();
         }
         if entries.is_empty() {
