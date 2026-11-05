@@ -142,7 +142,7 @@ impl EditorState {
             snap_translate: 0.5,
             snap_rotate_degrees: 15.0,
             snap_scale: 0.1,
-            view: if attached { ViewMode::Game } else { ViewMode::Scene },
+            view: ViewMode::Scene,
             viewport_rect: None,
             pixels_per_point: 1.0,
             viewport_hovered: false,

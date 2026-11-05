@@ -47,7 +47,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         (ViewMode::Game, true, SimulationState::Editing) => "Game view (camera preview)",
         (ViewMode::Game, true, SimulationState::Playing) => "▶ Playing",
         (ViewMode::Game, true, SimulationState::Paused) => "⏸ Paused",
-        (ViewMode::Game, false, _) => "Game view",
+        (ViewMode::Game, false, _) => "The game renders in its own window. Switch to Scene view to fly around it.",
         (ViewMode::Scene, _, SimulationState::Playing) => "Scene view ▶ (playing)",
         (ViewMode::Scene, _, SimulationState::Paused) => "Scene view ⏸ (paused)",
         (ViewMode::Scene, _, _) => "",
@@ -63,6 +63,9 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     if sim != SimulationState::Editing && state.mode.is_standalone() {
         painter.rect_stroke(rect.shrink(1.0), 0.0f32, egui::Stroke::new(2.0f32, egui::Color32::from_rgb(70, 130, 200)), egui::StrokeKind::Inside);
+    }
+    if state.view == ViewMode::Game && !state.mode.is_standalone() {
+        return;
     }
     if state.view == ViewMode::Game && state.mode.is_standalone() {
         let has_cam = world

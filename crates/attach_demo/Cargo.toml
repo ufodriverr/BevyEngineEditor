@@ -1,0 +1,17 @@
+[package]
+name = "attach_demo"
+version.workspace = true
+edition.workspace = true
+description = "A tiny game that shows how to attach the editor to an existing Bevy game (run with --editor)."
+
+[[bin]]
+name = "attach-demo"
+path = "src/main.rs"
+
+[features]
+default = ["editor"]
+editor = ["dep:editor"]
+
+[dependencies]
+bevy = { workspace = true, features = ["default"] }
+editor = { workspace = true, optional = true }
