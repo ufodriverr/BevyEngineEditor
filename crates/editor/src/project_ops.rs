@@ -102,8 +102,40 @@ pub fn reset_editor_camera(world: &mut World) {
     }
 }
 
-/// Point the editor camera at the whole scene.
+/// Frame the scene once its meshes have bounds (set by [`frame_scene`]).
+#[derive(Resource, Default)]
+pub struct PendingFrameScene(Option<u32>);
+
+/// Point the editor camera at the whole scene, as soon as everything has
+/// bounds (right after opening a scene, meshes have no `Aabb` yet and glTF
+/// models are still loading).
 pub fn frame_scene(world: &mut World) {
+    world.get_resource_or_insert_with(PendingFrameScene::default).0 = Some(0);
+}
+
+/// Last: run a pending [`frame_scene`] when all primitives have bounds and the
+/// models have spawned, or after ~2 seconds at most.
+pub fn apply_pending_frame_scene(world: &mut World) {
+    let Some(frames) = world.get_resource::<PendingFrameScene>().and_then(|p| p.0) else { return };
+    let mut waiting = world
+        .query_filtered::<(), (With<MeshPrimitive>, Without<bevy::camera::primitives::Aabb>)>()
+        .iter(world)
+        .next()
+        .is_some();
+    waiting |= world
+        .query_filtered::<(), (With<GltfModel>, Without<Children>)>()
+        .iter(world)
+        .next()
+        .is_some();
+    if waiting && frames < 120 {
+        world.resource_mut::<PendingFrameScene>().0 = Some(frames + 1);
+        return;
+    }
+    world.resource_mut::<PendingFrameScene>().0 = None;
+    frame_scene_now(world);
+}
+
+fn frame_scene_now(world: &mut World) {
     let roots: Vec<Entity> = editor_runtime::scene::collect_scene_entities(world)
         .into_iter()
         .filter(|e| world.get::<MeshPrimitive>(*e).is_some() || world.get::<GltfModel>(*e).is_some())

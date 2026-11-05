@@ -1,0 +1,237 @@
+//! Profiler tab: frame-time graph, per-phase CPU time, editor overhead,
+//! world and asset counts, process CPU / memory.
+
+use bevy::diagnostic::{DiagnosticsStore, SystemInformationDiagnosticsPlugin};
+use bevy::ecs::resource::IsResource;
+use bevy::prelude::*;
+use bevy::camera::visibility::ViewVisibility;
+use bevy_egui::egui;
+
+use super::EditorUiState;
+use crate::profiler::{FrameProfiler, HISTORY, Phase};
+
+/// World statistics, refreshed twice a second (counting is not free on big worlds).
+#[derive(Default, Clone)]
+pub struct WorldStats {
+    time: f64,
+    entities: u32,
+    resources: usize,
+    archetypes: usize,
+    tables: usize,
+    component_types: usize,
+    meshes: usize,
+    materials: usize,
+    images: usize,
+    mesh_entities: usize,
+    visible_meshes: usize,
+    lights: usize,
+    active_cameras: usize,
+}
+
+fn refresh_stats(world: &mut World, stats: &mut WorldStats) {
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    if now - stats.time < 0.5 {
+        return;
+    }
+    stats.time = now;
+    stats.entities = world.entities().count_spawned();
+    stats.resources = world.query_filtered::<(), With<IsResource>>().iter(world).count();
+    stats.archetypes = world.archetypes().len();
+    stats.tables = world.storages().tables.len();
+    stats.component_types = world.components().len();
+    stats.meshes = world.get_resource::<Assets<Mesh>>().map_or(0, |a| a.len());
+    stats.materials = world.get_resource::<Assets<StandardMaterial>>().map_or(0, |a| a.len());
+    stats.images = world.get_resource::<Assets<Image>>().map_or(0, |a| a.len());
+    let mut q = world.query::<(&Mesh3d, Option<&ViewVisibility>)>();
+    let (mut total, mut visible) = (0, 0);
+    for (_, vis) in q.iter(world) {
+        total += 1;
+        if vis.is_some_and(|v| v.get()) {
+            visible += 1;
+        }
+    }
+    stats.mesh_entities = total;
+    stats.visible_meshes = visible;
+    stats.lights = world.query::<&PointLight>().iter(world).count()
+        + world.query::<&SpotLight>().iter(world).count()
+        + world.query::<&DirectionalLight>().iter(world).count();
+    stats.active_cameras = world.query::<&Camera>().iter(world).filter(|c| c.is_active).count();
+}
+
+pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    refresh_stats(world, &mut s.profiler_stats);
+    let stats = s.profiler_stats.clone();
+    let (cpu, mem) = {
+        let d = world.get_resource::<DiagnosticsStore>();
+        let get = |p| d.and_then(|d| d.get(p)).and_then(|d| d.smoothed());
+        (
+            get(&SystemInformationDiagnosticsPlugin::PROCESS_CPU_USAGE),
+            get(&SystemInformationDiagnosticsPlugin::PROCESS_MEM_USAGE),
+        )
+    };
+    let Some(mut prof) = world.get_resource_mut::<FrameProfiler>() else {
+        ui.weak("Profiler not installed.");
+        return;
+    };
+    let (avg, max, low) = prof.frame_stats();
+
+    egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("profiler_scroll").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let fps = if avg > 0.0 { 1000.0 / avg } else { 0.0 };
+            ui.heading(format!("{fps:.0} FPS"));
+            ui.label(format!("frame {avg:.2} ms · worst 1% {low:.2} ms · max {max:.2} ms"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if prof.paused { "▶ Resume" } else { "⏸ Freeze" };
+                if ui.button(label).clicked() {
+                    prof.paused = !prof.paused;
+                }
+            });
+        });
+        if cfg!(debug_assertions) {
+            ui.colored_label(
+                egui::Color32::from_rgb(230, 180, 80),
+                "⚠ Debug build: numbers are much worse than a release build (cargo build --release).",
+            );
+        }
+
+        frame_graph(ui, &prof.frame_ms, &prof.cpu_ms);
+        ui.horizontal(|ui| {
+            legend(ui, FRAME_COLOR, "frame time");
+            legend(ui, CPU_COLOR, "main-world CPU");
+            ui.weak("· lines at 16.7 ms (60 FPS) and 33.3 ms (30 FPS)");
+        });
+
+        ui.add_space(6.0);
+        ui.strong("Where the frame goes (main world, smoothed)");
+        let total: f32 = prof.phases.iter().map(|p| p.avg_ms).sum::<f32>() + prof.waiting.avg_ms;
+        egui::Grid::new("phases").num_columns(4).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
+            ui.weak("phase");
+            ui.weak("avg ms");
+            ui.weak("peak ms (1 s)");
+            ui.weak("");
+            ui.end_row();
+            for phase in prof.phases.iter().filter(|p| !p.name.starts_with("ProfilerMark")) {
+                phase_row(ui, phase, total);
+            }
+            phase_row(ui, &prof.waiting, total);
+        });
+        ui.weak(
+            "Waiting = time outside the main schedule: rendering back-pressure (the render world runs in \
+             parallel), vsync and window events. Mostly waiting means the GPU or vsync limits the frame rate.",
+        );
+
+        ui.add_space(6.0);
+        let ui_ms = prof.editor_ui_ms.back().copied().unwrap_or(0.0);
+        let ui_avg = if prof.editor_ui_ms.is_empty() {
+            0.0
+        } else {
+            prof.editor_ui_ms.iter().sum::<f32>() / prof.editor_ui_ms.len() as f32
+        };
+        ui.horizontal(|ui| {
+            ui.strong("Editor UI");
+            ui.label(format!("{ui_avg:.2} ms avg ({ui_ms:.2} ms last frame)"));
+            ui.weak("— the cost of drawing these panels (part of the PostUpdate-side egui pass).");
+        });
+
+        ui.add_space(6.0);
+        ui.columns(2, |cols| {
+            cols[0].strong("World");
+            egui::Grid::new("world_stats").num_columns(2).striped(true).show(&mut cols[0], |ui| {
+                row(ui, "Entities", stats.entities.to_string());
+                row(ui, "Resources", stats.resources.to_string());
+                row(ui, "Archetypes", stats.archetypes.to_string());
+                row(ui, "Tables", stats.tables.to_string());
+                row(ui, "Component types", stats.component_types.to_string());
+            });
+            cols[1].strong("Rendering & assets");
+            egui::Grid::new("render_stats").num_columns(2).striped(true).show(&mut cols[1], |ui| {
+                row(ui, "Mesh entities (visible)", format!("{} ({})", stats.mesh_entities, stats.visible_meshes));
+                row(ui, "Lights", stats.lights.to_string());
+                row(ui, "Active cameras", stats.active_cameras.to_string());
+                row(ui, "Mesh assets", stats.meshes.to_string());
+                row(ui, "Standard materials", stats.materials.to_string());
+                row(ui, "Images", stats.images.to_string());
+                if let Some(c) = cpu {
+                    row(ui, "Process CPU", format!("{c:.0} %"));
+                }
+                if let Some(m) = mem {
+                    row(ui, "Process memory", format!("{:.0} MB", m * 1024.0));
+                }
+            });
+        });
+    });
+}
+
+const FRAME_COLOR: egui::Color32 = egui::Color32::from_rgb(90, 170, 240);
+const CPU_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 170, 70);
+
+fn legend(ui: &mut egui::Ui, color: egui::Color32, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 2.0, color);
+    ui.weak(text);
+}
+
+fn frame_graph(ui: &mut egui::Ui, frame: &std::collections::VecDeque<f32>, cpu: &std::collections::VecDeque<f32>) {
+    let height = 110.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, egui::Color32::from_gray(24));
+    let max_ms = frame.iter().copied().fold(20.0f32, f32::max).min(200.0) * 1.1;
+    let y = |ms: f32| rect.bottom() - (ms / max_ms).min(1.0) * rect.height();
+    for (ms, label) in [(16.7, "16.7"), (33.3, "33.3")] {
+        if ms < max_ms {
+            let yy = y(ms);
+            painter.line_segment(
+                [egui::pos2(rect.left(), yy), egui::pos2(rect.right(), yy)],
+                egui::Stroke::new(1.0f32, egui::Color32::from_gray(70)),
+            );
+            painter.text(
+                egui::pos2(rect.left() + 3.0, yy - 1.0),
+                egui::Align2::LEFT_BOTTOM,
+                label,
+                egui::FontId::monospace(10.0),
+                egui::Color32::from_gray(120),
+            );
+        }
+    }
+    let dx = rect.width() / (HISTORY - 1) as f32;
+    let line = |data: &std::collections::VecDeque<f32>, color: egui::Color32| {
+        let offset = HISTORY - data.len();
+        let points: Vec<egui::Pos2> = data
+            .iter()
+            .enumerate()
+            .map(|(i, &ms)| egui::pos2(rect.left() + (offset + i) as f32 * dx, y(ms)))
+            .collect();
+        if points.len() > 1 {
+            painter.add(egui::Shape::line(points, egui::Stroke::new(1.5f32, color)));
+        }
+    };
+    line(cpu, CPU_COLOR);
+    line(frame, FRAME_COLOR);
+    if let Some(pos) = resp.hover_pos() {
+        let i = ((pos.x - rect.left()) / dx).round() as isize - (HISTORY - frame.len()) as isize;
+        if i >= 0 && (i as usize) < frame.len() {
+            let i = i as usize;
+            resp.on_hover_text(format!(
+                "frame {:.2} ms · CPU {:.2} ms",
+                frame[i],
+                cpu.get(i).copied().unwrap_or(0.0)
+            ));
+        }
+    }
+}
+
+fn phase_row(ui: &mut egui::Ui, phase: &Phase, total: f32) {
+    ui.label(&phase.name);
+    ui.monospace(format!("{:7.2}", phase.avg_ms));
+    ui.monospace(format!("{:7.2}", phase.peak_ms));
+    let frac = if total > 0.0 { (phase.avg_ms / total).clamp(0.0, 1.0) } else { 0.0 };
+    ui.add(egui::ProgressBar::new(frac).desired_width(160.0).text(format!("{:.0} %", frac * 100.0)));
+    ui.end_row();
+}
+
+fn row(ui: &mut egui::Ui, label: &str, value: String) {
+    ui.label(label);
+    ui.monospace(value);
+    ui.end_row();
+}
