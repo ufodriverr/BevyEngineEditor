@@ -6,3 +6,4 @@ target-mcp/
 /sample_project/screenshots/
 target-*/
 /screenshots/
+/.claude/worktrees/
