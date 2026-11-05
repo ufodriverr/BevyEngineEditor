@@ -3,3 +3,4 @@ target-mcp/
 *.log
 /sample_project/build/
 /dist/
+/sample_project/screenshots/

@@ -266,6 +266,18 @@ fn pan_scale(cam: &EditorCamera, projection: &Projection, viewport: Option<Rect>
     }
 }
 
+/// Update: turn the editor camera on in Scene view, off in Game view.
+/// (Camera activity must not change in PostUpdate, after Bevy built the
+/// directional-light shadow cascades for this frame.)
+pub fn editor_camera_activity(state: Res<EditorState>, mut cams: Query<&mut Camera, With<EditorCamera>>) {
+    let active = state.view == ViewMode::Scene && state.viewport_rect.is_some() && !state.hidden;
+    for mut cam in &mut cams {
+        if cam.is_active != active {
+            cam.is_active = active;
+        }
+    }
+}
+
 fn same_viewport(a: &Option<Viewport>, b: &Option<Viewport>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a.physical_position == b.physical_position && a.physical_size == b.physical_size,
@@ -300,12 +312,7 @@ pub fn update_viewports(
         })
     });
 
-    let scene_view = state.view == ViewMode::Scene;
     for (mut cam, _) in &mut editor_cams {
-        let active = scene_view && viewport.is_some();
-        if cam.is_active != active {
-            cam.is_active = active;
-        }
         if viewport.is_some() && !same_viewport(&cam.viewport, &viewport) {
             cam.viewport = viewport.clone();
         }
