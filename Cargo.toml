@@ -21,6 +21,7 @@ serde_json = "1"
 editor_runtime = { path = "crates/runtime" }
 editor = { path = "crates/editor" }
 editor_scripting = { path = "crates/scripting" }
+game_plugins = { path = "crates/game_plugins" }
 editor_api_spec = { path = "crates/api_spec" }
 
 [profile.dev]

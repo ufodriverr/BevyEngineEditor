@@ -58,7 +58,7 @@ fn main() {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::reactive(std::time::Duration::from_millis(50)),
         })
-        .add_plugins(editor_scripting::ScriptingPlugin { assets_dir: assets.clone() })
+        .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
         .add_plugins(EditorPlugin::standalone(project_dir).with_port(port))
         .run();
 }

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use editor_runtime::project::{self, ProjectConfig};
-use editor_runtime::{RuntimePlugin, SimulationState};
+use editor_runtime::SimulationState;
 
 #[derive(Resource)]
 struct StartupScene(PathBuf);
@@ -43,8 +43,7 @@ fn main() {
                 ..default()
             }),
     )
-    .add_plugins(RuntimePlugin)
-    .add_plugins(editor_scripting::ScriptingPlugin { assets_dir: assets.clone() })
+    .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
     .insert_resource(StartupScene(assets.join(&scene_rel)))
     .insert_state(SimulationState::Playing)
     .add_systems(Startup, load_startup_scene);

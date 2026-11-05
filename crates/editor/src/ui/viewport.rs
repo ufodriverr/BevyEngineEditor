@@ -62,7 +62,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         );
     }
     if sim != SimulationState::Editing && state.mode.is_standalone() {
-        painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(70, 130, 200)), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect.shrink(1.0), 0.0f32, egui::Stroke::new(2.0f32, egui::Color32::from_rgb(70, 130, 200)), egui::StrokeKind::Inside);
     }
     if state.view == ViewMode::Game && state.mode.is_standalone() {
         let has_cam = world
@@ -205,7 +205,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         let rel = payload.relative.clone();
         s.queue(move |w| crate::project_ops::spawn_asset_at_cursor(w, &rel));
     } else if response.dnd_hover_payload::<AssetPayload>().is_some() {
-        painter.rect_stroke(rect.shrink(2.0), 0.0, egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect.shrink(2.0), 0.0f32, egui::Stroke::new(2.0f32, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
     }
 
     // Camera-control hint.
