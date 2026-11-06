@@ -12,8 +12,8 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 1. **Capture Kit** (`games/capture_kit`, see its PORTING.md): runs with its
    own code, plays in the Game view, Play/Stop gives the same world every
    time; mouse-look and its Quit button behave in the editor; Ctrl+R
-   recompiles its code. Next: Rust compile errors marked in the Code tab
-   (they are only in the Console now), Reflect on the components worth
+   recompiles its code (edited in the Code tab, errors marked on their
+   line). Next: Reflect on the components worth
    editing, content into assets/, its world partly as editor scenes /
    prefabs, a packaged build.
 2. Then the next game the same way (dmon / dungeonborne / s4league read

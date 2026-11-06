@@ -106,6 +106,12 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Rust in the Code tab: the project's own .rs / .toml files are editable
+  (other indexed sources stay read-only); Ctrl+R works while typing and
+  saves the open file first; a Recompile's rustc errors (paths made
+  absolute) become code errors (kind rust): the Code tab marks the line and
+  editor.code_errors lists them. Tested: typed a line into Capture Kit's
+  log.rs with synthetic input, Ctrl+R, saved + rebuilt + restarted in 15 s.
 - Recompile Game Code (File menu, Ctrl+R, editor.recompile; editor.info
   game_code): for a game's own editor binary (GameCrate, game_crate!), cargo
   builds it in the background (--workspace --bin, so only changed crates;
