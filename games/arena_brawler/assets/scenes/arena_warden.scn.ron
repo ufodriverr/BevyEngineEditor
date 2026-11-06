@@ -1,0 +1,33 @@
+(
+  resources: {},
+  entities: {
+    12884901099: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Arena",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::Prefab": (
+          path: "prefabs/Arena.scn.ron",
+        ),
+      },
+    ),
+    8589933737: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hero",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::Prefab": (
+          path: "prefabs/Hero_Warden.scn.ron",
+        ),
+      },
+    ),
+  },
+)

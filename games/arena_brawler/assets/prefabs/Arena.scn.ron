@@ -1,0 +1,3741 @@
+(
+  resources: {},
+  entities: {
+    4294966533: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Arena",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    8589933846: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Environment",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::Environment": (
+          clear_color: Srgba((
+            red: 0.02,
+            green: 0.015,
+            blue: 0.02,
+            alpha: 1.0,
+          )),
+          ambient_color: LinearRgba((
+            red: 1.0,
+            green: 0.75,
+            blue: 0.6,
+            alpha: 1.0,
+          )),
+          ambient_brightness: 90.0,
+        ),
+      },
+    ),
+    8589933844: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 0.55,
+            green: 0.62,
+            blue: 0.9,
+            alpha: 1.0,
+          )),
+          illuminance: 2200.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 8.0, 4.0),
+          rotation: (-0.44037747, 0.2667293, 0.13885048, 0.8459572),
+          scale: (1.0, 0.99999994, 1.0),
+        ),
+      },
+    ),
+    8589933845: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Main Camera",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 13.0, 9.0),
+          rotation: (-0.46410668, -0.0, -0.0, 0.8857794),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::camera_fx::CameraEffects": (
+          hdr: true,
+          bloom_intensity: 0.32,
+          tonemapping: AgX,
+          exposure_ev100: 9.7,
+          msaa: Sample4,
+          fog: Linear,
+          fog_color: Srgba((
+            red: 0.08,
+            green: 0.04,
+            blue: 0.03,
+            alpha: 1.0,
+          )),
+          fog_start: 22.0,
+          fog_end: 55.0,
+          fog_density: 0.05,
+          fog_sun_color: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          editor_camera: true,
+        ),
+        "editor_runtime::components::FollowTarget": (
+          target: "Player",
+          offset: (0.0, 13.0, 9.0),
+          smoothing: 6.0,
+          look_at: true,
+        ),
+        "editor_runtime::components::GameCamera": (
+          primary: true,
+          fov_degrees: 50.0,
+          near: 0.1,
+          far: 1000.0,
+          orthographic: false,
+          ortho_height: 10.0,
+          order: 0,
+        ),
+      },
+    ),
+    4294966534: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Rune Floor",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.4,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.8,
+            green: 0.8,
+            blue: 0.8,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Plane(
+          size: (34.0, 34.0),
+        ),
+        "editor_shaders::ShaderMaterial": (
+          shader: "shaders/rune_floor.wgsl",
+          color: LinearRgba((
+            red: 0.33,
+            green: 0.29,
+            blue: 0.26,
+            alpha: 1.0,
+          )),
+          secondary_color: LinearRgba((
+            red: 1.0,
+            green: 0.38,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          params: (1.0, 1.0, 1.0, 1.0),
+          extra_params: (0.0, 0.0, 0.0, 0.0),
+          texture: "",
+          roughness: 0.85,
+          metallic: 0.0,
+          unlit: false,
+          transparent: false,
+          double_sided: false,
+          cast_shadows: true,
+        ),
+      },
+    ),
+    4294966535: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Outer Ground",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, -0.05, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.05,
+            green: 0.04,
+            blue: 0.04,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Plane(
+          size: (90.0, 90.0),
+        ),
+      },
+    ),
+    4294966536: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Walls",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966537: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Na",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-9.1, 1.8, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (13.8, 3.6, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966538: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Na0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-14.62, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966539: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Na1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-11.86, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966540: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Na2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-9.1, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966541: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Na3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-6.34, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966542: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Na4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.58, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966543: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Nb",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.1, 1.8, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (13.8, 3.6, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966544: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Nb0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.58, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966545: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Nb1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.34, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966546: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Nb2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.1, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966547: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Nb3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.86, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933850: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Nb4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.62, 3.9, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933848: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Lintel N",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 4.0, -15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (5.0, 0.8, 1.2),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933849: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal N",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.8, -16.7),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (4.4, 3.6, 0.3),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ember_glow.material.ron",
+        ),
+      },
+    ),
+    8589933851: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk N0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.1, 0.0, -14.4),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    8589933854: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk N1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.1, 0.0, -14.4),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    8589933853: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal Light N",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.08,
+            alpha: 1.0,
+          )),
+          intensity: 120000.0,
+          range: 9.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 2.0, -13.7),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    8589933855: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Sa",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-9.1, 1.8, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (13.8, 3.6, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933858: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sa0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-14.62, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933856: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sa1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-11.86, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933857: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sa2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-9.1, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933859: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sa3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-6.34, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933862: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sa4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.58, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933860: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Sb",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.1, 1.8, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (13.8, 3.6, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933861: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sb0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.58, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933881: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sb1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.34, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933880: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sb2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.1, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933878: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sb3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.86, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933879: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Sb4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.62, 3.9, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966567: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Lintel S",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 4.0, 15.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (5.0, 0.8, 1.2),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966568: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal S",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.8, 16.7),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (4.4, 3.6, 0.3),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ember_glow.material.ron",
+        ),
+      },
+    ),
+    4294966569: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk S0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.1, 0.0, 14.4),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966570: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk S1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.1, 0.0, 14.4),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966572: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal Light S",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.08,
+            alpha: 1.0,
+          )),
+          intensity: 120000.0,
+          range: 9.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 2.0, 13.7),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966573: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Ea",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 1.8, -9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 3.6, 13.8),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966574: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Ea0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, -14.62),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966575: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Ea1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, -11.86),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966576: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Ea2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, -9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966577: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Ea3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, -6.34),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966578: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Ea4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, -3.58),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966579: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Eb",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 1.8, 9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 3.6, 13.8),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966580: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Eb0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, 3.58),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966581: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Eb1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, 6.34),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933884: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Eb2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, 9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933882: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Eb3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, 11.86),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933883: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Eb4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 3.9, 14.62),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933885: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Lintel E",
+        "bevy_transform::components::transform::Transform": (
+          translation: (15.5, 4.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.2, 0.8, 5.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933888: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal E",
+        "bevy_transform::components::transform::Transform": (
+          translation: (16.7, 1.8, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (0.3, 3.6, 4.4),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ember_glow.material.ron",
+        ),
+      },
+    ),
+    8589933886: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk E0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.4, 0.0, -3.1),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    8589933887: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk E1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.4, 0.0, 3.1),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    8589933930: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal Light E",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.08,
+            alpha: 1.0,
+          )),
+          intensity: 120000.0,
+          range: 9.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.7, 2.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    8589933929: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Wa",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 1.8, -9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 3.6, 13.8),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933928: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wa0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, -14.62),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933916: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wa1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, -11.86),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933899: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wa2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, -9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933915: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wa3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, -6.34),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966597: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wa4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, -3.58),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966598: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Wall Wb",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 1.8, 9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 3.6, 13.8),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966599: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wb0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, 3.58),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966600: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wb1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, 6.34),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966601: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wb2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, 9.1),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966602: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wb3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, 11.86),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    8589933907: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Merlon Wb4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 3.9, 14.62),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 0.6, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966605: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Lintel W",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-15.5, 4.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.2, 0.8, 5.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966606: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal W",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-16.7, 1.8, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (0.3, 3.6, 4.4),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ember_glow.material.ron",
+        ),
+      },
+    ),
+    4294966607: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk W0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-14.4, 0.0, -3.1),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966608: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Obelisk W1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-14.4, 0.0, 3.1),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Box(
+            size: (1.0, 2.6, 1.0),
+          ),
+          offset: (0.0, 1.3, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/obelisk.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966610: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::name::Name": "Portal Light W",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.08,
+            alpha: 1.0,
+          )),
+          intensity: 120000.0,
+          range: 9.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (-13.7, 2.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    8589933852: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Gate N",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.6, -13.7),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::spawning::Spawner": (
+          prefab: "",
+          interval: 0.01,
+          count: 0,
+          spawn_on_start: true,
+          random_radius: 0.8,
+          velocity: (0.0, 0.0, 0.0),
+          lifetime: 0.0,
+          color: Srgba((
+            red: 0.9,
+            green: 0.9,
+            blue: 0.9,
+            alpha: 1.0,
+          )),
+          scale: 1.0,
+          name: "",
+        ),
+      },
+    ),
+    4294966571: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Gate S",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.6, 13.7),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::spawning::Spawner": (
+          prefab: "",
+          interval: 0.01,
+          count: 0,
+          spawn_on_start: true,
+          random_radius: 0.8,
+          velocity: (0.0, 0.0, 0.0),
+          lifetime: 0.0,
+          color: Srgba((
+            red: 0.9,
+            green: 0.9,
+            blue: 0.9,
+            alpha: 1.0,
+          )),
+          scale: 1.0,
+          name: "",
+        ),
+      },
+    ),
+    8589933931: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Gate E",
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.7, 1.6, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::spawning::Spawner": (
+          prefab: "",
+          interval: 0.01,
+          count: 0,
+          spawn_on_start: true,
+          random_radius: 0.8,
+          velocity: (0.0, 0.0, 0.0),
+          lifetime: 0.0,
+          color: Srgba((
+            red: 0.9,
+            green: 0.9,
+            blue: 0.9,
+            alpha: 1.0,
+          )),
+          scale: 1.0,
+          name: "",
+        ),
+      },
+    ),
+    4294966609: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Gate W",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-13.7, 1.6, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::spawning::Spawner": (
+          prefab: "",
+          interval: 0.01,
+          count: 0,
+          spawn_on_start: true,
+          random_radius: 0.8,
+          velocity: (0.0, 0.0, 0.0),
+          lifetime: 0.0,
+          color: Srgba((
+            red: 0.9,
+            green: 0.9,
+            blue: 0.9,
+            alpha: 1.0,
+          )),
+          scale: 1.0,
+          name: "",
+        ),
+      },
+    ),
+    8589933914: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Props",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966612: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.776855, 0.0, 3.6354926),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966613: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.6354926, 0.0, 8.776855),
+          rotation: (0.0, 0.31730464, 0.0, 0.94832367),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966614: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.6354926, 0.0, 8.776855),
+          rotation: (0.0, 0.601815, 0.0, 0.79863554),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966615: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-8.776855, 0.0, 3.6354926),
+          rotation: (0.0, 0.8241262, 0.0, 0.56640625),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966616: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-8.776855, 0.0, -3.6354926),
+          rotation: (0.0, 0.9612617, 0.0, 0.2756374),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966617: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.6354926, 0.0, -8.776855),
+          rotation: (0.0, 0.99904823, -0.0, -0.043619424),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    8589933917: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.6354926, 0.0, -8.776855),
+          rotation: (0.0, 0.93358046, -0.0, -0.35836795),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966481: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Column 7",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.776855, 0.0, -3.6354926),
+          rotation: (0.0, 0.77162457, -0.0, -0.6360783),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.65,
+            height: 4.0,
+          ),
+          offset: (0.0, 2.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/column.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966480: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Brazier 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 0.0, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.3, 1.3, 1.3),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.5,
+            height: 1.6,
+          ),
+          offset: (0.0, 0.8, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/brazier.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966479: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 1.6, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 70.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 0.7,
+          lifetime_random: 0.2,
+          speed: 1.6,
+          speed_random: 0.3,
+          spread_degrees: 18.0,
+          gravity: (0.0, 1.5, 0.0),
+          drag: 0.0,
+          start_size: 0.35,
+          end_size: 0.05,
+          start_color: Srgba((
+            red: 1.0,
+            green: 0.6,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          end_color: Srgba((
+            red: 1.0,
+            green: 0.1,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          intensity: 3.0,
+          shape: Disc(
+            radius: 0.3,
+          ),
+          blend: Additive,
+          preview: false,
+        ),
+      },
+    ),
+    4294966478: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Smoke 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 2.4, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 8.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 3.0,
+          lifetime_random: 0.2,
+          speed: 0.8,
+          speed_random: 0.3,
+          spread_degrees: 12.0,
+          gravity: (0.0, 0.4, 0.0),
+          drag: 0.0,
+          start_size: 0.4,
+          end_size: 1.4,
+          start_color: Srgba((
+            red: 0.15,
+            green: 0.13,
+            blue: 0.12,
+            alpha: 0.5,
+          )),
+          end_color: Srgba((
+            red: 0.1,
+            green: 0.1,
+            blue: 0.1,
+            alpha: 0.0,
+          )),
+          intensity: 1.0,
+          shape: Point,
+          blend: Alpha,
+          preview: false,
+        ),
+      },
+    ),
+    4294966477: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire Light 0",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.55,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          intensity: 450000.0,
+          range: 16.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 2.6, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966476: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Brazier 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 0.0, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.3, 1.3, 1.3),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.5,
+            height: 1.6,
+          ),
+          offset: (0.0, 0.8, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/brazier.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966475: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 1.6, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 70.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 0.7,
+          lifetime_random: 0.2,
+          speed: 1.6,
+          speed_random: 0.3,
+          spread_degrees: 18.0,
+          gravity: (0.0, 1.5, 0.0),
+          drag: 0.0,
+          start_size: 0.35,
+          end_size: 0.05,
+          start_color: Srgba((
+            red: 1.0,
+            green: 0.6,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          end_color: Srgba((
+            red: 1.0,
+            green: 0.1,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          intensity: 3.0,
+          shape: Disc(
+            radius: 0.3,
+          ),
+          blend: Additive,
+          preview: false,
+        ),
+      },
+    ),
+    4294966474: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Smoke 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 2.4, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 8.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 3.0,
+          lifetime_random: 0.2,
+          speed: 0.8,
+          speed_random: 0.3,
+          spread_degrees: 12.0,
+          gravity: (0.0, 0.4, 0.0),
+          drag: 0.0,
+          start_size: 0.4,
+          end_size: 1.4,
+          start_color: Srgba((
+            red: 0.15,
+            green: 0.13,
+            blue: 0.12,
+            alpha: 0.5,
+          )),
+          end_color: Srgba((
+            red: 0.1,
+            green: 0.1,
+            blue: 0.1,
+            alpha: 0.0,
+          )),
+          intensity: 1.0,
+          shape: Point,
+          blend: Alpha,
+          preview: false,
+        ),
+      },
+    ),
+    4294966473: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire Light 1",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.55,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          intensity: 450000.0,
+          range: 16.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 2.6, -12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966472: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Brazier 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 0.0, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.3, 1.3, 1.3),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.5,
+            height: 1.6,
+          ),
+          offset: (0.0, 0.8, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/brazier.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966471: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 1.6, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 70.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 0.7,
+          lifetime_random: 0.2,
+          speed: 1.6,
+          speed_random: 0.3,
+          spread_degrees: 18.0,
+          gravity: (0.0, 1.5, 0.0),
+          drag: 0.0,
+          start_size: 0.35,
+          end_size: 0.05,
+          start_color: Srgba((
+            red: 1.0,
+            green: 0.6,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          end_color: Srgba((
+            red: 1.0,
+            green: 0.1,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          intensity: 3.0,
+          shape: Disc(
+            radius: 0.3,
+          ),
+          blend: Additive,
+          preview: false,
+        ),
+      },
+    ),
+    4294966470: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Smoke 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 2.4, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 8.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 3.0,
+          lifetime_random: 0.2,
+          speed: 0.8,
+          speed_random: 0.3,
+          spread_degrees: 12.0,
+          gravity: (0.0, 0.4, 0.0),
+          drag: 0.0,
+          start_size: 0.4,
+          end_size: 1.4,
+          start_color: Srgba((
+            red: 0.15,
+            green: 0.13,
+            blue: 0.12,
+            alpha: 0.5,
+          )),
+          end_color: Srgba((
+            red: 0.1,
+            green: 0.1,
+            blue: 0.1,
+            alpha: 0.0,
+          )),
+          intensity: 1.0,
+          shape: Point,
+          blend: Alpha,
+          preview: false,
+        ),
+      },
+    ),
+    4294966469: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire Light 2",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.55,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          intensity: 450000.0,
+          range: 16.0,
+          radius: 0.0,
+          shadow_maps_enabled: false,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.5, 2.6, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966468: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Brazier 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 0.0, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.3, 1.3, 1.3),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.5,
+            height: 1.6,
+          ),
+          offset: (0.0, 0.8, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/brazier.glb",
+          scene: 0,
+        ),
+      },
+    ),
+    4294966467: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 1.6, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 70.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 0.7,
+          lifetime_random: 0.2,
+          speed: 1.6,
+          speed_random: 0.3,
+          spread_degrees: 18.0,
+          gravity: (0.0, 1.5, 0.0),
+          drag: 0.0,
+          start_size: 0.35,
+          end_size: 0.05,
+          start_color: Srgba((
+            red: 1.0,
+            green: 0.6,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          end_color: Srgba((
+            red: 1.0,
+            green: 0.1,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          intensity: 3.0,
+          shape: Disc(
+            radius: 0.3,
+          ),
+          blend: Additive,
+          preview: false,
+        ),
+      },
+    ),
+    4294966466: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Smoke 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 2.4, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 8.0,
+          burst_on_start: 0,
+          max_particles: 1000,
+          lifetime: 3.0,
+          lifetime_random: 0.2,
+          speed: 0.8,
+          speed_random: 0.3,
+          spread_degrees: 12.0,
+          gravity: (0.0, 0.4, 0.0),
+          drag: 0.0,
+          start_size: 0.4,
+          end_size: 1.4,
+          start_color: Srgba((
+            red: 0.15,
+            green: 0.13,
+            blue: 0.12,
+            alpha: 0.5,
+          )),
+          end_color: Srgba((
+            red: 0.1,
+            green: 0.1,
+            blue: 0.1,
+            alpha: 0.0,
+          )),
+          intensity: 1.0,
+          shape: Point,
+          blend: Alpha,
+          preview: false,
+        ),
+      },
+    ),
+    4294966465: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Fire Light 3",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.55,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          intensity: 450000.0,
+          range: 16.0,
+          radius: 0.0,
+          shadow_maps_enabled: false,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.5, 2.6, 12.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966464: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-13.2, 0.45, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966463: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-13.0, 0.45, -4.8),
+          rotation: (0.0, 0.17364818, 0.0, 0.9848077),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966462: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.0, 0.45, -5.6),
+          rotation: (0.0, 0.38268346, 0.0, 0.9238795),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966461: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.0, 0.45, 5.0),
+          rotation: (0.0, 0.08715574, 0.0, 0.9961947),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966460: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (12.9, 0.45, 6.2),
+          rotation: (0.0, 0.57357645, 0.0, 0.81915206),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966459: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.0, 0.45, 13.2),
+          rotation: (0.0, 0.25881904, 0.0, 0.9659258),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966458: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Crate 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-6.5, 0.45, 13.0),
+          rotation: (0.0, 0.043619387, 0.0, 0.99904823),
+          scale: (0.9, 0.9, 0.9),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Auto,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.6,
+          restitution: 0.0,
+        ),
+        "editor_physics::RigidBody3d": (
+          kind: Dynamic,
+          mass: 3.0,
+          initial_velocity: (0.0, 0.0, 0.0),
+          linear_damping: 0.8,
+          angular_damping: 0.8,
+          gravity_scale: 1.0,
+          lock_position: (false, false, false),
+          lock_rotation: (false, false, false),
+          ccd: false,
+          can_sleep: true,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/charred_wood.material.ron",
+        ),
+      },
+    ),
+    4294966457: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.6, 0.15, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.5, 0.35, 0.4),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966456: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-9.659504, 0.15, 8.848954),
+          rotation: (0.17676814, 0.32846135, 0.053438406, 0.92628866),
+          scale: (0.7, 0.35, 0.7),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966455: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.1014831, 0.15, -12.551763),
+          rotation: (0.032059617, 0.65540457, -0.01631327, 0.75442094),
+          scale: (0.9, 0.35, 0.4),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966454: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.274873, 0.15, 10.79289),
+          rotation: (0.19161458, 0.84706324, -0.101780675, 0.48518914),
+          scale: (0.5, 0.35, 0.7),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966453: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.899776, 0.15, -2.281617),
+          rotation: (0.026947208, 0.98753595, -0.066644095, 0.14001852),
+          scale: (0.7, 0.35, 0.4),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966452: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (10.631207, 0.15, -6.762945),
+          rotation: (0.07796623, 0.9511142, -0.23708273, -0.18191999),
+          scale: (0.9, 0.35, 0.7),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966451: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.530364, 0.15, 13.133794),
+          rotation: (-0.035077203, 0.83528066, -0.101813786, -0.5391751),
+          scale: (0.5, 0.35, 0.4),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966450: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 7",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-6.038145, 0.15, -11.625438),
+          rotation: (-0.11916441, 0.5982833, -0.2557941, -0.7499508),
+          scale: (0.7, 0.35, 0.7),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966449: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 8",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.83556, 0.15, 4.321981),
+          rotation: (-0.1241743, 0.2774575, -0.071559, -0.9499881),
+          scale: (0.9, 0.35, 0.4),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966448: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Rubble 9",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.570949, 0.15, 5.1895328),
+          rotation: (0.03740263, 0.07371344, 0.14527199, 0.98593277),
+          scale: (0.5, 0.35, 0.7),
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::material_asset::SharedMaterial": (
+          path: "materials/ash_wall.material.ron",
+        ),
+      },
+    ),
+    4294966447: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.6, 0.08, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966446: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (5.715768, 0.08, 3.3),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966445: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.3, 0.08, 5.715768),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966444: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0413345e-16, 0.08, 6.6),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966443: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.3, 0.08, 5.715768),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966442: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-5.715768, 0.08, 3.3),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966441: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-6.6, 0.08, 8.082669e-16),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966440: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 7",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-5.715768, 0.08, -3.3),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966439: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 8",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.3, 0.08, -5.715768),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966438: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 9",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.2124003e-15, 0.08, -6.6),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966437: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 10",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.3, 0.08, -5.715768),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966436: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::name::Name": "Ring Stone 11",
+        "bevy_transform::components::transform::Transform": (
+          translation: (5.715768, 0.08, -3.3),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.35, 0.16, 0.35),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.18,
+            green: 0.16,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.35,
+            blue: 0.06,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.6,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966375: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "HUD",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966374: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD HP",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 22.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.45,
+            blue: 0.4,
+            alpha: 1.0,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 14.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966373: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD MP",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 22.0,
+          color: LinearRgba((
+            red: 0.45,
+            green: 0.65,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 42.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966372: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Class",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 18.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.8,
+            blue: 0.45,
+            alpha: 1.0,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 72.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966371: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Wave",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 24.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.85,
+            blue: 0.6,
+            alpha: 1.0,
+          )),
+          anchor: TopCenter,
+          offset: (0.0, 14.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966370: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Boss",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 20.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.45,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          anchor: TopCenter,
+          offset: (0.0, 48.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966369: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Banner",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 44.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.8,
+            blue: 0.35,
+            alpha: 1.0,
+          )),
+          anchor: Center,
+          offset: (0.0, -60.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966368: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Damage",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 30.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.25,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          anchor: Center,
+          offset: (0.0, 60.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966367: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Abilities",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 20.0,
+          color: LinearRgba((
+            red: 0.9,
+            green: 0.95,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          anchor: BottomCenter,
+          offset: (0.0, 46.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966366: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Gear",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 15.0,
+          color: LinearRgba((
+            red: 0.85,
+            green: 0.85,
+            blue: 0.75,
+            alpha: 1.0,
+          )),
+          anchor: TopRight,
+          offset: (16.0, 14.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966365: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Bag",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "",
+          font_size: 15.0,
+          color: LinearRgba((
+            red: 0.75,
+            green: 0.85,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          anchor: TopRight,
+          offset: (16.0, 140.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966364: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::name::Name": "HUD Hint",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "WASD move   Space/J attack   Q/K + E/L abilities   I bag   1-4 equip   Esc hall",
+          font_size: 14.0,
+          color: LinearRgba((
+            red: 0.6,
+            green: 0.6,
+            blue: 0.6,
+            alpha: 1.0,
+          )),
+          anchor: BottomLeft,
+          offset: (16.0, 14.0),
+          shadow: true,
+          camera: "",
+        ),
+      },
+    ),
+    4294966363: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Director",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/director.rhai",
+          params: ([
+            (
+              name: "waves",
+              value: Number(5.0),
+            ),
+            (
+              name: "camera_offset",
+              value: Vec3((0.0, 13.0, 9.0)),
+            ),
+          ]),
+        ),
+      },
+    ),
+    4294966358: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::name::Name": "Ambience",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+  },
+)

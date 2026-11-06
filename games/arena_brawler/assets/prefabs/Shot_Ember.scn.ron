@@ -1,0 +1,116 @@
+(
+  resources: {},
+  entities: {
+    4294966592: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shot_Ember",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/shot.rhai",
+          params: ([
+            (
+              name: "damage",
+              value: Number(18.0),
+            ),
+            (
+              name: "radius",
+              value: Number(0.8),
+            ),
+            (
+              name: "knockback",
+              value: Number(3.0),
+            ),
+            (
+              name: "slow",
+              value: Number(0.0),
+            ),
+          ]),
+        ),
+      },
+    ),
+    4294966591: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966592),
+        "bevy_ecs::name::Name": "Core",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.4, 0.4, 0.4),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 1.0,
+            green: 0.45,
+            blue: 0.08,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: Srgba((
+            red: 1.0,
+            green: 0.45,
+            blue: 0.08,
+            alpha: 1.0,
+          )),
+          emissive_strength: 8.0,
+          texture: "",
+          unlit: true,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 0.5,
+        ),
+      },
+    ),
+    4294966590: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966592),
+        "bevy_ecs::name::Name": "Trail",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::particles::ParticleEmitter": (
+          emitting: true,
+          rate: 70.0,
+          burst_on_start: 0,
+          max_particles: 300,
+          lifetime: 0.3,
+          lifetime_random: 0.3,
+          speed: 0.3,
+          speed_random: 0.5,
+          spread_degrees: 180.0,
+          gravity: (0.0, 0.5, 0.0),
+          drag: 0.0,
+          start_size: 0.24,
+          end_size: 0.0,
+          start_color: Srgba((
+            red: 1.0,
+            green: 0.5,
+            blue: 0.1,
+            alpha: 1.0,
+          )),
+          end_color: Srgba((
+            red: 1.0,
+            green: 0.15,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          intensity: 2.5,
+          shape: Point,
+          blend: Additive,
+          preview: false,
+        ),
+      },
+    ),
+  },
+)

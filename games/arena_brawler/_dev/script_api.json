@@ -1,0 +1,711 @@
+{
+ "jsonrpc": "2.0",
+ "id": 1,
+ "result": {
+  "callbacks": [
+   "start()",
+   "update(dt)",
+   "on_message(name, data, sender)",
+   "on_collision(other)",
+   "on_trigger(other)"
+  ],
+  "count": 76,
+  "entries": [
+   {
+    "doc": "-1, 0 or +1 from two keys, e.g. axis(\"A\", \"D\") for left / right.",
+    "kind": "function",
+    "name": "axis",
+    "on": "",
+    "signatures": [
+     "axis(negative_key: string, positive_key: string) -> f64"
+    ]
+   },
+   {
+    "doc": "Send a message to every script; they get it next frame in fn on_message(name, data, sender).",
+    "kind": "function",
+    "name": "broadcast",
+    "on": "",
+    "signatures": [
+     "broadcast(message: string, data: Dynamic)"
+    ]
+   },
+   {
+    "doc": "The value limited to min..max.",
+    "kind": "function",
+    "name": "clamp",
+    "on": "",
+    "signatures": [
+     "clamp(value: f64, min: f64, max: f64) -> f64"
+    ]
+   },
+   {
+    "doc": "Cross product: a vector perpendicular to both.",
+    "kind": "function",
+    "name": "cross",
+    "on": "",
+    "signatures": [
+     "cross(a: Vec3, b: Vec3) -> Vec3"
+    ]
+   },
+   {
+    "doc": "The running scene's path relative to assets, e.g. \"scenes/level1.scn.ron\" (empty for an editor scene that was never saved).",
+    "kind": "function",
+    "name": "current_scene",
+    "on": "",
+    "signatures": [
+     "current_scene() -> string"
+    ]
+   },
+   {
+    "doc": "Radians to degrees.",
+    "kind": "function",
+    "name": "deg",
+    "on": "",
+    "signatures": [
+     "deg(radians: f64) -> f64"
+    ]
+   },
+   {
+    "doc": "Seconds since the previous frame: multiply speeds by it for frame-rate-independent movement.",
+    "kind": "function",
+    "name": "delta_time",
+    "on": "",
+    "signatures": [
+     "delta_time() -> f64"
+    ]
+   },
+   {
+    "doc": "Despawn an entity at the end of the frame.",
+    "kind": "function",
+    "name": "destroy",
+    "on": "",
+    "signatures": [
+     "destroy(entity: Entity)"
+    ]
+   },
+   {
+    "doc": "Distance between two points.",
+    "kind": "function",
+    "name": "distance",
+    "on": "",
+    "signatures": [
+     "distance(a: Vec3, b: Vec3) -> f64"
+    ]
+   },
+   {
+    "doc": "Dot product of two vectors (1 = same direction, 0 = perpendicular for unit vectors).",
+    "kind": "function",
+    "name": "dot",
+    "on": "",
+    "signatures": [
+     "dot(a: Vec3, b: Vec3) -> f64"
+    ]
+   },
+   {
+    "doc": "Trigger a built-in game event, e.g. emit(\"play_animation\", \"Door\") or emit(\"burst\", #{ target: \"Sparkle\", count: 40 }).",
+    "kind": "function",
+    "name": "emit",
+    "on": "",
+    "signatures": [
+     "emit(event: string, data: Dynamic)",
+     "emit(event: string)"
+    ]
+   },
+   {
+    "doc": "The first entity with this name, or () when there is none.",
+    "kind": "function",
+    "name": "find",
+    "on": "",
+    "signatures": [
+     "find(name: string) -> Dynamic"
+    ]
+   },
+   {
+    "doc": "An array of the entities whose name starts with the prefix.",
+    "kind": "function",
+    "name": "find_all",
+    "on": "",
+    "signatures": [
+     "find_all(name_prefix: string) -> array"
+    ]
+   },
+   {
+    "doc": "True on the frame a key went down (key names as for key_pressed).",
+    "kind": "function",
+    "name": "key_just_pressed",
+    "on": "",
+    "signatures": [
+     "key_just_pressed(key: string) -> bool"
+    ]
+   },
+   {
+    "doc": "True while a key is held: letters, digits, Space, Enter, Escape, Up/Down/Left/Right, Shift, Ctrl, Alt, or Bevy KeyCode names (F1, ArrowUp...).",
+    "kind": "function",
+    "name": "key_pressed",
+    "on": "",
+    "signatures": [
+     "key_pressed(key: string) -> bool"
+    ]
+   },
+   {
+    "doc": "Blend from a to b by t (0 = a, 1 = b); numbers or vectors.",
+    "kind": "function",
+    "name": "lerp",
+    "on": "",
+    "signatures": [
+     "lerp(a: f64, b: f64, t: f64) -> f64",
+     "lerp(a: Vec3, b: Vec3, t: f64) -> Vec3"
+    ]
+   },
+   {
+    "doc": "Switch to another scene file at the start of the next frame, e.g. load_scene(\"scenes/level2.scn.ron\"). In the editor, Stop returns to the scene you were editing.",
+    "kind": "function",
+    "name": "load_scene",
+    "on": "",
+    "signatures": [
+     "load_scene(path: string)"
+    ]
+   },
+   {
+    "doc": "The larger of two numbers.",
+    "kind": "function",
+    "name": "max",
+    "on": "",
+    "signatures": [
+     "max(a: f64, b: f64) -> f64"
+    ]
+   },
+   {
+    "doc": "The smaller of two numbers.",
+    "kind": "function",
+    "name": "min",
+    "on": "",
+    "signatures": [
+     "min(a: f64, b: f64) -> f64"
+    ]
+   },
+   {
+    "doc": "True on the frame a mouse button went down: Left, Right or Middle.",
+    "kind": "function",
+    "name": "mouse_just_pressed",
+    "on": "",
+    "signatures": [
+     "mouse_just_pressed(button: string) -> bool"
+    ]
+   },
+   {
+    "doc": "True while a mouse button is held: Left, Right or Middle.",
+    "kind": "function",
+    "name": "mouse_pressed",
+    "on": "",
+    "signatures": [
+     "mouse_pressed(button: string) -> bool"
+    ]
+   },
+   {
+    "doc": "A parameter with a default, shown and edited in the Inspector (Script > params), e.g. let speed = param(\"speed\", 3.0).",
+    "kind": "function",
+    "name": "param",
+    "on": "",
+    "signatures": [
+     "param(name: string, default: Dynamic) -> Dynamic"
+    ]
+   },
+   {
+    "doc": "Play a sound file once, e.g. play_sound(\"audio/coin.ogg\").",
+    "kind": "function",
+    "name": "play_sound",
+    "on": "",
+    "signatures": [
+     "play_sound(path: string)"
+    ]
+   },
+   {
+    "doc": "Seconds since Play started.",
+    "kind": "function",
+    "name": "play_time",
+    "on": "",
+    "signatures": [
+     "play_time() -> f64"
+    ]
+   },
+   {
+    "doc": "Degrees to radians.",
+    "kind": "function",
+    "name": "rad",
+    "on": "",
+    "signatures": [
+     "rad(degrees: f64) -> f64"
+    ]
+   },
+   {
+    "doc": "A random number in 0..1.",
+    "kind": "function",
+    "name": "random",
+    "on": "",
+    "signatures": [
+     "random() -> f64"
+    ]
+   },
+   {
+    "doc": "A random number in min..max.",
+    "kind": "function",
+    "name": "random_range",
+    "on": "",
+    "signatures": [
+     "random_range(min: f64, max: f64) -> f64"
+    ]
+   },
+   {
+    "doc": "Cast a ray: #{ hit, point, normal, distance, entity } (entity is () when nothing was hit); optionally an entity to ignore.",
+    "kind": "function",
+    "name": "raycast",
+    "on": "",
+    "signatures": [
+     "raycast(origin: Vec3, direction: Vec3, max_distance: i64) -> map",
+     "raycast(origin: Vec3, direction: Vec3, max_distance: f64, ignore: Entity) -> map",
+     "raycast(origin: Vec3, direction: Vec3, max_distance: i64, ignore: Entity) -> map",
+     "raycast(origin: Vec3, direction: Vec3, max_distance: f64) -> map"
+    ]
+   },
+   {
+    "doc": "Start the current scene over (e.g. after game over), as it was when it was loaded.",
+    "kind": "function",
+    "name": "reload_scene",
+    "on": "",
+    "signatures": [
+     "reload_scene()"
+    ]
+   },
+   {
+    "doc": "Send a message to one entity (or the entity with that name); its script gets it next frame in fn on_message(name, data, sender).",
+    "kind": "function",
+    "name": "send",
+    "on": "",
+    "signatures": [
+     "send(to: string, message: string, data: Dynamic)",
+     "send(to: Entity, message: string, data: Dynamic)"
+    ]
+   },
+   {
+    "doc": "Set the text of the HudText entity with this name.",
+    "kind": "function",
+    "name": "set_text",
+    "on": "",
+    "signatures": [
+     "set_text(target: string, text: Dynamic)"
+    ]
+   },
+   {
+    "doc": "Spawn a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position. Returns the entity.",
+    "kind": "function",
+    "name": "spawn",
+    "on": "",
+    "signatures": [
+     "spawn(kind_or_model: string) -> Entity",
+     "spawn(kind_or_model: string, position: Vec3) -> Entity"
+    ]
+   },
+   {
+    "doc": "Seconds since the app started.",
+    "kind": "function",
+    "name": "time",
+    "on": "",
+    "signatures": [
+     "time() -> f64"
+    ]
+   },
+   {
+    "doc": "A 3D vector: vec3(x, y, z), or vec3(v) for all three. Supports + - * /, .x .y .z, length(), normalized().",
+    "kind": "function",
+    "name": "vec3",
+    "on": "",
+    "signatures": [
+     "vec3(x: f64, y: f64, z: f64) -> Vec3",
+     "vec3(value: f64) -> Vec3",
+     "vec3(x: i64, y: i64, z: i64) -> Vec3"
+    ]
+   },
+   {
+    "doc": "Add a component with its default values, by name (\"PointLight\").",
+    "kind": "method",
+    "name": "add",
+    "on": "Entity",
+    "signatures": [
+     "add(component: string)"
+    ]
+   },
+   {
+    "doc": "An instant change of a rigid body's spin (world space).",
+    "kind": "method",
+    "name": "apply_angular_impulse",
+    "on": "Entity",
+    "signatures": [
+     "apply_angular_impulse(impulse: Vec3)"
+    ]
+   },
+   {
+    "doc": "Push a rigid body for this frame (world space; call it every frame).",
+    "kind": "method",
+    "name": "apply_force",
+    "on": "Entity",
+    "signatures": [
+     "apply_force(force: Vec3)"
+    ]
+   },
+   {
+    "doc": "An instant change of a rigid body's momentum (world space).",
+    "kind": "method",
+    "name": "apply_impulse",
+    "on": "Entity",
+    "signatures": [
+     "apply_impulse(impulse: Vec3)"
+    ]
+   },
+   {
+    "doc": "Turn a rigid body for this frame (world space; call it every frame).",
+    "kind": "method",
+    "name": "apply_torque",
+    "on": "Entity",
+    "signatures": [
+     "apply_torque(torque: Vec3)"
+    ]
+   },
+   {
+    "doc": "World distance to another entity.",
+    "kind": "method",
+    "name": "distance_to",
+    "on": "Entity",
+    "signatures": [
+     "distance_to(other: Entity) -> f64"
+    ]
+   },
+   {
+    "doc": "A component as a map, or () when missing, e.g. this.get(\"PointLight\").intensity.",
+    "kind": "method",
+    "name": "get",
+    "on": "Entity",
+    "signatures": [
+     "get(component: string) -> Dynamic"
+    ]
+   },
+   {
+    "doc": "Whether a custom variable (this.anything = ...) has been set.",
+    "kind": "method",
+    "name": "has",
+    "on": "Entity",
+    "signatures": [
+     "has(variable: string) -> bool"
+    ]
+   },
+   {
+    "doc": "Whether the entity has the component.",
+    "kind": "method",
+    "name": "has_component",
+    "on": "Entity",
+    "signatures": [
+     "has_component(component: string) -> bool"
+    ]
+   },
+   {
+    "doc": "Character controller: jump when standing on something.",
+    "kind": "method",
+    "name": "jump",
+    "on": "Entity",
+    "signatures": [
+     "jump()"
+    ]
+   },
+   {
+    "doc": "Turn to face a point.",
+    "kind": "method",
+    "name": "look_at",
+    "on": "Entity",
+    "signatures": [
+     "look_at(point: Vec3)"
+    ]
+   },
+   {
+    "doc": "Character controller: walk in a direction this frame (world space).",
+    "kind": "method",
+    "name": "move",
+    "on": "Entity",
+    "signatures": [
+     "move(direction: Vec3)"
+    ]
+   },
+   {
+    "doc": "Remove a component.",
+    "kind": "method",
+    "name": "remove",
+    "on": "Entity",
+    "signatures": [
+     "remove(component: string)"
+    ]
+   },
+   {
+    "doc": "Rotate around the local X axis (pitch) by degrees.",
+    "kind": "method",
+    "name": "rotate_x",
+    "on": "Entity",
+    "signatures": [
+     "rotate_x(degrees: f64)"
+    ]
+   },
+   {
+    "doc": "Rotate around the local Y axis (yaw) by degrees.",
+    "kind": "method",
+    "name": "rotate_y",
+    "on": "Entity",
+    "signatures": [
+     "rotate_y(degrees: f64)"
+    ]
+   },
+   {
+    "doc": "Rotate around the local Z axis (roll) by degrees.",
+    "kind": "method",
+    "name": "rotate_z",
+    "on": "Entity",
+    "signatures": [
+     "rotate_z(degrees: f64)"
+    ]
+   },
+   {
+    "doc": "Merge fields into a component (added from its defaults when missing), e.g. this.set(\"MaterialSpec\", #{ metallic: 1.0 }).",
+    "kind": "method",
+    "name": "set",
+    "on": "Entity",
+    "signatures": [
+     "set(component: string, fields: Dynamic)"
+    ]
+   },
+   {
+    "doc": "The value as text (print does this for you).",
+    "kind": "method",
+    "name": "to_string",
+    "on": "Entity",
+    "signatures": [
+     "to_string() -> string"
+    ]
+   },
+   {
+    "doc": "Move by an offset along the world axes.",
+    "kind": "method",
+    "name": "translate",
+    "on": "Entity",
+    "signatures": [
+     "translate(offset: Vec3)"
+    ]
+   },
+   {
+    "doc": "Move by an offset along the entity's own axes.",
+    "kind": "method",
+    "name": "translate_local",
+    "on": "Entity",
+    "signatures": [
+     "translate_local(offset: Vec3)"
+    ]
+   },
+   {
+    "doc": "Length of the vector.",
+    "kind": "method",
+    "name": "length",
+    "on": "Vec3",
+    "signatures": [
+     "length() -> f64"
+    ]
+   },
+   {
+    "doc": "The vector scaled to length 1 (same direction).",
+    "kind": "method",
+    "name": "normalized",
+    "on": "Vec3",
+    "signatures": [
+     "normalized() -> Vec3"
+    ]
+   },
+   {
+    "doc": "The value as text with type details.",
+    "kind": "method",
+    "name": "to_debug",
+    "on": "Vec3",
+    "signatures": [
+     "to_debug() -> string"
+    ]
+   },
+   {
+    "doc": "The value as text (print does this for you).",
+    "kind": "method",
+    "name": "to_string",
+    "on": "Vec3",
+    "signatures": [
+     "to_string() -> string"
+    ]
+   },
+   {
+    "doc": "Rigid body spin (world space, radians per second); get / set.",
+    "kind": "property",
+    "name": "angular_velocity",
+    "on": "Entity",
+    "signatures": [
+     "Entity.angular_velocity: Vec3"
+    ]
+   },
+   {
+    "doc": "The MaterialSpec base color as vec3 rgb 0..1; get / set.",
+    "kind": "property",
+    "name": "color",
+    "on": "Entity",
+    "signatures": [
+     "Entity.color: Vec3"
+    ]
+   },
+   {
+    "doc": "False once the entity has been despawned.",
+    "kind": "property",
+    "name": "exists",
+    "on": "Entity",
+    "signatures": [
+     "Entity.exists: bool"
+    ]
+   },
+   {
+    "doc": "The direction the entity faces (its -Z axis), world space.",
+    "kind": "property",
+    "name": "forward",
+    "on": "Entity",
+    "signatures": [
+     "Entity.forward: Vec3"
+    ]
+   },
+   {
+    "doc": "Character controller: true while standing on something.",
+    "kind": "property",
+    "name": "grounded",
+    "on": "Entity",
+    "signatures": [
+     "Entity.grounded: bool"
+    ]
+   },
+   {
+    "doc": "The entity's id (a number).",
+    "kind": "property",
+    "name": "id",
+    "on": "Entity",
+    "signatures": [
+     "Entity.id: i64"
+    ]
+   },
+   {
+    "doc": "The entity's name.",
+    "kind": "property",
+    "name": "name",
+    "on": "Entity",
+    "signatures": [
+     "Entity.name: ImmutableString"
+    ]
+   },
+   {
+    "doc": "Local position (relative to the parent); get / set.",
+    "kind": "property",
+    "name": "position",
+    "on": "Entity",
+    "signatures": [
+     "Entity.position: Vec3"
+    ]
+   },
+   {
+    "doc": "The entity's right (+X axis), world space.",
+    "kind": "property",
+    "name": "right",
+    "on": "Entity",
+    "signatures": [
+     "Entity.right: Vec3"
+    ]
+   },
+   {
+    "doc": "Local rotation as Euler degrees (x = pitch, y = yaw, z = roll); get / set.",
+    "kind": "property",
+    "name": "rotation",
+    "on": "Entity",
+    "signatures": [
+     "Entity.rotation: Vec3"
+    ]
+   },
+   {
+    "doc": "Local scale; get / set.",
+    "kind": "property",
+    "name": "scale",
+    "on": "Entity",
+    "signatures": [
+     "Entity.scale: Vec3"
+    ]
+   },
+   {
+    "doc": "The entity's up (+Y axis), world space.",
+    "kind": "property",
+    "name": "up",
+    "on": "Entity",
+    "signatures": [
+     "Entity.up: Vec3"
+    ]
+   },
+   {
+    "doc": "Rigid body velocity (world space); get / set.",
+    "kind": "property",
+    "name": "velocity",
+    "on": "Entity",
+    "signatures": [
+     "Entity.velocity: Vec3"
+    ]
+   },
+   {
+    "doc": "Shown or hidden; get / set.",
+    "kind": "property",
+    "name": "visible",
+    "on": "Entity",
+    "signatures": [
+     "Entity.visible: bool"
+    ]
+   },
+   {
+    "doc": "Position in world space (as of the last frame).",
+    "kind": "property",
+    "name": "world_position",
+    "on": "Entity",
+    "signatures": [
+     "Entity.world_position: Vec3"
+    ]
+   },
+   {
+    "doc": "The vector's X component.",
+    "kind": "property",
+    "name": "x",
+    "on": "Vec3",
+    "signatures": [
+     "Vec3.x: f64"
+    ]
+   },
+   {
+    "doc": "The vector's Y component (up).",
+    "kind": "property",
+    "name": "y",
+    "on": "Vec3",
+    "signatures": [
+     "Vec3.y: f64"
+    ]
+   },
+   {
+    "doc": "The vector's Z component.",
+    "kind": "property",
+    "name": "z",
+    "on": "Vec3",
+    "signatures": [
+     "Vec3.z: f64"
+    ]
+   }
+  ],
+  "note": "Methods and properties are on `this` and on other entities (on: Entity) or on vectors (on: Vec3). See docs/SCRIPTING.md."
+ },
+ "_ms": 14
+}

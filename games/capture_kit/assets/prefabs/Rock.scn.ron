@@ -1,0 +1,48 @@
+(
+  resources: {},
+  entities: {
+    8589933907: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: ConvexFromMesh,
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::GltfModel": (
+          path: "models/rock.glb",
+          scene: 0,
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/node.rhai",
+          params: ([
+            (
+              name: "kind",
+              value: Text("rock"),
+            ),
+            (
+              name: "hp",
+              value: Number(360.0),
+            ),
+            (
+              name: "defense",
+              value: Number(4.0),
+            ),
+            (
+              name: "respawn",
+              value: Number(45.0),
+            ),
+          ]),
+        ),
+      },
+    ),
+  },
+)

@@ -1,0 +1,660 @@
+{
+ "jsonrpc": "2.0",
+ "id": 1,
+ "result": [
+  {
+   "help": "List every editor.* method with its description and whether it changes the scene.",
+   "implemented": true,
+   "method": "editor.help",
+   "mutates_scene": false,
+   "params": {
+    "properties": {},
+    "type": "object"
+   }
+  },
+  {
+   "help": "Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, selection, editor camera pose and undo/redo depth. While playing, `running_scene` is the scene the game runs (a script's load_scene switches it; Stop returns to the open scene). Call this first to orient yourself.",
+   "implemented": true,
+   "method": "editor.info",
+   "mutates_scene": false,
+   "params": {
+    "properties": {},
+    "type": "object"
+   }
+  },
+  {
+   "help": "The scene hierarchy as a nested tree: {entities: [{id, name, components?, children: [...]}], count, total, truncated}. By default only scene entities (what gets saved) are listed; all=true adds engine/editor entities (and the contents of loaded models).",
+   "implemented": true,
+   "method": "editor.scene_tree",
+   "mutates_scene": false,
+   "params": {
+    "properties": {
+     "all": {
+      "description": "Also include non-scene entities (engine, editor UI, cameras the editor owns). Default false.",
+      "type": "boolean"
+     },
+     "components": {
+      "description": "Include each entity's component short names (only saved scene components unless all=true). Default false.",
+      "type": "boolean"
+     },
+     "max_entities": {
+      "description": "Stop after this many entities (default 1000); the result says if it was truncated.",
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "help": "Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}].",
+   "implemented": true,
+   "method": "editor.find",
+   "mutates_scene": false,
+   "params": {
+    "properties": {
+     "component": {
+      "description": "Only entities with this component (short name like 'PointLight' or full type path).",
+      "type": "string"
+     },
+     "limit": {
+      "description": "Maximum results (default 100).",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "name": {
+      "description": "Case-insensitive substring of the entity name.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "help": "Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts (null if the type is not reflected).",
+   "implemented": true,
+   "method": "editor.entity",
+   "mutates_scene": false,
+   "params": {
+    "properties": {
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to inspect.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "required": [
+     "entity"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, torus) get their own StandardMaterial; color sets its base color (or the light color for lights). kind=model loads a glTF scene from path. environment adds sky/ambient lighting. Returns {id, name}.",
+   "implemented": true,
+   "method": "editor.spawn",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "color": {
+      "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Base color for meshes, light color for lights.",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 3,
+      "type": [
+       "string",
+       "array"
+      ]
+     },
+     "kind": {
+      "description": "What to spawn.",
+      "enum": [
+       "cube",
+       "sphere",
+       "plane",
+       "cylinder",
+       "capsule",
+       "cone",
+       "torus",
+       "empty",
+       "directional_light",
+       "point_light",
+       "spot_light",
+       "camera",
+       "environment",
+       "model"
+      ],
+      "type": "string"
+     },
+     "name": {
+      "description": "Entity name (default: derived from kind).",
+      "type": "string"
+     },
+     "parent": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Parent entity (default: scene root).",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "path": {
+      "description": "kind=model only: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'.",
+      "type": "string"
+     },
+     "position": {
+      "description": "Local position [x, y, z] (default [0, 0, 0]).",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+     },
+     "rotation": {
+      "description": "Euler degrees [pitch, yaw, roll], applied YXZ.",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+     },
+     "scale": {
+      "description": "[x, y, z], or one number for uniform scale.",
+      "items": {
+       "type": "number"
+      },
+      "type": [
+       "array",
+       "number"
+      ]
+     },
+     "select": {
+      "description": "Select the new entity (default true).",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Delete entities together with all their children. Pass entity or entities. Returns {deleted: count}.",
+   "implemented": true,
+   "method": "editor.delete",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entities": {
+      "description": "Entities: numeric ids, names or 'Parent/Child' paths. Several entities to delete.",
+      "items": {
+       "type": [
+        "integer",
+        "string"
+       ]
+      },
+      "type": "array"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). One entity to delete.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "help": "Save an entity and its children as a prefab file (assets/prefabs/<Name>.scn.ron, a unique name) and replace it with an instance of that prefab, like dragging it into Unity's Project window. Undoable. Returns {path, instance: {id, name}}. Place more copies with editor.spawn kind=prefab path=<path>.",
+   "implemented": true,
+   "method": "editor.create_prefab",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The root of the object tree to turn into a prefab.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "help": "Turn a prefab instance into ordinary objects of the scene, saved with it (later prefab changes no longer reach them). The prefab's root object takes the instance's place, name and transform, so the id changes. Undoable. Returns {unpacked: {id, name}}.",
+   "implemented": true,
+   "method": "editor.unpack_prefab",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The prefab instance (an entity with a Prefab component).",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "help": "A prefab instance's overrides, like Unity's: changes made to the objects inside the instance (any edit: set_component, set_transform, set_material, the Inspector, the gizmo) are saved with the scene as overrides and re-applied whenever the prefab spawns. Objects added under the instance's objects (spawn with a parent inside it) and deleted prefab objects are overrides too. action=list (default) returns {instance, prefab, overrides: [{object, component, removed}], added_objects: [{entity, under}], removed_objects: [path]} (object / under = path below the instance, e.g. 'Lamp/Bulb'); revert drops them (back to the prefab: added objects go, deleted ones return); apply writes the instance, added objects included, into the prefab file so every instance gets the changes (prefabs with one root object). Revert and apply are undoable.",
+   "implemented": true,
+   "method": "editor.prefab_overrides",
+   "mutates_scene": false,
+   "params": {
+    "properties": {
+     "action": {
+      "description": "What to do (default list).",
+      "enum": [
+       "list",
+       "revert",
+       "apply"
+      ],
+      "type": "string"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The prefab instance, or any object inside it.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "required": [
+     "entity"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Duplicate entities including their children and components; the copies get the same parent and become the selection. Pass entity or entities. Returns {ids: [new ids]}.",
+   "implemented": true,
+   "method": "editor.duplicate",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entities": {
+      "description": "Entities: numeric ids, names or 'Parent/Child' paths. Several entities to duplicate.",
+      "items": {
+       "type": [
+        "integer",
+        "string"
+       ]
+      },
+      "type": "array"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). One entity to duplicate.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "help": "Rename an entity (sets its Name component).",
+   "implemented": true,
+   "method": "editor.rename",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to rename.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "name": {
+      "description": "New name.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "entity",
+     "name"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Move an entity under a new parent (null = scene root), optionally at a sibling index. The world transform is kept, so the entity does not jump.",
+   "implemented": true,
+   "method": "editor.reparent",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to move.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "index": {
+      "description": "Position among the new parent's children (default: last).",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "parent": {
+      "description": "New parent entity (id, name or path), or null to make it a root entity.",
+      "type": [
+       "integer",
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "entity"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Set an entity's local transform (relative to its parent). Any of position, rotation (Euler degrees, YXZ), scale; look_at turns it to face a point or entity. relative=true adds position/rotation to the current values and multiplies scale. Returns the new {position, rotation, scale}.",
+   "implemented": true,
+   "method": "editor.set_transform",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to move.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "look_at": {
+      "description": "Rotate so the entity's forward (-Z) faces this world point [x, y, z] or entity. Applied after position.",
+      "items": {
+       "type": "number"
+      },
+      "type": [
+       "array",
+       "integer",
+       "string"
+      ]
+     },
+     "position": {
+      "description": "Local position [x, y, z].",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+     },
+     "relative": {
+      "description": "Add to position/rotation and multiply scale instead of replacing them. Default false.",
+      "type": "boolean"
+     },
+     "rotation": {
+      "description": "Euler degrees [pitch, yaw, roll], applied YXZ.",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+     },
+     "scale": {
+      "description": "[x, y, z], or one number for uniform scale.",
+      "items": {
+       "type": "number"
+      },
+      "type": [
+       "array",
+       "number"
+      ]
+     }
+    },
+    "required": [
+     "entity"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Set a component's value on an entity (inserted if missing). component is a short name ('PointLight') or full type path; value is Bevy reflect JSON. With merge=true (default) value is deep-merged into the current (or default) value, so you can pass only the fields to change, e.g. {\"intensity\": 2000}. Use editor.entity to see current values and formats.",
+   "implemented": true,
+   "method": "editor.set_component",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "component": {
+      "description": "Component short name like 'PointLight' or full type path like 'bevy_light::point_light::PointLight'.",
+      "type": "string"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Target entity.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "merge": {
+      "description": "Deep-merge value into the current value (default true). false replaces the whole component.",
+      "type": "boolean"
+     },
+     "value": {
+      "description": "Component value in Bevy reflect JSON: Vec3 = [x, y, z], Quat = [x, y, z, w], Color = {'Srgba': {'red': 1, 'green': 0, 'blue': 0, 'alpha': 1}} (with double quotes in real JSON), enums = {'Variant': {...}} or 'Variant'."
+     }
+    },
+    "required": [
+     "entity",
+     "component",
+     "value"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Add a component to an entity. Without value it gets its default; a given value is merged over the default. Fails if the type is not a reflected component (see editor.component_types).",
+   "implemented": true,
+   "method": "editor.add_component",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "component": {
+      "description": "Component short name or full type path.",
+      "type": "string"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Target entity.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "value": {
+      "description": "Optional initial value (Bevy reflect JSON), merged over the default."
+     }
+    },
+    "required": [
+     "entity",
+     "component"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Remove a component from an entity.",
+   "implemented": true,
+   "method": "editor.remove_component",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "component": {
+      "description": "Component short name or full type path.",
+      "type": "string"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Target entity.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "required": [
+     "entity",
+     "component"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Edit the StandardMaterial of a mesh entity. Only the given properties change. If the material is shared with other entities (including a .material.ron file) it is copied first, so only this entity changes. Pass asset to use a shared material file instead: every object using that file changes when the file does.",
+   "implemented": true,
+   "method": "editor.set_material",
+   "mutates_scene": true,
+   "params": {
+    "properties": {
+     "asset": {
+      "description": "Shared material file relative to assets/, e.g. 'materials/gold.material.ron' (other properties are ignored).",
+      "type": "string"
+     },
+     "color": {
+      "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Base color.",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 3,
+      "type": [
+       "string",
+       "array"
+      ]
+     },
+     "double_sided": {
+      "description": "Render back faces too (also disables back-face culling).",
+      "type": "boolean"
+     },
+     "emissive": {
+      "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Emitted light color (black = none).",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 3,
+      "type": [
+       "string",
+       "array"
+      ]
+     },
+     "emissive_strength": {
+      "description": "Multiplier for emissive (e.g. 1..50 for a visible glow with bloom).",
+      "type": "number"
+     },
+     "entity": {
+      "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Mesh entity whose material to edit.",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "metallic": {
+      "description": "0 (dielectric) .. 1 (metal).",
+      "type": "number"
+     },
+     "roughness": {
+      "description": "Perceptual roughness 0 (mirror) .. 1 (matte).",
+      "type": "number"
+     },
+     "texture": {
+      "description": "Base color texture path relative to assets/ (e.g. 'textures/brick.png'); empty string or null removes it.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "transparent": {
+      "description": "Alpha blending on (use with a color alpha below 1).",
+      "type": "boolean"
+     },
+     "unlit": {
+      "description": "Ignore lighting (flat color).",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "entity"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "help": "Change a shared material file (*.material.ron, like Unity's .mat): every object using it updates. Only the given properties change. The file is written at once and the change is one undo step (editor.undo writes the old file back). Returns {path, material, objects_using_it}. To change one object only, use editor.set_material.",
+   "implemented": true,
+   "method": "editor.edit_material_file",
+   "mutates_scene": false,
+   "params": {
+    "properties": {
+     "color": {
+      "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Base color.",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 3,
+      "type": [
+       "string",
+       "array"
+      ]
+     },
+     "double_sided": {
+      "description": "Render back faces too.",
+      "type": "boolean"
+     },
+     "emissive": {
+      "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Emitted light color (black = none).",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 3,
+      "type": [
+       "string",
+       "array"
+      ]
+     },
+     "emissive_strength": {
+      "description": "Multiplier for emissive.",
+      "type": "number"
+     },
+     "metallic": {
+      "description": "0 (dielectric) .. 1 (metal).",
+      "type": "number"
+     },
+     "path": {
+      "description": "Material file relative to assets/, e.g. 'materials/gold.material.ron'.",
+      "type": "string"
+     },
+     "roughness": {
+      "description": "Perceptual roughness 0 (mirror) .. 1 (matte).",
+      "type": "number"
+     },
+     "texture": {
+      "description": "Base color texture relative to assets/; empty string or null removes it.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+

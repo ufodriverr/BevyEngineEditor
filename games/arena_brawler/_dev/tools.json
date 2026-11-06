@@ -1,0 +1,1601 @@
+[
+  {
+    "description": "List every editor.* method with its description and whether it changes the scene.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_help"
+  },
+  {
+    "description": "Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, selection, editor camera pose and undo/redo depth. While playing, `running_scene` is the scene the game runs (a script's load_scene switches it; Stop returns to the open scene). Call this first to orient yourself.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_info"
+  },
+  {
+    "description": "The scene hierarchy as a nested tree: {entities: [{id, name, components?, children: [...]}], count, total, truncated}. By default only scene entities (what gets saved) are listed; all=true adds engine/editor entities (and the contents of loaded models).",
+    "inputSchema": {
+      "properties": {
+        "all": {
+          "description": "Also include non-scene entities (engine, editor UI, cameras the editor owns). Default false.",
+          "type": "boolean"
+        },
+        "components": {
+          "description": "Include each entity's component short names (only saved scene components unless all=true). Default false.",
+          "type": "boolean"
+        },
+        "max_entities": {
+          "description": "Stop after this many entities (default 1000); the result says if it was truncated.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_scene_tree"
+  },
+  {
+    "description": "Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}].",
+    "inputSchema": {
+      "properties": {
+        "component": {
+          "description": "Only entities with this component (short name like 'PointLight' or full type path).",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum results (default 100).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Case-insensitive substring of the entity name.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_find"
+  },
+  {
+    "description": "Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts (null if the type is not reflected).",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to inspect.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "name": "editor_entity"
+  },
+  {
+    "description": "Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, torus) get their own StandardMaterial; color sets its base color (or the light color for lights). kind=model loads a glTF scene from path. environment adds sky/ambient lighting. Returns {id, name}.",
+    "inputSchema": {
+      "properties": {
+        "color": {
+          "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Base color for meshes, light color for lights.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 3,
+          "type": [
+            "string",
+            "array"
+          ]
+        },
+        "kind": {
+          "description": "What to spawn.",
+          "enum": [
+            "cube",
+            "sphere",
+            "plane",
+            "cylinder",
+            "capsule",
+            "cone",
+            "torus",
+            "empty",
+            "directional_light",
+            "point_light",
+            "spot_light",
+            "camera",
+            "environment",
+            "model"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Entity name (default: derived from kind).",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Parent entity (default: scene root).",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "path": {
+          "description": "kind=model only: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'.",
+          "type": "string"
+        },
+        "position": {
+          "description": "Local position [x, y, z] (default [0, 0, 0]).",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "rotation": {
+          "description": "Euler degrees [pitch, yaw, roll], applied YXZ.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "scale": {
+          "description": "[x, y, z], or one number for uniform scale.",
+          "items": {
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "number"
+          ]
+        },
+        "select": {
+          "description": "Select the new entity (default true).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "name": "editor_spawn"
+  },
+  {
+    "description": "Delete entities together with all their children. Pass entity or entities. Returns {deleted: count}.",
+    "inputSchema": {
+      "properties": {
+        "entities": {
+          "description": "Entities: numeric ids, names or 'Parent/Child' paths. Several entities to delete.",
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). One entity to delete.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_delete"
+  },
+  {
+    "description": "Save an entity and its children as a prefab file (assets/prefabs/<Name>.scn.ron, a unique name) and replace it with an instance of that prefab, like dragging it into Unity's Project window. Undoable. Returns {path, instance: {id, name}}. Place more copies with editor.spawn kind=prefab path=<path>.",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The root of the object tree to turn into a prefab.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_create_prefab"
+  },
+  {
+    "description": "Turn a prefab instance into ordinary objects of the scene, saved with it (later prefab changes no longer reach them). The prefab's root object takes the instance's place, name and transform, so the id changes. Undoable. Returns {unpacked: {id, name}}.",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The prefab instance (an entity with a Prefab component).",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_unpack_prefab"
+  },
+  {
+    "description": "A prefab instance's overrides, like Unity's: changes made to the objects inside the instance (any edit: set_component, set_transform, set_material, the Inspector, the gizmo) are saved with the scene as overrides and re-applied whenever the prefab spawns. Objects added under the instance's objects (spawn with a parent inside it) and deleted prefab objects are overrides too. action=list (default) returns {instance, prefab, overrides: [{object, component, removed}], added_objects: [{entity, under}], removed_objects: [path]} (object / under = path below the instance, e.g. 'Lamp/Bulb'); revert drops them (back to the prefab: added objects go, deleted ones return); apply writes the instance, added objects included, into the prefab file so every instance gets the changes (prefabs with one root object). Revert and apply are undoable.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "description": "What to do (default list).",
+          "enum": [
+            "list",
+            "revert",
+            "apply"
+          ],
+          "type": "string"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The prefab instance, or any object inside it.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "name": "editor_prefab_overrides"
+  },
+  {
+    "description": "Duplicate entities including their children and components; the copies get the same parent and become the selection. Pass entity or entities. Returns {ids: [new ids]}.",
+    "inputSchema": {
+      "properties": {
+        "entities": {
+          "description": "Entities: numeric ids, names or 'Parent/Child' paths. Several entities to duplicate.",
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). One entity to duplicate.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_duplicate"
+  },
+  {
+    "description": "Rename an entity (sets its Name component).",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to rename.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "name": {
+          "description": "New name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entity",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "editor_rename"
+  },
+  {
+    "description": "Move an entity under a new parent (null = scene root), optionally at a sibling index. The world transform is kept, so the entity does not jump.",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to move.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "index": {
+          "description": "Position among the new parent's children (default: last).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parent": {
+          "description": "New parent entity (id, name or path), or null to make it a root entity.",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "name": "editor_reparent"
+  },
+  {
+    "description": "Set an entity's local transform (relative to its parent). Any of position, rotation (Euler degrees, YXZ), scale; look_at turns it to face a point or entity. relative=true adds position/rotation to the current values and multiplies scale. Returns the new {position, rotation, scale}.",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). The entity to move.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "look_at": {
+          "description": "Rotate so the entity's forward (-Z) faces this world point [x, y, z] or entity. Applied after position.",
+          "items": {
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "integer",
+            "string"
+          ]
+        },
+        "position": {
+          "description": "Local position [x, y, z].",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "relative": {
+          "description": "Add to position/rotation and multiply scale instead of replacing them. Default false.",
+          "type": "boolean"
+        },
+        "rotation": {
+          "description": "Euler degrees [pitch, yaw, roll], applied YXZ.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "scale": {
+          "description": "[x, y, z], or one number for uniform scale.",
+          "items": {
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "number"
+          ]
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "name": "editor_set_transform"
+  },
+  {
+    "description": "Set a component's value on an entity (inserted if missing). component is a short name ('PointLight') or full type path; value is Bevy reflect JSON. With merge=true (default) value is deep-merged into the current (or default) value, so you can pass only the fields to change, e.g. {\"intensity\": 2000}. Use editor.entity to see current values and formats.",
+    "inputSchema": {
+      "properties": {
+        "component": {
+          "description": "Component short name like 'PointLight' or full type path like 'bevy_light::point_light::PointLight'.",
+          "type": "string"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Target entity.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "merge": {
+          "description": "Deep-merge value into the current value (default true). false replaces the whole component.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "Component value in Bevy reflect JSON: Vec3 = [x, y, z], Quat = [x, y, z, w], Color = {'Srgba': {'red': 1, 'green': 0, 'blue': 0, 'alpha': 1}} (with double quotes in real JSON), enums = {'Variant': {...}} or 'Variant'."
+        }
+      },
+      "required": [
+        "entity",
+        "component",
+        "value"
+      ],
+      "type": "object"
+    },
+    "name": "editor_set_component"
+  },
+  {
+    "description": "Add a component to an entity. Without value it gets its default; a given value is merged over the default. Fails if the type is not a reflected component (see editor.component_types).",
+    "inputSchema": {
+      "properties": {
+        "component": {
+          "description": "Component short name or full type path.",
+          "type": "string"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Target entity.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "value": {
+          "description": "Optional initial value (Bevy reflect JSON), merged over the default."
+        }
+      },
+      "required": [
+        "entity",
+        "component"
+      ],
+      "type": "object"
+    },
+    "name": "editor_add_component"
+  },
+  {
+    "description": "Remove a component from an entity.",
+    "inputSchema": {
+      "properties": {
+        "component": {
+          "description": "Component short name or full type path.",
+          "type": "string"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Target entity.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "entity",
+        "component"
+      ],
+      "type": "object"
+    },
+    "name": "editor_remove_component"
+  },
+  {
+    "description": "Edit the StandardMaterial of a mesh entity. Only the given properties change. If the material is shared with other entities (including a .material.ron file) it is copied first, so only this entity changes. Pass asset to use a shared material file instead: every object using that file changes when the file does.",
+    "inputSchema": {
+      "properties": {
+        "asset": {
+          "description": "Shared material file relative to assets/, e.g. 'materials/gold.material.ron' (other properties are ignored).",
+          "type": "string"
+        },
+        "color": {
+          "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Base color.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 3,
+          "type": [
+            "string",
+            "array"
+          ]
+        },
+        "double_sided": {
+          "description": "Render back faces too (also disables back-face culling).",
+          "type": "boolean"
+        },
+        "emissive": {
+          "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Emitted light color (black = none).",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 3,
+          "type": [
+            "string",
+            "array"
+          ]
+        },
+        "emissive_strength": {
+          "description": "Multiplier for emissive (e.g. 1..50 for a visible glow with bloom).",
+          "type": "number"
+        },
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Mesh entity whose material to edit.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "metallic": {
+          "description": "0 (dielectric) .. 1 (metal).",
+          "type": "number"
+        },
+        "roughness": {
+          "description": "Perceptual roughness 0 (mirror) .. 1 (matte).",
+          "type": "number"
+        },
+        "texture": {
+          "description": "Base color texture path relative to assets/ (e.g. 'textures/brick.png'); empty string or null removes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transparent": {
+          "description": "Alpha blending on (use with a color alpha below 1).",
+          "type": "boolean"
+        },
+        "unlit": {
+          "description": "Ignore lighting (flat color).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "name": "editor_set_material"
+  },
+  {
+    "description": "Change a shared material file (*.material.ron, like Unity's .mat): every object using it updates. Only the given properties change. The file is written at once and the change is one undo step (editor.undo writes the old file back). Returns {path, material, objects_using_it}. To change one object only, use editor.set_material.",
+    "inputSchema": {
+      "properties": {
+        "color": {
+          "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Base color.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 3,
+          "type": [
+            "string",
+            "array"
+          ]
+        },
+        "double_sided": {
+          "description": "Render back faces too.",
+          "type": "boolean"
+        },
+        "emissive": {
+          "description": "Color: '#rrggbb', a CSS name ('red', 'skyblue') or [r, g, b(, a)] in 0..1. Emitted light color (black = none).",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 3,
+          "type": [
+            "string",
+            "array"
+          ]
+        },
+        "emissive_strength": {
+          "description": "Multiplier for emissive.",
+          "type": "number"
+        },
+        "metallic": {
+          "description": "0 (dielectric) .. 1 (metal).",
+          "type": "number"
+        },
+        "path": {
+          "description": "Material file relative to assets/, e.g. 'materials/gold.material.ron'.",
+          "type": "string"
+        },
+        "roughness": {
+          "description": "Perceptual roughness 0 (mirror) .. 1 (matte).",
+          "type": "number"
+        },
+        "texture": {
+          "description": "Base color texture relative to assets/; empty string or null removes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transparent": {
+          "description": "Alpha blending on.",
+          "type": "boolean"
+        },
+        "unlit": {
+          "description": "Ignore lighting (flat color).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "editor_edit_material_file"
+  },
+  {
+    "description": "Component types that can be added: [{name, type_path, category, default}] where default is the default value in reflect JSON (a template for set_component). By default only scene-friendly components; all=true lists every reflected component.",
+    "inputSchema": {
+      "properties": {
+        "all": {
+          "description": "Every reflected component, not only the curated scene components. Default false.",
+          "type": "boolean"
+        },
+        "filter": {
+          "description": "Case-insensitive substring of the name or type path.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_component_types"
+  },
+  {
+    "description": "Set the editor selection (what the inspector and gizmo show). An empty array clears it.",
+    "inputSchema": {
+      "properties": {
+        "entities": {
+          "description": "Entities: numeric ids, names or 'Parent/Child' paths. New selection; [] clears it.",
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entities"
+      ],
+      "type": "object"
+    },
+    "name": "editor_select"
+  },
+  {
+    "description": "Frame an entity (default: the current selection) in the editor camera, like pressing F in the viewport.",
+    "inputSchema": {
+      "properties": {
+        "entity": {
+          "description": "Entity: numeric id, name (e.g. 'Cube') or path ('Parent/Child'). Entity to frame (default: the selection).",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_focus"
+  },
+  {
+    "description": "Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch}. It orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. Call with no params to read it.",
+    "inputSchema": {
+      "properties": {
+        "distance": {
+          "description": "Distance from the pivot.",
+          "type": "number"
+        },
+        "look_at": {
+          "description": "Point [x, y, z] or entity to look at (becomes the orbit pivot).",
+          "items": {
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "integer",
+            "string"
+          ]
+        },
+        "pitch": {
+          "description": "Pitch in degrees (negative = looking down).",
+          "type": "number"
+        },
+        "pivot": {
+          "description": "Orbit pivot [x, y, z].",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "position": {
+          "description": "Camera position [x, y, z].",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "yaw": {
+          "description": "Yaw in degrees around +Y (0 = looking toward -Z).",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_camera"
+  },
+  {
+    "description": "Save a PNG screenshot of the 3D viewport (or the whole editor window). Returns {path, pending: true}; the file is written 1-3 frames later. Through MCP the image is waited for and returned inline. The image is returned inline unless inline=false.",
+    "inputSchema": {
+      "properties": {
+        "inline": {
+          "description": "Return the PNG inline as an image (default true). false = only the file path.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Output .png path, absolute or relative to the project dir (default <project>/screenshots/shot-<n>.png).",
+          "type": "string"
+        },
+        "region": {
+          "description": "viewport = only the 3D view (default); window = the whole editor UI.",
+          "enum": [
+            "viewport",
+            "window"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_screenshot"
+  },
+  {
+    "description": "List the widgets visible in the editor UI: buttons, labels, text fields, checkboxes, numbers, combo boxes ... with their text and where they are (rect [x, y, w, h] and center [x, y] in pixels of an editor.screenshot region=window image), plus value, placeholder, checked and enabled=false where they apply. Filter by text (case-insensitive; exact matches first, then prefix, then substring) and role. Use it to find what to click instead of reading pixels off a screenshot; editor.ui_click / ui_drag also take a widget's text directly. The tree is only built while the API is in use: right after a quiet period the first call may ask to be repeated.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "At most this many (default 150).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "role": {
+          "description": "Only widgets of this kind.",
+          "enum": [
+            "button",
+            "label",
+            "link",
+            "text_input",
+            "checkbox",
+            "radio",
+            "combo_box",
+            "slider",
+            "number",
+            "color",
+            "image",
+            "window",
+            "scroll_bar",
+            "splitter",
+            "other"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "Only widgets whose text, value or placeholder contains this.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_ui_find"
+  },
+  {
+    "description": "Click in the editor UI like a user: synthetic input (the real mouse never moves; works with the window in the background). x/y are pixels of an editor.screenshot region=window image. Returns {queued_frames, pending_frames}: the events play over the next frames (one press or release per frame); wait until editor.info ui_input_pending is 0 before the next screenshot. Prefer the dedicated editor.* methods; use this to test the UI itself.",
+    "inputSchema": {
+      "properties": {
+        "button": {
+          "description": "Mouse button (default left).",
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ],
+          "type": "string"
+        },
+        "double": {
+          "description": "Double click. Default false.",
+          "type": "boolean"
+        },
+        "index": {
+          "description": "With target: which of several equal matches (0 = first in reading order).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "modifiers": {
+          "description": "Keys held during the click, e.g. ['ctrl'] to add to the selection.",
+          "items": {
+            "enum": [
+              "ctrl",
+              "shift",
+              "alt"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "description": "With target: only widgets of this role (button, text_input, checkbox ...).",
+          "type": "string"
+        },
+        "target": {
+          "description": "Click this widget instead of x/y: its text, as editor.ui_find matches it (e.g. 'Play', 'Ball', 'Add Component'). Several equally good matches are an error listing them; add role or index.",
+          "type": "string"
+        },
+        "x": {
+          "description": "Pixels from the left of the window screenshot (without target).",
+          "type": "number"
+        },
+        "y": {
+          "description": "Pixels from the top of the window screenshot (without target).",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_ui_click"
+  },
+  {
+    "description": "Rest the pointer over a point or widget of the editor UI for some frames, without pressing a button (synthetic input, like editor.ui_click), with modifier keys held meanwhile: tooltips, hover cards, and Ctrl+hover in the Code tab (underline + definition card). Take the screenshot while it is still pending (editor.info ui_input_pending > 0) to see what shows while the keys are held.",
+    "inputSchema": {
+      "properties": {
+        "frames": {
+          "description": "How many frames to stay (1-600, default 20).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index": {
+          "description": "With target: which of several equal matches (0 = first).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "modifiers": {
+          "description": "Keys held while hovering, e.g. ['ctrl'].",
+          "items": {
+            "enum": [
+              "ctrl",
+              "shift",
+              "alt"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "description": "With target: only widgets of this role.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Hover this widget instead of x/y: its text, as editor.ui_find matches it.",
+          "type": "string"
+        },
+        "x": {
+          "description": "Pixels from the left of the window screenshot (without target).",
+          "type": "number"
+        },
+        "y": {
+          "description": "Pixels from the top of the window screenshot (without target).",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_ui_hover"
+  },
+  {
+    "description": "Drag in the editor UI (synthetic input, like editor.ui_click): press at `from`, move to `to` over `steps` frames, release. Use it for sliders, dock tabs, drag-and-drop (an asset onto a field or the Scene view, a Hierarchy row onto another) and the Scene view's rectangle selection.",
+    "inputSchema": {
+      "properties": {
+        "button": {
+          "description": "Mouse button (default left).",
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ],
+          "type": "string"
+        },
+        "from": {
+          "description": "Start [x, y] in pixels of the window screenshot, or a widget's text (its center), e.g. 'gold.material.ron'.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "modifiers": {
+          "description": "Keys held during the drag.",
+          "items": {
+            "enum": [
+              "ctrl",
+              "shift",
+              "alt"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "description": "Frames of movement between press and release (2-120, default 8).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "description": "End [x, y] in pixels, or a widget's text, e.g. 'Ball' (a Hierarchy row).",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "name": "editor_ui_drag"
+  },
+  {
+    "description": "Scroll the mouse wheel over a point of the editor UI (synthetic input): lists, the Code tab, the Scene view (zoom).",
+    "inputSchema": {
+      "properties": {
+        "horizontal": {
+          "description": "Horizontal wheel lines (default 0).",
+          "type": "number"
+        },
+        "lines": {
+          "description": "Wheel lines; positive scrolls up, negative down (default -3).",
+          "type": "number"
+        },
+        "x": {
+          "description": "Pixels from the left of the window screenshot.",
+          "type": "number"
+        },
+        "y": {
+          "description": "Pixels from the top of the window screenshot.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "name": "editor_ui_scroll"
+  },
+  {
+    "description": "Type text into the focused editor field (synthetic key presses; click the field with editor.ui_click first). '\\n' presses Enter, '\\t' Tab. Up to 2000 characters.",
+    "inputSchema": {
+      "properties": {
+        "text": {
+          "description": "The text to type.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "editor_ui_type"
+  },
+  {
+    "description": "Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12. While a text field has keyboard focus (editor.info ui_text_focus) keys go to it, Ctrl+Z included; press Escape first to leave it.",
+    "inputSchema": {
+      "properties": {
+        "key": {
+          "description": "Key name: Enter, Escape, Tab, Backspace, Delete, Space, Up/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, or one letter or digit.",
+          "type": "string"
+        },
+        "modifiers": {
+          "description": "Keys held, e.g. ['ctrl'] for ctrl+key.",
+          "items": {
+            "enum": [
+              "ctrl",
+              "shift",
+              "alt"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "name": "editor_ui_key"
+  },
+  {
+    "description": "Close the current scene and start an empty one. Unsaved changes are lost: check editor.info unsaved_changes and editor.save_scene first.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_new_scene"
+  },
+  {
+    "description": "Open a scene file (.scn.ron). Unsaved changes in the current scene are lost.",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "description": "Scene path relative to the project's assets/ folder (e.g. 'scenes/main.scn.ron') or absolute; .scn.ron is added if missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "editor_open_scene"
+  },
+  {
+    "description": "Save the scene. Without path it saves to the current file; with path it saves as a new file (relative to assets/, .scn.ron added) and makes that the current file. Not allowed during Play mode. Returns {path}.",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "description": "Save-as path relative to assets/ (e.g. 'scenes/level1') or absolute.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_save_scene"
+  },
+  {
+    "description": "List the .scn.ron scene files in the project's assets/ folder (paths relative to assets/).",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_list_scenes"
+  },
+  {
+    "description": "List files and folders in the project's assets/ folder (or a subfolder) with their kind (model, texture, scene, audio, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture.",
+    "inputSchema": {
+      "properties": {
+        "dir": {
+          "description": "Subfolder relative to assets/ (default: the whole assets folder).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_list_assets"
+  },
+  {
+    "description": "Enter Play mode (run the game's systems on a copy of the scene) or resume when paused. Scene edits made during play are discarded by editor.stop.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_play"
+  },
+  {
+    "description": "Pause Play mode (time stops; use editor.step to advance frame by frame).",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_pause"
+  },
+  {
+    "description": "Leave Play mode and restore the scene as it was before editor.play.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_stop"
+  },
+  {
+    "description": "While paused in Play mode, advance the simulation by one frame.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_step"
+  },
+  {
+    "description": "Undo the last scene change (each mutating editor.* call, or a whole editor.batch, is one step).",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_undo"
+  },
+  {
+    "description": "Redo the last undone change.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_redo"
+  },
+  {
+    "description": "Recent log lines from the editor and game: [{seq, level, target, message}] plus next_seq. Pass since = the previous next_seq to get only new lines. Check after play or when something fails.",
+    "inputSchema": {
+      "properties": {
+        "filter": {
+          "description": "Case-insensitive substring of the message or target.",
+          "type": "string"
+        },
+        "level": {
+          "description": "Minimum level (default info).",
+          "enum": [
+            "error",
+            "warn",
+            "info",
+            "debug"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum lines, newest kept (default 100).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Only lines with a sequence number greater than or equal to this (use next_seq from the previous call).",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_logs"
+  },
+  {
+    "description": "List schedules and their systems (game systems by default). Useful to check that game code is registered and running.",
+    "inputSchema": {
+      "properties": {
+        "filter": {
+          "description": "Case-insensitive substring of the system name.",
+          "type": "string"
+        },
+        "include_engine": {
+          "description": "Also list Bevy/editor systems. Default false.",
+          "type": "boolean"
+        },
+        "schedule": {
+          "description": "Only this schedule, e.g. 'Update' or 'FixedUpdate'.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_systems"
+  },
+  {
+    "description": "List resources (game resources by default) and optionally their values in reflect JSON. Change one with the built-in world.mutate_resources through bevy_rpc.",
+    "inputSchema": {
+      "properties": {
+        "filter": {
+          "description": "Case-insensitive substring of the type name.",
+          "type": "string"
+        },
+        "include_engine": {
+          "description": "Also list Bevy/editor resources. Default false.",
+          "type": "boolean"
+        },
+        "values": {
+          "description": "Include each resource's value (reflect JSON). Default false.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_resources"
+  },
+  {
+    "description": "Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own camera, as the player sees it). aspect sets the Game view size like Unity's aspect menu; the game camera renders letterboxed into it and screenshot (region viewport) captures exactly that image. Returns {view, aspect}.",
+    "inputSchema": {
+      "properties": {
+        "aspect": {
+          "description": "Game view size: 'free', a ratio such as '16:9' or '9:16', or a resolution such as '1920x1080' (shown 1:1 when it fits, scaled down otherwise).",
+          "type": "string"
+        },
+        "view": {
+          "description": "Which view to show.",
+          "enum": [
+            "scene",
+            "game"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "name": "editor_set_view"
+  },
+  {
+    "description": "Frame profiler: FPS, average / worst-1% / max frame time, main-world CPU time per schedule phase (First, PreUpdate, Update, PostUpdate, Last...) and the time spent waiting between frames (render world, GPU, vsync), GPU/CPU time per render pass, the 25 most expensive systems (systems: [{system, avg_ms, peak_ms, runs}], see systems_note; the first call switches per-system timing on for 10 s, so call twice), the editor UI's own cost, world/asset counts and the undo history's size (undo_history: {steps, bytes}). Use it to find what makes a game or the editor slow.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_profiler"
+  },
+  {
+    "description": "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
+    "inputSchema": {
+      "properties": {
+        "tab": {
+          "description": "Which panel.",
+          "enum": [
+            "scene",
+            "hierarchy",
+            "inspector",
+            "assets",
+            "console",
+            "systems",
+            "resources",
+            "profiler",
+            "code",
+            "code_map"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab"
+      ],
+      "type": "object"
+    },
+    "name": "editor_show_tab"
+  },
+  {
+    "description": "Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. Standalone editor only.",
+    "inputSchema": {
+      "properties": {
+        "run": {
+          "description": "Start the built game when the build succeeds. Default false.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_build"
+  },
+  {
+    "description": "Run several editor.* calls in one request, in order, as ONE undo step. Returns [{ok: result} | {error: message}] per command. Stops at the first error unless continue_on_error=true. Use it for multi-step edits like building a small scene.",
+    "inputSchema": {
+      "properties": {
+        "commands": {
+          "description": "Calls to run in order, e.g. [{'method': 'editor.spawn', 'params': {'kind': 'cube'}}] (with double quotes in real JSON).",
+          "items": {
+            "properties": {
+              "method": {
+                "description": "An editor.* method name.",
+                "type": "string"
+              },
+              "params": {
+                "description": "That method's params.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "continue_on_error": {
+          "description": "Keep going after a failing command. Default false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "type": "object"
+    },
+    "name": "editor_batch"
+  },
+  {
+    "description": "Search the project's / game's source code index for symbols by name: structs, enums, traits, fns (methods as Type::fn), plugins (impl Plugin), add_systems / add_plugins registrations, Rhai and WGSL fns. Ranking: exact > prefix > substring > fuzzy. Returns [{name, kind, file, rel, line, doc, detail, module, derives?, container?}]. Follow up with editor.read_source.",
+    "inputSchema": {
+      "properties": {
+        "kind": {
+          "description": "Only this kind. component / resource = types deriving Component / Resource; system = add_systems registrations.",
+          "enum": [
+            "struct",
+            "enum",
+            "trait",
+            "type",
+            "fn",
+            "impl",
+            "const",
+            "static",
+            "mod",
+            "macro",
+            "plugin",
+            "system",
+            "plugin_registration",
+            "component",
+            "resource",
+            "any_type"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum results (default 20, max 500).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Name or part of it, e.g. 'Player', 'move_', 'Player::new'. An empty string together with kind lists every symbol of that kind.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "editor_find_symbol"
+  },
+  {
+    "description": "Every place a name is used in the indexed source (Rust, Rhai, WGSL): whole-word matches outside comments and string literals, like the Code tab's Find References (right-click a name or Shift+F12). By name only, without type checking, so other items with the same name are listed too; declarations the index knows are marked. Returns {name, count, files, truncated, references: [{file, rel, line, column, text, declaration}]} in file order. Follow up with editor.read_source.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "Maximum references (default 200, max 5000).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name, e.g. 'Health', 'spawn_player' or 'celebrate'; for a path ('Player::new') the last segment is used.",
+          "type": "string"
+        },
+        "show": {
+          "description": "Also list them in the editor's Code tab (the side panel), for the user to see. Default false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "editor_find_references"
+  },
+  {
+    "description": "Search everything at once, like the editor's Ctrl+K: scene objects (by name), asset files (by file name, or path when the query has '/') and code symbols (structs, fns, plugins, Rhai / WGSL fns), best match first (exact > prefix > word prefix > substring > fuzzy). Returns {results: [{kind, title, detail, entity | path | file+line}], count, code_index_ready}. Prefix the query with o: a: c: for one kind, or pass kinds.",
+    "inputSchema": {
+      "properties": {
+        "kinds": {
+          "description": "Only these kinds (default all).",
+          "items": {
+            "enum": [
+              "object",
+              "asset",
+              "code"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "description": "At most this many results (default 30, max 200).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "description": "What to look for, e.g. 'ball', 'gold', 'player', 'a: textures/', 'c: spawn'.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "editor_search"
+  },
+  {
+    "description": "Rhai script breakpoints. With path + line: toggle it (or set: true / false); with condition and / or log it is set with those (a condition stops only when the Rhai expression is true, e.g. 'this.speed > 2.0'; a log message makes a logpoint that logs to the console instead of stopping, {expr} parts filled in, e.g. 'speed = {this.speed}'; an empty string clears one). path + clear: true removes the script's breakpoints; no params lists them. While playing, the first breakpoint hit records the rest of that call (each statement's line, locals, this. variables, call stack) and pauses the game at the end of the frame; read and step it with editor.script_debug. Returns the debugger state (as editor.script_debug).",
+    "inputSchema": {
+      "properties": {
+        "clear": {
+          "description": "true removes every breakpoint in the script.",
+          "type": "boolean"
+        },
+        "condition": {
+          "description": "Stop only when this Rhai expression is true (sees locals and this). An empty string removes it.",
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based line.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "log": {
+          "description": "Log this message instead of stopping ({expr} parts are evaluated). An empty string removes it.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Script path relative to assets/ (as in the Script component), e.g. 'scripts/spinner.rhai'.",
+          "type": "string"
+        },
+        "set": {
+          "description": "true sets, false clears (default: toggle).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_script_breakpoints"
+  },
+  {
+    "description": "Where a script breakpoint stopped: {stopped, script, entity, call, step, steps, line, function, locals, this, stack, returned, truncated, breakpoints}. action moves through the recorded steps: 'over' (next statement in this function), 'into' (next statement, into calls), 'out' (after this function returns), 'back', or 'continue' (play on until a breakpoint is hit again; the result is in a later call). The game stays paused while stopped.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "description": "into | over | out | back | continue",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_script_debug"
+  },
+  {
+    "description": "Shaders and Rhai scripts in the assets folder that have an error, read from the log: the file, kind (shader / script), line, column and error, plus the full message (with the source excerpt for shaders). Bevy compiles a shader when something using it is drawn (an object in view, or its preview in the Inspector); script errors come while playing (compile errors included). An error stays until its file is saved again (the next compile / run reports it again if it is still wrong); script errors also go when Play starts. Returns {count, errors: [{path, kind, line, column, message, details}]}.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "editor_code_errors"
+  },
+  {
+    "description": "What Rhai scripts can call, read from the script engine itself: functions (vec3, find, spawn, send, time…), methods and properties of entities (`this.rotate_y(..)`, `this.position`) and vectors, each with its signatures and a one-line doc of what it does, plus the callbacks a script can define. Use it before writing a script. Returns {entries: [{name, kind, on, signatures, doc}], count, callbacks}.",
+    "inputSchema": {
+      "properties": {
+        "filter": {
+          "description": "Only names containing this (case-insensitive), e.g. 'rotate'.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_script_api"
+  },
+  {
+    "description": "The game's architecture from its source: every plugin (impl Plugin, or a fn that calls add_systems / add_plugins), the systems it registers with their schedule (Update, FixedUpdate, OnEnter(..), observer), what each system's signature writes / reads / filters by, whether it takes Commands or the World, whether it runs now, and the plugins each one adds. Start here to understand an unfamiliar Bevy game, then follow defined_at with editor.read_source. Rhai scripts are listed too: their fns, the components they read / write, params, the messages they send and the scene objects that use them. Returns {groups: [{name, kind, at, doc, plugins_added, systems: [{name, module, schedule, writes, reads, filters, commands, exclusive, running, defined_at, registered_at}]}], scripts: [{rel, file, fns, writes, reads, params, does: [{what, line}], sends: [{to, message, line}], used_by}], group_count, system_count, build_ms}.",
+    "inputSchema": {
+      "properties": {
+        "filter": {
+          "description": "Only plugins / systems whose name, schedule or data types contain this text, e.g. 'Player' or 'FixedUpdate'.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum groups (default 100).",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_code_map"
+  },
+  {
+    "description": "Which functions in the indexed source use a component, resource or message type, and how: writes (&mut T, Mut<T>, ResMut<T>, MessageWriter<T>), reads (&T, Res<T>, MessageReader<T>), filters by (With, Without, Changed, Added, Has) or creates / removes it in the body. Rhai scripts count through get / set / add / remove(\"T\"). Static analysis of the signatures, so it also finds code that is not running. Returns {type, count, uses: [{function, access, file, rel, line, snippet}]}, strongest use first. Follow up with editor.read_source.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "Maximum rows (default 50, max 1000).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "description": "Type name or path, e.g. 'Player', 'Health' or 'bevy_transform::components::transform::Transform'.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "name": "editor_type_uses"
+  },
+  {
+    "description": "Read a source file from the indexed folders with line numbers ('>' marks the requested line). path can be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. Returns {path, start_line, end_line, total_lines, text}.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "description": "Lines before and after the line (default 20, max 400); without line, 2 x context lines from the top.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "description": "1-based line to center on. Without it the file is read from the top.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "File path (absolute, relative, unique suffix, or path:line).",
+          "type": "string"
+        },
+        "show": {
+          "description": "Also open the file at that line in the editor's Code tab. Default false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "editor_read_source"
+  },
+  {
+    "description": "Call any Bevy Remote Protocol method directly and return its raw result. Built-ins: world.query, world.get_components, world.insert_components, world.mutate_components, world.remove_components, world.spawn_entity, world.despawn_entity, world.reparent_entities, world.list_components, world.get_resources, world.mutate_resources, world.list_resources, registry.schema, schedule.list, schedule.graph, rpc.discover; editor.* methods work too. Changes made with world.* are NOT recorded for editor undo; prefer the editor_* tools.",
+    "inputSchema": {
+      "properties": {
+        "method": {
+          "description": "BRP method name, e.g. 'world.query' or 'registry.schema'.",
+          "type": "string"
+        },
+        "params": {
+          "description": "The method's params (any JSON, usually an object). Omit for methods without params."
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "type": "object"
+    },
+    "name": "bevy_rpc"
+  },
+  {
+    "description": "Start the Bevy editor if it is not running, wait until its remote API answers (up to 60 s) and return editor.info. If it is already running this just returns editor.info. Call this when other tools report that the editor is not reachable.",
+    "inputSchema": {
+      "properties": {
+        "project": {
+          "description": "Project directory to open (created if missing). Default: the editor's bundled sample project.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "editor_launch"
+  }
+]

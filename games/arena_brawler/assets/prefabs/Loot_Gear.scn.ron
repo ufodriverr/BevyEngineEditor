@@ -1,0 +1,109 @@
+(
+  resources: {},
+  entities: {
+    4294966531: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Loot_Gear",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/loot.rhai",
+          params: ([]),
+        ),
+      },
+    ),
+    4294966530: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966531),
+        "bevy_ecs::name::Name": "Gem",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.1, 0.0),
+          rotation: (0.3535534, -0.14644663, 0.3535534, 0.85355335),
+          scale: (0.42, 0.42, 0.42),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.8,
+            green: 0.8,
+            blue: 0.8,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "editor_shaders::ShaderMaterial": (
+          shader: "shaders/pickup.wgsl",
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.85,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          secondary_color: LinearRgba((
+            red: 1.0,
+            green: 0.9,
+            blue: 0.6,
+            alpha: 1.0,
+          )),
+          params: (1.0, 1.0, 1.0, 1.0),
+          extra_params: (0.0, 0.0, 0.0, 0.0),
+          texture: "",
+          roughness: 0.5,
+          metallic: 0.0,
+          unlit: false,
+          transparent: false,
+          double_sided: false,
+          cast_shadows: false,
+        ),
+      },
+    ),
+    4294966529: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966531),
+        "bevy_ecs::name::Name": "Glow",
+        "bevy_light::point_light::PointLight": (
+          color: Srgba((
+            red: 1.0,
+            green: 0.85,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          intensity: 30000.0,
+          range: 4.0,
+          radius: 0.0,
+          shadow_maps_enabled: false,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.5, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+  },
+)
