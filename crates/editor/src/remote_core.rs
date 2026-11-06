@@ -360,6 +360,7 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "systems": systems,
         "systems_note": systems_note,
         "debug_build": cfg!(debug_assertions),
+        "window_focused": world.query::<&Window>().iter(world).any(|w| w.focused),
         "world": { "entities": entities, "archetypes": archetypes, "meshes": meshes, "standard_materials": materials, "images": images },
         "undo_history": world.get_resource::<crate::history::History>().map(|h| json!({
             "steps": h.undo_count() + h.redo_count(),

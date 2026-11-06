@@ -221,7 +221,15 @@ impl Plugin for EditorPlugin {
             .init_resource::<material_ops::MaterialEdits>()
             .init_resource::<log_capture::ConsolePrefs>()
             .add_systems(Last, log_capture::error_pause)
-            .add_systems(Last, playmode::stop_on_game_exit)
+            // Before anything that reacts to AppExit: bevy_winit's despawn_windows
+            // (after ExitSystems) drops every window on it and the app stops updating.
+            .add_systems(
+                Last,
+                playmode::stop_on_game_exit
+                    .before(bevy::window::ExitSystems)
+                    .before(material_ops::flush_material_edits)
+                    .before(session::save_session),
+            )
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
             .add_systems(Update, session::track_window)
@@ -305,7 +313,7 @@ impl Plugin for EditorPlugin {
                 remote_core::cleanup_screenshot_jobs,
                 project_ops::apply_pending_frame_scene,
                 session::save_session,
-                system_profiler::collect_system_times,
+                (system_profiler::collect_system_times, system_profiler::full_speed_while_profiling).chain(),
                 scene_watch::watch_scene_file.run_if(|s: Res<EditorState>| s.mode.is_standalone()),
             ),
         )

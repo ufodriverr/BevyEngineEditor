@@ -79,8 +79,12 @@ don't add `Collider3d` / `RigidBody3d` to the same entity.
 In the editor's Scene view, colliders are drawn as green wireframes (sensors in
 yellow, character capsules in blue) on the editor-only render layer 31. While
 editing they are drawn from the authoring data (mesh shapes show their
-bounds); while playing, avian's `PhysicsDebugPlugin` draws the real colliders
-(sleeping bodies are dimmer). Toggle them with **Window ▸ Show Physics
+bounds); while playing, the editor draws the real avian colliders near the
+Scene camera (sleeping bodies are dimmer): those within 150 m, and of
+heightfields and big triangle meshes only the cells within 40 m, under a
+line budget. Avian's own `PhysicsDebugPlugin` isn't used: it took 36 ms a
+frame on Capture Kit's terrain and resets rigid-body mesh visibility
+whenever a gizmo setting changes. Toggle them with **Window ▸ Show Physics
 Colliders** (`editor_physics::PhysicsDebugSettings::show_colliders`). Games
 built with the player have no layer-31 camera, so nothing is drawn there.
 
