@@ -723,6 +723,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({
             "name": string!("The name, e.g. 'Health', 'spawn_player' or 'celebrate'; for a path ('Player::new') the last segment is used."),
             "limit": integer!("Maximum references (default 200, max 5000)."),
+            "show": boolean!("Also list them in the editor's Code tab (the side panel), for the user to see. Default false."),
         }, required: ["name"]),
         mutates: false,
     },

@@ -95,6 +95,10 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Scene -> code: the Inspector's 🔗 "Used by" list has "Find all references"
+  (opens the Code tab's list for the component type); `editor.find_references`
+  takes `show`. The Code tab's requests are one `CodeNav` enum (open a file /
+  list references). Find References now skips Rust raw strings (`r#"…"#`).
 - Performance pass (measured on a release build, 3 700 objects):
   - the undo history shares the text of unchanged objects between steps
     (`editor_runtime::snapshot::Snapshot`, pieces per entity): 30 edits now

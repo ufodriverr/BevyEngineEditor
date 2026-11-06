@@ -278,8 +278,8 @@ pub fn editor_ui_system(world: &mut World) {
             egui::Panel::bottom("editor_status").exact_size(22.0).show_inside(&mut root, |ui| {
                 status_bar(ui, world, &ui_state);
             });
-            if let Some((path, line)) = world.resource_mut::<code::CodeNavRequest>().0.take() {
-                ui_state.code.open_at(path, line);
+            if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
+                ui_state.code.navigate(nav);
                 ui_state.open_tab(EditorTab::Code);
             }
             code::follow_debugger(world, &mut ui_state);

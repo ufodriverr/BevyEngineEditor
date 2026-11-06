@@ -85,20 +85,30 @@ pub fn references(index: &SourceIndex, name: &str, limit: usize) -> References {
 }
 
 /// (1-based line, 0-based char column) of each whole-word `name` in code:
-/// not inside `//` or `/* */` comments, "strings" or Rust lifetimes (`'a`).
-/// Rhai's `template ${strings}` count as code.
+/// not inside `//` or `/* */` comments, "strings", Rust raw strings
+/// (`r#"…"#`) or lifetimes (`'a`). Rhai's `template ${strings}` count as code.
 pub fn find_in_text(text: &str, name: &str, lang: Lang) -> Vec<(u32, u32)> {
     let is_id = |c: char| c.is_alphanumeric() || c == '_';
     let needle: Vec<char> = name.chars().collect();
     let mut out = Vec::new();
     let mut block = 0usize; // nesting depth of /* */ (Rust nests them)
     let mut in_str = false; // "…" can span lines
+    let mut raw: Option<usize> = None; // inside r#"…"# with this many #s
     for (li, line) in text.lines().enumerate() {
         let chars: Vec<char> = line.chars().collect();
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
             let next = chars.get(i + 1).copied();
+            if let Some(hashes) = raw {
+                if c == '"' && (1..=hashes).all(|k| chars.get(i + k) == Some(&'#')) {
+                    raw = None;
+                    i += 1 + hashes;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
             if block > 0 {
                 if c == '*' && next == Some('/') {
                     block -= 1;
@@ -149,6 +159,16 @@ pub fn find_in_text(text: &str, name: &str, lang: Lang) -> Vec<(u32, u32)> {
                     let start = i;
                     while i < chars.len() && is_id(chars[i]) {
                         i += 1;
+                    }
+                    // A raw string starts with r / br / cr, any number of #, then a quote.
+                    let word: String = chars[start..i].iter().collect();
+                    if lang == Lang::Rust && matches!(word.as_str(), "r" | "br" | "cr") {
+                        let hashes = chars[i..].iter().take_while(|&&ch| ch == '#').count();
+                        if chars.get(i + hashes) == Some(&'"') {
+                            raw = Some(hashes);
+                            i += hashes + 1;
+                            continue;
+                        }
                     }
                     if chars[start..i] == needle[..] {
                         out.push((li as u32 + 1, start as u32));
@@ -201,6 +221,9 @@ mod tests {
                    let c = 'a'; let n = '\\n'; speed";
         let hits = find_in_text(src, "speed", Lang::Rust);
         assert_eq!(hits, vec![(2, 3), (2, 68), (4, 18), (4, 33), (5, 27)], "{hits:?}");
+        // Raw strings, also over several lines and with quotes inside.
+        let raw = "let a = r#\"speed \"x\" speed\"#; speed\nlet b = r\"speed\"; let c = br##\"a\n\"# speed\n\"## + speed;";
+        assert_eq!(find_in_text(raw, "speed", Lang::Rust), vec![(1, 30), (4, 6)]);
         // Rhai: template strings are code, no lifetimes.
         let rhai = "let t = `${speed} m/s`; print(\"speed\"); fn f(speed) { speed }";
         assert_eq!(find_in_text(rhai, "speed", Lang::Rhai).len(), 3);

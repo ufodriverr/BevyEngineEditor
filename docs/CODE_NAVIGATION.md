@@ -78,7 +78,9 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   (Alt+Left comes back); ✖ or typing in the search box returns to the file tree. It is a
   whole-word match outside comments and strings, run in the background (about 50 ms for 200
   files); like Go to Definition it goes by name, so other items with the same name show up
-  too. `editor.find_references` gives the LLM the same list.
+  too. In the Inspector, a component's 🔗 "Used by" list ends with **Find all references**,
+  which opens the same list for the component's type. `editor.find_references` gives the LLM
+  the list (with `show: true` it also opens it in the Code tab for you).
 - **Editing:** `.rhai`, `.wgsl` and `.ron` files are editable in place; **Ctrl+S** or 💾 Save
   writes them, and the asset watcher hot-reloads scripts and shaders in the running scene.
   Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it

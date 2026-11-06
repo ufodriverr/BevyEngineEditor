@@ -541,9 +541,20 @@ pub fn uses_button(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
         ui.set_min_width(420.0);
         let name = crate::type_uses::base_name(type_path);
         let uses = crate::type_uses::uses(world, &index, type_path);
+        let all_refs = |ui: &mut egui::Ui, world: &mut World| {
+            if ui
+                .button(format!("🔍 Find all references to {name}"))
+                .on_hover_text("Every place the name appears in the indexed code (constructors, use lines, tests too), listed in the Code tab")
+                .clicked()
+            {
+                super::code::request_references(world, &name);
+                ui.close();
+            }
+        };
         if uses.is_empty() {
             ui.weak(format!("No function or script in the indexed code uses {name}."));
             ui.weak("Indexed: the project, plus the folders passed with --source (or the attached game's crate).");
+            all_refs(ui, world);
             return;
         }
         ui.label(egui::RichText::new(format!("{name} is used by {} function(s)", uses.len())).strong());
@@ -568,6 +579,7 @@ pub fn uses_button(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
             });
         });
         ui.weak("Found in signatures (&T, &mut T, With<T>, Res<T>…), constructions in bodies, and scripts' get / set calls.");
+        all_refs(ui, world);
         if let Some((path, line)) = open {
             super::code::request_open(world, path, line);
             ui.close();
