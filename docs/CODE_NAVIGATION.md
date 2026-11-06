@@ -85,6 +85,9 @@ A game's architecture at a glance, built from the index in ~40 ms (dmon: 125 sys
   `main`, setup helpers), with its file and line and the plugins it adds (click one to show it).
 - **Systems:** per group, each registered system with its schedule (`Update`, `FixedUpdate`,
   `OnEnter(Screen::Title)`, `observer`), a link to its definition and ⚙ to the `add_systems` line.
+  A big group (over 24 systems from 3+ modules, typically the game's main plugin) is split by the
+  module each system is defined in, biggest first: dungeonborne's ClientPlugin reads `flow` 12,
+  `menus` 12, `effects` 10, `combat_view` 9 … instead of one list of 160.
 - **Data:** what each system's signature touches, coloured: *writes* (`&mut T`, `ResMut<T>`,
   `MessageWriter<T>`, `NextState<T>`), *reads* (`&T`, `Res<T>`, `MessageReader<T>`, `On<T>`),
   *filters by* (`With`, `Without`, `Changed`, `Added`, `Has`); ⚡ = takes `Commands`, 🌐 = exclusive

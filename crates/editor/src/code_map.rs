@@ -533,7 +533,47 @@ pub fn running_systems(world: &World) -> std::collections::HashSet<String> {
     info.schedules.values().flatten().map(|n| n.split('<').next().unwrap_or(n).to_string()).collect()
 }
 
+/// Groups with more systems than this, from at least [`MIN_PARTS`] modules,
+/// are shown split by module.
+pub const SPLIT_ABOVE: usize = 24;
+pub const MIN_PARTS: usize = 3;
+
+/// `systems` split by [`MapSystem::part`] (the crate's root module reads
+/// `game (crate root)`), the biggest part first (then by name); each part
+/// keeps the systems' order.
+pub fn by_part<'a>(systems: &[&'a MapSystem]) -> Vec<(String, Vec<&'a MapSystem>)> {
+    let mut parts: Vec<(String, Vec<&'a MapSystem>)> = Vec::new();
+    for &s in systems {
+        let p = if !s.module.is_empty() && !s.module.contains("::") {
+            format!("{} (crate root)", s.module)
+        } else {
+            s.part().to_string()
+        };
+        match parts.iter_mut().find(|(name, _)| *name == p) {
+            Some((_, v)) => v.push(s),
+            None => parts.push((p, vec![s])),
+        }
+    }
+    parts.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    parts
+}
+
+/// Whether a group's systems read better split by module.
+pub fn should_split(parts: &[(String, Vec<&MapSystem>)]) -> bool {
+    parts.len() >= MIN_PARTS && parts.iter().map(|(_, v)| v.len()).sum::<usize>() > SPLIT_ABOVE
+}
+
 impl MapSystem {
+    /// The module the system is defined in, without the crate: `menus` for
+    /// `db_client::menus`, the crate name for its root file, `?` when the
+    /// definition wasn't found.
+    pub fn part(&self) -> &str {
+        if self.module.is_empty() {
+            return "?";
+        }
+        self.module.split_once("::").map_or(self.module.as_str(), |(_, rest)| rest)
+    }
+
     /// Whether a system with this definition runs now (`module::name` in a schedule).
     pub fn is_running(&self, running: &std::collections::HashSet<String>) -> bool {
         let last = self.name.rsplit("::").next().unwrap_or(&self.name);
@@ -545,6 +585,37 @@ impl MapSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systems_split_by_module() {
+        let sys = |name: &str, module: &str| MapSystem {
+            name: name.into(),
+            schedule: "Update".into(),
+            registered: (0, 1),
+            def: (!module.is_empty()).then_some((0, 1)),
+            module: module.into(),
+            types: Vec::new(),
+            commands: false,
+            world: false,
+        };
+        let all = [
+            sys("menus::a", "game::menus"),
+            sys("flow::b", "game::flow"),
+            sys("menus::c", "game::menus"),
+            sys("setup", "game"),
+            sys("lost", ""),
+            sys("ui::hud::d", "game::ui::hud"),
+        ];
+        let refs: Vec<&MapSystem> = all.iter().collect();
+        let parts = by_part(&refs);
+        let names: Vec<(&str, usize)> = parts.iter().map(|(p, v)| (p.as_str(), v.len())).collect();
+        assert_eq!(names, vec![("menus", 2), ("?", 1), ("flow", 1), ("game (crate root)", 1), ("ui::hud", 1)]);
+        assert_eq!(parts[0].1.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["menus::a", "menus::c"], "order kept");
+        assert!(!should_split(&parts), "six systems read fine as one list");
+        let many: Vec<MapSystem> = (0..30).map(|i| sys(&format!("s{i}"), ["g::a", "g::b", "g::c"][i % 3])).collect();
+        let refs: Vec<&MapSystem> = many.iter().collect();
+        assert!(should_split(&by_part(&refs)));
+    }
 
     #[test]
     fn scans_what_a_script_touches() {

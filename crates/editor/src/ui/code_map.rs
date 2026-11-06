@@ -176,51 +176,22 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
                         }
                     });
                 }
-                egui::Grid::new(("code_map_grid", gi)).num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for sys in systems {
-                        ui.weak(&sys.schedule);
-                        ui.horizontal(|ui| {
-                            if sys.is_running(&running) {
-                                status_dot(ui, true).on_hover_text("Running now");
-                            } else {
-                                status_dot(ui, false)
-                                    .on_hover_text("Not in any schedule right now (not attached, or its app / state is not active)");
-                            }
-                            match sys.def {
-                                Some((file, line)) => {
-                                    let rel = &index.files[file as usize].rel;
-                                    if ui.link(&sys.name).on_hover_text(format!("{rel}:{line}")).clicked() {
-                                        action = Some(Action::Open(index.files[file as usize].path.clone(), line as usize));
-                                    }
-                                }
-                                None => {
-                                    ui.label(&sys.name).on_hover_text("Definition not found in the indexed code");
-                                }
-                            }
-                            let (file, line) = sys.registered;
-                            let rel = &index.files[file as usize].rel;
-                            if ui.small_button("⚙").on_hover_text(format!("Registered at {rel}:{line}")).clicked() {
-                                action = Some(Action::Open(index.files[file as usize].path.clone(), line as usize));
-                            }
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            for (t, a) in &sys.types {
-                                let text = egui::RichText::new(t).small().color(access_color(*a));
-                                let hint = format!("{} {t}\nClick: show every system that uses {t}", a.label());
-                                if ui.add(egui::Button::new(text).small()).on_hover_text(hint).clicked() {
-                                    action = Some(Action::Filter(t.clone()));
-                                }
-                            }
-                            if sys.commands {
-                                ui.weak("⚡").on_hover_text("Takes Commands: spawns, despawns or inserts");
-                            }
-                            if sys.world {
-                                ui.weak("🌐").on_hover_text("Exclusive system: full World access");
-                            }
-                        });
-                        ui.end_row();
+                // A big group (often a game's main plugin) reads better split by the module each system is in.
+                let parts = code_map::by_part(&systems);
+                if code_map::should_split(&parts) {
+                    for (pi, (part, list)) in parts.iter().enumerate() {
+                        let count = if list.len() == 1 { "1 system".to_string() } else { format!("{} systems", list.len()) };
+                        let mut sub = egui::CollapsingHeader::new(format!("📁 {part}    {count}")).id_salt(("code_map_part", gi, pi));
+                        if !filter.is_empty() {
+                            sub = sub.open(Some(true));
+                        } else if let Some(o) = open {
+                            sub = sub.open(Some(o));
+                        }
+                        sub.show(ui, |ui| systems_grid(ui, ("code_map_grid", gi, pi), list, &index, &running, &mut action));
                     }
-                });
+                } else {
+                    systems_grid(ui, ("code_map_grid", gi, usize::MAX), &systems, &index, &running, &mut action);
+                }
             });
         }
         if map.groups.is_empty() {
@@ -367,4 +338,60 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
         Some(Action::Select(e)) => world.resource_mut::<crate::state::Selection>().set(e),
         None => {}
     }
+}
+
+/// One row per system: schedule; running dot, name (opens the definition) and
+/// ⚙ (opens the registration); the data it writes / reads / filters by.
+fn systems_grid(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    systems: &[&MapSystem],
+    index: &crate::source_index::SourceIndex,
+    running: &std::collections::HashSet<String>,
+    action: &mut Option<Action>,
+) {
+    egui::Grid::new(id).num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+        for sys in systems {
+            ui.weak(&sys.schedule);
+            ui.horizontal(|ui| {
+                if sys.is_running(running) {
+                    status_dot(ui, true).on_hover_text("Running now");
+                } else {
+                    status_dot(ui, false).on_hover_text("Not in any schedule right now (not attached, or its app / state is not active)");
+                }
+                match sys.def {
+                    Some((file, line)) => {
+                        let rel = &index.files[file as usize].rel;
+                        if ui.link(&sys.name).on_hover_text(format!("{rel}:{line}")).clicked() {
+                            *action = Some(Action::Open(index.files[file as usize].path.clone(), line as usize));
+                        }
+                    }
+                    None => {
+                        ui.label(&sys.name).on_hover_text("Definition not found in the indexed code");
+                    }
+                }
+                let (file, line) = sys.registered;
+                let rel = &index.files[file as usize].rel;
+                if ui.small_button("⚙").on_hover_text(format!("Registered at {rel}:{line}")).clicked() {
+                    *action = Some(Action::Open(index.files[file as usize].path.clone(), line as usize));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (t, a) in &sys.types {
+                    let text = egui::RichText::new(t).small().color(access_color(*a));
+                    let hint = format!("{} {t}\nClick: show every system that uses {t}", a.label());
+                    if ui.add(egui::Button::new(text).small()).on_hover_text(hint).clicked() {
+                        *action = Some(Action::Filter(t.clone()));
+                    }
+                }
+                if sys.commands {
+                    ui.weak("⚡").on_hover_text("Takes Commands: spawns, despawns or inserts");
+                }
+                if sys.world {
+                    ui.weak("🌐").on_hover_text("Exclusive system: full World access");
+                }
+            });
+            ui.end_row();
+        }
+    });
 }
