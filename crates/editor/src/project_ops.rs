@@ -361,6 +361,38 @@ pub fn apply_texture_to_selection(world: &mut World, rel: &str) {
     }
 }
 
+/// Put the shader (a .wgsl path relative to assets) on every selected object
+/// (adds or updates its `ShaderMaterial`).
+pub fn apply_shader_to_selection(world: &mut World, rel: &str) {
+    let sel = world.resource::<Selection>().entities.clone();
+    let n = sel.into_iter().filter(|e| editor_shaders::apply_shader(world, *e, rel)).count();
+    if n > 0 {
+        crate::history::commit(world, "Set Shader");
+        set_status(world, format!("Applied shader {rel} to {n} object(s)"));
+    } else {
+        set_status(world, "Select an object first");
+    }
+}
+
+/// Create a commented shader file in `dir` (inside the assets folder).
+pub fn new_shader_file(world: &mut World, dir: &Path, name: &str) {
+    match editor_shaders::create_shader_file(dir, name) {
+        Ok(path) => set_status(world, format!("Created {}", path.display())),
+        Err(e) => set_status(world, format!("Could not create shader: {e}")),
+    }
+}
+
+/// Open a file with the program the OS associates with it (e.g. a code editor for .wgsl).
+pub fn open_with_default_app(path: &Path) {
+    #[cfg(target_os = "windows")]
+    let cmd = "explorer";
+    #[cfg(target_os = "macos")]
+    let cmd = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let cmd = "xdg-open";
+    let _ = std::process::Command::new(cmd).arg(path).spawn();
+}
+
 /// Keep the window title in sync: "Bevy Editor — project — scene*".
 pub fn update_window_title(world: &mut World) {
     let st = world.resource::<EditorState>();
