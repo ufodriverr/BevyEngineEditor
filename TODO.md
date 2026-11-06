@@ -6,8 +6,8 @@ What is being worked on and what comes next. Finished items move to
 ## In progress
 
 ## Next
-- [ ] Rhai completion, next step: the fields of a component after
-      `this.get("Name").` and a signature hint while typing a call's arguments.
+- [ ] Rhai signatures with parameter names (`rotate_y(degrees: f64)`): the
+      engine only knows types; register the functions with parameter info.
 - [ ] Script debugging, next step: conditional breakpoints (stop only when an
       expression is true) and logpoints.
 

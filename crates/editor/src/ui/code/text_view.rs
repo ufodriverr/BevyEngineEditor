@@ -350,6 +350,20 @@ pub(super) fn editable_body(
                         Some(c) if focused && c.index == st.cursor => {}
                         _ => st.close(),
                     }
+                    // The call hint follows the cursor (recomputed when it moves or the text changes).
+                    match cursor {
+                        Some(c) if focused => {
+                            if changed || st.hint_cursor != Some(c.index) {
+                                st.hint = completion::call_hint(source, &o.text, c.index);
+                                st.hint_cursor = Some(c.index);
+                                st.hint_at = out.galley.pos_from_cursor(c).translate(out.galley_pos.to_vec2()).left_top();
+                            }
+                        }
+                        _ => {
+                            st.hint = None;
+                            st.hint_cursor = None;
+                        }
+                    }
                 }
                 if let Some(l) = o.highlight {
                     let top = resp.rect.top() + l as f32 * row_h;
@@ -373,6 +387,9 @@ pub(super) fn editable_body(
             });
         });
     });
+    if let Some((_, st)) = comp.as_ref() {
+        completion::hint_popup(ui.ctx(), st);
+    }
     if let Some((_, st)) = comp.as_mut()
         && let Some(item) = completion::popup(ui.ctx(), st)
     {
