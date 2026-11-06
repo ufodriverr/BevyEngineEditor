@@ -37,7 +37,8 @@ tests (`cargo test --workspace`) and the API smoke test
   cube, drag to turn), rendered off to the side and free when not shown.
 - Material file edits are undoable (same undo stack as scene edits; the
   original file text comes back exactly); `editor.edit_material_file` lets the
-  LLM change a shared material.
+  LLM change a shared material. Saving keeps the file's comments and layout
+  (only changed values are rewritten).
 
 ## Scripting, shaders, components
 - Rhai scripts: callbacks, component get / set / add / remove, messages,

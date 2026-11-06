@@ -8,7 +8,6 @@ What is being worked on and what comes next. Finished items move to
 ## Next
 - [ ] Prefab overrides: edits to objects inside an instance are lost today (the
       Inspector warns); record them like Unity's overrides.
-- [ ] Comments in a `.material.ron` file are lost when the editor saves it.
 - [ ] Code Map: link scripts' `send` to the scripts whose `on_message` handles
       the message.
 

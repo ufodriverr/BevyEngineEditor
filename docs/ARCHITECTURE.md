@@ -159,7 +159,10 @@ reports the real entity tree.
   editor writes (material edits from the Inspector or `editor.edit_material_file`)
   are steps on the same stack, in order with scene edits: the file's text before
   and after, so undo writes the original back exactly (comments included) and
-  the loaded material updates at once.
+  the loaded material updates at once. Saving a material patches the file's own
+  text (`material_asset::update_material_text`): only changed values are
+  replaced and missing fields added, so comments and layout stay; the result is
+  checked to read back as the new values, else the file is rewritten whole.
 * **Snapshots scale with the edit, not the scene** (`runtime/src/snapshot.rs`):
   a cache keeps each entity's text and re-serializes only entities whose saved
   components changed (Bevy change ticks; the archetype catches added/removed
