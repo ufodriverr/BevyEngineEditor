@@ -2670,6 +2670,7 @@ dependencies = [
  "bevy_egui",
  "editor_api_spec",
  "editor_runtime",
+ "editor_shaders",
  "egui_dock",
  "ron",
  "serde",
@@ -2720,6 +2721,14 @@ dependencies = [
  "editor_runtime",
  "rhai",
  "serde_json",
+]
+
+[[package]]
+name = "editor_shaders"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "editor_runtime",
 ]
 
 [[package]]
@@ -3151,6 +3160,7 @@ dependencies = [
  "bevy",
  "editor_runtime",
  "editor_scripting",
+ "editor_shaders",
 ]
 
 [[package]]

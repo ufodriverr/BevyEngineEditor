@@ -12,6 +12,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   environment, built-in behaviours (Rotator, Oscillator, Mover,
   KeyboardController, FollowTarget) and **Rhai scripts**. Any reflected Bevy
   component can also be added from the inspector.
+* **Custom shaders** – a ShaderMaterial component gives any object its own WGSL
+  file, hot reloaded on save, with a small prelude and sample shaders
+  (hologram, toon, dissolve, gradient, rainbow, water). See [docs/SHADERS.md](docs/SHADERS.md).
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.
@@ -44,6 +47,7 @@ my_game/
     models/*.glb         drag into the Scene view or double-click
     textures/*.png       right-click ▸ Apply as texture
     scripts/*.rhai       attach with a Script component
+    shaders/*.wgsl       right-click ▸ Apply shader to selection
 ```
 
 ## Attach to an existing Bevy 0.19 game
