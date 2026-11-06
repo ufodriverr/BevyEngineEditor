@@ -24,6 +24,7 @@ pub mod remote;
 pub mod remote_code;
 pub mod remote_core;
 pub mod remote_world;
+pub mod session;
 pub mod source_index;
 pub mod state;
 pub mod ui;
@@ -188,7 +189,9 @@ impl Plugin for EditorPlugin {
 
         app.add_systems(Startup, (setup_editor, helpers::configure_gizmos));
         if standalone {
-            app.add_systems(PostStartup, load_startup_scene);
+            app.add_systems(PostStartup, (load_startup_scene, session::restore_session).chain());
+        } else {
+            app.add_systems(PostStartup, session::restore_session);
         }
         app.add_systems(PreUpdate, camera::capture_editor_input.after(bevy::input::InputSystems));
         app.add_systems(
@@ -210,6 +213,7 @@ impl Plugin for EditorPlugin {
                 cleanup_selection,
                 remote_core::cleanup_screenshot_jobs,
                 project_ops::apply_pending_frame_scene,
+                session::save_session,
             ),
         )
         .add_systems(First, ui::world_panels::capture_schedules)
@@ -288,6 +292,8 @@ fn load_startup_scene(world: &mut World) {
             EditorMode::Attached => return,
         }
     };
+    // Reopen the scene of the last session, like Unity.
+    let path = session::last_scene(world).unwrap_or(path);
     if path.exists() {
         if let Err(e) = project_ops::open_scene(world, &path) {
             error!("could not open startup scene {}: {e}", path.display());

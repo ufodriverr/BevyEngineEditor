@@ -8,3 +8,4 @@ target-mcp/
 target-*/
 /screenshots/
 /.claude/worktrees/
+/sample_project/.editor/
