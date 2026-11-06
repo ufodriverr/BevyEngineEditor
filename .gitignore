@@ -1,5 +1,6 @@
 target/
 target-mcp/
+/target-physics/
 *.log
 /sample_project/build/
 /dist/

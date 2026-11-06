@@ -23,6 +23,11 @@ editor = { path = "crates/editor" }
 editor_scripting = { path = "crates/scripting" }
 game_plugins = { path = "crates/game_plugins" }
 editor_api_spec = { path = "crates/api_spec" }
+editor_physics = { path = "crates/physics" }
+# Physics. NB: avian3d always enables `bevy_math/approx` (+ `glam/approx`), which changes the
+# Bevy feature set once; the optional features below add no further Bevy features
+# (see docs/PHYSICS.md).
+avian3d = { version = "=0.7.0", default-features = false, features = ["3d", "f32", "parry-f32", "default-collider", "debug-plugin", "collider-from-mesh", "parallel", "xpbd_joints"] }
 
 [profile.dev]
 opt-level = 1
