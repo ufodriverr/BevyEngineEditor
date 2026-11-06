@@ -1,7 +1,9 @@
 //! The editor UI (egui + egui_dock): menu bar, toolbar, dockable panels, dialogs.
 
 mod assets;
+pub mod code;
 mod console;
+mod highlight;
 mod hierarchy;
 mod inspector;
 mod profiler;
@@ -46,6 +48,7 @@ pub enum EditorTab {
     Systems,
     Resources,
     Profiler,
+    Code,
 }
 
 impl EditorTab {
@@ -59,6 +62,7 @@ impl EditorTab {
             EditorTab::Systems => "⚙ Systems",
             EditorTab::Resources => "🗄 Resources",
             EditorTab::Profiler => "📈 Profiler",
+            EditorTab::Code => "📄 Code",
         }
     }
 }
@@ -93,6 +97,7 @@ pub struct EditorUiState {
     pub world_panels: world_panels::WorldPanelsState,
     pub inspector: inspector::InspectorState,
     pub profiler_stats: profiler::WorldStats,
+    pub code: code::CodeState,
     pub themed: bool,
     pub pixels_per_point: f32,
     pub actions: Vec<UiAction>,
@@ -110,6 +115,7 @@ impl EditorUiState {
             world_panels: Default::default(),
             inspector: Default::default(),
             profiler_stats: Default::default(),
+            code: Default::default(),
             themed: false,
             pixels_per_point: 1.0,
             actions: Vec::new(),
@@ -145,9 +151,9 @@ pub fn default_layout(standalone: bool) -> DockState<EditorTab> {
         },
     );
     let bottom = if standalone {
-        vec![EditorTab::Assets, EditorTab::Console, EditorTab::Systems, EditorTab::Resources, EditorTab::Profiler]
+        vec![EditorTab::Assets, EditorTab::Console, EditorTab::Code, EditorTab::Systems, EditorTab::Resources, EditorTab::Profiler]
     } else {
-        vec![EditorTab::Console, EditorTab::Assets, EditorTab::Profiler]
+        vec![EditorTab::Console, EditorTab::Assets, EditorTab::Code, EditorTab::Profiler]
     };
     let [_scene, _bottom] = tree.split_below(scene, 0.70, bottom);
     state
@@ -209,6 +215,10 @@ pub fn editor_ui_system(world: &mut World) {
             egui::Panel::bottom("editor_status").exact_size(22.0).show_inside(&mut root, |ui| {
                 status_bar(ui, world, &ui_state);
             });
+            if let Some((path, line)) = world.resource_mut::<code::CodeNavRequest>().0.take() {
+                ui_state.code.open_at(path, line);
+                ui_state.open_tab(EditorTab::Code);
+            }
             let mut dock = std::mem::replace(&mut ui_state.dock, DockState::new(vec![]));
             {
                 let mut viewer = EditorTabViewer { world, ui: &mut ui_state };
@@ -271,6 +281,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Systems => world_panels::systems_tab(ui, self.world, self.ui),
             EditorTab::Resources => world_panels::resources_tab(ui, self.world, self.ui),
             EditorTab::Profiler => profiler::profiler_tab(ui, self.world, self.ui),
+            EditorTab::Code => code::code_tab(ui, self.world, self.ui),
         }
     }
 
@@ -376,6 +387,7 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 EditorTab::Systems,
                 EditorTab::Resources,
                 EditorTab::Profiler,
+                EditorTab::Code,
             ] {
                 if ui.button(tab.title()).clicked() {
                     s.open_tab(tab);
@@ -757,6 +769,7 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("Ctrl+P", "Play / Stop"),
     ("Ctrl+Shift+P", "Pause"),
     ("Ctrl+Shift+E", "Hide / show the editor (attached mode)"),
+    ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),
 ];
 
 // ---------------------------------------------------------------------------

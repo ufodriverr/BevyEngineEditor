@@ -418,4 +418,6 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.resources", crate::remote_world::m_resources),
     ("editor.build", crate::remote_world::m_build),
     ("editor.batch", crate::remote_world::m_batch),
+    ("editor.find_symbol", crate::remote_code::m_find_symbol),
+    ("editor.read_source", crate::remote_code::m_read_source),
 ];
