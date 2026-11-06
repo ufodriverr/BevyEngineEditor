@@ -18,6 +18,11 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   KeyboardController, FollowTarget) and **Rhai scripts** (➕ Script creates one
   from a commented template; drag it onto an object to attach it). Any reflected
   Bevy component can also be added from the inspector.
+* **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
+  Project window: image thumbnails (decoded at 128 px on a background thread),
+  a shaded ball per material that follows live edits, and icons for the rest;
+  the slider sets the tile size. Drag, click, double-click and the context menu
+  work as in the list.
 * **Material assets** – `.material.ron` files shared by every object that uses
   them, like Unity's `.mat`: ➕ Material in Assets, drag one onto an object,
   click it to edit it in the Inspector (all users update live). See

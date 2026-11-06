@@ -30,6 +30,10 @@ pub struct AssetBrowserState {
     pub new_script_name: Option<String>,
     pub new_material_name: Option<String>,
     pub confirm_delete: Option<PathBuf>,
+    /// Tiles with thumbnails instead of a list (like Unity's Project window).
+    pub grid: bool,
+    /// Tile width in the grid view, in points.
+    pub tile_size: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +42,7 @@ struct FileEntry {
     path: PathBuf,
     is_dir: bool,
     size: u64,
+    modified: Option<std::time::SystemTime>,
 }
 
 pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
@@ -74,7 +79,7 @@ fn read_dir(dir: &Path) -> Vec<FileEntry> {
             if name.starts_with('.') || name.ends_with(".meta") {
                 return None;
             }
-            Some(FileEntry { name, path: e.path(), is_dir: meta.is_dir(), size: meta.len() })
+            Some(FileEntry { name, path: e.path(), is_dir: meta.is_dir(), size: meta.len(), modified: meta.modified().ok() })
         })
         .collect();
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -92,6 +97,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         s.assets.cache = read_dir(&dir);
         s.assets.cache_dir = Some(dir.clone());
         s.assets.cache_time = now;
+    }
+    if s.assets.tile_size < 40.0 {
+        s.assets.tile_size = 80.0;
     }
 
     // Breadcrumbs + tools.
@@ -127,6 +135,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 s.assets.new_material_name = Some("new_material".into());
             }
             ui.add(egui::TextEdit::singleline(&mut s.assets.search).hint_text("🔍").desired_width(120.0));
+            if s.assets.grid {
+                ui.add(egui::Slider::new(&mut s.assets.tile_size, 48.0..=160.0).show_value(false)).on_hover_text("Tile size");
+            }
+            ui.toggle_value(&mut s.assets.grid, "Grid")
+                .on_hover_text("Show the folder as tiles with thumbnails (images, materials)");
         });
     });
     if let Some(name) = &mut s.assets.new_folder_name {
@@ -235,6 +248,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         .filter(|e| search.is_empty() || e.name.to_lowercase().contains(&search))
         .cloned()
         .collect();
+    let grid = s.assets.grid;
+    let tile = s.assets.tile_size;
+    if grid {
+        crate::thumbnails::begin_frame(world, &dir);
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_scroll").show(ui, |ui| {
         if !s.assets.current.as_os_str().is_empty() && ui.selectable_label(false, "🗀 ..").double_clicked() {
             s.assets.current.pop();
@@ -242,97 +260,249 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         if entries.is_empty() {
             ui.weak("Empty folder. Drop .glb/.gltf models, textures and scenes into the project's assets folder.");
         }
-        for entry in entries {
-            let rel = entry
-                .path
-                .strip_prefix(&assets_root)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| entry.name.clone());
-            let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), entry.name);
-            let inspected = !entry.is_dir && world.resource::<super::inspector::InspectedAsset>().0.as_deref() == Some(rel.as_str());
-            let resp = ui.add(egui::Button::selectable(inspected, label).sense(egui::Sense::click_and_drag()));
-            // Click a file: show it in the Inspector (like Unity's Project window).
-            if resp.clicked() && !entry.is_dir {
-                world.resource_mut::<crate::state::Selection>().clear();
-                world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.clone());
-            }
-            let resp = if entry.is_dir { resp } else { resp.on_hover_text(format!("{rel}\n{} KB", entry.size / 1024 + 1)) };
-            if !entry.is_dir {
-                resp.dnd_set_drag_payload(AssetPayload { relative: rel.clone() });
-            }
-            if resp.double_clicked() {
-                if entry.is_dir {
-                    s.assets.current = PathBuf::from(&rel);
-                } else {
-                    let path = entry.path.clone();
-                    let rel2 = rel.clone();
-                    s.queue(move |w| open_asset(w, &path, &rel2));
-                }
-            }
-            resp.context_menu(|ui| {
-                if !entry.is_dir {
-                    if is_model(&entry.name) && ui.button("Add to scene").clicked() {
-                        let rel2 = rel.clone();
-                        s.queue(move |w| {
-                            crate::project_ops::spawn_asset(w, &rel2, None);
-                        });
-                        ui.close();
-                    }
-                    if is_scene(&entry.name) && ui.button("Add to scene as prefab").clicked() {
-                        let rel2 = rel.clone();
-                        s.queue(move |w| {
-                            crate::project_ops::spawn_asset(w, &rel2, None);
-                        });
-                        ui.close();
-                    }
-                    if is_scene(&entry.name) && ui.button("Open scene").clicked() {
-                        let p = entry.path.clone();
-                        s.queue(move |w| super::request_open_scene(w, p));
-                        ui.close();
-                    }
-                    if editor_runtime::material_asset::is_material_file(&entry.name) && ui.button("Assign to selection").clicked() {
-                        let rel2 = rel.clone();
-                        s.queue(move |w| crate::material_ops::assign_to_selection(w, &rel2));
-                        ui.close();
-                    }
-                    if is_script(&entry.name) && ui.button("Attach to selection").clicked() {
-                        let rel2 = rel.clone();
-                        s.queue(move |w| crate::project_ops::attach_script_to_selection(w, &rel2));
-                        ui.close();
-                    }
-                    if editor_shaders::is_shader_file(&entry.name) && ui.button("Apply shader to selection").clicked() {
-                        let rel2 = rel.clone();
-                        s.queue(move |w| crate::project_ops::apply_shader_to_selection(w, &rel2));
-                        ui.close();
-                    }
-                    if is_script(&entry.name) || editor_shaders::is_shader_file(&entry.name) {
-                        if ui.button("Open in Code tab").clicked() {
-                            let p = entry.path.clone();
-                            s.queue(move |w| super::code::request_open(w, p, 1));
-                            ui.close();
-                        }
-                        if ui.button("Open in external editor").clicked() {
-                            crate::project_ops::open_with_default_app(&entry.path);
-                            ui.close();
-                        }
-                    }
-                    if is_image(&entry.name) && ui.button("Apply as texture to selection").clicked() {
-                        let rel2 = rel.clone();
-                        s.queue(move |w| crate::project_ops::apply_texture_to_selection(w, &rel2));
-                        ui.close();
-                    }
-                }
-                if ui.button("Copy path").clicked() {
-                    ui.ctx().copy_text(rel.clone());
-                    ui.close();
-                }
-                if ui.button("Show in file manager").clicked() {
-                    crate::project_ops::open_in_file_manager(entry.path.parent().unwrap_or(&entry.path));
-                    ui.close();
-                }
-            });
+        let layout = if grid { egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true) } else { *ui.layout() };
+        ui.with_layout(layout, |ui| {
+        if grid {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         }
+            for entry in entries {
+                let rel = entry
+                    .path
+                    .strip_prefix(&assets_root)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| entry.name.clone());
+                let inspected = !entry.is_dir && world.resource::<super::inspector::InspectedAsset>().0.as_deref() == Some(rel.as_str());
+                let resp = if grid {
+                    asset_tile(ui, world, &entry, &rel, inspected, tile)
+                } else {
+                    let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), entry.name);
+                    ui.add(egui::Button::selectable(inspected, label).sense(egui::Sense::click_and_drag()))
+                };
+                // Click a file: show it in the Inspector (like Unity's Project window).
+                if resp.clicked() && !entry.is_dir {
+                    world.resource_mut::<crate::state::Selection>().clear();
+                    world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.clone());
+                }
+                let resp = match (entry.is_dir, grid) {
+                    (true, false) => resp,
+                    (true, true) => resp.on_hover_text(&entry.name),
+                    (false, _) => resp.on_hover_text(format!("{rel}\n{} KB", entry.size / 1024 + 1)),
+                };
+                if !entry.is_dir {
+                    resp.dnd_set_drag_payload(AssetPayload { relative: rel.clone() });
+                }
+                if resp.double_clicked() {
+                    if entry.is_dir {
+                        s.assets.current = PathBuf::from(&rel);
+                    } else {
+                        let path = entry.path.clone();
+                        let rel2 = rel.clone();
+                        s.queue(move |w| open_asset(w, &path, &rel2));
+                    }
+                }
+                resp.context_menu(|ui| {
+                    if !entry.is_dir {
+                        if is_model(&entry.name) && ui.button("Add to scene").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| {
+                                crate::project_ops::spawn_asset(w, &rel2, None);
+                            });
+                            ui.close();
+                        }
+                        if is_scene(&entry.name) && ui.button("Add to scene as prefab").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| {
+                                crate::project_ops::spawn_asset(w, &rel2, None);
+                            });
+                            ui.close();
+                        }
+                        if is_scene(&entry.name) && ui.button("Open scene").clicked() {
+                            let p = entry.path.clone();
+                            s.queue(move |w| super::request_open_scene(w, p));
+                            ui.close();
+                        }
+                        if editor_runtime::material_asset::is_material_file(&entry.name) && ui.button("Assign to selection").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| crate::material_ops::assign_to_selection(w, &rel2));
+                            ui.close();
+                        }
+                        if is_script(&entry.name) && ui.button("Attach to selection").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| crate::project_ops::attach_script_to_selection(w, &rel2));
+                            ui.close();
+                        }
+                        if editor_shaders::is_shader_file(&entry.name) && ui.button("Apply shader to selection").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| crate::project_ops::apply_shader_to_selection(w, &rel2));
+                            ui.close();
+                        }
+                        if is_script(&entry.name) || editor_shaders::is_shader_file(&entry.name) {
+                            if ui.button("Open in Code tab").clicked() {
+                                let p = entry.path.clone();
+                                s.queue(move |w| super::code::request_open(w, p, 1));
+                                ui.close();
+                            }
+                            if ui.button("Open in external editor").clicked() {
+                                crate::project_ops::open_with_default_app(&entry.path);
+                                ui.close();
+                            }
+                        }
+                        if is_image(&entry.name) && ui.button("Apply as texture to selection").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| crate::project_ops::apply_texture_to_selection(w, &rel2));
+                            ui.close();
+                        }
+                    }
+                    if ui.button("Copy path").clicked() {
+                        ui.ctx().copy_text(rel.clone());
+                        ui.close();
+                    }
+                    if ui.button("Show in file manager").clicked() {
+                        crate::project_ops::open_in_file_manager(entry.path.parent().unwrap_or(&entry.path));
+                        ui.close();
+                    }
+                });
+            }
+        });
     });
+}
+
+/// One tile of the grid view: thumbnail (image, material ball or icon) and name.
+fn asset_tile(ui: &mut egui::Ui, world: &mut World, entry: &FileEntry, rel: &str, selected: bool, size: f32) -> egui::Response {
+    const LABEL_H: f32 = 30.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size + LABEL_H), egui::Sense::click_and_drag());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals().clone();
+    if selected {
+        painter.rect_filled(rect, 4.0, visuals.selection.bg_fill);
+    } else if resp.hovered() {
+        painter.rect_filled(rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let pic = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(size - 8.0, size - 8.0));
+    let icon = |painter: &egui::Painter, dim: bool| {
+        let color = if dim { visuals.weak_text_color() } else { visuals.text_color() };
+        painter.text(pic.center(), egui::Align2::CENTER_CENTER, file_icon(&entry.name, entry.is_dir), egui::FontId::proportional(size * 0.42), color);
+    };
+    if entry.is_dir {
+        icon(&painter, false);
+    } else if is_image(&entry.name) {
+        match crate::thumbnails::thumbnail(world, &entry.path, entry.modified) {
+            crate::thumbnails::ThumbView::Ready(tex, px) => {
+                let scale = (pic.width() / px.x).min(pic.height() / px.y);
+                let r = egui::Rect::from_center_size(pic.center(), px * scale);
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                painter.image(tex, r, uv, egui::Color32::WHITE);
+            }
+            crate::thumbnails::ThumbView::Pending => icon(&painter, true),
+            crate::thumbnails::ThumbView::Unavailable => icon(&painter, false),
+        }
+    } else if editor_runtime::material_asset::is_material_file(&entry.name) {
+        match crate::material_ops::current(world, rel) {
+            Some(spec) => paint_material_ball(&painter, pic, &spec),
+            None => icon(&painter, true),
+        }
+    } else {
+        icon(&painter, false);
+    }
+    // Like Unity: names without the extension (the tooltip has the full path).
+    let shown = if entry.is_dir { entry.name.as_str() } else { display_stem(&entry.name) };
+    let mut job = egui::text::LayoutJob::simple(shown.to_string(), egui::FontId::proportional(11.0), visuals.text_color(), size - 4.0);
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = true;
+    let galley = painter.layout_job(job);
+    let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.min.y + size + 1.0);
+    painter.galley(pos, galley, visuals.text_color());
+    resp
+}
+
+/// `gold.material.ron` -> `gold`, `level.scn.ron` -> `level`, `brick.png` -> `brick`.
+fn display_stem(name: &str) -> &str {
+    let lower = name.to_ascii_lowercase();
+    for double in [".material.ron", ".scn.ron"] {
+        if lower.ends_with(double) {
+            return &name[..name.len() - double.len()];
+        }
+    }
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    }
+}
+
+/// A shaded ball in the material's colours: base colour with a light falloff,
+/// a highlight that shrinks and sharpens as roughness goes down, metals tint
+/// the highlight, emissive adds a glow ring.
+fn paint_material_ball(painter: &egui::Painter, r: egui::Rect, m: &editor_runtime::MaterialSpec) {
+    let c = r.center();
+    let rad = r.width().min(r.height()) * 0.42;
+    let base = m.base_color.to_srgba();
+    let em = m.emissive.to_srgba();
+    let glow = m.emissive_strength.max(0.0);
+    let metal = m.metallic.clamp(0.0, 1.0);
+    let rough = m.roughness.clamp(0.0, 1.0);
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    // k: 0 at the rim (dark) .. 1 at the lit spot.
+    let shade = |k: f32| {
+        let d = (0.18 + 0.92 * k) * (1.0 - 0.3 * metal);
+        egui::Color32::from_rgb(
+            byte(base.red * d + em.red * glow * 0.8),
+            byte(base.green * d + em.green * glow * 0.8),
+            byte(base.blue * d + em.blue * glow * 0.8),
+        )
+    };
+    // One vertex-coloured mesh: rings from the lit spot out to the rim, so the
+    // shading is a smooth gradient (stacked circles show their AA edges).
+    let light = egui::vec2(-0.32, -0.36) * rad;
+    const SEGMENTS: usize = 48;
+    const RINGS: usize = 6;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(c + light, shade(1.0));
+    for ring in 1..=RINGS {
+        let t = ring as f32 / RINGS as f32;
+        let k = 1.0 - t * t;
+        for s in 0..SEGMENTS {
+            let a = s as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+            let rim = c + egui::vec2(a.cos(), a.sin()) * rad;
+            mesh.colored_vertex(c + light + (rim - (c + light)) * t, shade(k));
+        }
+    }
+    let ring_start = |ring: usize| 1 + (ring - 1) * SEGMENTS;
+    for s in 0..SEGMENTS {
+        let n = (s + 1) % SEGMENTS;
+        mesh.add_triangle(0, (ring_start(1) + s) as u32, (ring_start(1) + n) as u32);
+        for ring in 1..RINGS {
+            let (i0, i1) = (ring_start(ring), ring_start(ring + 1));
+            mesh.add_triangle((i0 + s) as u32, (i1 + s) as u32, (i1 + n) as u32);
+            mesh.add_triangle((i0 + s) as u32, (i1 + n) as u32, (i0 + n) as u32);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    // Anti-aliased silhouette (mesh edges are not).
+    painter.circle_stroke(c, rad, egui::Stroke::new(1.0f32, shade(0.0)));
+    let gloss = 1.0 - rough;
+    if gloss > 0.02 {
+        let (sr, sg, sb) = if metal > 0.5 {
+            (byte(base.red * 0.5 + 0.5), byte(base.green * 0.5 + 0.5), byte(base.blue * 0.5 + 0.5))
+        } else {
+            (255, 255, 255)
+        };
+        // Soft highlight: a few stacked translucent discs, sharper when glossy.
+        let size = rad * (0.08 + 0.22 * rough);
+        for (scale, strength) in [(1.8, 0.15), (1.3, 0.3), (1.0, 0.6)] {
+            let alpha = byte(gloss * gloss * strength);
+            painter.circle_filled(c + light * 1.05, size * scale, egui::Color32::from_rgba_unmultiplied(sr, sg, sb, alpha));
+        }
+    }
+    if glow * em.red.max(em.green).max(em.blue) > 0.05 {
+        let ring = egui::Color32::from_rgba_unmultiplied(byte(em.red), byte(em.green), byte(em.blue), 170);
+        painter.circle_stroke(c, rad + 1.5, egui::Stroke::new(2.5f32, ring));
+    }
+    if !m.texture.is_empty() {
+        painter.text(r.right_bottom(), egui::Align2::RIGHT_BOTTOM, "🖼", egui::FontId::proportional(12.0), egui::Color32::WHITE);
+    }
 }
 
 pub fn is_model(name: &str) -> bool {

@@ -190,6 +190,11 @@ lines are retained gizmos (`GizmoAsset`s built once per grid spacing,
   list and search results; the console caches its filtered rows and only
   rebuilds when the log version changes; world statistics refresh twice a second.
 * Sync systems use change detection (`Changed<T>`), meshes are shared per shape.
+* Asset thumbnails (`editor/src/thumbnails.rs`): one worker thread decodes and
+  downscales image files to 128 px; only tiles on screen request one, only the
+  current folder's are kept (textures freed on folder change), queued jobs of a
+  folder you left are skipped, and a file changed on disk is decoded again. A
+  42 MB 4096² PNG decodes without a dropped frame.
 * When the window is unfocused the editor redraws reactively (50 ms), so the API
   keeps answering without burning a core.
 * **Profiler tab**: `editor/src/profiler.rs` inserts a marker schedule after
