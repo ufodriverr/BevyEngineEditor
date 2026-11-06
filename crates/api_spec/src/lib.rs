@@ -542,7 +542,7 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code", "code_map"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {
@@ -577,6 +577,21 @@ pub static METHODS: &[MethodSpec] = &[
             "kind": enumeration!("Only this kind. component / resource = types deriving Component / Resource; system = add_systems registrations.", ["struct", "enum", "trait", "type", "fn", "impl", "const", "static", "mod", "macro", "plugin", "system", "plugin_registration", "component", "resource", "any_type"]),
             "limit": integer!("Maximum results (default 20, max 500)."),
         }, required: ["query"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.code_map",
+        help: "The game's architecture from its source: every plugin (impl Plugin, or a fn that calls add_systems / \
+               add_plugins), the systems it registers with their schedule (Update, FixedUpdate, OnEnter(..), observer), \
+               what each system's signature writes / reads / filters by, whether it takes Commands or the World, \
+               whether it runs now, and the plugins each one adds. Start here to understand an unfamiliar Bevy game, \
+               then follow defined_at with editor.read_source. Returns {groups: [{name, kind, at, doc, plugins_added, \
+               systems: [{name, schedule, writes, reads, filters, commands, exclusive, running, defined_at, \
+               registered_at}]}], group_count, system_count, build_ms}.",
+        params_schema: schema!({
+            "filter": string!("Only plugins / systems whose name, schedule or data types contain this text, e.g. 'Player' or 'FixedUpdate'."),
+            "limit": integer!("Maximum groups (default 100)."),
+        }),
         mutates: false,
     },
     MethodSpec {
