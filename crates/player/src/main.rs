@@ -45,6 +45,7 @@ fn main() {
     )
     .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
     .insert_resource(StartupScene(assets.join(&scene_rel)))
+    .insert_resource(editor_runtime::scene_switch::SceneSwitch::with_current(&scene_rel))
     .insert_state(SimulationState::Playing)
     .add_systems(Startup, load_startup_scene);
 

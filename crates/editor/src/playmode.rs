@@ -60,6 +60,15 @@ pub fn play(world: &mut World) -> Result<(), String> {
         }
     }
     {
+        // `reload_scene()` / `load_scene` of the open scene restart it as it is
+        // on screen (unsaved edits included), not as saved on disk.
+        let path = world.resource::<EditorState>().scene_asset_path().unwrap_or_default();
+        let mut switch = world.resource_mut::<editor_runtime::scene_switch::SceneSwitch>();
+        switch.reset();
+        switch.inline.insert(path.clone(), snapshot.clone());
+        switch.current = path;
+    }
+    {
         let mut session = world.resource_mut::<PlaySession>();
         session.snapshot = Some(snapshot);
         session.components = components;

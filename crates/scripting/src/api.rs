@@ -41,6 +41,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("emit", &["event", "data"]),
     ("play_sound", &["path"]),
     ("set_text", &["target", "text"]),
+    ("load_scene", &["path"]),
     // this.
     ("translate", &["offset"]),
     ("translate_local", &["offset"]),
@@ -94,7 +95,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     // Scene
     ("find", "The first entity with this name, or () when there is none."),
     ("find_all", "An array of the entities whose name starts with the prefix."),
-    ("spawn", "Spawn a primitive (cube, sphere, plane, cylinder, capsule, cone, torus) or a model path (\"models/tree.glb\"), optionally at a position. Returns the entity."),
+    ("spawn", "Spawn a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position. Returns the entity."),
     ("destroy", "Despawn an entity at the end of the frame."),
     ("param", "A parameter with a default, shown and edited in the Inspector (Script > params), e.g. let speed = param(\"speed\", 3.0)."),
     // Messages and game events
@@ -103,6 +104,10 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("emit", "Trigger a built-in game event, e.g. emit(\"play_animation\", \"Door\") or emit(\"burst\", #{ target: \"Sparkle\", count: 40 })."),
     ("play_sound", "Play a sound file once, e.g. play_sound(\"audio/coin.ogg\")."),
     ("set_text", "Set the text of the HudText entity with this name."),
+    // Scenes
+    ("load_scene", "Switch to another scene file at the start of the next frame, e.g. load_scene(\"scenes/level2.scn.ron\"). In the editor, Stop returns to the scene you were editing."),
+    ("reload_scene", "Start the current scene over (e.g. after game over), as it was when it was loaded."),
+    ("current_scene", "The running scene's path relative to assets, e.g. \"scenes/level1.scn.ron\" (empty for an editor scene that was never saved)."),
     // this.
     ("position", "Local position (relative to the parent); get / set."),
     ("rotation", "Local rotation as Euler degrees (x = pitch, y = yaw, z = roll); get / set."),
@@ -578,6 +583,19 @@ impl ScriptHost {
                 m.insert("text".into(), Dynamic::from(text.to_string()));
                 e2("set_text", Dynamic::from_map(m))
             });
+        }
+
+        // ---- scenes ------------------------------------------------------
+        {
+            let c = ctx.clone();
+            engine.register_fn("load_scene", move |path: &str| lock(&c).scene_request = Some(path.to_string()));
+            let c = ctx.clone();
+            engine.register_fn("reload_scene", move || {
+                let mut g = lock(&c);
+                g.scene_request = Some(g.current_scene.clone());
+            });
+            let c = ctx.clone();
+            engine.register_fn("current_scene", move || lock(&c).current_scene.clone());
         }
 
         #[cfg(feature = "physics")]

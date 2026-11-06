@@ -2,6 +2,7 @@
 //! `on_message`, apply what the scripts changed, and the Inspector's variable text.
 
 use super::*;
+use editor_runtime::scene_switch::SceneSwitch;
 
 pub(super) fn has_fn(ast: &AST, name: &str) -> bool {
     ast.iter_functions().any(|f| f.name == name)
@@ -65,6 +66,8 @@ pub fn run_scripts(world: &mut World) {
             ctx.messages.clear();
             ctx.play_time = play_time;
             ctx.params = script_params;
+            ctx.current_scene = world.get_resource::<SceneSwitch>().map(|s| s.current.clone()).unwrap_or_default();
+            ctx.scene_request = None;
             let mut q = world.query_filtered::<
                 (Entity, Option<&Name>, &Transform, Option<&GlobalTransform>, Option<&MaterialSpec>, Option<&Visibility>),
                 Without<EditorOnly>,
@@ -257,6 +260,8 @@ pub fn run_scripts(world: &mut World) {
                 ec.insert((p, MaterialSpec { base_color: data.color.unwrap_or(Color::srgb(0.8, 0.8, 0.8)), ..default() }));
             } else if kind.ends_with(".glb") || kind.ends_with(".gltf") {
                 ec.insert(editor_runtime::GltfModel { path: req.kind.clone(), scene: 0 });
+            } else if kind.ends_with(".scn.ron") {
+                ec.insert(editor_runtime::Prefab { path: req.kind.clone() });
             }
             spawned.insert(req.pending_id, ec.id());
         }
@@ -293,6 +298,7 @@ pub fn run_scripts(world: &mut World) {
             .collect();
         let destroy = std::mem::take(&mut ctx.destroy);
         let events = std::mem::take(&mut ctx.events);
+        let scene_request = ctx.scene_request.take();
         drop(ctx);
         components::apply_ops(world, ops);
         if let Some(trace) = hit {
@@ -305,6 +311,11 @@ pub fn run_scripts(world: &mut World) {
             if let Some(entity) = Entity::try_from_bits(sender) {
                 world.write_message(ScriptEvent { entity, name, data });
             }
+        }
+        if let Some(path) = scene_request
+            && let Some(mut switch) = world.get_resource_mut::<SceneSwitch>()
+        {
+            switch.request(&path);
         }
         for id in destroy {
             let entity = spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id));

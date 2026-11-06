@@ -171,7 +171,9 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.info",
         help: "Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, \
-               selection, editor camera pose and undo/redo depth. Call this first to orient yourself.",
+               selection, editor camera pose and undo/redo depth. While playing, `running_scene` is the scene the \
+               game runs (a script's load_scene switches it; Stop returns to the open scene). Call this first to \
+               orient yourself.",
         params_schema: schema!(),
         mutates: false,
     },

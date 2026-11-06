@@ -172,6 +172,9 @@ struct Ctx {
     params: HashMap<u64, editor_runtime::ScriptParams>,
     /// Messages sent this frame: (target id, name, data, sender id).
     messages: Vec<(u64, String, Dynamic, u64)>,
+    /// The running scene (relative to assets) and a `load_scene` request.
+    current_scene: String,
+    scene_request: Option<String>,
     #[cfg(feature = "physics")]
     phys: physics::PhysCtx,
 }
