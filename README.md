@@ -6,7 +6,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   Systems / Resources / Profiler / Code panels, a translate/rotate/scale gizmo,
   click and drag-rectangle selection, a picture-in-picture preview of the selected
   game camera, drag-and-drop reparenting and reordering, undo/redo, multi-object
-  editing (an edited field changes on every selected object), component
+  editing (an edited field changes on every selected object; a "mixed: N"
+  badge lists the fields that differ between them), component
   copy / paste / reset (⚙ on each component), multi-object duplicate/delete,
   drag a file from Assets onto any text field in the Inspector (a texture onto
   `texture`, a script onto `path`) to set it, and reload of a scene file

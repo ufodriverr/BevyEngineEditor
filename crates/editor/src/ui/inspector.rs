@@ -245,6 +245,7 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 .default_open(true)
                 .id_salt(("transform", e))
                 .show(ui, |ui| {
+                    mixed_badge(ui, world, e, &others, Some(TypeId::of::<Transform>()));
                     let before = (!others.is_empty())
                         .then(|| crate::multi_edit::clone_component(world, e, TypeId::of::<Transform>()))
                         .flatten();
@@ -379,6 +380,7 @@ fn component_card(
             .add(egui::Label::new(title).sense(egui::Sense::click()))
             .on_hover_text(format!("{}\nRight-click: copy / paste / reset", row.name));
         title.context_menu(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
+        mixed_badge(ui, world, e, others, row.type_id.filter(|_| row.reflected));
         super::code::type_link(ui, world, &row.name);
         uses_button(ui, world, &row.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -429,6 +431,23 @@ fn component_card(
             material_editor(ui, world, &path);
         }
     });
+}
+
+/// With several objects selected: which fields of this component differ
+/// between them (the Inspector shows the primary object's values).
+fn mixed_badge(ui: &mut egui::Ui, world: &World, e: Entity, others: &[Entity], t: Option<TypeId>) {
+    let Some(t) = t.filter(|_| !others.is_empty()) else { return };
+    let paths = crate::multi_edit::differing_paths(world, e, others, t);
+    if paths.is_empty() {
+        return;
+    }
+    let shown: Vec<&str> = paths.iter().take(12).map(String::as_str).collect();
+    let more = if paths.len() > 12 { format!(" and {} more", paths.len() - 12) } else { String::new() };
+    ui.colored_label(egui::Color32::from_rgb(230, 190, 80), format!("mixed: {}", paths.len())).on_hover_text(format!(
+        "Differs between the selected objects: {}{more}\nThe fields show {}'s values; editing one sets it on all of them.",
+        shown.join(", "),
+        ops::entity_label(world, e)
+    ));
 }
 
 /// "🔗": the functions in the indexed code that read, write or filter by this

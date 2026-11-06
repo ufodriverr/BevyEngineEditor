@@ -332,6 +332,10 @@ impl TabViewer for EditorTabViewer<'_> {
     type Tab = EditorTab;
 
     fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
+        // The 3D tab shows either view; name it after the one it shows.
+        if *tab == EditorTab::Scene && self.world.resource::<EditorState>().view == ViewMode::Game {
+            return "🎮 Game".into();
+        }
         tab.title().into()
     }
 

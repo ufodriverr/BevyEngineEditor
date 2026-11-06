@@ -108,6 +108,26 @@ pub fn apply_paths(target: &mut dyn PartialReflect, source: &dyn PartialReflect,
     applied
 }
 
+/// Fields of component `t` where any of `others` differs from `primary`
+/// (Unity's "mixed values"): leaf reflect paths without the leading dot.
+pub fn differing_paths(world: &World, primary: Entity, others: &[Entity], t: TypeId) -> Vec<String> {
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let Some(rc) = registry.get(t).and_then(|r| r.data::<ReflectComponent>()) else { return Vec::new() };
+    let Some(a) = world.get_entity(primary).ok().and_then(|er| rc.reflect(er)) else { return Vec::new() };
+    let mut out: Vec<String> = Vec::new();
+    // Capped: the Inspector calls this every frame.
+    for &o in others.iter().take(64) {
+        let Some(b) = world.get_entity(o).ok().and_then(|er| rc.reflect(er)) else { continue };
+        for p in changed_paths(a.as_partial_reflect(), b.as_partial_reflect()) {
+            let p = p.trim_start_matches('.').to_string();
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 /// A reflected copy of a component (for diffing or the clipboard).
 pub fn clone_component(world: &World, e: Entity, t: TypeId) -> Option<Box<dyn Reflect>> {
     let registry = world.resource::<AppTypeRegistry>().read();
@@ -234,6 +254,21 @@ mod tests {
         tags: Vec<u32>,
         shape: Shape,
         flag: bool,
+    }
+
+    #[test]
+    fn differing_paths_lists_mixed_fields() {
+        let mut world = World::new();
+        world.init_resource::<AppTypeRegistry>();
+        world.resource::<AppTypeRegistry>().write().register::<Transform>();
+        let a = world.spawn(Transform::from_xyz(1.0, 2.0, 3.0)).id();
+        let b = world.spawn(Transform::from_xyz(1.0, 5.0, 3.0)).id();
+        let c = world.spawn(Transform::from_xyz(1.0, 2.0, 3.0).with_scale(Vec3::splat(2.0))).id();
+        let t = TypeId::of::<Transform>();
+        assert!(differing_paths(&world, a, &[], t).is_empty());
+        let mut d = differing_paths(&world, a, &[b, c], t);
+        d.sort();
+        assert_eq!(d, vec!["scale.x", "scale.y", "scale.z", "translation.y"]);
     }
 
     #[test]
