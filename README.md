@@ -99,6 +99,10 @@ To capture logs in the Console, also set
 Components only show editable fields if they `#[derive(Reflect)]` and
 `#[reflect(Component)]`; others still appear with their name and size.
 
+See [docs/ATTACH_YOUR_GAMES.md](docs/ATTACH_YOUR_GAMES.md) for where to insert
+it in each of the games next to this repo and their known quirks. To only read a
+game's code, `bevy-editor --source ../some-game` indexes it in the Code tab.
+
 ## Layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crate structure, the

@@ -1,6 +1,7 @@
 //! `bevy-editor`: the standalone Bevy Engine Editor.
 //!
-//! Usage: `bevy-editor [--project <dir>] [--port <n>] [--no-remote]`
+//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote]`
+//! `--source` adds a folder (e.g. another Bevy game) to the Code tab's index.
 //! Without `--project` it opens the bundled `sample_project`.
 
 use std::path::PathBuf;
@@ -60,7 +61,18 @@ fn main() {
             unfocused_mode: UpdateMode::reactive(std::time::Duration::from_millis(50)),
         })
         .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
-        .add_plugins(EditorPlugin::standalone(project_dir).with_port(port))
+        .add_plugins({
+            let mut plugin = EditorPlugin::standalone(project_dir).with_port(port);
+            // `--source <dir>` (repeatable): browse other code in the Code tab.
+            for (i, a) in args.iter().enumerate() {
+                if a == "--source"
+                    && let Some(dir) = args.get(i + 1)
+                {
+                    plugin = plugin.with_source_dir(editor_runtime::project::absolute(&PathBuf::from(dir)));
+                }
+            }
+            plugin
+        })
         .run();
 }
 
