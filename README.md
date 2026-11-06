@@ -66,7 +66,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **LLM control** – a JSON-RPC API (Bevy Remote Protocol plus `editor.*` methods)
   and an MCP server, so Claude can build scenes, take screenshots, play, read
   logs and inspect systems. It can also click, drag, scroll and type in the
-  editor UI (`editor.ui_*`, synthetic input: the real mouse never moves), and
+  editor UI (`editor.ui_*`, synthetic input: the real mouse never moves; it
+  finds buttons, rows and fields by their text with `editor.ui_find`), and
   `bevy-editor --background` keeps the window behind yours, so it can work while
   you use the PC. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.

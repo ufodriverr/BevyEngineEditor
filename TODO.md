@@ -4,8 +4,6 @@ What is being worked on and what comes next. Finished items move to
 [DONE.md](DONE.md); the goal is in [GOAL.md](GOAL.md).
 
 ## In progress
-- [ ] Find widgets by label for the LLM (egui AccessKit tree), so UI tests do
-      not need pixel coordinates.
 
 ## Next
 - [ ] Prefab overrides: edits to objects inside an instance are lost today (the

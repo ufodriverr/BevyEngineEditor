@@ -33,6 +33,7 @@ pub mod session;
 pub mod system_profiler;
 pub mod asset_preview;
 pub mod synthetic_input;
+pub mod ui_tree;
 pub mod code_map;
 pub mod thumbnails;
 pub mod type_uses;
@@ -220,6 +221,10 @@ impl Plugin for EditorPlugin {
             app.add_systems(PostStartup, session::restore_session);
         }
         app.add_systems(PreUpdate, camera::capture_editor_input.after(bevy::input::InputSystems));
+        // The UI as widgets for editor.ui_find (built only while the API is in use).
+        app.init_resource::<ui_tree::UiTree>()
+            .add_systems(Update, ui_tree::toggle_ui_tree)
+            .add_systems(PostUpdate, ui_tree::capture_ui_tree.after(EguiPostUpdateSet::ProcessOutput));
         // API / UI-test input goes in before Bevy and egui read the frame's input.
         app.init_resource::<synthetic_input::SyntheticInput>().add_systems(
             PreUpdate,

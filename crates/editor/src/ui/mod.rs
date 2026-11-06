@@ -331,6 +331,13 @@ struct EditorTabViewer<'a> {
 impl TabViewer for EditorTabViewer<'_> {
     type Tab = EditorTab;
 
+    /// Name the tab button for the UI tree (egui_dock draws it without one),
+    /// so editor.ui_find / ui_click target="Console" find it.
+    fn on_tab_button(&mut self, tab: &mut Self::Tab, response: &egui::Response) {
+        let title = self.title(tab).text().to_string();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
+    }
+
     fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
         // The 3D tab shows either view; name it after the one it shows.
         if *tab == EditorTab::Scene && self.world.resource::<EditorState>().view == ViewMode::Game {

@@ -52,6 +52,9 @@ pub fn remote_plugin() -> RemotePlugin {
         let mutates = spec.mutates;
         let name = spec.name;
         plugin = plugin.with_method_main(name, move |In(params): In<Option<Value>>, world: &mut World| -> BrpResult {
+            // Someone is driving the editor: keep the UI tree for editor.ui_find fresh.
+            let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+            world.get_resource_or_insert_with(crate::ui_tree::UiTree::default).keep_on(now);
             call(world, name, func, mutates, params).map_err(BrpError::internal)
         });
     }
@@ -410,6 +413,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.show_tab", crate::remote_core::m_show_tab),
     ("editor.profiler", crate::remote_core::m_profiler),
     ("editor.screenshot", crate::remote_core::m_screenshot),
+    ("editor.ui_find", crate::remote_ui::m_ui_find),
     ("editor.ui_click", crate::remote_ui::m_ui_click),
     ("editor.ui_drag", crate::remote_ui::m_ui_drag),
     ("editor.ui_scroll", crate::remote_ui::m_ui_scroll),

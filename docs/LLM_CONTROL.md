@@ -177,10 +177,22 @@ pixels). The events play one step per frame (a click is press, then release), so
 or triple click. Scene-view picking and drops follow the synthetic pointer. Use the dedicated methods to edit the
 scene; use these to test the UI or to reach something only the UI offers.
 
+`editor.ui_find` lists what is on screen: every visible button, label, text field, checkbox, number, dock tab … with
+its text and rect / center (same pixels), built from egui's AccessKit tree and clipped to what is actually visible.
+`ui_click` takes `target` (a widget's text) instead of x/y, and `ui_drag` takes texts for `from` / `to`, so most UI
+steps need no coordinates at all. Matching is case-insensitive: exact text first (icons in front are ignored, so
+"Play" finds "▶ Play"), then prefix, then substring; buttons and other controls rank above text fields, and those
+above plain labels. Several equally good matches are an error that lists them; add `role` or `index`. The tree is only
+built while the API is in use (each call keeps it on for 30 s), so the first call after a pause may answer "call
+again in a moment"; `bevy-editor-mcp` retries that by itself.
+
 ```sh
-bevy-editor-mcp call ui_click '{"x": 53, "y": 236}'              # a Hierarchy row
-bevy-editor-mcp call ui_key '{"key": "Z", "modifiers": ["ctrl"]}'  # undo
-bevy-editor-mcp call ui_click '{"x": 347, "y": 722, "double": true}'
+bevy-editor-mcp call ui_find '{"text": "Play"}'
+bevy-editor-mcp call ui_click '{"target": "Console"}'                       # a dock tab
+bevy-editor-mcp call ui_click '{"target": "materials", "double": true}'     # open a folder in Assets
+bevy-editor-mcp call ui_drag '{"from": "gold.material.ron", "to": "Ball"}'  # drop a material on a Hierarchy row
+bevy-editor-mcp call ui_key '{"key": "Z", "modifiers": ["ctrl"]}'           # undo
+bevy-editor-mcp call ui_click '{"x": 53, "y": 236}'                         # or plain pixels
 ```
 
 `editor.pause` is idempotent (it does not toggle). `editor.build` packages the game (no cargo build): it saves the
@@ -213,6 +225,7 @@ scene and copies `bevy-player` (built with the workspace), `project.ron` and `as
 | `editor.focus` |  | Frame an entity (default: the current selection) in the editor camera, like pressing F in the viewport. |
 | `editor.camera` |  | Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch}. It orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. Call with no params to read it. |
 | `editor.screenshot` |  | Save a PNG screenshot of the 3D viewport (or the whole editor window). Returns {path, pending: true}; the file is written 1-3 frames later. Through MCP the image is waited for and returned inline. |
+| `editor.ui_find` |  | List the widgets visible in the editor UI: buttons, labels, text fields, checkboxes, numbers, combo boxes ... with their text and where they are (rect [x, y, w, h] and center [x, y] in pixels of an editor.screenshot region=window image), plus value, placeholder, checked and enabled=false where they apply. Filter by text (case-insensitive; exact matches first, then prefix, then substring) and role. Use it to find what to click instead of reading pixels off a screenshot; editor.ui_click / ui_drag also take a widget's text directly. The tree is only built while the API is in use: right after a quiet period the first call may ask to be repeated. |
 | `editor.ui_click` |  | Click in the editor UI like a user: synthetic input (the real mouse never moves; works with the window in the background). x/y are pixels of an editor.screenshot region=window image. Returns {queued_frames, pending_frames}: the events play over the next frames (one press or release per frame); wait until editor.info ui_input_pending is 0 before the next screenshot. Prefer the dedicated editor.* methods; use this to test the UI itself. |
 | `editor.ui_drag` |  | Drag in the editor UI (synthetic input, like editor.ui_click): press at `from`, move to `to` over `steps` frames, release. Use it for sliders, dock tabs, drag-and-drop (an asset onto a field or the Scene view, a Hierarchy row onto another) and the Scene view's rectangle selection. |
 | `editor.ui_scroll` |  | Scroll the mouse wheel over a point of the editor UI (synthetic input): lists, the Code tab, the Scene view (zoom). |

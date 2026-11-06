@@ -408,6 +408,22 @@ pub static METHODS: &[MethodSpec] = &[
     },
     // --- Synthetic UI input -------------------------------------------------------
     MethodSpec {
+        name: "editor.ui_find",
+        help: "List the widgets visible in the editor UI: buttons, labels, text fields, checkboxes, numbers, combo boxes \
+               ... with their text and where they are (rect [x, y, w, h] and center [x, y] in pixels of an \
+               editor.screenshot region=window image), plus value, placeholder, checked and enabled=false where they \
+               apply. Filter by text (case-insensitive; exact matches first, then prefix, then substring) and role. \
+               Use it to find what to click instead of reading pixels off a screenshot; editor.ui_click / ui_drag \
+               also take a widget's text directly. The tree is only built while the API is in use: right after a \
+               quiet period the first call may ask to be repeated.",
+        params_schema: schema!({
+            "text": string!("Only widgets whose text, value or placeholder contains this."),
+            "role": enumeration!("Only widgets of this kind.", ["button", "label", "link", "text_input", "checkbox", "radio", "combo_box", "slider", "number", "color", "image", "window", "scroll_bar", "splitter", "other"]),
+            "limit": integer!("At most this many (default 150)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.ui_click",
         help: "Click in the editor UI like a user: synthetic input (the real mouse never moves; works with the window in \
                the background). x/y are pixels of an editor.screenshot region=window image. Returns {queued_frames, \
@@ -415,12 +431,15 @@ pub static METHODS: &[MethodSpec] = &[
                editor.info ui_input_pending is 0 before the next screenshot. Prefer the dedicated editor.* methods; use \
                this to test the UI itself.",
         params_schema: schema!({
-            "x": number!("Pixels from the left of the window screenshot."),
-            "y": number!("Pixels from the top of the window screenshot."),
+            "target": string!("Click this widget instead of x/y: its text, as editor.ui_find matches it (e.g. 'Play', 'Ball', 'Add Component'). Several equally good matches are an error listing them; add role or index."),
+            "role": string!("With target: only widgets of this role (button, text_input, checkbox ...)."),
+            "index": integer!("With target: which of several equal matches (0 = first in reading order)."),
+            "x": number!("Pixels from the left of the window screenshot (without target)."),
+            "y": number!("Pixels from the top of the window screenshot (without target)."),
             "button": enumeration!("Mouse button (default left).", ["left", "right", "middle"]),
             "double": boolean!("Double click. Default false."),
             "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the click, e.g. ['ctrl'] to add to the selection."}"#,
-        }, required: ["x", "y"]),
+        }),
         mutates: false,
     },
     MethodSpec {
@@ -429,8 +448,8 @@ pub static METHODS: &[MethodSpec] = &[
                frames, release. Use it for sliders, dock tabs, drag-and-drop (an asset onto a field or the Scene view, \
                a Hierarchy row onto another) and the Scene view's rectangle selection.",
         params_schema: schema!({
-            "from": r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"Start [x, y], pixels of the window screenshot."}"#,
-            "to": r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"End [x, y], pixels of the window screenshot."}"#,
+            "from": r#"{"type":["array","string"],"items":{"type":"number"},"minItems":2,"maxItems":2,"description":"Start [x, y] in pixels of the window screenshot, or a widget's text (its center), e.g. 'gold.material.ron'."}"#,
+            "to": r#"{"type":["array","string"],"items":{"type":"number"},"minItems":2,"maxItems":2,"description":"End [x, y] in pixels, or a widget's text, e.g. 'Ball' (a Hierarchy row)."}"#,
             "button": enumeration!("Mouse button (default left).", ["left", "right", "middle"]),
             "steps": integer!("Frames of movement between press and release (2-120, default 8)."),
             "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the drag."}"#,

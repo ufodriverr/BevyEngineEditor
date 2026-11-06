@@ -58,11 +58,14 @@ tests (`cargo test --workspace`) and the API smoke test
   UI cost, world and asset counts.
 
 ## LLM control
-- 50 `editor.*` methods over BRP (port 15702), MCP server and CLI
+- 51 `editor.*` methods over BRP (port 15702), MCP server and CLI
   (`bevy-editor-mcp`); `docs/LLM_CONTROL.md` lists them (generated, tested).
 - Synthetic UI input (`editor.ui_click` / `ui_drag` / `ui_scroll` / `ui_type` /
   `ui_key`): the LLM clicks and types in the editor without moving the real
   mouse; `bevy-editor --background` keeps the window behind the user's.
+- `editor.ui_find`: every visible widget with its text and position (egui's
+  AccessKit tree); `ui_click` / `ui_drag` take a widget's text instead of
+  pixels, e.g. drag "gold.material.ron" onto "Ball".
 - Undo back to the saved state (e.g. undoing a delete) no longer leaves the
   scene marked modified.
 

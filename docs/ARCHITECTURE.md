@@ -222,6 +222,10 @@ lines are retained gizmos (`GizmoAsset`s built once per grid spacing,
 * When the window is unfocused the editor redraws reactively (50 ms), so the API
   keeps answering without burning a core. Synthetic input (`editor.ui_*`) requests
   redraws while it plays, so it runs at full speed in the background too.
+* UI tree for `editor.ui_find` (`editor/src/ui_tree.rs`): egui's AccessKit tree is
+  only built while the API is in use (30 s after the last call), costing about
+  0.1 ms per frame then; it is moved out of bevy_egui's output (no copy) and
+  only turned into widgets when asked.
 * Material / shader preview (`editor/src/asset_preview.rs`): a sphere or cube,
   light and camera on render layer 29 (left out of the editor camera's layers)
   5 km below the scene, rendering a 256² image. The Inspector only requests it

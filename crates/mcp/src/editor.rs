@@ -54,6 +54,16 @@ impl Editor {
 
     /// Call any BRP method. `params: None` omits the field.
     pub fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError> {
+        // The editor builds its UI tree (editor.ui_find, ui_click target) only
+        // while the API is in use; the first call after a pause asks to retry.
+        for _ in 0..10 {
+            match self.call_timeout(method, params.clone(), Duration::from_secs(120)) {
+                Err(CallError::Rpc { message, .. }) if message.contains("UI tree is being captured") => {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                other => return other,
+            }
+        }
         self.call_timeout(method, params, Duration::from_secs(120))
     }
 
