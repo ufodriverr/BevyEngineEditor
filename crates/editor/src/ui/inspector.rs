@@ -284,6 +284,7 @@ fn component_card(
             title = title.weak();
         }
         ui.label(title).on_hover_text(&row.name);
+        super::code::type_link(ui, world, &row.name);
         if row.removable && editable {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("✖").on_hover_text("Remove component").clicked()

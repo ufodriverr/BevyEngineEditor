@@ -526,6 +526,33 @@ pub static METHODS: &[MethodSpec] = &[
         }, required: ["commands"]),
         mutates: true,
     },
+    // --- Code navigation -----------------------------------------------------------
+    MethodSpec {
+        name: "editor.find_symbol",
+        help: "Search the project's / game's source code index for symbols by name: structs, enums, traits, fns \
+               (methods as Type::fn), plugins (impl Plugin), add_systems / add_plugins registrations, Rhai and WGSL \
+               fns. Ranking: exact > prefix > substring > fuzzy. Returns [{name, kind, file, rel, line, doc, detail, \
+               module, derives?, container?}]. Follow up with editor.read_source.",
+        params_schema: schema!({
+            "query": string!("Name or part of it, e.g. 'Player', 'move_', 'Player::new'. An empty string together with kind lists every symbol of that kind."),
+            "kind": enumeration!("Only this kind. component / resource = types deriving Component / Resource; system = add_systems registrations.", ["struct", "enum", "trait", "type", "fn", "impl", "const", "static", "mod", "macro", "plugin", "system", "plugin_registration", "component", "resource", "any_type"]),
+            "limit": integer!("Maximum results (default 20, max 500)."),
+        }, required: ["query"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.read_source",
+        help: "Read a source file from the indexed folders with line numbers ('>' marks the requested line). path can \
+               be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. \
+               Returns {path, start_line, end_line, total_lines, text}.",
+        params_schema: schema!({
+            "path": string!("File path (absolute, relative, unique suffix, or path:line)."),
+            "line": integer!("1-based line to center on. Without it the file is read from the top."),
+            "context": integer!("Lines before and after the line (default 20, max 400); without line, 2 x context lines from the top."),
+            "show": boolean!("Also open the file at that line in the editor's Code tab. Default false."),
+        }, required: ["path"]),
+        mutates: false,
+    },
 ];
 
 #[cfg(test)]

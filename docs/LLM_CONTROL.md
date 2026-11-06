@@ -207,6 +207,8 @@ scene and copies `bevy-player` (built with the workspace), `project.ron` and `as
 | `editor.set_view` |  | Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own camera, as the player sees it). |
 | `editor.build` |  | Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. Standalone editor only. |
 | `editor.batch` | yes | Run several editor.* calls in one request, in order, as ONE undo step. Returns [{ok: result} \| {error: message}] per command. Stops at the first error unless continue_on_error=true. Use it for multi-step edits like building a small scene. |
+| `editor.find_symbol` |  | Search the project's / game's source code index for symbols by name: structs, enums, traits, fns (methods as Type::fn), plugins (impl Plugin), add_systems / add_plugins registrations, Rhai and WGSL fns. Ranking: exact > prefix > substring > fuzzy. Returns [{name, kind, file, rel, line, doc, detail, module, derives?, container?}]. Follow up with editor.read_source. |
+| `editor.read_source` |  | Read a source file from the indexed folders with line numbers ('>' marks the requested line). path can be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. Returns {path, start_line, end_line, total_lines, text}. |
 <!-- methods:end -->
 
 ## 6. Worked example session
