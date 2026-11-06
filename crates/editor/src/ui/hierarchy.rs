@@ -63,6 +63,11 @@ fn visible_entity(world: &World, e: Entity, show_all: bool) -> bool {
 }
 
 fn shown_children(world: &World, e: Entity, show_all: bool) -> Vec<Entity> {
+    // A prefab instance with one root object: show that object's children
+    // directly under the instance (no extra "Lamp > Lamp" level).
+    if !show_all && let Some(root) = crate::prefab_ops::merged_root(world, e) {
+        return shown_children(world, root, show_all);
+    }
     match world.get::<Children>(e) {
         Some(children) => children.iter().filter(|c| visible_entity(world, *c, show_all)).collect(),
         None => Vec::new(),

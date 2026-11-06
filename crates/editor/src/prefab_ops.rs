@@ -141,6 +141,36 @@ pub fn unpack(world: &mut World, e: Entity) -> Result<Entity, String> {
 }
 
 /// Absolute path of a prefab instance's file.
+/// The prefab file's own root object when an instance spawned exactly one
+/// (the usual case: a prefab saved from one object). The Hierarchy shows its
+/// children directly under the instance and the Inspector shows its
+/// components with the instance's, like Unity's single prefab root.
+pub fn merged_root(world: &World, instance: Entity) -> Option<Entity> {
+    world.get::<Prefab>(instance)?;
+    let mut roots = world
+        .get::<Children>(instance)?
+        .iter()
+        .filter(|c| world.get::<Transform>(*c).is_some() && world.get::<editor_runtime::EditorOnly>(*c).is_none());
+    let first = roots.next()?;
+    roots.next().is_none().then_some(first)
+}
+
+/// The prefab instance or imported model `e` is part of (not `e` itself):
+/// its parts are spawned from the asset and never saved with the scene.
+pub fn owning_instance(world: &World, e: Entity) -> Option<(Entity, String, bool)> {
+    let mut cur = world.get::<ChildOf>(e).map(|c| c.parent());
+    while let Some(a) = cur {
+        if let Some(p) = world.get::<Prefab>(a) {
+            return Some((a, p.path.clone(), true));
+        }
+        if let Some(m) = world.get::<editor_runtime::GltfModel>(a) {
+            return Some((a, m.path.clone(), false));
+        }
+        cur = world.get::<ChildOf>(a).map(|c| c.parent());
+    }
+    None
+}
+
 pub fn prefab_file(world: &World, e: Entity) -> Option<PathBuf> {
     let p = world.get::<Prefab>(e)?;
     Some(assets_dir(world).ok()?.join(&p.path))

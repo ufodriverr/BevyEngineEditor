@@ -216,6 +216,27 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 ui.weak(format!("· parent: {}", ops::entity_label(world, p)));
             }
         });
+        // Part of a prefab instance / imported model: spawned from the asset,
+        // so edits here are not saved (Unity would record overrides).
+        if standalone
+            && others.is_empty()
+            && let Some((owner, path, is_prefab)) = crate::prefab_ops::owning_instance(world, e)
+        {
+            ui.horizontal_wrapped(|ui| {
+                let what = if is_prefab { "prefab" } else { "model" };
+                ui.colored_label(egui::Color32::from_rgb(230, 190, 80), format!("⚠ Part of the {what} {path}: changes here are not saved."));
+                if ui.small_button("Select instance").clicked() {
+                    world.resource_mut::<Selection>().set(owner);
+                }
+                if is_prefab && ui.small_button("Open prefab").on_hover_text("Edit the prefab file; every instance updates").clicked() {
+                    s.queue(move |w| {
+                        if let Some(file) = crate::prefab_ops::prefab_file(w, owner) {
+                            super::request_open_scene(w, file);
+                        }
+                    });
+                }
+            });
+        }
         ui.separator();
 
         // Transform.
@@ -295,6 +316,26 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                         component_card(ui, world, s, e, &others, row, false, &mut remove);
                     }
                 });
+        }
+        // A prefab with one root object: its components, under the instance's
+        // (the Hierarchy shows the instance as that object, like Unity).
+        if standalone
+            && others.is_empty()
+            && let Some(root) = crate::prefab_ops::merged_root(world, e)
+        {
+            ui.add_space(6.0);
+            ui.separator();
+            let path = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()).unwrap_or_default();
+            ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 From {path}"))
+                .on_hover_text("The prefab's root object. Open the prefab to change it for every instance; changes made here are not saved.");
+            let root_rows = components_of(world, root);
+            let mut remove_root = None;
+            for row in root_rows.iter().filter(|r| !is_hidden_component(r.type_id) && (r.scene || r.live)) {
+                if row.type_id == Some(TypeId::of::<Transform>()) {
+                    continue;
+                }
+                component_card(ui, world, s, root, &[], row, false, &mut remove_root);
+            }
         }
         if let Some(t) = remove {
             let targets = targets.clone();

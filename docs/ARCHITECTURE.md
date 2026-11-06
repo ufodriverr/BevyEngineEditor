@@ -141,6 +141,16 @@ is detected and not spawned. Bevy's scene spawner writes `ChildOf` without
 relationship hooks, so `runtime::sync::repair_child_links` re-links newly
 spawned children (it only looks at `Added<ChildOf>`).
 
+The instance entity holds the transform and `Prefab { path }`; the file's own
+root object is spawned as its child. When there is exactly one
+(`prefab_ops::merged_root`), the Hierarchy shows its children directly under
+the instance and the Inspector shows its components below the instance's
+("From prefabs/Lamp.scn.ron"), so an instance looks like one object as in
+Unity. Objects inside an instance or an imported model are spawned from the
+asset and not saved: their Inspector says so, with *Select instance* and
+*Open prefab* (`prefab_ops::owning_instance`). `editor.scene_tree` still
+reports the real entity tree.
+
 ## Undo, Play mode
 
 * **Undo/redo** stores a RON snapshot of the scene after every committed edit
