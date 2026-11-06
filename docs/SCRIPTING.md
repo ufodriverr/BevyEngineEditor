@@ -13,6 +13,22 @@ While the game is playing (▶ Play in the editor, or in a built game):
 Scripts reload automatically when you save the file. Errors appear in the
 Console (once per error).
 
+## Creating and attaching scripts
+
+* **New script:** Assets ▸ ➕ Script (in the current folder), or Inspector ▸
+  Add Component ▸ 📜 New script (type a name in the search box first; the file
+  goes to `assets/scripts/` and is attached to the selected objects). Both
+  write a commented template with `start`, `update`, `on_message` and the
+  physics callbacks, and open it in the Code tab.
+* **Attach:** drag a `.rhai` file from the Assets panel onto an object in the
+  Hierarchy or in the Scene view, or right-click the file ▸ Attach to selection.
+  An object has one Script component; attaching another file replaces its path.
+* **Edit:** double-click a script (or a shader) to open it in the Code tab;
+  right-click ▸ Open in external editor uses the program your OS associates.
+
+The editor attaches scripts through reflection (it looks up the registered
+`Script` component), so it has no compile-time dependency on the scripting crate.
+
 ## Watching a script run
 
 While playing, select the object: the Inspector shows a **ScriptState** card

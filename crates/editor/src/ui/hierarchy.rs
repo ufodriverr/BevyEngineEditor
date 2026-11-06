@@ -287,7 +287,12 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                         }
                     }
                 }
-                if let Some(p) = resp.dnd_release_payload::<DragEntity>()
+                // `dnd_release_payload` takes the payload and drops it if the
+                // type differs, so check the type first (entities vs assets).
+                let carrying_entity = egui::DragAndDrop::has_payload_of_type::<DragEntity>(ui.ctx());
+                let carrying_asset = egui::DragAndDrop::has_payload_of_type::<super::assets::AssetPayload>(ui.ctx());
+                if carrying_entity
+                    && let Some(p) = resp.dnd_release_payload::<DragEntity>()
                     && p.0 != e
                 {
                     reparent = Some(match zone(ui) {
@@ -298,6 +303,19 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                             (p.0, parent, Some(if side == DropZone::After { i + 1 } else { i }))
                         }
                     });
+                }
+                // Assets dropped on a row: scripts attach, shaders / textures
+                // apply, models and prefabs become children of the object.
+                if carrying_asset && let Some(p) = resp.dnd_release_payload::<super::assets::AssetPayload>() {
+                    let rel = p.relative.clone();
+                    s.queue(move |w| crate::project_ops::drop_asset_on(w, e, &rel));
+                } else if resp.dnd_hover_payload::<super::assets::AssetPayload>().is_some() {
+                    ui.painter().rect_stroke(
+                        resp.rect,
+                        2.0,
+                        egui::Stroke::new(1.5f32, egui::Color32::LIGHT_BLUE),
+                        egui::StrokeKind::Inside,
+                    );
                 }
                 if resp.double_clicked() {
                     double_clicked = Some(e);
@@ -317,8 +335,18 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     let drop_rect = egui::Rect::from_min_max(egui::pos2(rest.min.x, output.inner_rect.max.y.min(rest.max.y - 4.0)), rest.max);
     if drop_rect.height() > 2.0 {
         let r = ui.interact(drop_rect, ui.id().with("hier_drop_root"), egui::Sense::click());
-        if let Some(p) = r.dnd_release_payload::<DragEntity>() {
+        if egui::DragAndDrop::has_payload_of_type::<DragEntity>(ui.ctx())
+            && let Some(p) = r.dnd_release_payload::<DragEntity>()
+        {
             reparent = Some((p.0, None, None));
+        }
+        if egui::DragAndDrop::has_payload_of_type::<super::assets::AssetPayload>(ui.ctx())
+            && let Some(p) = r.dnd_release_payload::<super::assets::AssetPayload>()
+        {
+            let rel = p.relative.clone();
+            s.queue(move |w| {
+                crate::project_ops::spawn_asset(w, &rel, None);
+            });
         }
         if r.clicked() {
             world.resource_mut::<Selection>().clear();

@@ -647,6 +647,31 @@ fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
     let standalone = world.resource::<EditorState>().mode.is_standalone();
     let present: Vec<TypeId> = components_of(world, e).iter().filter_map(|r| r.type_id).collect();
 
+    // Unity's "New script": create assets/scripts/<name>.rhai from the template and attach it.
+    if standalone && ops::resolve_component_type(world, "Script").is_ok() {
+        let name = s.inspector.add_search.trim().to_string();
+        let label = if name.is_empty() { "📜 New script…".to_string() } else { format!("📜 New script \"{name}\"") };
+        if ui
+            .button(label)
+            .on_hover_text("Create assets/scripts/<name>.rhai from the template, attach it and open it in the Code tab (type a name in the search box first)")
+            .clicked()
+        {
+            let targets = targets.to_vec();
+            let name = if name.is_empty() { "new_script".to_string() } else { name };
+            s.queue(move |w| {
+                let Some(dir) = w.resource::<EditorState>().mode.assets_dir().map(|d| d.join("scripts")) else { return };
+                if let Some(path) = crate::project_ops::new_script_file(w, &dir, &name)
+                    && let Some(rel) = crate::project_ops::assets_relative(w, &path)
+                {
+                    crate::project_ops::attach_script(w, &targets, &rel);
+                }
+            });
+            s.inspector.add_search.clear();
+            ui.close();
+        }
+        ui.separator();
+    }
+
     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
         let scene_reg = world.resource::<SceneComponentRegistry>().clone();
         let mut categories: Vec<String> = scene_reg.entries.iter().filter(|e| e.addable).map(|e| e.category.clone()).collect();

@@ -330,8 +330,19 @@ pub fn spawn_asset(world: &mut World, rel: &str, position: Option<Vec3>) -> Opti
     }
 }
 
-/// Drop target: spawn where the cursor ray hits the ground plane (y = 0).
+/// Scene view drop: scripts, shaders and textures go onto the object under the
+/// cursor; models and prefabs spawn where the cursor ray hits the ground (y = 0).
 pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
+    let lower = rel.to_ascii_lowercase();
+    if lower.ends_with(".rhai") || editor_shaders::is_shader_file(&lower) || is_image_path(&lower) {
+        match crate::picking::pick_under_cursor(world) {
+            Some(target) => drop_asset_on(world, target, rel),
+            None if lower.ends_with(".rhai") => set_status(world, "Drop the script onto an object"),
+            None if is_image_path(&lower) => apply_texture_to_selection(world, rel),
+            None => apply_shader_to_selection(world, rel),
+        }
+        return;
+    }
     let pos = cursor_ground_point(world);
     spawn_asset(world, rel, pos);
 }
@@ -391,6 +402,130 @@ pub fn new_shader_file(world: &mut World, dir: &Path, name: &str) {
     match editor_shaders::create_shader_file(dir, name) {
         Ok(path) => set_status(world, format!("Created {}", path.display())),
         Err(e) => set_status(world, format!("Could not create shader: {e}")),
+    }
+}
+
+const SCRIPT_TEMPLATE: &str = include_str!("templates/new_script.rhai");
+
+/// Write a commented script (start / update / messages / physics callbacks) to
+/// `dir/<name>.rhai` (numbered if taken) and open it in the Code tab.
+pub fn new_script_file(world: &mut World, dir: &Path, name: &str) -> Option<PathBuf> {
+    let stem: String = name
+        .trim()
+        .trim_end_matches(".rhai")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let stem = if stem.is_empty() { "new_script".to_string() } else { stem };
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        set_status(world, format!("Could not create {}: {e}", dir.display()));
+        return None;
+    }
+    let mut path = dir.join(format!("{stem}.rhai"));
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem}_{n}.rhai"));
+        n += 1;
+    }
+    let file_stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(stem);
+    match std::fs::write(&path, SCRIPT_TEMPLATE.replace("{{NAME}}", &file_stem)) {
+        Ok(()) => {
+            set_status(world, format!("Created {}", path.display()));
+            crate::ui::code::request_open(world, path.clone(), 13);
+            Some(path)
+        }
+        Err(e) => {
+            set_status(world, format!("Could not create script: {e}"));
+            None
+        }
+    }
+}
+
+/// Path of `file` relative to the project's assets folder, with forward slashes.
+pub fn assets_relative(world: &World, file: &Path) -> Option<String> {
+    let root = world.resource::<EditorState>().mode.assets_dir()?;
+    Some(file.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/"))
+}
+
+/// Attach the script at `rel` (relative to assets/) to `targets`: adds a Script
+/// component, or points an existing one at the new file. The Script type comes
+/// from the type registry, so the editor does not depend on the scripting crate.
+pub fn attach_script(world: &mut World, targets: &[Entity], rel: &str) -> usize {
+    let Ok((t, _)) = ops::resolve_component_type(world, "Script") else {
+        set_status(world, "Scripting is not available here (no Script component is registered)");
+        return 0;
+    };
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let mut n = 0;
+    for &e in targets {
+        if world.get_entity(e).is_err() || ops::add_component_default(world, e, t).is_err() {
+            continue;
+        }
+        let reg = registry.read();
+        let Some(rc) = reg.get(t).and_then(|r| r.data::<ReflectComponent>()) else { break };
+        let mut ec = world.entity_mut(e);
+        if let Some(mut value) = rc.reflect_mut(&mut ec)
+            && let Ok(field) = value.reflect_path_mut("path")
+            && let Some(path) = field.try_downcast_mut::<String>()
+        {
+            *path = rel.to_string();
+            n += 1;
+        }
+    }
+    if n > 0 {
+        crate::history::commit(world, "Attach Script");
+        set_status(world, format!("Attached {rel} to {n} object(s)"));
+    }
+    n
+}
+
+pub fn attach_script_to_selection(world: &mut World, rel: &str) {
+    let sel = world.resource::<Selection>().entities.clone();
+    if sel.is_empty() {
+        set_status(world, "Select an object first");
+        return;
+    }
+    attach_script(world, &sel, rel);
+}
+
+fn is_image_path(lower: &str) -> bool {
+    lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")
+}
+
+/// An asset dropped onto an object (a Hierarchy row, or the object under the
+/// cursor in the Scene view): scripts attach, shaders and textures apply,
+/// models and prefabs become its children.
+pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
+    let lower = rel.to_ascii_lowercase();
+    let label = ops::entity_label(world, target);
+    if lower.ends_with(".rhai") {
+        attach_script(world, &[target], rel);
+    } else if editor_shaders::is_shader_file(&lower) {
+        if editor_shaders::apply_shader(world, target, rel) {
+            crate::history::commit(world, "Set Shader");
+            set_status(world, format!("Applied shader {rel} to {label}"));
+        }
+    } else if is_image_path(&lower) {
+        match world.get_mut::<MaterialSpec>(target) {
+            Some(mut m) => {
+                m.texture = rel.to_string();
+                crate::history::commit(world, "Set Texture");
+                set_status(world, format!("Applied {rel} to {label}"));
+            }
+            None => set_status(world, format!("{label} has no MaterialSpec to put the texture on")),
+        }
+    } else if lower.ends_with(".glb") || lower.ends_with(".gltf") {
+        let e = ops::spawn_object(world, SpawnKind::Model(rel.to_string()), None, None, Some(target));
+        world.resource_mut::<Selection>().set(e);
+        crate::history::commit(world, "Add Model");
+        set_status(world, format!("Added {rel} under {label}"));
+    } else if lower.ends_with(".scn.ron") {
+        let e = crate::prefab_ops::instantiate(world, rel, None, Some(target));
+        world.resource_mut::<Selection>().set(e);
+        crate::history::commit(world, "Add Prefab");
+        set_status(world, format!("Added prefab {rel} under {label}"));
+    } else {
+        set_status(world, format!("Don't know how to put {rel} on an object"));
     }
 }
 
