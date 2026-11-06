@@ -10,20 +10,57 @@ use bevy_inspector_egui::reflect_inspector::{InspectorUi, ProjectorReflect};
 use editor_runtime::{ParamValue, ScriptParams};
 
 /// Text fields inside inspector grids otherwise shrink to the column width of
-/// the previous frame and never grow (paths showed as "mode", "prefal"…).
+/// the previous frame and never grow (paths showed as "mode", "mater"…).
 const MIN_TEXT_WIDTH: f32 = 180.0;
 
 fn text_edit(ui: &mut egui::Ui, s: &mut String) -> egui::Response {
-    let width = ui.available_width().max(MIN_TEXT_WIDTH);
-    let edit = if s.contains('\n') { egui::TextEdit::multiline(s) } else { egui::TextEdit::singleline(s) };
-    ui.add(edit.min_size(egui::vec2(MIN_TEXT_WIDTH, 0.0)).desired_width(width))
+    // The inspector lays fields out in a grid without a fixed column count,
+    // where a cell's available width is last frame's column width and egui
+    // clamps a TextEdit to it, so the field could never grow. Allocating the
+    // cell ourselves, up to the visible panel's right edge, widens the column.
+    // (Not max'ed with available_width: that is last frame's column width,
+    // which would keep a too-wide first-frame size forever.)
+    let to_edge = ui.clip_rect().right() - ui.cursor().min.x - 8.0;
+    let width = to_edge.max(MIN_TEXT_WIDTH);
+    let height = ui.spacing().interact_size.y;
+    let multiline = s.contains('\n');
+    let r = ui
+        .allocate_ui(egui::vec2(width, height), |ui| {
+            let edit = if multiline { egui::TextEdit::multiline(s) } else { egui::TextEdit::singleline(s) };
+            ui.add(edit.desired_width(ui.available_width()))
+        })
+        .inner;
+    if !r.has_focus() && ui.fonts_mut(|f| f.layout_no_wrap(s.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE).size().x) > r.rect.width() - 8.0 {
+        r.on_hover_text(s.as_str())
+    } else {
+        r
+    }
+}
+
+/// A file dragged from the Assets panel onto a text field sets it to the
+/// file's path (Script path, SharedMaterial path, MaterialSpec texture…);
+/// the field is outlined while the file is over it.
+fn asset_drop(ui: &egui::Ui, r: &egui::Response) -> Option<String> {
+    use super::assets::AssetPayload;
+    if !egui::DragAndDrop::has_payload_of_type::<AssetPayload>(ui.ctx()) {
+        return None;
+    }
+    if r.contains_pointer() {
+        let stroke = egui::Stroke::new(2.0f32, ui.visuals().selection.stroke.color);
+        ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
+    }
+    r.dnd_release_payload::<AssetPayload>().map(|p| p.relative.clone())
 }
 
 fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) -> bool {
-    match value.downcast_mut::<String>() {
-        Some(s) => text_edit(ui, s).changed(),
-        None => false,
+    let Some(s) = value.downcast_mut::<String>() else { return false };
+    let r = text_edit(ui, s);
+    let mut changed = r.changed();
+    if let Some(path) = asset_drop(ui, &r) {
+        *s = path;
+        changed = true;
     }
+    changed
 }
 
 fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) {
@@ -43,7 +80,12 @@ fn string_many(
 ) -> bool {
     let Some(first) = values.first_mut() else { return false };
     let Some(mut text) = projector(*first).try_downcast_ref::<String>().cloned() else { return false };
-    if !text_edit(ui, &mut text).changed() {
+    let r = text_edit(ui, &mut text);
+    let dropped = asset_drop(ui, &r);
+    if let Some(path) = &dropped {
+        text = path.clone();
+    }
+    if !r.changed() && dropped.is_none() {
         return false;
     }
     for v in values.iter_mut() {
