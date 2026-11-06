@@ -13,6 +13,29 @@ While the game is playing (▶ Play in the editor, or in a built game):
 Scripts reload automatically when you save the file. Errors appear in the
 Console (once per error).
 
+## Parameters (Inspector fields)
+
+Like Unity's serialized fields: call `param("name", default)` and the value
+shows up in the Inspector under the Script component, can differ per object,
+and is saved with the scene.
+
+```rhai
+fn update(dt) {
+    this.rotate_y(param("degrees_per_second", 90.0) * dt);
+    if param("bob", true) { /* ... */ }
+}
+```
+
+* The default must be a literal: a number, `true`/`false`, `"text"` or
+  `vec3(x, y, z)`. Its kind decides the widget (number field, checkbox, text,
+  three numbers). An integer default (`param("lives", 3)`) gives the script an integer.
+* The list follows the script: add a `param(...)` and it appears (with the
+  default) as soon as you save; remove it and it disappears. Values you set are
+  kept as long as the name and kind stay the same.
+* Changes made in Play mode are undone by Stop, like everything else.
+* From the API: `editor.set_component` on `Script` with
+  `"params": [{"name": "degrees_per_second", "value": {"Number": 360.0}}]`.
+
 ```rhai
 fn start() {
     this.speed = 90.0;              // your own variables, kept between frames
