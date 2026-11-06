@@ -8,8 +8,6 @@ What is being worked on and what comes next. Finished items move to
 ## Next
 - [ ] Prefab overrides: edits to objects inside an instance are lost today (the
       Inspector warns); record them like Unity's overrides.
-- [ ] Code Map: link scripts' `send` to the scripts whose `on_message` handles
-      the message.
 
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`

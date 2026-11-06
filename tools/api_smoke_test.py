@@ -557,6 +557,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         return wait_for(lambda: call("info")["ui_input_pending"] == 0, 10) and (time.sleep(0.3) or True)
 
     def ui_key():
+        # Leave any text field that has keyboard focus (keys would go to it).
+        call("ui_key", {"key": "Escape"})
+        ok("ui_key", ui_idle() and wait_for(lambda: call("info")["ui_text_focus"] is False, 5), "Escape left the text field")
         call("spawn", {"kind": "cube", "name": "SmokeUiTemp"})
         r = call("ui_key", {"key": "Z", "modifiers": ["ctrl"]})
         ok("ui_key", r["queued_frames"] == 4, f"ctrl down, Z down, Z up, ctrl up: {r}")
