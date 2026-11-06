@@ -115,8 +115,13 @@ pub fn m_set_transform(world: &mut World, params: Option<Value>) -> Result<Value
             Ok(p) => p,
             Err(_) => {
                 let other = resolve_entity(world, &v)?;
-                world.get::<GlobalTransform>(other).map(|g| g.translation()).ok_or("look_at entity has no transform")?
+                crate::remote_world::point_or_entity(world, &json!(other.to_bits()))?
             }
+        };
+        // `target` is a world point; the transform is local to the parent.
+        let target = match world.get::<ChildOf>(e).map(|c| c.parent()) {
+            Some(parent) => ops::compute_global_transform(world, parent).affine().inverse().transform_point3(target),
+            None => target,
         };
         if (target - t.translation).length_squared() > 1e-8 {
             t.look_at(target, Vec3::Y);
@@ -152,18 +157,30 @@ pub fn m_focus(world: &mut World, params: Option<Value>) -> Result<Value, String
 }
 
 pub fn m_new_scene(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
     crate::project_ops::new_scene(world);
-    Ok(json!({ "ok": true }))
+    let n = editor_runtime::scene::collect_scene_entities(world).len();
+    Ok(json!({ "ok": true, "entities": n, "note": "new unsaved scene with a default environment, sun, camera and ground; save it with editor.save_scene {path}" }))
 }
 
 pub fn m_open_scene(world: &mut World, params: Option<Value>) -> Result<Value, String> {
-    let path = p_str(&params, "path").ok_or("missing 'path'")?;
-    let path = crate::project_ops::resolve_scene_path(world, &path)?;
-    let n = crate::project_ops::open_scene(world, &path)?;
-    Ok(json!({ "path": path.display().to_string(), "entities": n }))
+    require_project(world)?;
+    let path = p_str(&params, "path").ok_or("missing 'path' (e.g. scenes/main.scn.ron)")?;
+    let resolved = crate::project_ops::resolve_scene_path(world, &path)?;
+    if !resolved.exists() {
+        let scenes: Vec<String> = crate::project_ops::list_scenes(world).into_iter().map(|(rel, _)| rel).collect();
+        return Err(format!(
+            "scene '{path}' not found ({}). Scenes in assets/: {}",
+            resolved.display(),
+            if scenes.is_empty() { "none".to_string() } else { scenes.join(", ") }
+        ));
+    }
+    let n = crate::project_ops::open_scene(world, &resolved)?;
+    Ok(json!({ "path": resolved.display().to_string(), "entities": n }))
 }
 
 pub fn m_save_scene(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
     let path = match p_str(&params, "path") {
         Some(p) => crate::project_ops::resolve_scene_path(world, &p)?,
         None => world
@@ -177,6 +194,7 @@ pub fn m_save_scene(world: &mut World, params: Option<Value>) -> Result<Value, S
 }
 
 pub fn m_list_scenes(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
     Ok(Value::Array(crate::project_ops::list_scenes(world).into_iter().map(|(rel, _)| json!(rel)).collect()))
 }
 
@@ -186,8 +204,16 @@ pub fn m_play(world: &mut World, _params: Option<Value>) -> Result<Value, String
 }
 
 pub fn m_pause(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
-    crate::playmode::pause(world)?;
-    Ok(json!({ "ok": true }))
+    // playmode::pause toggles; the API call only pauses (calling it twice stays paused).
+    let already = if world.resource::<EditorState>().mode.is_standalone() {
+        crate::playmode::sim_state(world) == SimulationState::Paused
+    } else {
+        world.resource::<Time<Virtual>>().is_paused()
+    };
+    if !already {
+        crate::playmode::pause(world)?;
+    }
+    Ok(json!({ "simulation": "Paused" }))
 }
 
 pub fn m_stop(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
@@ -201,11 +227,19 @@ pub fn m_step(world: &mut World, _params: Option<Value>) -> Result<Value, String
 }
 
 pub fn m_undo(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        return Err("undo is not available in Play mode; call editor.stop first".into());
+    }
     let label = crate::history::undo(world)?;
     Ok(json!({ "undone": label }))
 }
 
 pub fn m_redo(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        return Err("redo is not available in Play mode; call editor.stop first".into());
+    }
     let label = crate::history::redo(world)?;
     Ok(json!({ "redone": label }))
 }
@@ -314,7 +348,7 @@ pub fn cleanup_screenshot_jobs(mut commands: Commands, q: Query<Entity, (With<Sc
 
 pub fn m_logs(_world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let since = p(&params, "since").and_then(|v| v.as_u64()).unwrap_or(0);
-    let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+    let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
     let filter = p_str(&params, "filter").map(|s| s.to_lowercase());
     let min_level = match p_str(&params, "level").as_deref() {
         Some("error") => bevy::log::Level::ERROR,

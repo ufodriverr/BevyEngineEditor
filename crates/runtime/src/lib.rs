@@ -52,7 +52,8 @@ impl Plugin for RuntimePlugin {
             app.add_plugins(bevy::state::app::StatesPlugin);
         }
         app.init_state::<SimulationState>()
-            .register_type::<SimulationState>()
+            // Also registers State<SimulationState> / NextState<..> so their values are readable remotely.
+            .register_type_mutable_state::<SimulationState>()
             .init_resource::<SceneComponentRegistry>()
             .init_resource::<PrimitiveMeshCache>()
             .init_resource::<GameCamerasActive>();
