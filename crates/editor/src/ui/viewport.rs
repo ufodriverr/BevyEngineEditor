@@ -195,8 +195,29 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     world.resource_mut::<EditorState>().gizmo_active = gizmo_focused;
 
-    // ---- click to select --------------------------------------------------
+    // ---- drag to select (marquee) -----------------------------------------
     let alt = ui.input(|i| i.modifiers.alt);
+    if state.view == ViewMode::Scene && response.drag_started_by(egui::PointerButton::Primary) && !gizmo_focused && !alt {
+        s.marquee_start = ui.input(|i| i.pointer.press_origin());
+    }
+    if let Some(start) = s.marquee_start {
+        let now = ui.input(|i| i.pointer.hover_pos()).unwrap_or(start);
+        let sel_rect = egui::Rect::from_two_pos(start, now).intersect(rect);
+        let accent = egui::Color32::from_rgb(90, 160, 255);
+        painter.rect_filled(sel_rect, 0.0f32, accent.gamma_multiply(0.15));
+        painter.rect_stroke(sel_rect, 0.0f32, egui::Stroke::new(1.0f32, accent), egui::StrokeKind::Inside);
+        if !ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary)) {
+            s.marquee_start = None;
+            let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+            if sel_rect.width() > 4.0 && sel_rect.height() > 4.0 {
+                let sel = Rect::new(sel_rect.min.x, sel_rect.min.y, sel_rect.max.x, sel_rect.max.y);
+                let view = Rect::new(rect.min.x, rect.min.y, rect.max.x, rect.max.y);
+                s.queue(move |w| crate::picking::select_in_rect(w, sel, view, additive));
+            }
+        }
+    }
+
+    // ---- click to select --------------------------------------------------
     if response.clicked_by(egui::PointerButton::Primary) && !gizmo_focused && !alt {
         let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
         let mut pick = world.resource_mut::<PickRequest>();

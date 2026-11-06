@@ -90,6 +90,8 @@ pub enum PendingAfterConfirm {
 pub struct EditorUiState {
     pub dock: DockState<EditorTab>,
     pub gizmo: transform_gizmo_egui::Gizmo,
+    /// Where a drag-to-select rectangle started in the Scene view.
+    pub marquee_start: Option<egui::Pos2>,
     pub dialog: Dialog,
     pub hierarchy: HierarchyState,
     pub assets: AssetBrowserState,
@@ -110,6 +112,7 @@ impl EditorUiState {
         Self {
             dock: default_layout(standalone),
             gizmo: transform_gizmo_egui::Gizmo::default(),
+            marquee_start: None,
             dialog: Dialog::None,
             hierarchy: HierarchyState::default(),
             assets: AssetBrowserState::default(),

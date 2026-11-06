@@ -1,5 +1,7 @@
-//! Click-to-select in the viewport (ray cast against meshes).
+//! Click-to-select in the viewport (ray cast against meshes) and drag-to-select
+//! (a rectangle; objects whose bounds centre falls inside it are selected).
 
+use bevy::camera::primitives::Aabb;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::prelude::*;
 use editor_runtime::{EditorOnly, GltfModel, Prefab};
@@ -103,4 +105,83 @@ pub fn process_pick(
             }
         }
     }
+}
+
+/// Select every visible object whose bounds centre (or position, for lights and
+/// cameras) projects inside `sel`. Both rects are in UI points; `view` is the
+/// Scene view rect the editor camera renders into.
+pub fn select_in_rect(world: &mut World, sel: Rect, view: Rect, additive: bool) {
+    let Some((camera, cam_t)) = world
+        .query_filtered::<(&Camera, &GlobalTransform), With<EditorCamera>>()
+        .iter(world)
+        .next()
+        .map(|(c, t)| (c.clone(), *t))
+    else {
+        return;
+    };
+    let standalone = world.resource::<EditorState>().mode.is_standalone();
+    let mut q = world.query_filtered::<(
+        Entity,
+        &GlobalTransform,
+        Option<&Aabb>,
+        Option<&InheritedVisibility>,
+        Has<Mesh3d>,
+        Has<PointLight>,
+        Has<SpotLight>,
+        Has<DirectionalLight>,
+        Has<Camera3d>,
+    ), Without<EditorOnly>>();
+    let mut hits: Vec<Entity> = Vec::new();
+    for (e, gt, aabb, vis, mesh, point, spot, dir, cam) in q.iter(world) {
+        if !(mesh || point || spot || dir || cam) || vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
+        let pos = match aabb {
+            Some(b) if mesh => gt.transform_point(Vec3::from(b.center)),
+            _ => gt.translation(),
+        };
+        let Some(ndc) = camera.world_to_ndc(&cam_t, pos) else { continue };
+        if !(0.0..=1.0).contains(&ndc.z) {
+            continue;
+        }
+        let p = Vec2::new(
+            view.min.x + (ndc.x + 1.0) * 0.5 * view.width(),
+            view.min.y + (1.0 - ndc.y) * 0.5 * view.height(),
+        );
+        if sel.contains(p) {
+            hits.push(e);
+        }
+    }
+    // Parts of models and prefab instances select their root.
+    let mut owners: Vec<Entity> = Vec::new();
+    for e in hits {
+        let owner = if standalone { owner_in_world(world, e) } else { e };
+        if !owners.contains(&owner) {
+            owners.push(owner);
+        }
+    }
+    let mut selection = world.resource_mut::<Selection>();
+    if !additive {
+        selection.clear();
+    }
+    for e in owners {
+        if !selection.contains(e) {
+            selection.entities.push(e);
+        }
+    }
+}
+
+fn owner_in_world(world: &World, e: Entity) -> Entity {
+    let mut cur = e;
+    let mut found = None;
+    loop {
+        if editor_runtime::components::is_instance_root(world, cur) {
+            found = Some(cur);
+        }
+        match world.get::<ChildOf>(cur) {
+            Some(p) => cur = p.parent(),
+            None => break,
+        }
+    }
+    found.unwrap_or(e)
 }
