@@ -738,6 +738,47 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("step", "paused" in call_err("step"), "step outside pause errors")
     step("play", play)
 
+    def script_debug():
+        rel = "scripts/_smoke_debug.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_debug.rhai")
+        with open(path, "w", newline="\n") as f:
+            f.write("fn helper(x) {\n    let y = x * 2;\n    y\n}\n\nfn update(dt) {\n    let a = 1;\n    let b = helper(a);\n    this.seen = b;\n}\n")
+        try:
+            call("add_component", {"entity": "SmokeCube", "component": "Script", "value": {"path": rel}})
+            r = call("script_breakpoints", {"path": rel, "line": 7})
+            ok("script_breakpoints", r["breakpoints"] == [{"path": rel, "line": 7}] and not r["stopped"], f"set {r['breakpoints']}")
+            ok("script_breakpoints", "no script" in call_err("script_breakpoints", {"path": "scripts/nope.rhai", "line": 1}), "missing script error")
+            call("play")
+            ok("script_debug", wait_for(lambda: call("script_debug")["stopped"], 5), "the breakpoint stops the script")
+            d = call("script_debug")
+            ok("script_debug", d["line"] == 7 and d["call"] == "update" and d["entity"]["name"] == "SmokeCube", f"stopped at line 7 in update {d.get('line')} {d.get('call')}")
+            ok("script_debug", wait_for(lambda: call("info")["simulation"] == "Paused", 2), "the game is paused")
+            d = call("script_debug", {"action": "over"})
+            ok("script_debug", d["line"] == 8 and d["locals"].get("a") == "1", f"over -> line 8 with a = 1 {d['line']} {d['locals']}")
+            d = call("script_debug", {"action": "into"})
+            ok("script_debug", d["line"] == 2 and d["function"] == "helper" and len(d["stack"]) >= 2, f"into helper {d['line']} {d['function']} {d['stack']}")
+            d = call("script_debug", {"action": "out"})
+            ok("script_debug", d["line"] == 9 and d["locals"].get("b") == "2", f"out -> line 9 with b = 2 {d['line']} {d['locals']}")
+            at = d["step"]
+            d = call("script_debug", {"action": "back"})
+            ok("script_debug", d["step"] == at - 1, f"back one step {at} -> {d['step']}")
+            call("script_debug", {"action": "continue"})
+            ok("script_debug", wait_for(lambda: call("script_debug")["stopped"], 5), "continue stops again on the next frame")
+            call("script_breakpoints", {"path": rel, "clear": True})
+            call("script_debug", {"action": "continue"})
+            ok("script_debug", wait_for(lambda: call("info")["simulation"] == "Playing", 3) and not call("script_debug")["stopped"], "no breakpoints: plays on")
+            ok("script_debug", "not stopped" in call_err("script_debug", {"action": "over"}), "stepping needs a breakpoint stop")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            call("script_breakpoints", {"path": rel, "clear": True})
+            try:
+                call("remove_component", {"entity": "SmokeCube", "component": "Script"})
+            except Exception:
+                pass
+            os.remove(path)
+    step("script_debug", script_debug)
+
     def logs():
         r = call("logs", {"limit": 5})
         ok("logs", isinstance(r["entries"], list) and len(r["entries"]) <= 5 and "next_seq" in r, "entries + next_seq")

@@ -61,6 +61,10 @@ tests (`cargo test --workspace`) and the API smoke test
 - Rhai completion in the Code tab (script API from the engine itself, component
   names in `get("`, keywords, callbacks, words in the file) and
   `editor.script_api` for the LLM.
+- Script breakpoints and stepping (gutter / F9, F10 / F11 / Shift+F11 / F5):
+  the hit call is recorded statement by statement (locals, this., call stack,
+  return values), the game pauses, Over / Into / Out / Back walk the recording;
+  `editor.script_breakpoints` / `editor.script_debug`.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,
@@ -73,7 +77,7 @@ tests (`cargo test --workspace`) and the API smoke test
   UI cost, world and asset counts.
 
 ## LLM control
-- 55 `editor.*` methods over BRP (port 15702), MCP server and CLI
+- 57 `editor.*` methods over BRP (port 15702), MCP server and CLI
   (`bevy-editor-mcp`); `docs/LLM_CONTROL.md` lists them (generated, tested).
 - Synthetic UI input (`editor.ui_click` / `ui_drag` / `ui_scroll` / `ui_type` /
   `ui_key`): the LLM clicks and types in the editor without moving the real

@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use super::EditorUiState;
+use super::{EditorTab, EditorUiState};
 use super::highlight::{self, HlState};
 use crate::source_index::{KindFilter, Lang, SourceIndex, SourceIndexer, Symbol, SymbolKind};
 
@@ -143,6 +143,136 @@ pub struct CodeState {
     /// Rhai completion: what can be completed (built on first use) and the popup.
     completion_source: Option<super::completion::Source>,
     completion: super::completion::CompletionState,
+    /// Breakpoints and the debugger's line for the open script (set each frame).
+    debug_view: Option<DebugView>,
+    /// A gutter click / F9 on this 1-based line.
+    breakpoint_toggle: Option<u32>,
+    /// The debugger session revision last shown.
+    debug_revision: u64,
+    had_trace: bool,
+}
+
+/// What the gutter of an open script shows.
+struct DebugView {
+    rel: String,
+    breakpoints: std::collections::BTreeSet<u32>,
+    /// The line the debugger is on (1-based), when this script is the one stopped.
+    exec_line: Option<u32>,
+}
+
+const BREAKPOINT: egui::Color32 = egui::Color32::from_rgb(220, 64, 64);
+const EXEC_LINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(90, 70, 10, 120);
+const EXEC_ARROW: egui::Color32 = egui::Color32::from_rgb(255, 200, 60);
+
+/// Show the debugger's current step: open the script at its line, bring the
+/// Code tab up (out of a maximized Game view) and select the object.
+pub fn follow_debugger(world: &mut World, s: &mut EditorUiState) {
+    use editor_runtime::script_debug::ScriptDebugSession;
+    let Some(session) = world.get_resource::<ScriptDebugSession>() else { return };
+    if session.revision == s.code.debug_revision {
+        return;
+    }
+    s.code.debug_revision = session.revision;
+    let (Some(trace), Some(step)) = (session.trace.clone(), session.step_now().cloned()) else {
+        s.code.had_trace = false;
+        return;
+    };
+    let Some(dir) = world.resource::<crate::state::EditorState>().mode.assets_dir() else { return };
+    let path = s
+        .code
+        .open
+        .as_ref()
+        .filter(|o| crate::script_debugger::rel_under(&dir, &o.path).as_deref() == Some(trace.script.as_str()))
+        .map(|o| o.path.clone())
+        .unwrap_or_else(|| dir.join(&trace.script));
+    s.code.open_at(path, step.line as usize);
+    if s.maximized.is_some() {
+        s.toggle_maximize();
+        s.maximized_by_play = false;
+    }
+    s.open_tab(EditorTab::Code);
+    if !std::mem::replace(&mut s.code.had_trace, true) {
+        world.resource_mut::<crate::state::Selection>().set(trace.entity);
+        crate::state::set_status(
+            world,
+            format!(
+                "Breakpoint: {}:{} in {}() on {}  —  F10 step over · F11 step into · Shift+F11 out · F5 continue",
+                trace.script, step.line, trace.call, trace.entity_name
+            ),
+        );
+    }
+}
+
+/// The debugger section at the top of the Code tab's side panel.
+fn debug_panel(ui: &mut egui::Ui, session: &editor_runtime::script_debug::ScriptDebugSession) -> Option<crate::script_debugger::DebugAction> {
+    use crate::script_debugger::DebugAction;
+    use editor_runtime::script_debug::StepAction;
+    let trace = session.trace.as_ref()?;
+    let step = session.step_now()?;
+    let mut action = None;
+    egui::Frame::group(ui.style()).fill(egui::Color32::from_rgb(52, 44, 22)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let file = trace.script.rsplit('/').next().unwrap_or(&trace.script);
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(EXEC_ARROW, "⏸ Breakpoint");
+            ui.strong(format!("{file}:{}", step.line));
+        });
+        ui.weak(format!(
+            "{}() on {} · step {} / {}{}",
+            step.function,
+            trace.entity_name,
+            session.current + 1,
+            trace.steps.len(),
+            if trace.truncated { " (recording cut)" } else { "" }
+        ));
+        ui.horizontal_wrapped(|ui| {
+            let b = |ui: &mut egui::Ui, text: &str, tip: &str| ui.button(text).on_hover_text(tip).clicked();
+            if b(ui, "➡ Over", "F10: the next statement in this function (calls run through)") {
+                action = Some(DebugAction::Step(StepAction::Over));
+            }
+            if b(ui, "⬇ Into", "F11: the next statement, into called functions") {
+                action = Some(DebugAction::Step(StepAction::Into));
+            }
+            if b(ui, "⬆ Out", "Shift+F11: the statement after this function returns") {
+                action = Some(DebugAction::Step(StepAction::Out));
+            }
+            if b(ui, "⬅ Back", "One recorded step back") {
+                action = Some(DebugAction::Step(StepAction::Back));
+            }
+            if b(ui, "▶ Continue", "F5: play on until a breakpoint is hit again") {
+                action = Some(DebugAction::Continue);
+            }
+        });
+        if let Some(r) = &step.returned {
+            ui.label(egui::RichText::new(format!("↩ returned {r}")).monospace());
+        }
+        let grid = |ui: &mut egui::Ui, id: &str, list: &[(String, String)]| {
+            if list.is_empty() {
+                ui.weak("(none)");
+                return;
+            }
+            egui::Grid::new(id).num_columns(2).striped(true).show(ui, |ui| {
+                for (k, v) in list {
+                    ui.monospace(k);
+                    ui.add(egui::Label::new(egui::RichText::new(v).monospace()).truncate()).on_hover_text(v);
+                    ui.end_row();
+                }
+            });
+        };
+        egui::ScrollArea::vertical().id_salt("debug_vars").max_height(260.0).show(ui, |ui| {
+            egui::CollapsingHeader::new("Locals").default_open(true).show(ui, |ui| grid(ui, "dbg_locals", &step.locals));
+            egui::CollapsingHeader::new(format!("this ({})", trace.entity_name))
+                .id_salt("dbg_this")
+                .default_open(true)
+                .show(ui, |ui| grid(ui, "dbg_this_grid", &step.this_vars));
+            egui::CollapsingHeader::new("Call stack").default_open(true).show(ui, |ui| {
+                for f in &step.stack {
+                    ui.monospace(f);
+                }
+            });
+        });
+    });
+    action
 }
 
 #[derive(Clone, Debug)]
@@ -381,6 +511,16 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let now = ui.input(|i| i.time);
     st.check_disk(now);
     let mut status: Option<String> = None;
+    let mut debug_action = None;
+    // Breakpoints and the debugger's line for the open script.
+    st.debug_view = st.open.as_ref().filter(|o| o.lang == Lang::Rhai).and_then(|o| crate::script_debugger::script_rel(world, &o.path)).map(|rel| {
+        use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession};
+        let breakpoints = world.get_resource::<ScriptBreakpoints>().and_then(|b| b.lines.get(&rel).cloned()).unwrap_or_default();
+        let exec_line = world
+            .get_resource::<ScriptDebugSession>()
+            .and_then(|s| s.trace.as_ref().filter(|t| t.script == rel).and(s.step_now()).map(|s| s.line));
+        DebugView { rel, breakpoints, exec_line }
+    });
 
     // Shortcuts while the pointer is over this tab or one of its text fields has focus.
     let ids = [SEARCH_ID, FIND_ID, EDITOR_ID].map(egui::Id::new);
@@ -403,7 +543,15 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     egui::Panel::left("code_tab_side")
         .resizable(false)
         .exact_size(side)
-        .show_inside(ui, |ui| side_panel(ui, st, indexer.as_ref(), index.as_deref()));
+        .show_inside(ui, |ui| {
+            if let Some(session) = world.get_resource::<editor_runtime::script_debug::ScriptDebugSession>()
+                && session.trace.is_some()
+            {
+                debug_action = debug_panel(ui, session);
+                ui.add_space(4.0);
+            }
+            side_panel(ui, st, indexer.as_ref(), index.as_deref())
+        });
     egui::CentralPanel::no_frame().show_inside(ui, |ui| {
         if st.completion_source.is_none() && st.open.as_ref().is_some_and(|o| o.editable && o.lang == Lang::Rhai) {
             st.completion_source = Some(super::completion::Source::build(world));
@@ -412,6 +560,13 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             status = Some(msg);
         }
     });
+    if let (Some(line), Some(view)) = (st.breakpoint_toggle.take(), st.debug_view.as_ref()) {
+        let on = crate::script_debugger::toggle_breakpoint(world, &view.rel, line);
+        status = Some(format!("Breakpoint {} at {}:{line}", if on { "set" } else { "cleared" }, view.rel));
+    }
+    if let Some(a) = debug_action {
+        status = Some(crate::script_debugger::act(world, a).unwrap_or_else(|e| e));
+    }
     if let Some(msg) = status {
         crate::state::set_status(world, msg);
     }
@@ -766,7 +921,9 @@ fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&SourceIndex>) ->
         } else {
             None
         };
-        let clicked_line = if o.editable { editable_body(ui, o, &matches, current, comp) } else { readonly_body(ui, o, &matches, current) };
+        let debug = st.debug_view.as_ref().map(|v| (v, &mut st.breakpoint_toggle));
+        let clicked_line =
+            if o.editable { editable_body(ui, o, &matches, current, comp, debug) } else { readonly_body(ui, o, &matches, current) };
         if let Some(l) = clicked_line {
             o.highlight = Some(l);
         }
@@ -860,7 +1017,13 @@ fn editable_body(
     matches: &[(usize, usize, usize)],
     current: usize,
     mut comp: Option<(&super::completion::Source, &mut super::completion::CompletionState)>,
+    debug: Option<(&DebugView, &mut Option<u32>)>,
 ) -> Option<usize> {
+    let (debug, toggle) = match debug {
+        Some((v, t)) => (Some(v), Some(t)),
+        None => (None, None),
+    };
+    let mut toggle_line: Option<u32> = None;
     use super::completion;
     let edit_id = egui::Id::new(EDITOR_ID);
     let mut inserted = false;
@@ -892,10 +1055,38 @@ fn editable_body(
         area.show(ui, |ui| {
             let clip = ui.clip_rect();
             let bg = ui.painter().add(egui::Shape::Noop);
+            let exec_bg = ui.painter().add(egui::Shape::Noop);
             ui.horizontal_top(|ui| {
                 let w = n.to_string().len();
-                let numbers: Vec<String> = (1..=n).map(|i| format!("{i:>w$}")).collect();
-                ui.label(egui::RichText::new(numbers.join("\n")).font(font.clone()).color(ui.visuals().weak_text_color()));
+                // Scripts get a breakpoint column left of the numbers (click a number to toggle).
+                let pad = if debug.is_some() { "  " } else { "" };
+                let numbers: Vec<String> = (1..=n).map(|i| format!("{pad}{i:>w$}")).collect();
+                let gutter = ui.add(
+                    egui::Label::new(egui::RichText::new(numbers.join("\n")).font(font.clone()).color(ui.visuals().weak_text_color()))
+                        .selectable(false)
+                        .sense(if debug.is_some() { egui::Sense::click() } else { egui::Sense::hover() }),
+                );
+                if let Some(d) = debug {
+                    let top = gutter.rect.top();
+                    let x = gutter.rect.left() + row_h * 0.35;
+                    let y = |l: u32| top + (l as f32 - 0.5) * row_h;
+                    let painter = ui.painter();
+                    for &l in d.breakpoints.iter().filter(|l| **l as usize <= n) {
+                        painter.circle_filled(egui::pos2(x, y(l)), row_h * 0.3, BREAKPOINT);
+                    }
+                    if let Some(l) = d.exec_line {
+                        painter.text(egui::pos2(x, y(l)), egui::Align2::CENTER_CENTER, "▶", font.clone(), EXEC_ARROW);
+                    }
+                    if gutter.clicked()
+                        && let Some(p) = gutter.interact_pointer_pos()
+                    {
+                        let l = ((p.y - top) / row_h).floor() as u32 + 1;
+                        if l as usize <= n {
+                            toggle_line = Some(l);
+                        }
+                    }
+                    gutter.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click a line number: breakpoint on / off (F9)");
+                }
                 let font_l = font.clone();
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
                     let text = buf.as_str();
@@ -945,6 +1136,20 @@ fn editable_body(
                     let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));
                     ui.painter().set(bg, egui::Shape::rect_filled(rect, 0.0, LINE_HIGHLIGHT));
                 }
+                if let Some(l) = debug.and_then(|d| d.exec_line) {
+                    let top = resp.rect.top() + (l as f32 - 1.0) * row_h;
+                    let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));
+                    ui.painter().set(exec_bg, egui::Shape::rect_filled(rect, 0.0, EXEC_LINE));
+                }
+                // F9: breakpoint on the cursor's line.
+                if debug.is_some()
+                    && ui.memory(|m| m.has_focus(edit_id))
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F9))
+                    && let Some(r) = out.cursor_range
+                {
+                    let line = o.text.chars().take(r.primary.index).filter(|c| *c == '\n').count() as u32 + 1;
+                    toggle_line = Some(line);
+                }
             });
         });
     });
@@ -959,6 +1164,9 @@ fn editable_body(
         o.dirty = true;
         o.rev += 1_000_000; // distinct from load revisions
         o.refresh_lines();
+    }
+    if let (Some(l), Some(t)) = (toggle_line, toggle) {
+        *t = Some(l);
     }
     None
 }

@@ -8,7 +8,8 @@ description = "Rhai scripting for Bevy Engine Editor scenes (Unity-style per-ent
 bevy = { workspace = true, features = ["3d"] }
 editor_runtime = { workspace = true }
 # `metadata`: the API list for the editor's script completion (editor_runtime::script_api).
-rhai = { version = "1.27", features = ["sync", "serde", "metadata"] }
+# `debugging`: breakpoints (debug.rs).
+rhai = { version = "1.27", features = ["sync", "serde", "metadata", "debugging"] }
 serde_json = { workspace = true }
 serde = { workspace = true }
 editor_physics = { workspace = true, optional = true }
