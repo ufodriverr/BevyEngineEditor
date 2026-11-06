@@ -300,8 +300,15 @@ pub fn find_uses(index: &SourceIndex, type_path: &str) -> Vec<TypeUse> {
         fns.sort_by_key(|i| index.symbols[*i].line);
         match file.lang {
             Lang::Rust => {
-                for &si in &fns {
+                // Lines that mention the name in code (not in comments or
+                // strings, e.g. test fixtures that hold Rust source as text).
+                let real: Vec<u32> = crate::source_index::find_in_text(&text, &name, Lang::Rust).into_iter().map(|(l, _)| l).collect();
+                for (k, &si) in fns.iter().enumerate() {
                     let s = &index.symbols[si];
+                    let end = fns.get(k + 1).map_or(u32::MAX, |&n| index.symbols[n].line);
+                    if !real.iter().any(|&l| l >= s.line && l < end) {
+                        continue;
+                    }
                     let Some((params, body)) = fn_parts(&lines, (s.line as usize).saturating_sub(1)) else { continue };
                     if let Some((access, snippet)) = rust_fn_use(&params, &body, &name) {
                         out.push(TypeUse { function: s.display_name(), file: file_id as u32, line: s.line, access, snippet: shorten(&snippet, 120) });

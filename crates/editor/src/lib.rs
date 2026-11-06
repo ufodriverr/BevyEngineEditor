@@ -14,6 +14,7 @@ pub mod camera;
 pub mod camera_preview;
 pub mod helpers;
 pub mod history;
+pub mod import;
 pub mod log_capture;
 pub mod material_ops;
 pub mod multi_edit;
@@ -132,7 +133,9 @@ impl EditorPlugin {
             return None;
         }
         let overlay = arg.as_deref() == Some("--editor=overlay") || env.as_deref() == Some("overlay");
-        let plugin = Self::attached();
+        // `BEVY_EDITOR_PORT` moves the LLM API off the default port (e.g. next to a standalone editor).
+        let port = std::env::var("BEVY_EDITOR_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+        let plugin = Self::attached().with_port(Some(port));
         Some(if overlay { plugin.overlay() } else { plugin })
     }
 
@@ -188,6 +191,13 @@ impl Plugin for EditorPlugin {
             EditorMode::Standalone { project_dir, .. } => {
                 let mut roots = vec![project_dir.clone()];
                 roots.extend(self.source_dirs.iter().map(|d| editor_runtime::project::absolute(d)));
+                // An imported game's code (project.ron `source_dirs`).
+                for d in editor_runtime::project::load_project(project_dir).source_dirs {
+                    let p = project_dir.join(&d);
+                    if p.is_dir() && !roots.contains(&p) {
+                        roots.push(p);
+                    }
+                }
                 roots
             }
             EditorMode::Attached => source_index::attached_roots(&self.source_dirs),

@@ -19,6 +19,9 @@ pub struct ProjectConfig {
     pub startup_scene: String,
     pub window_width: u32,
     pub window_height: u32,
+    /// More source folders the editor indexes with the project (absolute or
+    /// relative to the project folder): an imported game's own code.
+    pub source_dirs: Vec<String>,
 }
 
 impl Default for ProjectConfig {
@@ -28,6 +31,7 @@ impl Default for ProjectConfig {
             startup_scene: "scenes/main.scn.ron".into(),
             window_width: 1280,
             window_height: 720,
+            source_dirs: Vec::new(),
         }
     }
 }

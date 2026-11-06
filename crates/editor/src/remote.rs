@@ -456,4 +456,5 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.script_breakpoints", crate::script_debugger::m_script_breakpoints),
     ("editor.script_debug", crate::script_debugger::m_script_debug),
     ("editor.read_source", crate::remote_code::m_read_source),
+    ("editor.import_project", crate::import::m_import_project),
 ];

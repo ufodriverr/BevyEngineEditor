@@ -105,6 +105,19 @@ A glTF / GLB model from the assets folder.
 
 Its spawned children are generated (not saved). Animate it with `ModelAnimation`.
 
+### MeshAsset — `editor_runtime::components::MeshAsset`
+One mesh from a file, drawn with the entity's `MaterialSpec` (Unity's
+MeshFilter with a mesh asset). Imported games use it for meshes their code built.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `path` | "" | A glTF mesh primitive, e.g. `models/rock.glb#Mesh0/Primitive0`. |
+
+### ImportedData — `editor_runtime::components::ImportedData`
+Components of an imported game that the editor doesn't know, kept as data
+(`components`: a list of `type_path` + `value` as RON). See
+[ATTACH_YOUR_GAMES.md](ATTACH_YOUR_GAMES.md#import-the-game-as-an-editor-project).
+
 ### GameCamera — `editor_runtime::components::GameCamera`
 The scene's camera. Inactive while editing; the primary one renders in Play mode
 and in the built game.

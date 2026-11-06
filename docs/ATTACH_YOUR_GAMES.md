@@ -64,6 +64,30 @@ schedule, render passes on the GPU), Code (symbol search across the game's
 workspace), pause/step of the game's virtual time, a free fly camera, and the
 LLM API (`bevy-editor-mcp`), so Claude can inspect the running game too.
 
+Set `BEVY_EDITOR_PORT` to move the attached editor's LLM API off the default
+port 15702 (for example when a standalone editor already uses it).
+
+## Import the game as an editor project
+
+With the editor attached, `editor.import_project {"dir": "<folder>"}` turns the
+game's live world into a new editor project (bring the game to the state worth
+keeping first, e.g. a loaded level):
+
+- names, transforms, hierarchy, lights, cameras, clear colour and ambient light
+  become the editor's own components;
+- meshes the game built in code are written as GLB files (`MeshAsset`), glTF
+  scenes it loaded are copied (`GltfModel`), `StandardMaterial`s become
+  `MaterialSpec`s (textures copied, or saved as PNG);
+- the game's own components are kept as data (`ImportedData`, visible in the
+  Inspector, readable by scripts), and `IMPORT.md` in the project lists each
+  of them with the game functions that use it, plus what was not carried over
+  (UI nodes, custom materials, physics colliders) and the game's resources;
+- the game's source folders go into `project.ron` (`source_dirs`), so the
+  imported project's Code tab still searches the game's code.
+
+Open it with `bevy-editor --project <folder>`. The game's systems are Rust code
+and don't come along; they keep running in the game itself.
+
 ## Notes per game
 
 | Game | Insert in | Watch out for |

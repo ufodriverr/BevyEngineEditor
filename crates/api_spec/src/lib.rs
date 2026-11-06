@@ -535,10 +535,14 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.ui_key",
         help: "Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, \
                F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12. While a text field has keyboard \
-               focus (editor.info ui_text_focus) keys go to it, Ctrl+Z included; press Escape first to leave it.",
+               focus (editor.info ui_text_focus) keys go to it, Ctrl+Z included; press Escape first to leave it. \
+               While playing, game scripts see the key too (key_pressed / key_just_pressed); hold_frames keeps it \
+               down that many frames, e.g. W with hold_frames 60 walks for about a second (with modifiers \
+               ['shift'] it sprints).",
         params_schema: schema!({
             "key": string!("Key name: Enter, Escape, Tab, Backspace, Delete, Space, Up/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, or one letter or digit."),
             "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held, e.g. ['ctrl'] for ctrl+key."}"#,
+            "hold_frames": integer!("Frames to keep the key down before releasing it (default 0: a tap; max 3600)."),
         }, required: ["key"]),
         mutates: false,
     },
@@ -794,6 +798,22 @@ pub static METHODS: &[MethodSpec] = &[
                it before writing a script. Returns {entries: [{name, kind, on, signatures, doc}], count, callbacks}.",
         params_schema: schema!({
             "filter": string!("Only names containing this (case-insensitive), e.g. 'rotate'."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.import_project",
+        help: "Attached mode: turn the running game's live world into a new editor project (import a Bevy game \
+               made outside the editor). Names, transforms, hierarchy, lights, cameras, clear colour and ambient \
+               light become editor components; meshes built in code are written as GLB (MeshAsset), loaded glTF \
+               scenes are copied (GltfModel), StandardMaterials become MaterialSpecs; the game's own components \
+               are kept as data (ImportedData) and IMPORT.md lists which game functions use each one. The game's \
+               source folders go into project.ron so its code stays searchable. Returns counts, the game \
+               components with their users, what was not carried over, warnings and how to open the project.",
+        params_schema: schema!({
+            "dir": string!("Folder for the new project (created if missing)."),
+            "scene": string!("Scene file name without extension (default 'imported')."),
+            "overwrite": boolean!("Replace that scene file if it exists (default false)."),
         }),
         mutates: false,
     },

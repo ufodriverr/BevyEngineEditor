@@ -50,6 +50,36 @@ pub fn sync_primitives(
     }
 }
 
+/// `MeshAsset` -> `Mesh3d` loaded from the file (and a default material).
+pub fn sync_mesh_assets(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    changed: Query<(Entity, &MeshAsset, Has<MaterialSpec>, Has<UsesCustomMaterial>, Has<crate::SharedMaterial>), Changed<MeshAsset>>,
+    mut removed: RemovedComponents<MeshAsset>,
+    still_has: Query<(), With<MeshAsset>>,
+) {
+    for (entity, mesh, has_material, custom_material, shared) in &changed {
+        let path = mesh.path.trim();
+        let mut ec = commands.entity(entity);
+        if path.is_empty() {
+            ec.remove::<Mesh3d>();
+            continue;
+        }
+        ec.insert(Mesh3d(asset_server.load(path.to_string())));
+        if !(has_material || shared || custom_material) {
+            ec.insert(MaterialSpec::default());
+        }
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<Mesh3d>();
+        }
+    }
+}
+
 pub fn material_from_spec(spec: &MaterialSpec, asset_server: &AssetServer) -> StandardMaterial {
     let emissive = spec.emissive.to_linear() * spec.emissive_strength;
     StandardMaterial {
@@ -178,6 +208,25 @@ pub fn respawn_instances(world: &mut World) {
     for &e in &roots {
         crate::prefab_overrides::detach_added(world, e);
     }
+    // Only outermost roots: a root inside another instance (a model in a
+    // prefab) comes back with it. Touching both makes Bevy's spawner despawn
+    // the old outer instance and then parent the inner one to an entity it
+    // just despawned, which panics (bevy_world_serialization 0.19.1,
+    // world_asset_spawner.rs:517).
+    let is_root = |world: &World, e: Entity| world.get::<WorldAssetRoot>(e).is_some() || world.get::<DynamicWorldRoot>(e).is_some();
+    let roots: Vec<Entity> = roots
+        .into_iter()
+        .filter(|&e| {
+            let mut parent = world.get::<ChildOf>(e).map(|c| c.parent());
+            while let Some(p) = parent {
+                if is_root(world, p) {
+                    return false;
+                }
+                parent = world.get::<ChildOf>(p).map(|c| c.parent());
+            }
+            true
+        })
+        .collect();
     for e in roots {
         if let Some(mut r) = world.get_mut::<WorldAssetRoot>(e) {
             r.set_changed();

@@ -95,6 +95,23 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Importer for Bevy games made outside the editor: attach the editor and
+  call editor.import_project; the live world becomes an editor project (names,
+  transforms, hierarchy, lights, cameras, environment; code-built meshes
+  written as GLB via a new MeshAsset component; glTF scenes copied; materials
+  as MaterialSpec; the game's own components kept as ImportedData) with an
+  IMPORT.md that lists each game component with the game functions using it.
+  project.ron source_dirs keeps the game's code in the Code tab.
+  BEVY_EDITOR_PORT moves an attached editor's API port. Tested on attach_demo.
+- Fixes from the first dogfooding agents' reports: Stop with a model inside a
+  prefab crashed the editor (Bevy spawner parented a nested instance to an
+  entity it had just despawned; only outermost instances are respawned now);
+  scripts' spawn() was uncallable because spawn is a reserved word in Rhai
+  (now instantiate(), and a test parses every API name in a script);
+  editor.ui_key hold_frames holds a key for games; a material switch that
+  rejected one shadow-pass frame no longer quits the editor (validation errors
+  skip the frame, repeated ones pause drawing for 2 s instead of flickering).
+  "Used by" ignores mentions inside strings and comments.
 - Scene switching from scripts (Unity's LoadScene): load_scene(path),
   reload_scene(), current_scene() (runtime scene_switch: loads through the
   asset server, swaps every scene entity at the start of a frame; same code in

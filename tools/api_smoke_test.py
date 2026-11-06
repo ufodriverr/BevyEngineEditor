@@ -823,6 +823,64 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             os.remove(target)
     step("scene_switch", scene_switch)
 
+    def nested_instances():
+        # A prefab that contains a glTF model: Stop respawns instances; a nested
+        # one used to crash Bevy's scene spawner (parent despawned in the same pass).
+        r = call("spawn", {"kind": "model", "path": "models/tree.glb", "name": "SmokeModelPrefab", "position": [6, 0, 6]})
+        prefab_file = os.path.join(assets_dir, "prefabs", "SmokeModelPrefab.scn.ron")
+        try:
+            p = call("create_prefab", {"entity": r["id"]})
+            ok("nested_instances", p["path"].endswith("SmokeModelPrefab.scn.ron"), f"prefab with a model inside {p}")
+            ok("nested_instances", wait_for(lambda: len(call("find", {"name": "SmokeModelPrefab"})) >= 2, 5), "the model spawned inside the instance")
+            call("play")
+            wait_for(lambda: call("info")["simulation"] == "Playing")
+            time.sleep(0.5)
+            call("stop")
+            ok("nested_instances", wait_for(lambda: call("info")["simulation"] == "Editing", 5), "Stop with a model inside a prefab: the editor keeps running")
+            time.sleep(0.5)
+            ok("nested_instances", len(call("find", {"name": "SmokeModelPrefab"})) >= 2, "the instance and its model are back")
+        finally:
+            try:
+                call("delete", {"entity": p["instance"]["id"]})
+            except Exception:
+                pass
+            if os.path.exists(prefab_file):
+                os.remove(prefab_file)
+    step("nested_instances", nested_instances)
+
+    def held_keys():
+        # ui_key hold_frames keeps a key down: a script sees key_pressed for that many frames.
+        rel = "scripts/_smoke_keys.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_keys.rhai")
+        with open(path, "w", newline="\n") as f:
+            f.write("fn update(dt) {\n    if key_pressed(\"W\") { this.position = this.position + vec3(0.0, 0.01, 0.0); }\n}\n")
+        start = entity("SmokeCube")["transform"]["position"]
+        try:
+            call("add_component", {"entity": "SmokeCube", "component": "Script", "value": {"path": rel}})
+            call("play")
+            wait_for(lambda: call("info")["simulation"] == "Playing")
+            time.sleep(0.5)
+            call("ui_key", {"key": "W", "hold_frames": 30})
+            ok("ui_key", wait_for(lambda: call("info")["ui_input_pending"] == 0, 10), "the held key was fed")
+            time.sleep(0.3)
+            dy = entity("SmokeCube")["transform"]["position"][1] - start[1]
+            ok("ui_key", 0.25 <= dy <= 0.4, f"the script saw W held for about 30 frames (moved {dy:.2f}, expected ~0.31)")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            try:
+                call("remove_component", {"entity": "SmokeCube", "component": "Script"})
+            except Exception:
+                pass
+            os.remove(path)
+    step("held_keys", held_keys)
+
+    def import_project():
+        # Attached mode only (it imports the running game's world); standalone says so.
+        msg = call_err("import_project", {"dir": os.path.join(project_dir, "build", "_import_test")})
+        ok("import_project", "attached" in msg, f"standalone explains it needs a running game: {msg[:80]}")
+    step("import_project", import_project)
+
     def script_debug():
         rel = "scripts/_smoke_debug.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_debug.rhai")

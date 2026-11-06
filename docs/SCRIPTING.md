@@ -128,7 +128,7 @@ fn update(dt) {
 }
 ```
 
-## Entity (`this`, `find(..)`, `spawn(..)`)
+## Entity (`this`, `find(..)`, `instantiate(..)`)
 
 | Member | |
 |--------|--|
@@ -169,7 +169,7 @@ Colors use Bevy's reflected form, e.g. `#{ Srgba: #{ red: 1.0, green: 0.2, blue:
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |
 | `find("Name")` | First entity with that name, or `()` |
 | `find_all("Prefix")` | Array of entities whose name starts with the prefix |
-| `spawn("cube", pos)` | Spawn a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`) |
+| `instantiate("cube", pos)` | Create (Unity's Instantiate; `spawn` is a reserved word in Rhai) a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`) |
 | `load_scene("scenes/level2.scn.ron")`, `reload_scene()`, `current_scene()` | Switch scenes like Unity's `SceneManager.LoadScene`: the new scene replaces the current one at the start of the next frame (once its file is loaded). `reload_scene()` starts the current scene over; in the editor that is the scene as it was when you pressed Play, unsaved edits included. Stop returns to the scene you were editing; `editor.info` shows `running_scene` while playing |
 | `destroy(entity)` | |
 | `random()`, `random_range(a, b)` | |
