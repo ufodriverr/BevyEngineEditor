@@ -67,6 +67,16 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
             });
         });
     });
+    if let Some(err) = &st.compile_error {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(COMPILE_ERROR, format!("⛔ Doesn't compile, line {}: {}", err.line, err.message))
+                .on_hover_text(egui::RichText::new(&err.details).monospace());
+            if ui.small_button("Go to line").clicked() {
+                acts.push(Act::Goto(err.line as usize));
+            }
+            ui.weak("(save to check again)");
+        });
+    }
     if o.changed_on_disk {
         ui.horizontal(|ui| {
             ui.colored_label(egui::Color32::from_rgb(240, 180, 80), "The file changed on disk while you have unsaved edits.");
@@ -134,8 +144,12 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
             menu: &mut st.breakpoint_menu,
             edit: &mut st.breakpoint_edit,
         });
-        let clicked_line =
-            if o.editable { editable_body(ui, o, &matches, current, comp, debug) } else { readonly_body(ui, o, &matches, current) };
+        let error_line = st.compile_error.as_ref().map(|e| e.line);
+        let clicked_line = if o.editable {
+            editable_body(ui, o, &matches, current, comp, debug, error_line)
+        } else {
+            readonly_body(ui, o, &matches, current)
+        };
         if let Some(l) = clicked_line {
             o.highlight = Some(l);
         }
@@ -153,6 +167,8 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
     status
 }
 
+pub(super) const COMPILE_ERROR: egui::Color32 = egui::Color32::from_rgb(235, 100, 90);
+pub(super) const COMPILE_ERROR_LINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(110, 25, 25, 130);
 pub(super) const MARK: egui::Color32 = egui::Color32::from_rgba_premultiplied(110, 95, 30, 160);
 pub(super) const MARK_CURRENT: egui::Color32 = egui::Color32::from_rgba_premultiplied(200, 120, 20, 200);
 pub(super) const LINE_HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(40, 70, 110, 140);
@@ -262,6 +278,7 @@ pub(super) fn editable_body(
     current: usize,
     mut comp: Option<(&crate::ui::completion::Source, &mut crate::ui::completion::CompletionState)>,
     debug: Option<DebugIo<'_>>,
+    error_line: Option<u32>,
 ) -> Option<usize> {
     let (debug, toggle, shift, mut menu, mut bp_edit) = match debug {
         Some(d) => (Some(d.view), Some(d.toggle), Some(d.shift), Some(d.menu), Some(d.edit)),
@@ -302,6 +319,7 @@ pub(super) fn editable_body(
             let clip = ui.clip_rect();
             let bg = ui.painter().add(egui::Shape::Noop);
             let exec_bg = ui.painter().add(egui::Shape::Noop);
+            let error_bg = ui.painter().add(egui::Shape::Noop);
             ui.horizontal_top(|ui| {
                 let w = n.to_string().len();
                 // Scripts get a breakpoint column left of the numbers (click a number to toggle).
@@ -465,6 +483,11 @@ pub(super) fn editable_body(
                     let top = resp.rect.top() + (l as f32 - 1.0) * row_h;
                     let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));
                     ui.painter().set(exec_bg, egui::Shape::rect_filled(rect, 0.0, EXEC_LINE));
+                }
+                if let Some(l) = error_line.filter(|l| *l as usize <= n) {
+                    let top = resp.rect.top() + (l as f32 - 1.0) * row_h;
+                    let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));
+                    ui.painter().set(error_bg, egui::Shape::rect_filled(rect, 0.0, COMPILE_ERROR_LINE));
                 }
                 // F9: breakpoint on the cursor's line.
                 if debug.is_some()

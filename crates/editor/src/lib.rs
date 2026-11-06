@@ -30,6 +30,7 @@ pub mod remote_core;
 pub mod remote_world;
 pub mod scene_watch;
 pub mod session;
+pub mod shader_errors;
 pub mod system_profiler;
 pub mod asset_preview;
 pub mod quick_search;
@@ -199,7 +200,9 @@ impl Plugin for EditorPlugin {
             .add_systems(Last, log_capture::error_pause)
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
-            .add_systems(Update, session::track_window);
+            .add_systems(Update, session::track_window)
+            .init_resource::<shader_errors::ShaderErrors>()
+            .add_systems(Update, shader_errors::collect);
 
         app.insert_resource(EditorOverlay(self.overlay && !standalone));
         app.insert_resource(EditorState::new(self.mode.clone()))

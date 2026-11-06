@@ -234,6 +234,14 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         });
         // Part of a prefab instance / imported model: spawned from the asset,
         // so edits here are not saved (Unity would record overrides).
+        if let Some(sm) = world.get::<editor_shaders::ShaderMaterial>(e)
+            && let Some(err) = world.get_resource::<crate::shader_errors::ShaderErrors>().and_then(|x| x.by_file.get(&sm.shader)).cloned()
+            && let Some(assets) = world.resource::<EditorState>().mode.assets_dir()
+        {
+            let file = assets.join(&sm.shader);
+            ui.label(egui::RichText::new(format!("{} (not drawn until it compiles):", sm.shader)).small());
+            shader_error_line(ui, s, &file, &err);
+        }
         if standalone
             && others.is_empty()
             && let Some((owner, path, is_prefab)) = crate::prefab_ops::owning_instance(world, e)

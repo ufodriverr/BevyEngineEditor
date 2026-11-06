@@ -159,9 +159,15 @@ it expects and what every param does.
 
 * The editor watches the assets folder. Saving a `.wgsl` file recompiles every
   pipeline that uses it (including files that `#import` it).
-* A **compile error** is logged to the Console (`failed to process shader…` /
-  `naga` validation errors, with the line). Nothing crashes; the objects using
-  that shader are not drawn until it compiles again.
+* A **compile error** shows where you work: the Code tab puts a banner over
+  the shader (`⛔ Doesn't compile, line 25: expected ;` with *Go to line*)
+  and marks the line red; the Inspector shows it on the shader file and on
+  every object whose ShaderMaterial uses it (*Open* jumps to the line). The
+  full message is in the Console and in `editor.shader_errors`. Nothing
+  crashes; the objects using that shader are drawn black until it compiles.
+  Saving clears the error until the next compile, so a fix shows at once.
+  Bevy compiles a shader when something using it is drawn (an object in view
+  or the Inspector's preview), so that is when an error appears.
 * A **missing file** (wrong path) shows the object with a magenta/black
   checkerboard and logs a warning. Fixing the path in the component retries.
 * Identifiers in *your* shader can be anything, but note that Bevy's shader
