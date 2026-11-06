@@ -13,6 +13,7 @@
 //! ```
 
 pub mod components;
+pub mod named_fields;
 pub mod play;
 pub mod project;
 pub mod scene;
@@ -23,6 +24,7 @@ pub mod sync;
 use bevy::prelude::*;
 
 pub use components::*;
+pub use named_fields::{NamedField, NamedFields, ReflectNamedFields};
 pub use script_params::{ParamValue, ScriptParam, ScriptParams};
 pub use play::SimulationState;
 pub use scene::{SceneAppExt, SceneComponentRegistry};

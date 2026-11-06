@@ -42,7 +42,9 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use editor_runtime::scene::SceneAppExt;
-use editor_runtime::{GltfModel, MaterialSpec, MeshPrimitive, RuntimeSystems, UsesCustomMaterial};
+use editor_runtime::{GltfModel, MaterialSpec, MeshPrimitive, ReflectNamedFields, RuntimeSystems, UsesCustomMaterial};
+
+pub mod docs;
 
 /// The text of a new, commented shader file (used by the editor's "New shader…").
 pub const SHADER_TEMPLATE: &str = include_str!("template.wgsl");
@@ -57,7 +59,7 @@ pub const SHADER_TEMPLATE: &str = include_str!("template.wgsl");
 /// what `params` / `extra_params` mean is up to each shader and is documented at
 /// the top of its file.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
-#[reflect(Component, Default, Debug, Clone)]
+#[reflect(Component, Default, Debug, Clone, NamedFields)]
 #[require(UsesCustomMaterial)]
 pub struct ShaderMaterial {
     /// WGSL file relative to the assets folder, e.g. "shaders/hologram.wgsl".
@@ -237,6 +239,8 @@ impl Plugin for ShadersPlugin {
 
         app.add_plugins(MaterialPlugin::<CustomShaderMaterial>::default())
             .insert_resource(builtin)
+            .init_resource::<docs::ShaderDocs>()
+            .add_systems(Update, docs::update_shader_docs)
             .register_scene_component::<ShaderMaterial>("Rendering")
             .configure_sets(PostUpdate, ShaderSystems.after(RuntimeSystems::Sync))
             .add_systems(
