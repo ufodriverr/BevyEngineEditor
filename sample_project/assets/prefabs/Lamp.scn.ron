@@ -1,0 +1,106 @@
+(
+  resources: {},
+  entities: {
+    4294966726: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.26666668,
+            green: 0.26666668,
+            blue: 0.26666668,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cylinder(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    4294966725: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966726),
+        "bevy_ecs::name::Name": "Bulb",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.7, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 1.0,
+            green: 0.93333334,
+            blue: 0.53333336,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 0.5,
+        ),
+      },
+    ),
+    4294966724: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966726),
+        "bevy_ecs::name::Name": "Glow",
+        "bevy_light::point_light::PointLight": (
+          color: Srgba((
+            red: 1.0,
+            green: 0.647,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          intensity: 400000.0,
+          range: 20.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.9, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+  },
+)

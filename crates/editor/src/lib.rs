@@ -17,6 +17,7 @@ pub mod log_capture;
 pub mod ops;
 pub mod picking;
 pub mod playmode;
+pub mod prefab_ops;
 pub mod profiler;
 pub mod project_ops;
 pub mod remote;
@@ -154,6 +155,7 @@ impl Plugin for EditorPlugin {
     fn finish(&self, app: &mut App) {
         // After every plugin added its schedules to the main order.
         profiler::install(app);
+        ui::widgets::register(app);
     }
 }
 

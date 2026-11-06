@@ -135,6 +135,23 @@ pub struct GltfModel {
     pub scene: usize,
 }
 
+/// An instance of another scene file (a prefab), spawned as this entity's
+/// children. Edit the file (open it as a scene) and every instance updates.
+/// The children are not saved with the scene that contains the instance.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(Transform, Visibility)]
+pub struct Prefab {
+    /// Scene file relative to the assets folder, e.g. "prefabs/lamp.scn.ron".
+    pub path: String,
+}
+
+/// True for entities whose children are spawned from an asset (glTF models,
+/// prefab instances): those children are runtime-only and never saved.
+pub fn is_instance_root(world: &World, e: Entity) -> bool {
+    world.get::<GltfModel>(e).is_some() || world.get::<Prefab>(e).is_some()
+}
+
 /// A camera that belongs to the scene (the "game" camera). In the editor it
 /// is inactive while editing; in Play mode the primary one renders the game.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]

@@ -162,6 +162,9 @@ pub fn stop(world: &mut World) -> Result<(), String> {
                 }
             }
         }
+        // Models and prefab instances respawn from their files (animated or
+        // moved parts snap back; they are not part of the snapshot).
+        editor_runtime::sync::respawn_instances(world);
         let mut sel = world.resource::<Selection>().clone();
         sel.entities = sel.entities.iter().filter_map(|e| map.get(e).copied()).collect();
         *world.resource_mut::<Selection>() = sel;

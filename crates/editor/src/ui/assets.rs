@@ -180,6 +180,13 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         });
                         ui.close();
                     }
+                    if is_scene(&entry.name) && ui.button("Add to scene as prefab").clicked() {
+                        let rel2 = rel.clone();
+                        s.queue(move |w| {
+                            crate::project_ops::spawn_asset(w, &rel2, None);
+                        });
+                        ui.close();
+                    }
                     if is_scene(&entry.name) && ui.button("Open scene").clicked() {
                         let p = entry.path.clone();
                         s.queue(move |w| super::request_open_scene(w, p));

@@ -194,6 +194,28 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 });
         }
 
+        // Prefab instance banner (like Unity's blue prefab header).
+        if standalone && let Some(path) = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()) {
+            ui.horizontal(|ui| {
+                ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 Prefab: {path}"));
+                if ui.small_button("Open").on_hover_text("Edit the prefab file; every instance updates").clicked() {
+                    s.queue(move |w| {
+                        if let Some(file) = crate::prefab_ops::prefab_file(w, e) {
+                            super::request_open_scene(w, file);
+                        }
+                    });
+                }
+                if ui.small_button("Unpack").on_hover_text("Make its children ordinary objects of this scene").clicked() {
+                    s.queue(move |w| {
+                        if let Err(err) = crate::prefab_ops::unpack(w, e) {
+                            crate::state::set_status(w, err);
+                        }
+                    });
+                }
+            });
+            ui.separator();
+        }
+
         let rows = components_of(world, e);
         let (primary_rows, runtime_rows): (Vec<&ComponentRow>, Vec<&ComponentRow>) = rows
             .iter()

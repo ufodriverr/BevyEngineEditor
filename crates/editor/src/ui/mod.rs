@@ -5,6 +5,7 @@ mod console;
 mod hierarchy;
 mod inspector;
 mod profiler;
+pub mod widgets;
 mod viewport;
 pub mod world_panels;
 
