@@ -80,6 +80,7 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
             ui.weak(match err.kind {
                 crate::code_errors::ErrorKind::Shader => "(save to check again)",
                 crate::code_errors::ErrorKind::Script => "(from the last Play)",
+                crate::code_errors::ErrorKind::Rust => "(from the last Recompile, Ctrl+R)",
             });
         });
     }

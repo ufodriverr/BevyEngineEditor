@@ -5,6 +5,9 @@
 //!   it is drawn, and logs nothing when it compiles again.
 //! * **Scripts:** the scripting plugin logs `scripts/door.rhai: update(): …
 //!   (line 12, position 5)` once per error and Play (compile errors too).
+//! * **Rust:** Recompile Game Code logs rustc's `error[E0308]: …` with
+//!   `--> C:/game/crates/x/src/lib.rs:36:31` (made absolute by
+//!   `game_build`); these are keyed by that absolute path ([`rust_key`]).
 //!
 //! The Code tab marks the line, the Inspector shows the error on the file and
 //! on objects using it, and `editor.code_errors` lists them for the LLM. An
@@ -23,6 +26,7 @@ use serde_json::{Value, json};
 pub enum ErrorKind {
     Shader,
     Script,
+    Rust,
 }
 
 impl ErrorKind {
@@ -30,6 +34,7 @@ impl ErrorKind {
         match self {
             ErrorKind::Shader => "shader",
             ErrorKind::Script => "script",
+            ErrorKind::Rust => "rust",
         }
     }
 
@@ -38,6 +43,7 @@ impl ErrorKind {
         match self {
             ErrorKind::Shader => "Doesn't compile",
             ErrorKind::Script => "Script error",
+            ErrorKind::Rust => "Doesn't compile",
         }
     }
 }
@@ -105,6 +111,30 @@ pub fn parse_script(message: &str) -> Option<Parsed> {
     Some((path, ErrorKind::Script, line, column, rest[..at].trim().to_string()))
 }
 
+/// The key of a Rust file's error: its absolute path with `/`.
+pub fn rust_key(path: &std::path::Path) -> String {
+    editor_runtime::project::absolute(path).to_string_lossy().replace('\\', "/")
+}
+
+/// A Rust compile error: `error[E0308]: mismatched types` and
+/// `--> <absolute path>.rs:36:31` (the first place rustc names).
+pub fn parse_rust(message: &str) -> Option<Parsed> {
+    let first = message.lines().next()?.trim();
+    if !first.starts_with("error") {
+        return None;
+    }
+    let loc = message.lines().find_map(|l| l.trim_start().strip_prefix("--> "))?.trim();
+    let mut parts = loc.rsplitn(3, ':');
+    let column = parts.next()?.trim().parse().ok()?;
+    let line = parts.next()?.trim().parse().ok()?;
+    let path = std::path::Path::new(parts.next()?.trim());
+    if !path.is_absolute() || path.extension().is_none_or(|e| e != "rs") {
+        return None;
+    }
+    let text = first.split_once("]: ").map(|(_, m)| m).or_else(|| first.strip_prefix("error: ")).unwrap_or(first);
+    Some((rust_key(path), ErrorKind::Rust, line, column, text.to_string()))
+}
+
 fn mtime(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -139,7 +169,9 @@ pub fn collect(
         m.is_some() && m == e.mtime
     });
     for e in new.iter().filter(|e| e.level <= bevy::log::tracing::Level::WARN) {
-        if let Some((path, kind, line, column, message)) = parse_shader(&e.message).or_else(|| parse_script(&e.message)) {
+        if let Some((path, kind, line, column, message)) =
+            parse_shader(&e.message).or_else(|| parse_script(&e.message)).or_else(|| parse_rust(&e.message))
+        {
             let mtime = mtime(&assets.join(&path));
             errs.by_file.insert(path, CodeError { kind, line, column, message, details: e.message.clone(), mtime });
         }
@@ -175,6 +207,21 @@ mod tests {
         assert_eq!(parse_shader(&win).map(|p| (p.0, p.2)), Some(("C:/game/assets/shaders/x.wgsl".into(), 25)));
         assert_eq!(parse_shader("error: something else\n   ┌─ src/main.rs:3:1"), None, "only shaders");
         assert_eq!(parse_shader("failed to process shader: no location"), None);
+    }
+
+    #[test]
+    fn reads_rust_errors() {
+        let file = std::env::temp_dir().join("game").join("src").join("log.rs");
+        let msg = format!(
+            "error[E0308]: mismatched types\n  --> {}:36:31\n   |\n36 | fn x() -> u32 {{ \"a\" }}",
+            file.display()
+        );
+        let parsed = parse_rust(&msg).expect("parsed");
+        assert_eq!((parsed.1, parsed.2, parsed.3, parsed.4.as_str()), (ErrorKind::Rust, 36, 31, "mismatched types"));
+        assert_eq!(parsed.0, rust_key(&file));
+        assert!(parsed.0.ends_with("game/src/log.rs") && !parsed.0.contains('\\'));
+        assert_eq!(parse_rust("error: x\n  --> src/lib.rs:1:1"), None, "relative paths aren't resolved here");
+        assert_eq!(parse_rust(&msg.replace("error[E0308]", "warning")), None, "only errors");
     }
 
     #[test]

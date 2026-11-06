@@ -34,8 +34,9 @@ shares the editor's compiled Bevy (no second Bevy build). Run the editor with
 this binary, the game's player binary, this build's profile). Then:
 
 - **File > Recompile Game Code (Ctrl+R, `editor.recompile`)**, like Unity's
-  script reload: edit the game's Rust code (in the Code tab or anywhere),
-  press Ctrl+R. cargo builds in the background (`cargo build --workspace
+  script reload: edit the game's Rust code (in the Code tab, where the
+  project's `.rs` files are editable, or anywhere else), press Ctrl+R (it
+  saves the open file first and works while you type). cargo builds in the background (`cargo build --workspace
   --bin <this binary>`: the whole workspace keeps Bevy's feature set, so
   only the changed crates compile; the status bar counts the seconds). Then
   the editor restarts into the new binary where you were: same window,
@@ -44,7 +45,9 @@ this binary, the game's player binary, this build's profile). Then:
   program, so this takes a few seconds more than the build (13 s for a
   change in Capture Kit). A compile error leaves the editor as it was: the
   status bar says how many, the Console has rustc's messages with file and
-  line, `editor.info` game_code.last_error the summary.
+  line, the Code tab marks the line ("Doesn't compile, line 36: mismatched
+  types", Go to line), `editor.code_errors` lists it (kind "rust") and
+  `editor.info` game_code.last_error has the summary.
 - **Build Game** packages the game's own player binary (built first; the
   call waits for it) with project.ron and assets/.
 

@@ -117,6 +117,7 @@ pub fn poll_recompile(world: &mut World) {
         }
     };
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let crate_dir = world.get_resource::<GameCrate>().map(|g| g.manifest_dir.clone()).unwrap_or_default();
     let mut finished = None;
     {
         let mut job = world.resource_mut::<Recompile>();
@@ -125,9 +126,9 @@ pub fn poll_recompile(world: &mut World) {
                 Event::Compiled => job.compiled += 1,
                 Event::Diagnostic { error: true, rendered } => {
                     job.errors += 1;
-                    error!(target: "rustc", "{rendered}");
+                    error!(target: "rustc", "{}", absolute_paths(&crate_dir, &rendered));
                 }
-                Event::Diagnostic { error: false, rendered } => warn!(target: "rustc", "{rendered}"),
+                Event::Diagnostic { error: false, rendered } => warn!(target: "rustc", "{}", absolute_paths(&crate_dir, &rendered)),
                 Event::Executable(p) => job.exe = Some(p),
                 Event::Finished { success, stderr } => finished = Some((success, stderr)),
             }
@@ -172,7 +173,7 @@ pub fn build_player(game: &GameCrate, bin: &str) -> Result<PathBuf, String> {
         Event::Executable(p) => exe = Some(p),
         Event::Diagnostic { error: true, rendered } => {
             errors += 1;
-            error!(target: "rustc", "{rendered}");
+            error!(target: "rustc", "{}", absolute_paths(&game.manifest_dir, &rendered));
         }
         Event::Finished { success, stderr } => result = Some((success, stderr)),
         _ => {}
@@ -324,6 +325,23 @@ fn run_cargo(game: &GameCrate, bin: &str, mut on: impl FnMut(Event)) {
     on(Event::Finished { success, stderr });
 }
 
+/// rustc names files relative to the workspace root; the Console and the
+/// Code tab (`code_errors::parse_rust`) get them absolute.
+fn absolute_paths(crate_dir: &Path, rendered: &str) -> String {
+    let fix = |line: &str| -> Option<String> {
+        let at = line.find("--> ")?;
+        let mut parts = line[at + 4..].rsplitn(3, ':');
+        let (column, row, file) = (parts.next()?, parts.next()?, parts.next()?);
+        let rel = Path::new(file.trim());
+        if rel.is_absolute() {
+            return None;
+        }
+        let abs = crate_dir.ancestors().map(|a| a.join(rel)).find(|p| p.is_file())?;
+        Some(format!("{}--> {}:{row}:{column}", &line[..at], editor_runtime::project::absolute(&abs).display()))
+    };
+    rendered.lines().map(|l| fix(l).unwrap_or_else(|| l.to_string())).collect::<Vec<_>>().join("\n")
+}
+
 fn failure_message(errors: usize, stderr: &str) -> String {
     if errors > 0 {
         return format!("{errors} compile error{} (see the Console)", if errors == 1 { "" } else { "s" });
@@ -378,6 +396,19 @@ mod tests {
     fn old_binary_name() {
         assert_eq!(old_exe_path(Path::new("t/debug/x-editor.exe")), PathBuf::from("t/debug/x-editor.old.exe"));
         assert_eq!(old_exe_path(Path::new("t/debug/x-editor")), PathBuf::from("t/debug/x-editor.old"));
+    }
+
+    #[test]
+    fn rustc_paths_become_absolute() {
+        let root = std::env::temp_dir().join("bevy_editor_rustc_paths");
+        let src = root.join("crates").join("g").join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("lib.rs"), "").unwrap();
+        let rendered = format!("error: x\n  --> crates{0}g{0}src{0}lib.rs:3:5\n   |", std::path::MAIN_SEPARATOR);
+        let out = absolute_paths(&root.join("crates").join("g"), &rendered);
+        let want = format!("  --> {}:3:5", editor_runtime::project::absolute(&src.join("lib.rs")).display());
+        assert_eq!(out.lines().nth(1), Some(want.as_str()), "{out}");
+        assert_eq!(absolute_paths(&root, "error: y\n  --> nowhere.rs:1:1"), "error: y\n  --> nowhere.rs:1:1");
     }
 
     #[test]

@@ -279,6 +279,7 @@ pub fn editor_ui_system(world: &mut World) {
                 status_bar(ui, world, &ui_state);
             });
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
+                ui_state.code.sync_project(world);
                 ui_state.code.navigate(nav);
                 ui_state.open_tab(EditorTab::Code);
             }

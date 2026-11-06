@@ -97,7 +97,8 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Save, "Save Scene", &[k(CTRL, Key::S)], Editing),
     c(Cmd::SaveAs, "Save Scene As…", &[k(CTRL_SHIFT, Key::S)], Editing),
     c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
-    c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Editing),
+    // Also while typing in the Code tab (it saves the open Rust file first).
+    c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
     c(Cmd::BuildGame, "Build Game…", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),
@@ -223,11 +224,17 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
-        Cmd::RecompileGame => s.queue(|w| {
-            if let Err(e) = crate::game_build::start_recompile(w) {
-                crate::state::set_status(w, format!("Recompile: {e}"));
+        Cmd::RecompileGame => {
+            if let Err(e) = s.code.save_code_before_recompile() {
+                crate::state::set_status(world, format!("Recompile: {e}"));
+                return;
             }
-        }),
+            s.queue(|w| {
+                if let Err(e) = crate::game_build::start_recompile(w) {
+                    crate::state::set_status(w, format!("Recompile: {e}"));
+                }
+            });
+        }
         Cmd::OpenProjectFolder => {
             if let Some(dir) = world.resource::<EditorState>().mode.project_dir().cloned() {
                 crate::project_ops::open_in_file_manager(&dir);

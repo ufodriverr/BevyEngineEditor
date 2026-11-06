@@ -87,7 +87,10 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
 - **Editing:** `.rhai`, `.wgsl` and `.ron` files are editable in place; **Ctrl+S** or 💾 Save
   writes them, and the asset watcher hot-reloads scripts and shaders in the running scene.
   Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it
-  reloads; with edits, a warning offers to reload. Rust files are read-only (use VS Code).
+  reloads; with edits, a warning offers to reload. The project's own Rust and TOML files (a
+  game's code, docs/GAME_CODE.md) are editable too: **Ctrl+R** saves the open one and
+  recompiles the game; a compile error is marked on its line like a shader's. Other Rust
+  sources (Bevy, other indexed repos) are read-only.
 - **Completion (Rhai):** while typing a name (2+ letters, or right after `.`) a list pops up
   with the script API (functions, then `this.` methods and properties after a dot, each with
   its signatures), keywords and callbacks, words already in the file, and component names

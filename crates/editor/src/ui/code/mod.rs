@@ -97,7 +97,7 @@ fn compute_line_starts(text: &str) -> Vec<usize> {
 }
 
 impl OpenFile {
-    fn load(path: &Path, rev: u64) -> Result<Self, String> {
+    fn load(path: &Path, rev: u64, own_code: Option<&Path>) -> Result<Self, String> {
         let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if meta.len() > MAX_OPEN_BYTES {
             return Err(format!("{} is too large to open ({} MB)", path.display(), meta.len() / (1024 * 1024)));
@@ -107,7 +107,9 @@ impl OpenFile {
         let crlf = raw.contains("\r\n");
         let mut text = if crlf { raw.replace("\r\n", "\n") } else { raw };
         let lang = Lang::from_path(path);
-        let editable = lang.is_editable() && text.len() <= MAX_EDIT_BYTES;
+        let own = matches!(lang, Lang::Rust | Lang::Toml)
+            && own_code.is_some_and(|dir| editor_runtime::project::absolute(path).starts_with(dir));
+        let editable = (lang.is_editable() || own) && text.len() <= MAX_EDIT_BYTES;
         if !editable && text.contains('\t') {
             text = text.replace('\t', "    ");
         }
@@ -175,6 +177,9 @@ pub struct CodeState {
     debug_view: Option<DebugView>,
     /// The open shader's or script's error.
     compile_error: Option<crate::code_errors::CodeError>,
+    /// The open project's folder: its Rust and TOML files (a game's own code)
+    /// are editable, other indexed sources (Bevy, other repos) read-only.
+    own_code: Option<PathBuf>,
     /// Where Go to Definition came from (Alt+Left / ◀ goes back).
     nav_back: Vec<(PathBuf, usize)>,
     /// The name the view reports this frame (Ctrl+hover / Ctrl+click / F12).
@@ -219,6 +224,14 @@ impl CodeState {
         self.rev_counter
     }
 
+    /// Remember the open project's folder (its Rust files are editable).
+    pub fn sync_project(&mut self, world: &World) {
+        if self.own_code.is_none() {
+            self.own_code =
+                world.resource::<crate::state::EditorState>().mode.project_dir().map(|d| editor_runtime::project::absolute(d));
+        }
+    }
+
     /// Carry out a request from another panel or the API.
     pub fn navigate(&mut self, nav: CodeNav) {
         match nav {
@@ -239,7 +252,7 @@ impl CodeState {
                 self.stash.insert(o.path, o.text);
             }
             let rev = self.next_rev();
-            match OpenFile::load(&path, rev) {
+            match OpenFile::load(&path, rev, self.own_code.as_deref()) {
                 Ok(mut f) => {
                     if let Some(buf) = self.stash.remove(&path) {
                         f.text = buf;
@@ -266,7 +279,7 @@ impl CodeState {
     fn reload(&mut self) {
         let Some(old) = self.open.take() else { return };
         let rev = self.next_rev();
-        match OpenFile::load(&old.path, rev) {
+        match OpenFile::load(&old.path, rev, self.own_code.as_deref()) {
             Ok(mut f) => {
                 f.highlight = old.highlight.filter(|l| *l < f.line_count());
                 self.open = Some(f);
@@ -288,8 +301,20 @@ impl CodeState {
         Ok(format!(
             "Saved {} ({})",
             o.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-            if matches!(o.lang, Lang::Rhai | Lang::Wgsl) { "hot-reloads in the running scene" } else { "written to disk" }
+            match o.lang {
+                Lang::Rhai | Lang::Wgsl => "hot-reloads in the running scene",
+                Lang::Rust => "Ctrl+R recompiles the game code",
+                _ => "written to disk",
+            }
         ))
+    }
+
+    /// Recompile Game Code: save the open Rust / TOML file first if it has edits.
+    pub fn save_code_before_recompile(&mut self) -> Result<(), String> {
+        if self.open.as_ref().is_some_and(|o| o.dirty && matches!(o.lang, Lang::Rust | Lang::Toml)) {
+            self.save()?;
+        }
+        Ok(())
     }
 
     /// Once a second: reload the open file if it changed on disk (or flag it when it has edits).
@@ -440,17 +465,21 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let indexer = world.get_resource::<SourceIndexer>().cloned();
     let index = indexer.as_ref().and_then(|i| i.index());
     let st = &mut s.code;
+    st.sync_project(world);
     let now = ui.input(|i| i.time);
     st.check_disk(now);
     let mut status: Option<String> = None;
     let mut debug_action = None;
     // Breakpoints and the debugger's line for the open script.
-    st.compile_error = st
-        .open
-        .as_ref()
-        .filter(|o| matches!(o.lang, Lang::Wgsl | Lang::Rhai))
-        .and_then(|o| crate::script_debugger::script_rel(world, &o.path))
-        .and_then(|rel| world.get_resource::<crate::code_errors::CodeErrors>()?.by_file.get(&rel).cloned());
+    st.compile_error = st.open.as_ref().and_then(|o| {
+        let errors = world.get_resource::<crate::code_errors::CodeErrors>().filter(|e| !e.by_file.is_empty())?;
+        let key = match o.lang {
+            Lang::Wgsl | Lang::Rhai => crate::script_debugger::script_rel(world, &o.path)?,
+            Lang::Rust => crate::code_errors::rust_key(&o.path),
+            _ => return None,
+        };
+        errors.by_file.get(&key).cloned()
+    });
     st.debug_view = st.open.as_ref().filter(|o| o.lang == Lang::Rhai).and_then(|o| crate::script_debugger::script_rel(world, &o.path)).map(|rel| {
         use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession};
         let b = world.get_resource::<ScriptBreakpoints>();
