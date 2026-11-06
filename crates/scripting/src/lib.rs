@@ -23,7 +23,7 @@ use std::time::SystemTime;
 
 use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
-use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, SimulationState};
+use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, SimulationState};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope, AST};
 
 mod components;
@@ -41,6 +41,19 @@ pub struct Script {
     /// script source; edit them in the Inspector).
     #[reflect(default)]
     pub params: editor_runtime::ScriptParams,
+}
+
+/// Live view of a running script, refreshed 4 times a second during Play and
+/// shown in the Inspector (not saved).
+#[derive(Component, Reflect, Default, Clone, Debug)]
+#[reflect(Component, Default, LiveState)]
+pub struct ScriptState {
+    /// The script's `this.name = value` variables.
+    pub variables: String,
+    /// The latest error ("" while the script runs cleanly).
+    pub last_error: String,
+    /// Average time the script takes per frame, in milliseconds.
+    pub cpu_ms: f32,
 }
 
 /// Runtime state of a running script (not saved).
@@ -78,6 +91,7 @@ impl Plugin for ScriptingPlugin {
             .insert_resource(ScriptRoot(self.assets_dir.clone()))
             .insert_resource(ScriptHost::new())
             .add_message::<ScriptEvent>()
+            .register_type::<ScriptState>()
             .init_resource::<params::ParamCache>()
             .add_systems(Update, params::sync_script_params)
             .add_systems(OnEnter(SimulationState::Editing), reset_scripts);
@@ -170,6 +184,10 @@ pub struct ScriptHost {
     ctx: Shared,
     asts: HashMap<String, (AST, Option<SystemTime>, f64)>,
     errors_logged: HashMap<String, String>,
+    /// Per entity: smoothed script time (ms) and the latest error (for [`ScriptState`]).
+    cost_ms: HashMap<Entity, f32>,
+    entity_errors: HashMap<Entity, String>,
+    state_refreshed: f64,
     /// Messages to deliver at the start of the next frame, per target entity.
     inbox: HashMap<u64, Vec<(String, Dynamic, u64)>>,
     /// `time()` when Play started; reset when leaving Play.
@@ -667,6 +685,9 @@ impl ScriptHost {
             errors_logged: HashMap::new(),
             inbox: HashMap::new(),
             play_start: None,
+            cost_ms: HashMap::new(),
+            entity_errors: HashMap::new(),
+            state_refreshed: f64::NEG_INFINITY,
             #[cfg(feature = "physics")]
             raycast_paths: Default::default(),
         }
@@ -798,6 +819,8 @@ pub fn run_scripts(world: &mut World) {
 
         // Run scripts.
         let mut started_now: Vec<Entity> = Vec::new();
+        let mut frame_errors: HashMap<Entity, String> = HashMap::new();
+        let mut frame_costs: HashMap<Entity, f32> = HashMap::new();
         for (e, path, _) in &scripted {
             if path.is_empty() {
                 continue;
@@ -805,10 +828,12 @@ pub fn run_scripts(world: &mut World) {
             let ast = match host.ast(&root, path, now) {
                 Ok(a) => a,
                 Err(msg) => {
+                    frame_errors.insert(*e, msg.clone());
                     host.log_error_once(path, msg);
                     continue;
                 }
             };
+            let timer = std::time::Instant::now();
             let (started, loaded_path) = world
                 .get::<ScriptInstance>(*e)
                 .map(|i| (i.started, i.loaded_path.clone()))
@@ -833,6 +858,7 @@ pub fn run_scripts(world: &mut World) {
                     let args = (Dynamic::from(ImmutableString::from(name)), data, sender);
                     if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "on_message", args) {
                         let msg = format!("{path}: on_message(): {er}");
+                        frame_errors.insert(*e, msg.clone());
                         host.log_error_once(&format!("{path}#on_message"), msg);
                     }
                 }
@@ -843,6 +869,7 @@ pub fn run_scripts(world: &mut World) {
                     let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
                     if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "start", ()) {
                         let msg = format!("{path}: start(): {er}");
+                        frame_errors.insert(*e, msg.clone());
                         host.log_error_once(&format!("{path}#start"), msg);
                     }
                 }
@@ -851,6 +878,7 @@ pub fn run_scripts(world: &mut World) {
                 let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
                 if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "update", (dt,)) {
                     let msg = format!("{path}: update(): {er}");
+                    frame_errors.insert(*e, msg.clone());
                     host.log_error_once(&format!("{path}#update"), msg);
                 }
             }
@@ -865,10 +893,12 @@ pub fn run_scripts(world: &mut World) {
                     let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
                     if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, f, (other,)) {
                         let msg = format!("{path}: {f}(): {er}");
+                        frame_errors.insert(*e, msg.clone());
                         host.log_error_once(&format!("{path}#{f}"), msg);
                     }
                 }
             }
+            frame_costs.insert(*e, timer.elapsed().as_secs_f32() * 1000.0);
         }
 
         // Apply results.
@@ -894,6 +924,36 @@ pub fn run_scripts(world: &mut World) {
                 if started_now.contains(e) {
                     inst.started = true;
                     inst.loaded_path = path.clone();
+                }
+            }
+        }
+        // Live script state for the Inspector.
+        for (e, cost) in frame_costs {
+            let avg = host.cost_ms.entry(e).or_insert(cost);
+            *avg = *avg * 0.9 + cost * 0.1;
+        }
+        for (e, _, _) in &scripted {
+            match frame_errors.remove(e) {
+                Some(msg) => {
+                    host.entity_errors.insert(*e, msg);
+                }
+                None => {
+                    host.entity_errors.remove(e);
+                }
+            }
+        }
+        if now - host.state_refreshed >= 0.25 || now < host.state_refreshed {
+            host.state_refreshed = now;
+            for (e, _, _) in &scripted {
+                let variables =
+                    world.get::<ScriptInstance>(*e).map(|i| format_vars(&i.vars, &ctx.entities)).unwrap_or_default();
+                let state = ScriptState {
+                    variables,
+                    last_error: host.entity_errors.get(e).cloned().unwrap_or_default(),
+                    cpu_ms: host.cost_ms.get(e).copied().unwrap_or_default(),
+                };
+                if let Ok(mut ec) = world.get_entity_mut(*e) {
+                    ec.insert(state);
                 }
             }
         }
@@ -961,11 +1021,45 @@ pub fn run_scripts(world: &mut World) {
     });
 }
 
-fn reset_scripts(mut commands: Commands, q: Query<Entity, With<ScriptInstance>>, mut host: ResMut<ScriptHost>) {
+fn reset_scripts(
+    mut commands: Commands,
+    q: Query<Entity, Or<(With<ScriptInstance>, With<ScriptState>)>>,
+    mut host: ResMut<ScriptHost>,
+) {
     for e in &q {
-        commands.entity(e).remove::<ScriptInstance>();
+        commands.entity(e).remove::<(ScriptInstance, ScriptState)>();
     }
     host.errors_logged.clear();
+    host.cost_ms.clear();
+    host.entity_errors.clear();
+    host.state_refreshed = f64::NEG_INFINITY;
     host.inbox.clear();
     host.play_start = None;
+}
+
+/// `name = value` lines for the Inspector (sorted by name).
+fn format_vars(vars: &Map, entities: &HashMap<u64, EntityData>) -> String {
+    let mut lines: Vec<String> = vars.iter().map(|(k, v)| format!("{k} = {}", format_value(v, entities))).collect();
+    lines.sort();
+    lines.join("\n")
+}
+
+fn format_value(v: &Dynamic, entities: &HashMap<u64, EntityData>) -> String {
+    if let Some(v) = v.clone().try_cast::<Vec3>() {
+        return format!("vec3({:.2}, {:.2}, {:.2})", v.x, v.y, v.z);
+    }
+    if let Some(e) = v.clone().try_cast::<ScriptEntity>() {
+        return match entities.get(&e.id) {
+            Some(d) => format!("entity \"{}\"", d.name),
+            None => "entity (gone)".into(),
+        };
+    }
+    if let Ok(f) = v.as_float() {
+        return format!("{f:.3}");
+    }
+    let mut s = v.to_string();
+    if s.chars().count() > 80 {
+        s = s.chars().take(77).collect::<String>() + "...";
+    }
+    s
 }

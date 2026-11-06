@@ -13,6 +13,20 @@ While the game is playing (▶ Play in the editor, or in a built game):
 Scripts reload automatically when you save the file. Errors appear in the
 Console (once per error).
 
+## Watching a script run
+
+While playing, select the object: the Inspector shows a **ScriptState** card
+under the Script, refreshed 4 times a second:
+
+* `variables`: every `this.name = value` the script set (vectors as
+  `vec3(..)`, entities by name),
+* `last_error`: the latest error with line and column (cleared once the
+  script runs a frame without errors),
+* `cpu_ms`: how long the script takes per frame (smoothed).
+
+It is not saved and disappears on Stop. The same data is readable through the
+API: `editor.entity` lists `ScriptState` among the components.
+
 ## Parameters (Inspector fields)
 
 Like Unity's serialized fields: call `param("name", default)` and the value

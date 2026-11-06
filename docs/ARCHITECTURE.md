@@ -72,7 +72,19 @@ and readable (Bevy's `.scn.ron` dynamic-world format).
 Children of a `GltfModel` or `Prefab` entity are generated from their file and
 never saved with the containing scene (`runtime::is_instance_root`).
 
-### Prefabs
+### Live state in the Inspector
+
+The Inspector puts a component in its main list when it is saved with the scene
+(registered with `register_scene_component`) **or** when its type carries the
+`LiveState` type data (`#[reflect(Component, LiveState)]`,
+`editor_runtime::ReflectLiveState`). Live-state components are drawn read-only
+(multi-line strings as monospace text). `editor_scripting::ScriptState` uses
+this to show a running script's variables, last error and cost, without the
+editor depending on the scripting crate. Script parameters work the same way:
+the data types (`ScriptParams`) live in `editor_runtime`, the scripting crate
+fills them from the script source, and the editor registers a widget for the type.
+
+## Prefabs
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸
 right-click ▸ *Save as Prefab* writes the subtree (root at identity transform)
