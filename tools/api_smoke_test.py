@@ -374,6 +374,37 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         call("delete", {"entity": r["ids"][0]})
     step("duplicate", duplicate)
 
+    def prefabs():
+        # Work on a copy so the rest of the test keeps SmokeGroup as it was.
+        copy_id = call("duplicate", {"entity": "SmokeGroup"})["ids"][0]
+        r = call("create_prefab", {"entity": copy_id})
+        path, inst = r["path"], r["instance"]
+        file = os.path.join(assets_dir, *path.split("/"))
+        try:
+            ok("create_prefab", path.startswith("prefabs/") and path.endswith(".scn.ron"), f"prefab path {path}")
+            ok("create_prefab", os.path.isfile(file), "prefab file written")
+            ok("create_prefab", comp(entity(inst["id"]), "Prefab") is not None, "replaced by an instance")
+            # The instance holds the prefab's root object, which holds the cylinder.
+            def spawned():
+                kids = entity(inst["id"])["children"]
+                return len(kids) == 1 and any(c["name"].startswith("SmokeCylinder") for c in entity(kids[0]["id"])["children"])
+            ok("create_prefab", wait_for(spawned), "instance spawns the prefab's objects")
+            ok("create_prefab", "already a prefab" in call_err("create_prefab", {"entity": inst["id"]}), "error for an instance")
+            r = call("unpack_prefab", {"entity": inst["id"]})
+            unpacked = r["unpacked"]
+            ok("unpack_prefab", unpacked["name"] == inst["name"], f"keeps the instance's name {unpacked}")
+            ok("unpack_prefab", find_one(inst["name"]) is not None and "error" not in json.dumps(find_one(inst["name"])), "findable by name")
+            info = entity(unpacked["id"])
+            ok("unpack_prefab", comp(info, "Prefab") is None, "no Prefab component")
+            ok("unpack_prefab", any(c["name"].startswith("SmokeCylinder") for c in info["children"]), "original children, no extra level")
+            ok("unpack_prefab", "not a prefab" in call_err("unpack_prefab", {"entity": unpacked["id"]}), "error when not an instance")
+            call("delete", {"entity": unpacked["id"]})
+        finally:
+            # The test's own prefab file (never anything else).
+            if path.startswith("prefabs/Smoke") and os.path.isfile(file):
+                os.remove(file)
+    step("create_prefab", prefabs)
+
     def reparent():
         before = entity("SmokeBall")["world_position"]
         r = call("reparent", {"entity": "SmokeBall", "parent": "SmokeGroup"})

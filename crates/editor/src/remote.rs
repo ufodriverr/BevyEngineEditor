@@ -386,6 +386,8 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.spawn", crate::remote_core::m_spawn),
     ("editor.set_transform", crate::remote_core::m_set_transform),
     ("editor.delete", crate::remote_core::m_delete),
+    ("editor.create_prefab", crate::remote_core::m_create_prefab),
+    ("editor.unpack_prefab", crate::remote_core::m_unpack_prefab),
     ("editor.select", crate::remote_core::m_select),
     ("editor.focus", crate::remote_core::m_focus),
     ("editor.new_scene", crate::remote_core::m_new_scene),

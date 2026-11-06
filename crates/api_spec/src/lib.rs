@@ -238,6 +238,26 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: true,
     },
     MethodSpec {
+        name: "editor.create_prefab",
+        help: "Save an entity and its children as a prefab file (assets/prefabs/<Name>.scn.ron, a unique name) and \
+               replace it with an instance of that prefab, like dragging it into Unity's Project window. Undoable. \
+               Returns {path, instance: {id, name}}. Place more copies with editor.spawn kind=prefab path=<path>.",
+        params_schema: schema!({
+            "entity": entity!("The root of the object tree to turn into a prefab."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.unpack_prefab",
+        help: "Turn a prefab instance into ordinary objects of the scene, saved with it (later prefab changes no \
+               longer reach them). The prefab's root object takes the instance's place, name and transform, so the id \
+               changes. Undoable. Returns {unpacked: {id, name}}.",
+        params_schema: schema!({
+            "entity": entity!("The prefab instance (an entity with a Prefab component)."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
         name: "editor.duplicate",
         help: "Duplicate entities including their children and components; the copies get the same parent and become \
                the selection. Pass entity or entities. Returns {ids: [new ids]}.",

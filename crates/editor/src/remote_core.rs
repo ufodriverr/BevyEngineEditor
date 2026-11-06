@@ -137,6 +137,20 @@ pub fn m_delete(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     Ok(json!({ "deleted": n }))
 }
 
+pub fn m_create_prefab(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
+    let root = resolve_entity(world, &v)?;
+    let (instance, path) = crate::prefab_ops::create_prefab(world, root)?;
+    Ok(json!({ "path": path, "instance": entity_ref_json(world, instance) }))
+}
+
+pub fn m_unpack_prefab(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
+    let e = resolve_entity(world, &v)?;
+    let e = crate::prefab_ops::unpack(world, e)?;
+    Ok(json!({ "unpacked": entity_ref_json(world, e) }))
+}
+
 pub fn m_select(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let list = p(&params, "entities").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let entities: Vec<Entity> = list.iter().map(|v| resolve_entity(world, v)).collect::<Result<_, _>>()?;
