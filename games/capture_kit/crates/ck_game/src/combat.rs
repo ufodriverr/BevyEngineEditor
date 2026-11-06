@@ -14,7 +14,7 @@ use crate::log::{GameLog, Say};
 use crate::player::{Health, Locomotion, Mode, Player};
 use crate::resources::{ResourceNode, Tool, WorldRng, damage_node};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum Faction {
     Player,
     /// Owned by the player (companions, camp workers).
@@ -29,7 +29,8 @@ impl Faction {
 }
 
 /// Combat stats of a character.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Combatant {
     pub faction: Faction,
     pub level: u32,
@@ -43,13 +44,14 @@ pub struct Combatant {
 }
 
 /// Where a character can be hit: a vertical capsule from its feet.
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 pub struct Hurtbox {
     pub radius: f32,
     pub height: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum HitKind {
     Melee,
     Shot,
@@ -80,17 +82,20 @@ pub struct Damaged {
     pub slip: Option<crate::status::Status>,
 }
 
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Reflect)]
+#[reflect(Component)]
 pub struct Swing {
     pub t: f32,
     pub hit_done: bool,
 }
 
 /// Bow reload in progress (seconds left).
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Reflect)]
+#[reflect(Component)]
 pub struct Reload(pub f32);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct Projectile {
     pub vel: Vec3,
     pub attacker: Entity,
@@ -116,7 +121,8 @@ impl Plugin for CombatPlugin {
 /// Arrow drop (m/s^2), lighter than real gravity.
 const ARROW_GRAVITY: f32 = 4.0;
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct CombatAssets {
     pub arrow: Handle<Mesh>,
     pub arrow_mat: Handle<StandardMaterial>,

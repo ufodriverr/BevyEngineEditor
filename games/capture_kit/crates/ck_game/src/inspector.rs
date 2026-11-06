@@ -17,12 +17,14 @@ use crate::player::{Health, Locomotion, Player, Stamina};
 use crate::skills::SkillSlots;
 use crate::tuning::MoveTuning;
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Inspector {
     pub on: bool,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct InspectorText;
 
 pub struct InspectorPlugin;

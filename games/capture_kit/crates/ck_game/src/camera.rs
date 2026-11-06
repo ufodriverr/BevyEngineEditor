@@ -9,7 +9,8 @@ use crate::kinematic::{Mover, world_filter};
 use crate::player::{Locomotion, Mode, Player};
 use crate::tuning::{CameraProfile, MoveTuning};
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct CameraRig {
     pub yaw: f32,
     pub pitch: f32,
@@ -25,7 +26,8 @@ impl Default for CameraRig {
     }
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct MainCamera;
 
 pub struct CameraPlugin;

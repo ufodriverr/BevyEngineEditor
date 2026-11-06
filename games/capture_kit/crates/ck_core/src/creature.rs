@@ -22,12 +22,14 @@ pub const EQUIP_SLOTS: usize = 3;
 pub const DEFAULT_WORK_PRIO: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub enum Gender {
     Male,
     Female,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub enum Place {
     Wild,
     Party(usize),
@@ -38,6 +40,7 @@ pub enum Place {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct Individual {
     pub id: CreatureId,
     pub species: String,
@@ -97,6 +100,7 @@ impl Individual {
 
 /// Every creature individual: wild ones (while their actor lives), the party, storage and the camp.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct Roster {
     pub all: BTreeMap<CreatureId, Individual>,
     pub next_id: CreatureId,

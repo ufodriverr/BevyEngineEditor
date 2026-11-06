@@ -20,22 +20,27 @@ fn hex(s: &str) -> Color {
 }
 
 /// Panel for a facility entity.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct WorkPanel(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct WpIcon(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct WpTitle(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct WpSub(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct WpFill(Entity);
 
-#[derive(Clone)]
+#[derive(Clone, Reflect)]
 struct Info {
     icon: Option<String>,
     title: String,
@@ -44,7 +49,8 @@ struct Info {
     color: Color,
 }
 
-#[derive(Clone, Resource, Default)]
+#[derive(Clone, Resource, Default, Reflect)]
+#[reflect(Resource)]
 struct Frame(HashMap<Entity, Info>);
 
 const RANGE_M: f32 = 15.0;

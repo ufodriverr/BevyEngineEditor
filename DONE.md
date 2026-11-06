@@ -114,6 +114,12 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Capture Kit's 106 components and 51 of its 52 resources are reflected (derive
+  Reflect, field types too; ck_core behind a `reflect` feature): the
+  Inspector shows and edits Health, Stamina, Combatant, Inventory, Brain…
+  live while playing, and Stop puts them back. Stop no longer serializes
+  what the game spawned while playing (snapshot restore_changed despawns
+  entities the target lacks first). GameSpawned is reflected.
 - Rust in the Code tab: the project's own .rs / .toml files are editable
   (other indexed sources stay read-only); Ctrl+R works while typing and
   saves the open file first; a Recompile's rustc errors (paths made

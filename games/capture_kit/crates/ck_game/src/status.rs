@@ -10,7 +10,7 @@ use crate::log::{GameLog, Say};
 use crate::kinematic::Mover;
 use crate::player::Health;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum Status {
     Burn,
     Poison,
@@ -55,7 +55,7 @@ pub struct Inflict {
 }
 
 /// One running status: seconds left, seconds to the next tick, who caused it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Reflect)]
 pub struct Running {
     pub status: Status,
     pub left: f32,
@@ -63,7 +63,8 @@ pub struct Running {
     pub source: Entity,
 }
 
-#[derive(Component, Debug, Default, Clone)]
+#[derive(Component, Debug, Default, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Afflicted(pub Vec<Running>);
 
 impl Afflicted {
@@ -78,20 +79,23 @@ pub fn capture_bonus(db: &Db, a: Option<&Afflicted>) -> f64 {
 }
 
 /// The glow and puffs of a running status (child of the character).
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
 struct Aura {
     owner: Entity,
     status: Status,
     puff: f32,
 }
 
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
 struct Puff {
     age: f32,
     vel: Vec3,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Reflect)]
+#[reflect(Resource)]
 struct StatusAssets {
     puff: Handle<Mesh>,
     burn: Handle<StandardMaterial>,

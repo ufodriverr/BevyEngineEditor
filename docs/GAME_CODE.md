@@ -84,7 +84,13 @@ this binary, the game's player binary, this build's profile). Then:
 - **Quitting.** When the game quits while playing (`AppExit`, a "Quit Game"
   button), Play stops and the editor stays open.
 - **The game's reflected components** become scene components (category
-  "Game"): Inspector, Add Component, saved with scenes.
+  "Game"): Inspector, Add Component, saved with scenes. A type only needs
+  `#[derive(Reflect)]` with `#[reflect(Component)]` (or `Resource`): Bevy's
+  `reflect_auto_register` (on in the editor's build) registers it, no
+  `register_type` call. Field types need `Reflect` too; a crate without
+  Bevy can derive it from `bevy_reflect` behind a feature (Capture Kit's
+  `ck_core`), and fields that can't be reflected (function pointers) take
+  `#[reflect(ignore)]`.
 - **Its camera and UI.** A 3D camera the game spawns becomes a game camera:
   it renders in the Game view (full window in the player) and the game's Bevy
   UI goes to it, so the HUD lives inside the Game view and hides in the Scene

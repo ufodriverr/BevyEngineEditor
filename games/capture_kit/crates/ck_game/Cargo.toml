@@ -22,7 +22,7 @@ path = "src/bin/player.rs"
 [dependencies]
 bevy = { workspace = true, features = ["default"] }
 avian3d = { workspace = true }
-ck_core = { path = "../ck_core" }
+ck_core = { path = "../ck_core", features = ["reflect"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rand_core = "0.10"

@@ -26,56 +26,73 @@ fn pt(p: f32) -> f32 {
     p * 4.0 / 3.0
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct Nameplate(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PlateName(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PlateLv(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PlateFill(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PlateIcon(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PlateMood(Entity);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct Prompt;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PromptLabel;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PromptHold;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct CaptureBox;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct CaptureText;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct BuildPanel;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct BuildText;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct GetTile(usize);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct GetIcon(usize);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct GetText(usize);
 
 /// A floating damage number: world position, age.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct DamageNumber {
     at: Vec3,
     age: f32,
@@ -86,7 +103,8 @@ const DAMAGE_NUMBER_S: f32 = 0.9;
 const GET_S: f32 = 5.0;
 
 /// Recently gained items (merged per item while shown).
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 struct ItemGets {
     last: std::collections::HashMap<String, u32>,
     tiles: Vec<(String, u32, f32)>,
@@ -94,7 +112,7 @@ struct ItemGets {
 }
 
 /// What a plate shows this frame.
-#[derive(Clone)]
+#[derive(Clone, Reflect)]
 struct PlateInfo {
     hp: f32,
     name: String,
@@ -248,7 +266,8 @@ fn nameplates(
     }
 }
 
-#[derive(Clone, Resource, Default)]
+#[derive(Clone, Resource, Default, Reflect)]
+#[reflect(Resource)]
 struct PlateFrame(std::collections::HashMap<Entity, PlateInfo>);
 
 #[allow(clippy::type_complexity)]

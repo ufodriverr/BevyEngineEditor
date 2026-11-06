@@ -22,7 +22,8 @@ use crate::skills::{Phase, SkillSlots};
 use crate::tuning::MoveTuning;
 
 /// The player's visual root (child of the player entity): lean, bob, squash and the roll spin.
-#[derive(Clone, Component, Debug, Default)]
+#[derive(Clone, Component, Debug, Default, Reflect)]
+#[reflect(Component)]
 pub struct PlayerRig {
     /// Walk / climb / swim cycle (radians).
     phase: f32,
@@ -41,7 +42,8 @@ pub struct PlayerRig {
     loaded: u32,
 }
 
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Component)]
 enum Part {
     HandL,
     HandR,
@@ -51,17 +53,20 @@ enum Part {
 }
 
 /// What the right (tools, orb) or left (bow) hand holds.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Component)]
 enum Held {
     Right,
     Left,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct GliderVis;
 
 /// A creature's visual root (child of the actor): hop, squash, lunge, the hit punch.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct CreatureRig {
     r: f32,
     phase: f32,
@@ -76,10 +81,12 @@ impl CreatureRig {
 }
 
 /// The body part that flashes when hit, and its own material.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct CreatureSkin(pub Handle<StandardMaterial>);
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct RigAssets {
     orb: Handle<Mesh>,
     cube: Handle<Mesh>,
@@ -163,7 +170,7 @@ impl Held {
 }
 
 /// What a weapon id looks like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 enum Look {
     None,
     Axe,
@@ -181,7 +188,8 @@ enum Look {
 }
 
 /// The tool a creature holds (child of its rig), from its worker task.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct CreatureTool {
     look: Look,
 }

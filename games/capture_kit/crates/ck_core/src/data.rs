@@ -102,6 +102,7 @@ pub struct Technology {
 
 /// What a finished building does.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub enum Role {
     Station,
     Storage { slots: usize, food_only: bool },
@@ -254,6 +255,7 @@ pub struct Bond {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct Job {
     pub id: String,
     pub name: String,
@@ -341,6 +343,7 @@ impl Creature {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub enum NodeKind {
     Tree,
     Rock,

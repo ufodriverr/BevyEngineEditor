@@ -13,7 +13,8 @@ use crate::log::{GameLog, Say};
 use crate::creatures::Creatures;
 use crate::player::Player;
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct Progress {
     pub level: u32,
     pub exp: u32,

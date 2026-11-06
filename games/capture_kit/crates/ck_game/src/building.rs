@@ -21,28 +21,32 @@ use ck_core::consts as ov;
 use crate::build_models::{Model, model, part_transform, prim_mesh};
 
 /// A placed build object.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Building {
     pub id: String,
     pub name: String,
 }
 
 /// Not finished yet: needs `need` work.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Construction {
     pub work: f32,
     pub need: f32,
 }
 
 /// Item storage (chest, feed box).
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Storage {
     pub items: Container,
     pub food_only: bool,
 }
 
 /// A camp centred on its Camp Core.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct BaseCamp {
     pub radius: f32,
     pub level: u32,
@@ -88,7 +92,8 @@ pub fn spawn_model(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mu
 }
 
 /// Build mode state.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Placing {
     pub id: Option<String>,
     pub rot: f32,
@@ -101,7 +106,8 @@ pub struct Placing {
     pub ghost_mat: Option<Handle<StandardMaterial>>,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct Ghost;
 
 pub struct BuildingPlugin;
@@ -270,7 +276,8 @@ pub fn spawn_building(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: 
     ent
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct BuildingVisual;
 
 /// Turns a finished object into its function (its `role`, `product` or `crop` in buildings.ron).
@@ -357,7 +364,8 @@ fn construct(
 
 /// Dismantle mode: X or the build menu turns it on, the object under the crosshair is marked red, holding LMB
 /// takes it apart, Esc / Backspace leaves the mode. Hold time and reach: DISMANTLE_HOLD_S / DISMANTLE_RANGE_M.
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Dismantle {
     pub on: bool,
     pub target: Option<Entity>,
@@ -366,7 +374,8 @@ pub struct Dismantle {
     pub label: String,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct DismantleMarker;
 
 /// Distance along the ray to a box (`half` extents, centred at `center`, rotated by `rot`), if it hits.

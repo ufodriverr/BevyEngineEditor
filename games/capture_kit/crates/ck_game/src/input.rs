@@ -6,7 +6,8 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 /// This frame's intent. `*_pressed` fields are edges (true for one frame).
-#[derive(Resource, Debug, Default, Clone)]
+#[derive(Resource, Debug, Default, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct PlayerInput {
     /// x = right, y = forward, each -1..1.
     pub move_axis: Vec2,
@@ -55,7 +56,8 @@ pub struct PlayerInput {
 }
 
 /// Who fills `PlayerInput`: the keyboard, or a script (devtools).
-#[derive(Resource, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Resource)]
 pub enum InputSource {
     #[default]
     Human,
@@ -63,7 +65,8 @@ pub enum InputSource {
 }
 
 /// A menu is open: the cursor is free and movement/attack input is dropped.
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct UiFocus(pub bool);
 
 pub const MOUSE_SENSITIVITY: f32 = 0.0025;

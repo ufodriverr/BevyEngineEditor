@@ -22,7 +22,8 @@ use crate::creatures::{AiState, Brain, CreatureActor, CreatureAssets, CreatureBo
 use crate::player::Health;
 
 /// Work per second each station/blueprint gets from creatures this frame.
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct WorkContributions(pub HashMap<Entity, f32>);
 
 impl WorkContributions {
@@ -32,13 +33,15 @@ impl WorkContributions {
 }
 
 /// A ranch: creatures with the ranch job live in it and produce their `ranch` loot.
-#[derive(Component, Debug, Clone, Default)]
+#[derive(Component, Debug, Clone, Default, Reflect)]
+#[reflect(Component)]
 pub struct Ranch {
     pub timers: HashMap<u64, f32>,
 }
 
 /// What a worker is doing (for the inspector and transport state).
-#[derive(Component, Debug, Clone, Default)]
+#[derive(Component, Debug, Clone, Default, Reflect)]
+#[reflect(Component)]
 pub struct WorkerTask {
     pub job: Option<Entity>,
     pub kind: &'static str,
@@ -57,7 +60,8 @@ pub struct WorkerTask {
     pub switches: u32,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Resource, Debug, Reflect)]
+#[reflect(Resource)]
 pub struct BaseRng(pub GameRng);
 
 pub struct BasePlugin;

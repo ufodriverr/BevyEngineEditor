@@ -19,14 +19,14 @@ use crate::kinematic::{self, Mover, yaw_of};
 use crate::creatures::{Brain, CreatureActor, CreatureBody, Steer, line_of_sight};
 use crate::resources::Tool;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub enum Phase {
     Ready,
     Process,
     After,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Reflect)]
 pub struct Cast {
     pub skill: String,
     pub phase: Phase,
@@ -36,7 +36,8 @@ pub struct Cast {
     pub hit_done: bool,
 }
 
-#[derive(Component, Debug, Clone, Default)]
+#[derive(Component, Debug, Clone, Default, Reflect)]
+#[reflect(Component)]
 pub struct SkillSlots {
     pub equipped: Vec<String>,
     pub cooldowns: HashMap<String, f32>,

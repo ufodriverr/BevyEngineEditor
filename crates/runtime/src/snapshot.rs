@@ -252,6 +252,36 @@ fn parent_line(part: &str) -> Option<&str> {
 }
 
 /// Does `text` mention the entity id `id` as a whole number?
+/// Despawn the scene entities that `want` doesn't have (created since it was
+/// taken). False, without despawning anything, when one of `want`'s entities
+/// now sits under such an entity (despawning would take it along).
+fn despawn_new_entities(world: &mut World, want: &HashSet<u64>) -> bool {
+    let live = scene::collect_scene_entities(world);
+    let new: EntityHashSet = live.iter().copied().filter(|e| !want.contains(&e.to_bits())).collect();
+    if new.is_empty() {
+        return true;
+    }
+    let under_new = live.iter().filter(|e| !new.contains(*e)).any(|&e| {
+        let mut parent = world.get::<ChildOf>(e).map(|c| c.parent());
+        while let Some(p) = parent {
+            if new.contains(&p) {
+                return true;
+            }
+            parent = world.get::<ChildOf>(p).map(|c| c.parent());
+        }
+        false
+    });
+    if under_new {
+        return false;
+    }
+    for e in live.iter().rev().filter(|e| new.contains(*e)) {
+        if let Ok(ec) = world.get_entity_mut(*e) {
+            ec.despawn();
+        }
+    }
+    true
+}
+
 fn mentions(text: &str, id: &str) -> bool {
     text.match_indices(id).any(|(i, _)| {
         let before = text[..i].chars().next_back();
@@ -262,19 +292,26 @@ fn mentions(text: &str, id: &str) -> bool {
 
 /// Make the live scene equal to `target` by re-applying only the entities whose
 /// text differs, re-creating entities that were deleted (with new ids) and
-/// despawning entities `target` doesn't have. Returns target ids -> live
-/// entities, or `None` (without changing anything) when a full restore is
-/// needed: an entity that stays would need a new parent, the order of the
-/// remaining entities differs, or an unchanged entity refers to a re-created one.
+/// despawning entities `target` doesn't have (first, without serializing them:
+/// what a game spawned while playing can be many objects holding run-time
+/// asset handles). Returns target ids -> live entities, or `None` when a full
+/// restore is needed: an entity that stays would need a new parent, the order
+/// of the remaining entities differs, or an unchanged entity refers to a
+/// re-created one. (Only the despawning may have happened then; the full
+/// restore despawns those entities too.)
 pub fn restore_changed(
     world: &mut World,
     target: &str,
     cache: &mut SnapshotCache,
 ) -> Result<Option<EntityHashMap<Entity>>, String> {
-    let live_text = snapshot(world, cache)?.text();
-    let (Some(want), Some(have)) = (split(target), split(&live_text)) else { return Ok(None) };
-    let have_map: HashMap<u64, &str> = have.iter().copied().collect();
+    let Some(want) = split(target) else { return Ok(None) };
     let want_ids: HashSet<u64> = want.iter().map(|(id, _)| *id).collect();
+    if !despawn_new_entities(world, &want_ids) {
+        return Ok(None);
+    }
+    let live_text = snapshot(world, cache)?.text();
+    let Some(have) = split(&live_text) else { return Ok(None) };
+    let have_map: HashMap<u64, &str> = have.iter().copied().collect();
     let missing: Vec<u64> = want.iter().map(|(id, _)| *id).filter(|id| !have_map.contains_key(id)).collect();
 
     // The entities both have must keep their order.
@@ -307,15 +344,6 @@ pub fn restore_changed(
         // Every entity that stays keeps its id, so references to it resolve.
         let known: Vec<Entity> = kept.iter().filter_map(|id| Entity::try_from_bits(*id)).collect();
         map = scene::apply_entities(world, &assemble(parts.into_iter()), &known)?;
-    }
-    // Entities created since `target` (children first).
-    for (id, _) in have.iter().rev() {
-        if !want_ids.contains(id)
-            && let Some(e) = Entity::try_from_bits(*id)
-            && let Ok(ec) = world.get_entity_mut(e)
-        {
-            ec.despawn();
-        }
     }
     for (id, _) in &want {
         if let Some(e) = Entity::try_from_bits(*id) {

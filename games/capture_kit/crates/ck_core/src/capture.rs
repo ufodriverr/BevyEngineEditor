@@ -22,6 +22,7 @@ pub struct CaptureInputs {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct CaptureBreakdown {
     pub hp_factor: f64,
     pub level_factor: f64,

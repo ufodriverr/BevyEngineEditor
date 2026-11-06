@@ -15,6 +15,7 @@ pub struct SpeciesStats {
 
 /// An individual's talents, 0..=100 each: a talent of 100 adds `talent_bonus` to that stat.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct Talents {
     pub hp: u8,
     pub shot: u8,
@@ -44,6 +45,7 @@ pub fn creature_stats(r: &Rules, s: &SpeciesStats, t: &Talents, level: u32) -> C
 
 /// Element of a skill, arrow or creature. `None` = no element (plain weapons).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub enum Element {
     None,
     Neutral,

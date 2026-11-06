@@ -16,7 +16,8 @@ pub const WEAPON_SLOTS: usize = 4;
 /// Bow ammo item ids.
 pub const ARROWS: [&str; 3] = ["arrow", "fire_arrow", "venom_arrow"];
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Inventory {
     pub bag: Container,
     pub weapons: Vec<Option<Stack>>,
@@ -175,7 +176,8 @@ impl Inventory {
 
 /// The arrow list while R is held with a bow (combat.rs opens it, hud.rs shows it, the wheel moves `sel`
 /// instead of switching weapon).
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct ArrowPicker {
     pub open: bool,
     pub sel: usize,

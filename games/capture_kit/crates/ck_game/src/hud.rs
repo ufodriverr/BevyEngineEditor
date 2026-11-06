@@ -39,7 +39,8 @@ fn hex(s: &str) -> Color {
     Srgba::hex(s).map(Color::from).unwrap_or(Color::WHITE)
 }
 
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Component)]
 enum Fill {
     Hp,
     Hunger,
@@ -48,7 +49,8 @@ enum Fill {
     PartyHp,
 }
 
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Component)]
 enum Label {
     /// The arrow list while R is held.
     ArrowList,
@@ -70,7 +72,8 @@ enum Label {
     Hints,
 }
 
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 enum Img {
     Orb,
     Weapon,
@@ -78,26 +81,33 @@ enum Img {
     Party(i32),
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PartyRing(i32);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct PartnerCircle;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct StaminaDot(usize);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct StaminaArc;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct CompassTick(i32);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct CompassBase;
 
 /// A screen-fixed HUD group; hidden while a menu has the cursor.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct HudRoot;
 
 const STAMINA_DOTS: usize = 22;

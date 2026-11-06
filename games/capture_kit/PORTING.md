@@ -38,12 +38,13 @@ workspace.
 | The first Play counted as an edit (the scene showed as modified) | adopting the game's camera is derived data, not an undo step |
 | Mouse-look locked the cursor in the editor window as soon as Play started; typing in an editor field moved the player | Game view focus like Unity's: the game gets input and may lock the cursor only while it has the focus (Play or a click on it; Escape or a click elsewhere takes it back) |
 | "Quit Game" in its menu would have closed the editor | a game quitting while playing stops Play |
+| The Inspector showed its components by name only | every component and resource derives `Reflect` (+ `#[reflect(Component)]` / `#[reflect(Resource)]`; the field types too, ck_core's behind its `reflect` feature); Bevy's auto-registration does the rest. Health, Stamina, Brain, Inventory… are live-editable while playing and Stop puts them back |
+| Stop serialized the objects the game spawned while playing, only to despawn them (and warned about their run-time material handles) | the partial restore despawns objects the target scene doesn't have first |
 
 ## Still to do
 
-- Its gameplay components aren't reflected, so the Inspector shows them by
-  name only; derive `Reflect` with `#[reflect(Component)]` on the ones worth
-  editing (creature stats, resource nodes).
+- Not reflected: `Db` (the content tables, `Arc<GameData>`), and
+  `Step::setup` (a function pointer, `#[reflect(ignore)]`).
 - An object the game despawns while playing (a harvested node) comes back on
   Stop without its avian body and collider.
 - Build Game packages `capture-kit`, but the game finds `content/` through
