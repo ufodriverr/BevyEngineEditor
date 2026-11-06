@@ -444,5 +444,6 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.find_symbol", crate::remote_code::m_find_symbol),
     ("editor.type_uses", crate::remote_code::m_type_uses),
     ("editor.code_map", crate::remote_code::m_code_map),
+    ("editor.search", crate::remote_code::m_search),
     ("editor.read_source", crate::remote_code::m_read_source),
 ];

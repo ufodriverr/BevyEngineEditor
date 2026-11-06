@@ -104,6 +104,16 @@ A registration's system is resolved with its written module path (`model_view::t
 module ending in `model_view`), preferring the registration's own file, module and crate, so a
 same-named fn in another crate is not picked (`code_map.rs::resolve_system`).
 
+## Search everything (Ctrl+K)
+
+Ctrl+K (or Edit ▸ Search…) opens one search box for scene objects, asset files, code symbols
+(structs, fns, plugins, Rhai and WGSL fns from the index) and editor commands. Ranking is exact >
+prefix > word prefix > substring > fuzzy (only on names); `>` limits it to commands, `o:` objects,
+`a:` assets, `c:` code. ↑ / ↓ and Enter: an object is selected and framed, a code symbol opens in
+the Code tab at its line, a scene opens, a script or shader opens in the Code tab, any other asset
+is shown in the Inspector and the Assets panel. `editor.search` returns the same results
+(`quick_search.rs`; the asset list is cached for a few seconds).
+
 ## Jump-to-source buttons
 
 - **Inspector:** a 📄 button on a component card's header when the index has a struct / enum
