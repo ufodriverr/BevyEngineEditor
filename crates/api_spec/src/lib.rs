@@ -689,9 +689,21 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.build",
         help: "Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player \
-               executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. Standalone \
-               editor only.",
+               executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. A project \
+               with its own Rust code ships its own player binary instead, built first with cargo (this call \
+               blocks until it is built). Standalone editor only.",
         params_schema: schema!({ "run": boolean!("Start the built game when the build succeeds. Default false.") }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.recompile",
+        help: "Rebuild the project's Rust game code (Recompile Game Code, Ctrl+R) in a project with its own editor \
+               binary (docs/GAME_CODE.md; editor.info game_code is null otherwise). cargo builds in the \
+               background (editor.info game_code.compiling, progress in the status bar, compile errors in \
+               editor.logs); on success the editor restarts into the new binary where it was (scene with its \
+               unsaved changes, camera, window) and the API answers again on the same port after a few \
+               seconds. On failure game_code.last_error says why. Editing only.",
+        params_schema: schema!(),
         mutates: false,
     },
     // --- Batching ---------------------------------------------------------------

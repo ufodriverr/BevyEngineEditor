@@ -265,7 +265,15 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> 
     }
     let exe_name = if cfg!(windows) { "bevy-player.exe" } else { "bevy-player" };
     let editor_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let player = editor_exe.parent().map(|d| d.join(exe_name)).ok_or("cannot locate the editor folder")?;
+    // A project with its own Rust code ships its own player, built now.
+    let game = world.get_resource::<editor_runtime::game_code::GameCrate>().cloned();
+    let player = match game.as_ref().and_then(|g| g.player_bin.clone().map(|b| (g, b))) {
+        Some((game, bin)) => {
+            set_status(world, format!("Building {bin}…"));
+            crate::game_build::build_player(game, &bin)?
+        }
+        None => editor_exe.parent().map(|d| d.join(exe_name)).ok_or("cannot locate the editor folder")?,
+    };
     if !player.exists() {
         return Err(format!(
             "{} not found next to the editor. Build it with `cargo build --workspace` (same profile as the editor; the player is crate `player`, binary `bevy-player`).",

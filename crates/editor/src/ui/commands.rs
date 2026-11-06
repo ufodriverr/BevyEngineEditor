@@ -19,6 +19,7 @@ pub enum Cmd {
     SaveAs,
     SetStartupScene,
     BuildGame,
+    RecompileGame,
     OpenProjectFolder,
     Exit,
     Undo,
@@ -96,6 +97,7 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Save, "Save Scene", &[k(CTRL, Key::S)], Editing),
     c(Cmd::SaveAs, "Save Scene As…", &[k(CTRL_SHIFT, Key::S)], Editing),
     c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
+    c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Editing),
     c(Cmd::BuildGame, "Build Game…", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),
@@ -165,6 +167,7 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::BuildGame
         | Cmd::OpenProjectFolder
         | Cmd::PlayStop => standalone(world),
+        Cmd::RecompileGame => standalone(world) && world.contains_resource::<editor_runtime::game_code::GameCrate>(),
         c if debugging(c) => crate::script_debugger::is_debugging(world),
         _ => true,
     }
@@ -220,6 +223,11 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
+        Cmd::RecompileGame => s.queue(|w| {
+            if let Err(e) = crate::game_build::start_recompile(w) {
+                crate::state::set_status(w, format!("Recompile: {e}"));
+            }
+        }),
         Cmd::OpenProjectFolder => {
             if let Some(dir) = world.resource::<EditorState>().mode.project_dir().cloned() {
                 crate::project_ops::open_in_file_manager(&dir);

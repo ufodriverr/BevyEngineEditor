@@ -17,13 +17,36 @@ games/my_game/
   crates/my_game/
     Cargo.toml
     src/lib.rs             pub struct MyGamePlugin (what main() used to add)
-    src/bin/editor.rs      editor_app::run(project, |app| { app.add_game_plugins(MyGamePlugin); })
+    src/bin/editor.rs      editor_app::run(project, |app| {
+                               app.add_game_plugins(MyGamePlugin)
+                                  .insert_resource(editor_runtime::game_crate!("my-game"));
+                           })
     src/bin/player.rs      player::run(project, |app| { app.add_game_plugins(MyGamePlugin); })
 ```
 
 The workspace builds `games/*/crates/*` together with the editor, so the game
 shares the editor's compiled Bevy (no second Bevy build). Run the editor with
 `cargo run --bin my-game-editor`, the game with `cargo run --bin my-game`.
+
+## Recompile Game Code and Build Game
+
+`game_crate!("my-game")` tells the editor where its code is (this crate,
+this binary, the game's player binary, this build's profile). Then:
+
+- **File > Recompile Game Code (Ctrl+R, `editor.recompile`)**, like Unity's
+  script reload: edit the game's Rust code (in the Code tab or anywhere),
+  press Ctrl+R. cargo builds in the background (`cargo build --workspace
+  --bin <this binary>`: the whole workspace keeps Bevy's feature set, so
+  only the changed crates compile; the status bar counts the seconds). Then
+  the editor restarts into the new binary where you were: same window,
+  camera and scene, the scene's unsaved changes kept as one undo step, the
+  remote API on the same port. A Rust game can't be swapped inside a running
+  program, so this takes a few seconds more than the build (13 s for a
+  change in Capture Kit). A compile error leaves the editor as it was: the
+  status bar says how many, the Console has rustc's messages with file and
+  line, `editor.info` game_code.last_error the summary.
+- **Build Game** packages the game's own player binary (built first; the
+  call waits for it) with project.ron and assets/.
 
 ## What the editor does with the game's code
 

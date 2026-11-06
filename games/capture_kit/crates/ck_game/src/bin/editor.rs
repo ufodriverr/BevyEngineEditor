@@ -6,6 +6,8 @@ use editor_runtime::GameAppExt;
 fn main() {
     let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     editor_app::run(Some(project), |app| {
-        app.add_game_plugins(ck_game::CaptureKitPlugin::new());
+        app.add_game_plugins(ck_game::CaptureKitPlugin::new())
+            // Recompile Game Code rebuilds this binary; Build Game packages `capture-kit`.
+            .insert_resource(editor_runtime::game_crate!("capture-kit"));
     });
 }

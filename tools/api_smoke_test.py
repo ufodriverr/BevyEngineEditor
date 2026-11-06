@@ -881,6 +881,13 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("import_project", "attached" in msg, f"standalone explains it needs a running game: {msg[:80]}")
     step("import_project", import_project)
 
+    def recompile():
+        # Only an editor built with a game's Rust code can rebuild it (the sample has none).
+        ok("recompile", call("info")["game_code"] is None, "info game_code is null without game code")
+        msg = call_err("recompile")
+        ok("recompile", "no game code" in msg, f"explains why: {msg[:80]}")
+    step("recompile", recompile)
+
     def script_debug():
         rel = "scripts/_smoke_debug.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_debug.rhai")

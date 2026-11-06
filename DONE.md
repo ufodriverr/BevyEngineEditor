@@ -106,6 +106,16 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Recompile Game Code (File menu, Ctrl+R, editor.recompile; editor.info
+  game_code): for a game's own editor binary (GameCrate, game_crate!), cargo
+  builds it in the background (--workspace --bin, so only changed crates;
+  status-bar seconds, rustc errors in the Console), then the editor restarts
+  into it where it was: window, camera, scene, unsaved changes as one undo
+  step, same API port. On Windows the running exe is renamed aside and put
+  back if the build fails. Tested on Capture Kit: 13 s round trip, a compile
+  error leaves the editor running with "1 compile error (see the Console)".
+  Build Game for such a project packages the game's own player (capture-kit),
+  built first. Smoke step recompile (62/62).
 - Game view focus like Unity's (EditorState::game_focus, editor.info
   game_focus): Play / Resume / a click on the game give it the input; Escape
   or a click elsewhere takes it back (the click is hit-tested where it

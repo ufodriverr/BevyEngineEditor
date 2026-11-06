@@ -12,7 +12,8 @@ or `cargo run --bin capture-kit` (the game alone).
 1. `src/main.rs` became `src/lib.rs` with `CaptureKitPlugin`: the same plugins
    and resources `main()` added, without `DefaultPlugins` and avian's
    `PhysicsPlugins` (the editor and the player add those).
-2. Two small binaries: `src/bin/editor.rs` and `src/bin/player.rs`.
+2. Two small binaries: `src/bin/editor.rs` (with `game_crate!("capture-kit")`
+   for Recompile Game Code and Build Game) and `src/bin/player.rs`.
 3. `Cargo.toml` files for the editor's workspace (same Bevy 0.19.1 and avian
    0.7.0, so no second Bevy build).
 4. `Clone` added to the derive of the 21 state types Stop listed (rosters,
@@ -45,6 +46,9 @@ workspace.
   editing (creature stats, resource nodes).
 - An object the game despawns while playing (a harvested node) comes back on
   Stop without its avian body and collider.
+- Build Game packages `capture-kit`, but the game finds `content/` through
+  its source folder (`CARGO_MANIFEST_DIR`), so the package only runs on this
+  machine until `content/` moves into `assets/`.
 - `content/` (creatures, items, recipes as RON) sits next to `assets/`; moving
   it into `assets/content` would show it in the editor's Assets tab.
 - Turn parts of the code-built world into editor scenes / prefabs (the

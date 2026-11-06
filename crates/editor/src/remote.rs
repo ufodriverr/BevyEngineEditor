@@ -389,9 +389,8 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         // Playing: the game has the keyboard and mouse (Game view focus: Play or a
         // click on the game gives it; Escape or a click elsewhere takes it back).
         "game_focus": st.game_focus,
-        // Playing: the game has the keyboard and mouse (Game view focus: Play or a
-        // click on the game gives it; Escape or a click elsewhere takes it back).
-        "game_focus": st.game_focus,
+        // A project with its own Rust code: its binaries and Recompile Game Code.
+        "game_code": crate::game_build::info(world),
         // Where the 3D view is, in pixels of a window screenshot (for editor.ui_*).
         "scene_view_rect": st.viewport_rect.map(|r| {
             let p = st.pixels_per_point;
@@ -451,6 +450,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.systems", crate::remote_world::m_systems),
     ("editor.resources", crate::remote_world::m_resources),
     ("editor.build", crate::remote_world::m_build),
+    ("editor.recompile", crate::remote_world::m_recompile),
     ("editor.batch", crate::remote_world::m_batch),
     ("editor.find_symbol", crate::remote_code::m_find_symbol),
     ("editor.find_references", crate::remote_code::m_find_references),
