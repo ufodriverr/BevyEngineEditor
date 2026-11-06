@@ -1,0 +1,114 @@
+# Physics (avian3d)
+
+The `editor_physics` crate (`crates/physics`, plugin `PhysicsPlugin`, registered in
+`game_plugins`) adds Unity-style rigid-body physics on top of
+[avian3d 0.7](https://docs.rs/avian3d/0.7.0). Try it with
+`sample_project/assets/scenes/physics_demo.scn.ron`: press ▶ Play and the cubes,
+balls and the glTF crate fall, bounce and stack. Space launches the orange ball at
+the pyramid, W/A/S/D push it and R resets it (`scripts/launcher.rhai`).
+
+## Components (category "Physics" in Add Component)
+
+Scenes only store these plain-data components. While playing they are turned
+into avian components; Stop removes those again. Type paths (for scene files and
+the remote API): `editor_physics::RigidBody3d`, `editor_physics::Collider3d`,
+`editor_physics::character::CharacterController3d`.
+
+### `RigidBody3d` (Unity's Rigidbody)
+
+| Field | |
+|-------|--|
+| `kind` | `Dynamic` (gravity, forces, collisions) · `Static` (never moves) · `Kinematic` (moved by velocity / transform, pushes dynamic bodies) |
+| `mass` | kg. `0` = computed from the colliders' volume (density 1) |
+| `initial_velocity` | Velocity when play starts (world space) |
+| `linear_damping`, `angular_damping` | Unity's drag / angular drag |
+| `gravity_scale` | `0` floats, `1` normal |
+| `lock_position`, `lock_rotation` | Freeze movement / rotation per axis (`lock_rotation: (x: true, y: false, z: true)` keeps a body upright) |
+| `ccd` | Continuous (swept) collision detection, for fast small objects |
+| `can_sleep` | Let bodies at rest sleep (saves CPU) |
+
+A body needs a collider, either on the same entity or on child entities (their
+shapes are combined, like Unity compound colliders).
+
+### `Collider3d` (Unity's Collider + physic material)
+
+| Field | |
+|-------|--|
+| `shape` | `Auto` (default), `Box(size)`, `Sphere(radius)`, `Capsule(radius, length)`, `Cylinder(radius, height)`, `ConvexFromMesh`, `TrimeshFromMesh` |
+| `offset` | Shape center relative to the entity |
+| `sensor` | Trigger: reports overlaps (`on_trigger` in scripts) but doesn't collide |
+| `friction` | 0 = ice, 0.5 default, 1+ = rubber |
+| `restitution` | Bounciness, 0 – 1 |
+
+`Auto` picks the shape from the entity's `MeshPrimitive`: Cube → box, Sphere →
+sphere, Plane → 0.1-thick box whose top is the plane, Cylinder, Capsule and Cone
+→ the same shape, Torus → its mesh. On a `GltfModel` it uses the model's meshes:
+a triangle mesh for static colliders, a convex hull for dynamic bodies.
+`ConvexFromMesh` / `TrimeshFromMesh` work on primitives and on glTF models;
+for models, the collider is built from all meshes of the model once it has
+loaded. Use triangle meshes only for static level geometry.
+
+A `Collider3d` without a `RigidBody3d` on itself or an ancestor is a **static
+collider** (the ground, walls). The entity's Transform scale scales the collider.
+
+### `CharacterController3d` (Unity's CharacterController)
+
+A kinematic capsule (bottom at the entity's origin) that walks, slides along
+walls, climbs slopes up to `max_slope_degrees`, falls with `gravity` and jumps
+with `jump_speed`, using avian's move-and-slide. With `keyboard` on, WASD /
+arrow keys move it and Space jumps; scripts can drive it with `this.move(dir)`
+and `this.jump()` and read `this.grounded`. It brings its own collider, so
+don't add `Collider3d` / `RigidBody3d` to the same entity.
+
+## Play mode
+
+- Physics only advances while playing: avian's `Time<Physics>` is paused in
+  Editing and Paused (⏭ Step advances it one frame).
+- When play starts (and whenever an authoring component changes while playing),
+  `PhysicsSetupSystems::Apply` (in `Update`) inserts `RigidBody`, `Collider`,
+  `Friction`, `Restitution`, `Mass`, `LockedAxes`, `SweptCcd`, `Sensor`,
+  `CollisionEventsEnabled`… Removing an authoring component during play removes
+  its avian components.
+- Stop restores the pre-play snapshot and removes all components added while
+  playing, so nothing avian-related is left behind or saved.
+- avian runs in `FixedPostUpdate` (64 Hz) without transform interpolation, so
+  motion may look slightly stepped at other frame rates.
+
+## Collider gizmos
+
+In the editor's Scene view, colliders are drawn as green wireframes (sensors in
+yellow, character capsules in blue) on the editor-only render layer 31. While
+editing they are drawn from the authoring data (mesh shapes show their
+bounds); while playing, avian's `PhysicsDebugPlugin` draws the real colliders
+(sleeping bodies are dimmer). Toggle them with **Window ▸ Show Physics
+Colliders** (`editor_physics::PhysicsDebugSettings::show_colliders`). Games
+built with the player have no layer-31 camera, so nothing is drawn there.
+
+## Scripting
+
+With the `physics` cargo feature of `editor_scripting` (enabled by
+`game_plugins`), Rhai scripts get:
+
+| | |
+|--|--|
+| `this.velocity`, `this.angular_velocity` | Get / set (Vec3, world space; angular in rad/s) |
+| `this.apply_impulse(v)`, `this.apply_angular_impulse(v)` | Instant change of momentum |
+| `this.apply_force(v)`, `this.apply_torque(v)` | Continuous push for this frame (call every frame) |
+| `raycast(origin, dir, max)`, `raycast(origin, dir, max, ignore)` | Map `#{hit, point, normal, distance, entity}` (`entity` is `()` when nothing was hit) |
+| `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
+| `fn on_collision(other)` | Called when this entity's collider starts touching another |
+| `fn on_trigger(other)` | Same, when one of the two is a sensor |
+
+Colliders are created on the first frame of play and get their first position
+in the next physics step, so raycasts done in `start()` hit nothing.
+
+## Dependency notes
+
+avian3d's features: `3d, f32, parry-f32, default-collider, debug-plugin,
+collider-from-mesh, parallel, xpbd_joints` (no `bevy_scene` / `bevy_picking` /
+`serialize`). avian3d always enables `bevy_math/approx` (and thus
+`glam/approx`), plus `derive_more/default` and `downcast-rs/sync`. Adding it
+therefore changes the workspace's Bevy feature set once (a full Bevy rebuild);
+the optional features above add no further Bevy features. Use avian directly
+(`editor_physics::avian3d`) for anything not covered by the authoring
+components, e.g. joints or collision layers.

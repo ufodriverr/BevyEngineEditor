@@ -7,6 +7,7 @@ description = "Everything a game made with the editor needs at runtime, as one p
 [dependencies]
 bevy = { workspace = true, features = ["3d"] }
 editor_runtime = { workspace = true }
-editor_scripting = { workspace = true }
+editor_scripting = { workspace = true, features = ["physics"] }
 editor_shaders = { workspace = true }
 editor_gameplay = { workspace = true }
+editor_physics = { workspace = true }
