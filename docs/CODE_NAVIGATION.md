@@ -65,6 +65,13 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   line. **Ctrl+F** finds in the file (Enter / Shift+Enter step through matches). **☰ Outline**
   lists the file's symbols. **Open in VS Code** runs `code -g file:line` (falls back to the
   OS default app).
+- **Go to Definition:** hold **Ctrl** over a name to underline it and see a card with what it
+  is, where it is declared, its declaration line and doc comment; **Ctrl+click** it (or put the
+  text cursor on it and press **F12**) to open the declaration. Several declarations with the
+  name open a list to pick from, nearest first: this file, then this crate, then the others;
+  types come before fns, and an `impl` block only when nothing else has the name. **Alt+Left**
+  or ◀ goes back to where you were (up to 50 steps). It works by name in Rust, Rhai and WGSL
+  files of the indexed folders (no type checking, so `new` lists every `new`).
 - **Editing:** `.rhai`, `.wgsl` and `.ron` files are editable in place; **Ctrl+S** or 💾 Save
   writes them, and the asset watcher hot-reloads scripts and shaders in the running scene.
   Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it

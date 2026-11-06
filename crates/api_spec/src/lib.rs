@@ -480,6 +480,23 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.ui_hover",
+        help: "Rest the pointer over a point or widget of the editor UI for some frames, without pressing a button \
+               (synthetic input, like editor.ui_click), with modifier keys held meanwhile: tooltips, hover cards, and \
+               Ctrl+hover in the Code tab (underline + definition card). Take the screenshot while it is still pending \
+               (editor.info ui_input_pending > 0) to see what shows while the keys are held.",
+        params_schema: schema!({
+            "target": string!("Hover this widget instead of x/y: its text, as editor.ui_find matches it."),
+            "role": string!("With target: only widgets of this role."),
+            "index": integer!("With target: which of several equal matches (0 = first)."),
+            "x": number!("Pixels from the left of the window screenshot (without target)."),
+            "y": number!("Pixels from the top of the window screenshot (without target)."),
+            "frames": integer!("How many frames to stay (1-600, default 20)."),
+            "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held while hovering, e.g. ['ctrl']."}"#,
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.ui_drag",
         help: "Drag in the editor UI (synthetic input, like editor.ui_click): press at `from`, move to `to` over `steps` \
                frames, release. Use it for sliders, dock tabs, drag-and-drop (an asset onto a field or the Scene view, \

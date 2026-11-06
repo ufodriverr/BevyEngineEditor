@@ -136,6 +136,23 @@ pub fn m_ui_click(world: &mut World, params: Option<Value>) -> Result<Value, Str
     Ok(result)
 }
 
+pub fn m_ui_hover(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let (at, target) = match p_str(&params, "target") {
+        Some(query) => {
+            let w = find_target(world, &query, &params)?;
+            let c = w.center();
+            (Vec2::new(c[0], c[1]) / scale_factor(world), Some(w))
+        }
+        None => (point(world, &params, "x", "y").map_err(|e| format!("{e}, or give 'target' (a widget's text)"))?, None),
+    };
+    let frames = p_f32(&params, "frames").map_or(20, |f| f.clamp(1.0, 600.0) as usize);
+    let mut result = queue(world, synth::hover(at, frames, &modifiers(&params)?));
+    if let Some(w) = target {
+        result["hovered"] = widget_json(&w);
+    }
+    Ok(result)
+}
+
 pub fn m_ui_drag(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let from = pair(world, &params, "from")?;
     let to = pair(world, &params, "to")?;

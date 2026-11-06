@@ -282,6 +282,37 @@ impl SourceIndex {
         &self.symbols[r.start as usize..r.end as usize]
     }
 
+    /// Declarations named `name` (symbol indices), best first: in file `from`,
+    /// then in its crate, then elsewhere; types before fns before the rest.
+    /// Registrations are left out, and `impl` blocks unless nothing else has
+    /// the name (Go to Definition in the Code tab).
+    pub fn definitions(&self, name: &str, from: Option<usize>) -> Vec<u32> {
+        let krate = from.and_then(|f| self.files.get(f)).map(|f| f.crate_name.as_str()).filter(|c| !c.is_empty());
+        let rank = |k: SymbolKind| match k {
+            SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Trait | SymbolKind::Type => 0u8,
+            SymbolKind::Fn => 1,
+            SymbolKind::Const | SymbolKind::Static => 2,
+            SymbolKind::Mod | SymbolKind::Macro => 3,
+            SymbolKind::Impl | SymbolKind::Plugin => 4,
+            SymbolKind::SystemReg | SymbolKind::PluginReg => 9,
+        };
+        let mut hits: Vec<(bool, bool, u8, u32)> = self
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.name == name && rank(s.kind) < 9)
+            .map(|(i, s)| {
+                let file = &self.files[s.file as usize];
+                (Some(s.file as usize) != from, krate.is_none_or(|c| file.crate_name != c), rank(s.kind), i as u32)
+            })
+            .collect();
+        if hits.iter().any(|h| h.2 < 4) {
+            hits.retain(|h| h.2 < 4);
+        }
+        hits.sort();
+        hits.into_iter().map(|h| h.3).collect()
+    }
+
     pub fn file_index(&self, path: &Path) -> Option<usize> {
         self.files.iter().position(|f| f.path == path)
     }

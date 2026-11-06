@@ -16,10 +16,12 @@ use crate::source_index::{KindFilter, Lang, SourceIndex, SourceIndexer, Symbol, 
 
 mod debugger_view;
 mod browser;
+mod goto;
 mod text_view;
 mod links;
 pub use debugger_view::*;
 use browser::*;
+use goto::*;
 use text_view::*;
 pub use links::*;
 
@@ -156,6 +158,14 @@ pub struct CodeState {
     debug_view: Option<DebugView>,
     /// The open shader's or script's error.
     compile_error: Option<crate::code_errors::CodeError>,
+    /// Where Go to Definition came from (Alt+Left / ◀ goes back).
+    nav_back: Vec<(PathBuf, usize)>,
+    /// The name the view reports this frame (Ctrl+hover / Ctrl+click / F12).
+    nav: NavIo,
+    /// Definitions of the last looked-up name: (name, file it was in, symbol ids).
+    def_cache: Option<(String, Option<usize>, Vec<u32>)>,
+    /// Several definitions to pick from (the request, symbol ids).
+    def_choices: Option<(GotoReq, Vec<u32>)>,
     /// A gutter click / F9 on this 1-based line, and lines inserted / deleted
     /// this frame (cursor line after the edit, change in line count).
     breakpoint_toggle: Option<u32>,
@@ -175,6 +185,9 @@ enum Act {
     External(usize),
     Goto(usize),
     FindStep(bool),
+    /// Go to `line` of `to`; Back returns to `from_line` of the open file.
+    Jump { to: PathBuf, line: usize, from_line: usize },
+    Back,
 }
 
 impl CodeState {
@@ -326,6 +339,23 @@ impl CodeState {
                     self.open_at(p, line);
                 }
             }
+            Act::Jump { to, line, from_line } => {
+                if let Some(o) = &self.open {
+                    let here = (o.path.clone(), from_line);
+                    if self.nav_back.last() != Some(&here) {
+                        self.nav_back.push(here);
+                    }
+                    if self.nav_back.len() > 50 {
+                        self.nav_back.remove(0);
+                    }
+                }
+                self.open_at(to, line);
+            }
+            Act::Back => {
+                if let Some((path, line)) = self.nav_back.pop() {
+                    self.open_at(path, line);
+                }
+            }
             Act::FindStep(forward) => {
                 let n = self.find_matches.len();
                 if n > 0 {
@@ -410,6 +440,9 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         if st.open.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
             st.find_open = true;
             st.find_focus = true;
+        }
+        if !st.nav_back.is_empty() && ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {
+            st.act(Act::Back);
         }
         if st.open.as_ref().is_some_and(|o| o.editable && o.dirty)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::S))

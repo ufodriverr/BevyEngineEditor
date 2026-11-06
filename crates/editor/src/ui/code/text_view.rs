@@ -30,6 +30,9 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
             if ui.button("Open in VS Code").on_hover_text("code -g file:line (falls back to the default app)").clicked() {
                 acts.push(Act::External(line));
             }
+            if !st.nav_back.is_empty() && ui.button("◀").on_hover_text("Back to where Go to Definition came from (Alt+Left)").clicked() {
+                acts.push(Act::Back);
+            }
             if let (Some(index), Some(fi)) = (index, file_idx) {
                 let syms = index.file_symbols(fi);
                 if !syms.is_empty() {
@@ -149,9 +152,9 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
         });
         let error_line = st.compile_error.as_ref().map(|e| e.line);
         let clicked_line = if o.editable {
-            editable_body(ui, o, &matches, current, comp, debug, error_line)
+            editable_body(ui, o, &matches, current, comp, debug, error_line, &mut st.nav)
         } else {
-            readonly_body(ui, o, &matches, current)
+            readonly_body(ui, o, &matches, current, &mut st.nav)
         };
         if let Some(l) = clicked_line {
             o.highlight = Some(l);
@@ -160,8 +163,13 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
     if st.find_open {
         st.find_matches = matches;
     }
-
     let mut status = None;
+    if let Some(index) = index {
+        if let Some(a) = definition_ui(ui, st, index, file_idx, &mut status) {
+            acts.push(a);
+        }
+    }
+
     for a in acts {
         if let Some(m) = st.act(a) {
             status = Some(m);
@@ -187,7 +195,8 @@ pub(super) fn line_marks(matches: &[(usize, usize, usize)], current: usize, line
 }
 
 /// Virtualized read-only view (only visible lines are highlighted and laid out).
-pub(super) fn readonly_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usize, usize, usize)], current: usize) -> Option<usize> {
+pub(super) fn readonly_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usize, usize, usize)], current: usize, nav: &mut NavIo) -> Option<usize> {
+    let ctrl = ui.input(|i| i.modifiers.command);
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let row_h = ui.ctx().fonts_mut(|f| f.row_height(&font));
     let digit_w = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
@@ -228,7 +237,20 @@ pub(super) fn readonly_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usi
                     if num_resp.clicked() {
                         clicked = Some(i);
                     }
-                    ui.add(egui::Label::new(job).extend().selectable(true));
+                    let resp = ui.add(egui::Label::new(job).extend().selectable(true));
+                    // Ctrl+hover a name: underline it and show its definition; Ctrl+click goes there.
+                    if ctrl && let Some(p) = resp.hover_pos() {
+                        let chars: Vec<char> = text.chars().collect();
+                        let col = ((p.x - resp.rect.left()) / digit_w).floor().max(0.0) as usize;
+                        if let Some((a, b, word)) = word_at(&chars, col) {
+                            let x = |c: usize| resp.rect.left() + c as f32 * digit_w;
+                            let r = egui::Rect::from_min_max(egui::pos2(x(a), resp.rect.top()), egui::pos2(x(b), resp.rect.top() + row_h));
+                            if resp.clicked() {
+                                nav.goto = Some(GotoReq { name: word.clone(), rect: r, line: i + 1 });
+                            }
+                            nav.hovered = Some((word, r));
+                        }
+                    }
                 });
                 if o.highlight == Some(i) {
                     let r = row.response.rect;
@@ -282,6 +304,7 @@ pub(super) fn editable_body(
     mut comp: Option<(&crate::ui::completion::Source, &mut crate::ui::completion::CompletionState)>,
     debug: Option<DebugIo<'_>>,
     error_line: Option<u32>,
+    nav: &mut NavIo,
 ) -> Option<usize> {
     let (debug, toggle, shift, mut menu, mut bp_edit) = match debug {
         Some(d) => (Some(d.view), Some(d.toggle), Some(d.shift), Some(d.menu), Some(d.edit)),
@@ -426,6 +449,28 @@ pub(super) fn editable_body(
                         .show(ui);
                 let resp = &out.response.response;
                 changed = resp.changed();
+                // Go to Definition: Ctrl+hover underlines a name, Ctrl+click or F12 goes there.
+                let to_screen = |c: egui::text::CCursor| out.galley.pos_from_cursor(c).translate(out.galley_pos.to_vec2());
+                if ui.input(|i| i.modifiers.command)
+                    && let Some(p) = resp.hover_pos()
+                {
+                    let at = out.galley.cursor_from_pos(p - out.galley_pos);
+                    if let Some((a, b, word)) = word_at_index(&o.text, at.index) {
+                        let (ra, rb) = (to_screen(egui::text::CCursor::new(a)), to_screen(egui::text::CCursor::new(b)));
+                        let r = egui::Rect::from_min_max(ra.left_top(), egui::pos2(rb.left(), ra.bottom()));
+                        if ui.input(|i| i.pointer.primary_clicked()) {
+                            nav.goto = Some(GotoReq { name: word.clone(), rect: r, line: line_of(&o.text, at.index) });
+                        }
+                        nav.hovered = Some((word, r));
+                    }
+                }
+                if ui.memory(|m| m.has_focus(edit_id))
+                    && let Some(r) = out.cursor_range
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F12))
+                    && let Some((_, _, word)) = word_at_index(&o.text, r.primary.index)
+                {
+                    nav.goto = Some(GotoReq { name: word, rect: to_screen(r.primary), line: line_of(&o.text, r.primary.index) });
+                }
                 // Breakpoints follow inserted / deleted lines.
                 if changed
                     && debug.is_some()

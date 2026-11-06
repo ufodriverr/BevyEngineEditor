@@ -418,6 +418,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.ui_find", crate::remote_ui::m_ui_find),
     ("editor.ui_click", crate::remote_ui::m_ui_click),
     ("editor.ui_drag", crate::remote_ui::m_ui_drag),
+    ("editor.ui_hover", crate::remote_ui::m_ui_hover),
     ("editor.ui_scroll", crate::remote_ui::m_ui_scroll),
     ("editor.ui_type", crate::remote_ui::m_ui_type),
     ("editor.ui_key", crate::remote_ui::m_ui_key),

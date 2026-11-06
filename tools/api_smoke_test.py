@@ -688,6 +688,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         r = call("ui_drag", {"from": [x + 5, y + 5], "to": [x + 15, y + 8], "steps": 4})
         ok("ui_drag", r["queued_frames"] == 8, f"move, press, 4 moves, settle, release: {r}")
         ok("ui_drag", "[x, y]" in call_err("ui_drag", {"from": [1], "to": [2, 2]}), "bad point error")
+        r = call("ui_hover", {"x": x + 5, "y": y + 5, "frames": 3, "modifiers": ["ctrl"]})
+        ok("ui_hover", r["queued_frames"] == 5, f"ctrl down, 3 moves, ctrl up: {r}")
         r = call("ui_scroll", {"x": 5, "y": 5, "lines": 0})
         ok("ui_scroll", r["queued_frames"] == 2, f"{r}")
         r = call("ui_type", {"text": "ab"})

@@ -678,6 +678,24 @@ fn update(dt) { if x == "not a message" {} }"#,
     }
 
     #[test]
+    fn definitions_prefer_the_same_file_and_types() {
+        let dir = std::env::temp_dir().join(format!("defs_test_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub mod a;\npub struct Player;\nimpl Player { pub fn new() {} }\nfn update() {}\n").unwrap();
+        std::fs::write(dir.join("src/a.rs"), "pub fn update() {}\npub fn new() {}\n").unwrap();
+        let index = SourceIndex::build(std::slice::from_ref(&dir));
+        let lib = index.files.iter().position(|f| f.rel.ends_with("src/lib.rs")).unwrap();
+        let a = index.files.iter().position(|f| f.rel.ends_with("src/a.rs")).unwrap();
+        let at = |ids: Vec<u32>| ids.iter().map(|&i| (index.files[index.symbols[i as usize].file as usize].rel.rsplit('/').next().unwrap().to_string(), index.symbols[i as usize].line)).collect::<Vec<_>>();
+        assert_eq!(at(index.definitions("update", Some(lib))), vec![("lib.rs".into(), 4), ("a.rs".into(), 1)], "the same file first");
+        assert_eq!(at(index.definitions("update", Some(a))), vec![("a.rs".into(), 1), ("lib.rs".into(), 4)]);
+        assert_eq!(at(index.definitions("Player", Some(a))), vec![("lib.rs".into(), 2)], "the struct, not its impl");
+        assert!(index.definitions("nothing_here", Some(a)).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn groups_systems_by_plugin_with_their_data() {
         let dir = std::env::temp_dir().join(format!("code_map_test_{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
