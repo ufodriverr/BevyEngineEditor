@@ -191,7 +191,7 @@ impl Plugin for EditorPlugin {
             .register_type::<camera::EditorCamera>()
             .init_gizmo_group::<helpers::EditorGizmos>();
 
-        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos));
+        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid));
         if standalone {
             app.add_systems(PostStartup, (load_startup_scene, session::restore_session).chain());
         } else {
@@ -205,7 +205,7 @@ impl Plugin for EditorPlugin {
                 camera::editor_camera_activity,
                 camera_preview::preview_activity,
                 picking::process_pick,
-                (helpers::draw_grid, helpers::draw_selection, helpers::draw_icons),
+                (helpers::update_grid, helpers::draw_selection, helpers::draw_icons),
                 handle_close_requests,
             ),
         )
