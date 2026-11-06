@@ -253,7 +253,7 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> 
     let player = editor_exe.parent().map(|d| d.join(exe_name)).ok_or("cannot locate the editor folder")?;
     if !player.exists() {
         return Err(format!(
-            "{} not found next to the editor. Build it with `cargo build -p editor_runtime --bin bevy-player` (same profile as the editor).",
+            "{} not found next to the editor. Build it with `cargo build --workspace` (same profile as the editor; the player is crate `player`, binary `bevy-player`).",
             player.display()
         ));
     }
