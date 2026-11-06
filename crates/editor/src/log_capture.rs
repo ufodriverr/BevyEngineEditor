@@ -10,6 +10,8 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
 use bevy::app::App;
+use bevy::ecs::resource::Resource;
+use bevy::ecs::world::World;
 use bevy::log::tracing::{self, Subscriber};
 use bevy::log::tracing_subscriber::{self, Layer};
 use bevy::log::BoxedLayer;
@@ -41,6 +43,46 @@ pub fn buffer() -> &'static Mutex<LogBuffer> {
     BUFFER.get_or_init(|| {
         Mutex::new(LogBuffer { entries: VecDeque::new(), next_seq: 0, version: 0, start: std::time::Instant::now() })
     })
+}
+
+/// Console options that act outside the Console panel (like Unity's
+/// Clear on Play and Error Pause).
+#[derive(Resource, Default)]
+pub struct ConsolePrefs {
+    /// Clear the log when Play starts.
+    pub clear_on_play: bool,
+    /// Pause Play mode when an error is logged.
+    pub error_pause: bool,
+    seen_version: u64,
+    seen_seq: u64,
+}
+
+/// Last: with Error Pause on, pause Play mode at the first error logged while
+/// the game runs.
+pub fn error_pause(world: &mut World) {
+    let version = version();
+    let Some(prefs) = world.get_resource::<ConsolePrefs>() else { return };
+    if prefs.seen_version == version {
+        return;
+    }
+    let since = prefs.seen_seq;
+    let (next_seq, first_error) = {
+        let b = buffer().lock().unwrap_or_else(|e| e.into_inner());
+        let error = b.entries.iter().find(|e| e.seq >= since && e.level == tracing::Level::ERROR).map(|e| e.message.clone());
+        (b.next_seq, error)
+    };
+    let watch = prefs.error_pause && crate::playmode::is_running(world);
+    {
+        let mut prefs = world.resource_mut::<ConsolePrefs>();
+        prefs.seen_version = version;
+        prefs.seen_seq = next_seq;
+    }
+    if watch && let Some(message) = first_error {
+        let first_line = message.lines().next().unwrap_or("").to_string();
+        if crate::playmode::pause(world).is_ok() {
+            crate::state::set_status(world, format!("Error Pause: {first_line}"));
+        }
+    }
 }
 
 /// Push a message from editor code (e.g. script `print`) without going through tracing.

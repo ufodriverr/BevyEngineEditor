@@ -49,6 +49,9 @@ pub fn play(world: &mut World) -> Result<(), String> {
         SimulationState::Editing => {}
     }
     crate::history::commit(world, "edit");
+    if world.get_resource::<crate::log_capture::ConsolePrefs>().is_some_and(|p| p.clear_on_play) {
+        crate::log_capture::clear();
+    }
     let snapshot = crate::history::snapshot(world)?;
     let mut components = EntityHashMap::default();
     for e in collect_scene_entities(world) {

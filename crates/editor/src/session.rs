@@ -30,6 +30,15 @@ struct Session {
     scene: Option<String>,
     #[serde(default)]
     window: Option<WindowPose>,
+    /// Console Clear on Play / Error Pause.
+    #[serde(default)]
+    console: Option<ConsoleOptions>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+struct ConsoleOptions {
+    clear_on_play: bool,
+    error_pause: bool,
 }
 
 /// The editor window: outer position and inner size in physical pixels (the
@@ -189,6 +198,11 @@ pub fn restore_session(world: &mut World) {
     let session = load(world.resource::<EditorState>());
     restore_window(world, session.as_ref().and_then(|s| s.window));
     let Some(session) = session else { return };
+    if let Some(c) = session.console {
+        let mut prefs = world.get_resource_or_insert_with(crate::log_capture::ConsolePrefs::default);
+        prefs.clear_on_play = c.clear_on_play;
+        prefs.error_pause = c.error_pause;
+    }
     if let Some(pose) = session.camera {
         let mut q = world.query::<&mut EditorCamera>();
         for mut cam in q.iter_mut(world) {
@@ -220,7 +234,10 @@ fn snapshot(world: &mut World) -> Option<String> {
         fly_speed: c.fly_speed,
     });
     let window = world.get_resource::<TrackedWindow>().and_then(|t| t.0);
-    let session = Session { version: VERSION, camera, scene, window };
+    let console = world
+        .get_resource::<crate::log_capture::ConsolePrefs>()
+        .map(|p| ConsoleOptions { clear_on_play: p.clear_on_play, error_pause: p.error_pause });
+    let session = Session { version: VERSION, camera, scene, window, console };
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 

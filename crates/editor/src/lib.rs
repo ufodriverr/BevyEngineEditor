@@ -180,6 +180,8 @@ impl Plugin for EditorPlugin {
             .init_resource::<system_profiler::SystemTimes>()
             .init_resource::<session::TrackedWindow>()
             .init_resource::<material_ops::MaterialEdits>()
+            .init_resource::<log_capture::ConsolePrefs>()
+            .add_systems(Last, log_capture::error_pause)
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
             .add_systems(Update, session::track_window);
