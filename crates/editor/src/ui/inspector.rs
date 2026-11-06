@@ -327,40 +327,61 @@ fn component_card(
 
 /// Live state (e.g. a running script's variables): read-only rows, multi-line
 /// text shown as monospace, so values are easy to read while they change.
-fn live_state_ui(world: &World, e: Entity, component_type: TypeId, ui: &mut egui::Ui) {
-    use bevy::reflect::ReflectRef;
-    let registry = world.resource::<AppTypeRegistry>().read();
-    let Some(reflect) = registry.get(component_type).and_then(|r| r.data::<ReflectComponent>()) else { return };
-    let Ok(er) = world.get_entity(e) else { return };
-    let Some(value) = reflect.reflect(er) else { return };
-    let ReflectRef::Struct(s) = value.reflect_ref() else {
-        ui.monospace(format!("{value:?}"));
-        return;
-    };
-    for i in 0..s.field_len() {
-        let (Some(name), Some(field)) = (s.name_at(i), s.field_at(i)) else { continue };
-        let text = if let Some(t) = field.try_downcast_ref::<String>() {
-            t.clone()
-        } else if let Some(f) = field.try_downcast_ref::<f32>() {
-            format!("{f:.3}")
-        } else if let Some(f) = field.try_downcast_ref::<f64>() {
-            format!("{f:.3}")
-        } else {
-            format!("{field:?}")
-        };
+fn live_state_ui(world: &mut World, e: Entity, component_type: TypeId, ui: &mut egui::Ui) {
+    let rows = live_state_rows(world, e, component_type);
+    let mut open: Option<(String, usize)> = None;
+    for (name, text) in rows {
         ui.horizontal_top(|ui| {
-            ui.add_sized([110.0, 0.0], egui::Label::new(egui::RichText::new(name).weak()));
+            ui.add_sized([110.0, 0.0], egui::Label::new(egui::RichText::new(&name).weak()));
             if text.is_empty() {
                 ui.weak("-");
-            } else {
-                let mut rich = egui::RichText::new(text).monospace();
-                if name.contains("error") {
-                    rich = rich.color(egui::Color32::from_rgb(255, 120, 110));
-                }
-                ui.add(egui::Label::new(rich).wrap());
+                return;
             }
+            // Errors that name a file and line link to the Code tab.
+            if let Some(loc) = super::source_links::find_location(&text)
+                && ui.small_button("📄").on_hover_text(format!("Open {} at line {}", loc.0, loc.1)).clicked()
+            {
+                open = Some(loc);
+            }
+            let mut rich = egui::RichText::new(text).monospace();
+            if name.contains("error") {
+                rich = rich.color(egui::Color32::from_rgb(255, 120, 110));
+            }
+            ui.add(egui::Label::new(rich).wrap());
         });
     }
+    if let Some((written, line)) = open
+        && let Some(path) = super::source_links::resolve(world, &written)
+    {
+        super::code::request_open(world, path, line);
+    }
+}
+
+/// (field name, value as text) of a reflected struct component.
+fn live_state_rows(world: &World, e: Entity, component_type: TypeId) -> Vec<(String, String)> {
+    use bevy::reflect::ReflectRef;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let Some(reflect) = registry.get(component_type).and_then(|r| r.data::<ReflectComponent>()) else { return Vec::new() };
+    let Ok(er) = world.get_entity(e) else { return Vec::new() };
+    let Some(value) = reflect.reflect(er) else { return Vec::new() };
+    let ReflectRef::Struct(s) = value.reflect_ref() else {
+        return vec![(String::new(), format!("{value:?}"))];
+    };
+    (0..s.field_len())
+        .filter_map(|i| {
+            let (name, field) = (s.name_at(i)?, s.field_at(i)?);
+            let text = if let Some(t) = field.try_downcast_ref::<String>() {
+                t.clone()
+            } else if let Some(f) = field.try_downcast_ref::<f32>() {
+                format!("{f:.3}")
+            } else if let Some(f) = field.try_downcast_ref::<f64>() {
+                format!("{f:.3}")
+            } else {
+                format!("{field:?}")
+            };
+            Some((name.to_string(), text))
+        })
+        .collect()
 }
 
 fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity) {

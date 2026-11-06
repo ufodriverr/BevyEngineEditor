@@ -36,7 +36,7 @@ impl Default for ConsoleState {
     }
 }
 
-pub fn console_tab(ui: &mut egui::Ui, _world: &mut World, s: &mut EditorUiState) {
+pub fn console_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let c = &mut s.console;
     let key = (log_capture::version(), [c.show_error, c.show_warn, c.show_info, c.show_debug], c.search.to_lowercase());
     if c.cache_key.as_ref() != Some(&key) {
@@ -71,6 +71,7 @@ pub fn console_tab(ui: &mut egui::Ui, _world: &mut World, s: &mut EditorUiState)
     ui.separator();
     let rows = &c.cache;
     let row_h = 18.0;
+    let mut open: Option<(String, usize)> = None;
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .stick_to_bottom(c.stick_to_bottom)
@@ -86,9 +87,22 @@ pub fn console_tab(ui: &mut egui::Ui, _world: &mut World, s: &mut EditorUiState)
                 let first_line = e.message.lines().next().unwrap_or("");
                 ui.horizontal(|ui| {
                     ui.weak(format!("{:>7.2}", e.time));
+                    // Messages that name a source file get a link to it.
+                    if let Some((path, line)) = super::source_links::find_location(&e.message) {
+                        let hint = if line > 0 { format!("Open {path} at line {line}") } else { format!("Open {path}") };
+                        if ui.small_button("📄").on_hover_text(hint).clicked() {
+                            open = Some((path, line));
+                        }
+                    }
                     ui.label(egui::RichText::new(first_line).color(color).monospace())
                         .on_hover_text(format!("{}\n{}", e.target, e.message));
                 });
             }
         });
+    if let Some((written, line)) = open {
+        match super::source_links::resolve(world, &written) {
+            Some(path) => super::code::request_open(world, path, line),
+            None => crate::state::set_status(world, format!("{written} not found in the project or the indexed sources")),
+        }
+    }
 }

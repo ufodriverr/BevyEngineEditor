@@ -79,6 +79,10 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   registers it; the tooltip names the schedule). System names are full paths
   (`my_game::player::move_player`); the module path disambiguates fns with the same name.
 - **Resources / States:** 📄 next to the type path (for `State<Screen>` the button opens `Screen`).
+- **Console and script errors:** a log line that names a file (`scripts/x.rhai: … (line 5, position 27)`,
+  `src/main.rs:42:9`, `shaders/water.wgsl:12:5`) gets a 📄 that opens it at that line; so does
+  `last_error` in a running script's ScriptState card. Relative paths are looked up in the
+  assets folder, then in the indexed sources (`ui/source_links.rs`).
 
 ## LLM API
 

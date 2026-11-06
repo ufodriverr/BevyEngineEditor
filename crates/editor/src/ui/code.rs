@@ -912,6 +912,11 @@ fn current_index(world: &World) -> Option<std::sync::Arc<SourceIndex>> {
     world.get_resource::<SourceIndexer>()?.index()
 }
 
+/// The current source index (None while the first build is running).
+pub fn index(world: &World) -> Option<std::sync::Arc<SourceIndex>> {
+    current_index(world)
+}
+
 /// The type definition for a type path; for `Outer<Inner>` types defined outside
 /// the indexed code (e.g. `State<Screen>`), the generic arguments are tried.
 pub fn lookup_type<'a>(index: &'a SourceIndex, type_path: &str) -> Option<&'a Symbol> {
