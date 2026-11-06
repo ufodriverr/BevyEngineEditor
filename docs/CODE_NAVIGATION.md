@@ -92,8 +92,14 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   with the script API (functions, then `this.` methods and properties after a dot, each with
   its signatures), keywords and callbacks, words already in the file, and component names
   inside `get("`, `set("`, `add("`, `remove("`, `has("`. ↑ / ↓ pick, Enter or Tab insert, Esc
-  closes. The API list comes from the script engine itself (`editor_runtime::script_api`,
-  filled by the scripting plugin), so it never drifts from what scripts can really call.
+  closes. Under the list, the selected API entry says what it does. Known names come before
+  the file's own words that match as well, and words in comments and strings are not offered.
+  The API list comes from the script engine itself (`editor_runtime::script_api`, filled by the
+  scripting plugin), so it never drifts from what scripts can really call.
+- **Script API hover (Rhai):** **Ctrl+hover** a built-in such as `play_sound`, `find` or
+  `this.translate` for a card with its signatures and what it does. The one-line docs live next
+  to the functions (`DOCS` in `crates/scripting/src/api.rs` and `physics.rs`); a test fails when
+  a new function has none, and `editor.script_api` returns them to the LLM too.
 
 ## The Code Map tab
 

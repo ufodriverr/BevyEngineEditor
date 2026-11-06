@@ -23,6 +23,20 @@ use rhai::{Dynamic, Engine, Map};
 
 use crate::{ScriptEntity, Shared, lock};
 
+/// What the physics functions do (see `api::DOCS`).
+pub(crate) const DOCS: &[(&str, &str)] = &[
+    ("velocity", "Rigid body velocity (world space); get / set."),
+    ("angular_velocity", "Rigid body spin (world space, radians per second); get / set."),
+    ("apply_impulse", "An instant change of a rigid body's momentum (world space)."),
+    ("apply_angular_impulse", "An instant change of a rigid body's spin (world space)."),
+    ("apply_force", "Push a rigid body for this frame (world space; call it every frame)."),
+    ("apply_torque", "Turn a rigid body for this frame (world space; call it every frame)."),
+    ("raycast", "Cast a ray: #{ hit, point, normal, distance, entity } (entity is () when nothing was hit); optionally an entity to ignore."),
+    ("move", "Character controller: walk in a direction this frame (world space)."),
+    ("jump", "Character controller: jump when standing on something."),
+    ("grounded", "Character controller: true while standing on something."),
+];
+
 /// Argument names for the physics functions' signatures (see `api::PARAM_NAMES`).
 pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("apply_impulse", &["impulse"]),

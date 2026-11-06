@@ -17,12 +17,14 @@ use bevy::reflect::{ReflectSerialize, TypeInfo, TypeRegistry};
 use bevy_egui::egui;
 use editor_runtime::script_api::{ApiKind, ScriptApi};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Item {
     pub label: String,
     pub insert: String,
     pub detail: String,
     pub icon: &'static str,
+    /// What it does (script API entries), shown under the list when selected.
+    pub doc: String,
 }
 
 /// A field of a reflected struct, as a script sees it in `get("C")`'s map.
@@ -45,6 +47,8 @@ pub struct Source {
     structs: HashMap<TypeId, Vec<Field>>,
     /// Function / method name → signatures, for the call hint.
     signatures: HashMap<String, Vec<String>>,
+    /// Script API name → what it does.
+    docs: HashMap<String, String>,
 }
 
 /// The struct type whose fields a script sees by name for a value of type
@@ -82,7 +86,7 @@ fn add_struct(registry: &TypeRegistry, id: TypeId, out: &mut HashMap<TypeId, Vec
             None => ty.to_string(),
         };
         let name = f.name().to_string();
-        fields.push(Field { item: Item { label: name.clone(), insert: name, detail, icon: "◆" }, nested });
+        fields.push(Field { item: Item { label: name.clone(), insert: name, detail, icon: "◆", ..Default::default() }, nested });
     }
     out.insert(id, fields);
 }
@@ -100,13 +104,22 @@ const CALLBACKS: &[(&str, &str)] = &[
 ];
 
 impl Source {
+    /// A script API name's signatures and doc (the Code tab's hover card).
+    pub fn api_info(&self, name: &str) -> Option<(&[String], &str)> {
+        let sigs = self.signatures.get(name)?;
+        Some((sigs.as_slice(), self.docs.get(name).map_or("", String::as_str)))
+    }
+
     pub fn build(world: &World) -> Self {
         let mut s = Source::default();
         if let Some(api) = world.get_resource::<ScriptApi>() {
             for e in &api.entries {
                 s.signatures.entry(e.name.clone()).or_default().extend(e.signatures.iter().cloned());
+                if !e.doc.is_empty() {
+                    s.docs.insert(e.name.clone(), e.doc.clone());
+                }
                 let detail = e.signatures.join("  |  ");
-                let item = |insert: String, icon| Item { label: e.name.clone(), insert, detail: detail.clone(), icon };
+                let item = |insert: String, icon| Item { label: e.name.clone(), insert, detail: detail.clone(), icon, doc: e.doc.clone() };
                 match e.kind {
                     ApiKind::Function => s.functions.push(item(format!("{}(", e.name), "ƒ")),
                     ApiKind::Method => s.members.push(item(format!("{}(", e.name), "ƒ")),
@@ -115,14 +128,14 @@ impl Source {
             }
         }
         for k in KEYWORDS {
-            s.functions.push(Item { label: k.to_string(), insert: k.to_string(), detail: "keyword".into(), icon: "·" });
+            s.functions.push(Item { label: k.to_string(), insert: k.to_string(), detail: "keyword".into(), icon: "·", ..Default::default() });
         }
         for (name, doc) in CALLBACKS {
-            s.functions.push(Item { label: name.to_string(), insert: name.to_string(), detail: doc.to_string(), icon: "↺" });
+            s.functions.push(Item { label: name.to_string(), insert: name.to_string(), detail: doc.to_string(), icon: "↺", ..Default::default() });
         }
         if let Some(reg) = world.get_resource::<editor_runtime::SceneComponentRegistry>() {
             for c in &reg.entries {
-                s.components.push(Item { label: c.name.clone(), insert: c.name.clone(), detail: format!("component · {}", c.category), icon: "▣" });
+                s.components.push(Item { label: c.name.clone(), insert: c.name.clone(), detail: format!("component · {}", c.category), icon: "▣", ..Default::default() });
             }
         }
         // `get("…")` takes any reflected component, by short name or type path.
@@ -331,16 +344,29 @@ pub fn suggest(source: &Source, text: &str, cursor: usize) -> Option<(usize, Vec
         Context::Component => source.components.clone(),
         Context::Plain => {
             let mut v = source.functions.clone();
-            // Words already in the file (variables, fns), except the one being typed.
+            // Words of the file's code (variables, fns; not comments or strings),
+            // except the one being typed.
             let mut seen = std::collections::HashSet::new();
             let typed_at = start;
             let mut i = 0;
             while i < chars.len() {
-                if is_word(chars[i]) && (i == 0 || !is_word(chars[i - 1])) {
+                let next = chars.get(i + 1).copied();
+                if chars[i] == '/' && next == Some('/') {
+                    i = (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len());
+                } else if chars[i] == '/' && next == Some('*') {
+                    i = (i + 2..chars.len().saturating_sub(1)).find(|&j| chars[j] == '*' && chars[j + 1] == '/').map_or(chars.len(), |j| j + 2);
+                } else if chars[i] == '"' || chars[i] == '`' {
+                    let quote = chars[i];
+                    let mut j = i + 1;
+                    while j < chars.len() && chars[j] != quote {
+                        j += if chars[j] == '\\' { 2 } else { 1 };
+                    }
+                    i = j + 1;
+                } else if is_word(chars[i]) && (i == 0 || !is_word(chars[i - 1])) {
                     let j = (i..chars.len()).find(|&j| !is_word(chars[j])).unwrap_or(chars.len());
                     let w: String = chars[i..j].iter().collect();
                     if i != typed_at && w.chars().count() >= 3 && !w.starts_with(|c: char| c.is_ascii_digit()) && seen.insert(w.clone()) {
-                        v.push(Item { label: w.clone(), insert: w, detail: "in this file".into(), icon: "~" });
+                        v.push(Item { label: w.clone(), insert: w, detail: "in this file".into(), icon: "~", ..Default::default() });
                     }
                     i = j;
                 } else {
@@ -367,7 +393,9 @@ pub fn suggest(source: &Source, text: &str, cursor: usize) -> Option<(usize, Vec
             Some((r, l.len(), it))
         })
         .collect();
-    ranked.sort_by(|a, b| (a.0, a.1, &a.2.label).cmp(&(b.0, b.1, &b.2.label)));
+    // Same match: known names (API, keywords, components) before the file's own words.
+    let from_file = |it: &Item| it.icon == "~";
+    ranked.sort_by(|a, b| (a.0, from_file(&a.2), a.1, &a.2.label).cmp(&(b.0, from_file(&b.2), b.1, &b.2.label)));
     let mut items: Vec<Item> = Vec::new();
     for (_, _, it) in ranked {
         if !items.iter().any(|x| x.label == it.label) {
@@ -459,7 +487,7 @@ pub fn popup(ctx: &egui::Context, st: &mut CompletionState) -> Option<Item> {
         return None;
     }
     let mut clicked = None;
-    let height = st.items.len() as f32 * 23.0 + 12.0;
+    let height = st.items.len() as f32 * 23.0 + 12.0 + if st.items.get(st.selected).is_some_and(|it| !it.doc.is_empty()) { 40.0 } else { 0.0 };
     let area = egui::Area::new(egui::Id::new("rhai_completion")).order(egui::Order::Foreground);
     let area = if st.anchor.y + height > ctx.content_rect().bottom() {
         area.pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(egui::pos2(st.anchor.x, st.line_top - 2.0))
@@ -478,6 +506,11 @@ pub fn popup(ctx: &egui::Context, st: &mut CompletionState) -> Option<Item> {
                         }
                         ui.add(egui::Label::new(egui::RichText::new(&it.detail).weak().small()).truncate());
                     });
+                }
+                // What the selected entry does.
+                if let Some(it) = st.items.get(st.selected).filter(|it| !it.doc.is_empty()) {
+                    ui.separator();
+                    ui.add(egui::Label::new(egui::RichText::new(&it.doc).small()).wrap());
                 }
             });
         });
@@ -539,7 +572,7 @@ mod tests {
     use super::*;
 
     fn source() -> Source {
-        let it = |l: &str, ins: &str| Item { label: l.into(), insert: ins.into(), detail: String::new(), icon: "" };
+        let it = |l: &str, ins: &str| Item { label: l.into(), insert: ins.into(), ..Default::default() };
         // A component `Light { intensity, shadow: Shadow { bias }, color }` (fake type ids).
         let (light, shadow) = (TypeId::of::<u8>(), TypeId::of::<u16>());
         let field = |name: &str, nested| Field { item: it(name, name), nested };
@@ -557,6 +590,7 @@ mod tests {
             signatures: [("vec3".to_string(), vec!["vec3(f64) -> Vec3".to_string(), "vec3(f64, f64, f64) -> Vec3".to_string()])]
                 .into_iter()
                 .collect(),
+            docs: [("vec3".to_string(), "A 3D vector.".to_string())].into_iter().collect(),
         }
     }
 
@@ -602,8 +636,10 @@ mod tests {
         assert_eq!(labels("// ve"), None, "not in comments");
         assert_eq!(labels("print(\"ve"), None, "not in strings");
         assert_eq!(labels("x = 1"), None, "one letter is not enough");
-        // Words from the file.
+        // Words from the file's code, after the known names that match as well.
         assert_eq!(labels("let speed = 1;\nlet t = spe"), Some(vec!["speed".to_string()]));
+        assert_eq!(labels("let speed = 1; // speedometer\nprint(\"speedy\");\n/* speeding */ let t = spe"), Some(vec!["speed".to_string()]));
+        assert_eq!(labels("let vec = 1;\nlet v = ve"), Some(vec!["vec3".to_string(), "vec".to_string()]));
     }
 
     #[test]

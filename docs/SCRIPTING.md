@@ -34,7 +34,9 @@ Console (once per error).
   and properties, functions such as `vec3`, `find`, `send`), component names in
   `get("…")`, a component's fields after `this.get("PointLight").` (also on a
   variable assigned one, and on nested structs, with each field's type and doc
-  line), keywords and words already in the file; Enter or Tab inserts. Inside a
+  line), keywords and words already in the file; Enter or Tab inserts. The
+  selected entry's doc shows under the list, and **Ctrl+hover** on a built-in
+  (`play_sound`, `this.look_at`…) shows its signatures and what it does. Inside a
   call's parentheses a hint shows its signatures with the current argument
   underlined. `editor.script_api` lists the same API (with signatures) for an
   LLM.

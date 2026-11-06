@@ -31,7 +31,7 @@ pub fn m_script_api(world: &mut World, params: Option<Value>) -> Result<Value, S
         .entries
         .iter()
         .filter(|e| filter.as_ref().is_none_or(|f| e.name.to_lowercase().contains(f.as_str())))
-        .map(|e| json!({ "name": e.name, "kind": kind(e.kind), "on": e.receiver, "signatures": e.signatures }))
+        .map(|e| json!({ "name": e.name, "kind": kind(e.kind), "on": e.receiver, "signatures": e.signatures, "doc": e.doc }))
         .collect();
     Ok(json!({
         "entries": entries,

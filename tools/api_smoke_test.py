@@ -654,6 +654,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("script_api", ("vec3", "function") in names and ("rotate_y", "method") in names and ("position", "property") in names, f"{r['count']} entries")
         rot = call("script_api", {"filter": "rotate_y"})["entries"]
         ok("script_api", rot and rot[0]["on"] == "Entity" and rot[0]["signatures"] == ["rotate_y(degrees: f64)"], f"signature with argument names {rot}")
+        ok("script_api", all(e.get("doc") for e in r["entries"]), "every entry says what it does (doc)")
     step("script_api", script_api)
 
     def ui_find():
