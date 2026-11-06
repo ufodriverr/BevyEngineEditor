@@ -75,6 +75,9 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
         } else if crate::ui::assets::is_script(&name) {
             ui.weak("A Rhai script. Drag it onto an object to attach it.");
         } else if editor_shaders::is_shader_file(&name) {
+            if let Some(err) = world.get_resource::<crate::shader_errors::ShaderErrors>().and_then(|e| e.by_file.get(rel)).cloned() {
+                shader_error_line(ui, s, &path, &err);
+            }
             crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Shader(rel.to_string()));
             ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
         }
@@ -114,4 +117,16 @@ pub(super) fn image_preview(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
     let w = ui.available_width().min(320.0);
     let h = w * size.y as f32 / size.x.max(1) as f32;
     ui.image((*tex, egui::vec2(w, h)));
+}
+
+/// "⛔ Doesn't compile, line 25: …" with a button that opens the line.
+pub(super) fn shader_error_line(ui: &mut egui::Ui, s: &mut EditorUiState, file: &std::path::Path, err: &crate::shader_errors::ShaderError) {
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(egui::Color32::from_rgb(235, 100, 90), format!("⛔ Doesn't compile, line {}: {}", err.line, err.message))
+            .on_hover_text(egui::RichText::new(&err.details).monospace());
+        if ui.small_button("Open").on_hover_text("Open the line in the Code tab").clicked() {
+            let (p, l) = (file.to_path_buf(), err.line as usize);
+            s.queue(move |w| crate::ui::code::request_open(w, p, l));
+        }
+    });
 }

@@ -743,6 +743,15 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.shader_errors",
+        help: "WGSL shaders in the assets folder that don't compile (read from the render log): the file, line, \
+               column and error, plus the full message with the source excerpt. Bevy compiles a shader when                something using it is drawn (an object in view, or its preview in the Inspector), so that is when                an error shows up. An error stays until its file is \
+               saved again (Bevy logs nothing when a shader compiles), so after fixing a shader wait a moment and \
+               check again. Returns {count, errors: [{path, line, column, message, details}]}.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.script_api",
         help: "What Rhai scripts can call, read from the script engine itself: functions (vec3, find, spawn, send, \
                time…), methods and properties of entities (`this.rotate_y(..)`, `this.position`) and vectors, each \

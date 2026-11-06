@@ -446,6 +446,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.code_map", crate::remote_code::m_code_map),
     ("editor.search", crate::remote_code::m_search),
     ("editor.script_api", crate::remote_code::m_script_api),
+    ("editor.shader_errors", crate::shader_errors::m_shader_errors),
     ("editor.script_breakpoints", crate::script_debugger::m_script_breakpoints),
     ("editor.script_debug", crate::script_debugger::m_script_debug),
     ("editor.read_source", crate::remote_code::m_read_source),
