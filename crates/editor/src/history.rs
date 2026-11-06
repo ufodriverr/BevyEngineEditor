@@ -17,10 +17,27 @@ use crate::state::{EditorState, Selection};
 
 const MAX_HISTORY: usize = 200;
 
+/// One undo step.
+enum Step {
+    /// The scene before (on the undo stack) or after (redo) the edit.
+    Scene { label: String, snapshot: String },
+    /// An asset file edited from the editor (a material): its text before and
+    /// after, relative to assets/. Undo writes `before`, redo `after`.
+    File { label: String, rel: String, before: String, after: String },
+}
+
+impl Step {
+    fn label(&self) -> &str {
+        match self {
+            Step::Scene { label, .. } | Step::File { label, .. } => label,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct History {
-    undo: Vec<(String, String)>,
-    redo: Vec<(String, String)>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     /// Snapshot of the scene as of the last commit.
     current: String,
     /// Snapshot at the last save/load (for the "unsaved changes" marker).
@@ -54,11 +71,11 @@ impl History {
     }
 
     pub fn undo_label(&self) -> Option<&str> {
-        self.undo.last().map(|(l, _)| l.as_str())
+        self.undo.last().map(Step::label)
     }
 
     pub fn redo_label(&self) -> Option<&str> {
-        self.redo.last().map(|(l, _)| l.as_str())
+        self.redo.last().map(Step::label)
     }
 
     pub fn undo_count(&self) -> usize {
@@ -136,12 +153,32 @@ pub fn commit(world: &mut World, label: &str) {
         return;
     }
     let prev = std::mem::replace(&mut h.current, snap);
-    h.undo.push((label.to_string(), prev));
-    if h.undo.len() > MAX_HISTORY {
-        h.undo.remove(0);
-    }
-    h.redo.clear();
+    h.push(Step::Scene { label: label.to_string(), snapshot: prev });
     h.update_dirty();
+}
+
+impl History {
+    fn push(&mut self, step: Step) {
+        self.undo.push(step);
+        if self.undo.len() > MAX_HISTORY {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+}
+
+/// Record an asset file the editor just wrote (`before` -> `after`) as an
+/// undo step, in order with the scene edits.
+pub fn push_file_step(world: &mut World, label: &str, rel: &str, before: String, after: String) {
+    world.resource_mut::<History>().push(Step::File { label: label.to_string(), rel: rel.to_string(), before, after });
+}
+
+/// Write an asset file for undo / redo and show the change at once.
+fn write_asset_file(world: &mut World, rel: &str, text: &str) -> Result<(), String> {
+    let root = crate::project_ops::assets_dir(world)?;
+    std::fs::write(root.join(rel), text).map_err(|e| format!("could not write {rel}: {e}"))?;
+    crate::material_ops::file_restored(world, rel, text);
+    Ok(())
 }
 
 /// Exclusive system: perform a requested commit once the user let go of the mouse.
@@ -224,14 +261,24 @@ pub fn undo(world: &mut World) -> Result<String, String> {
     if world.resource::<History>().pending.is_some() {
         commit(world, "edit");
     }
-    let Some((label, snap)) = world.resource_mut::<History>().undo.pop() else {
+    crate::material_ops::flush_now(world);
+    let Some(step) = world.resource_mut::<History>().undo.pop() else {
         return Err("nothing to undo".into());
+    };
+    let (label, snap) = match step {
+        Step::Scene { label, snapshot } => (label, snapshot),
+        Step::File { label, rel, before, after } => {
+            write_asset_file(world, &rel, &before)?;
+            let out = label.clone();
+            world.resource_mut::<History>().redo.push(Step::File { label, rel, before, after });
+            return Ok(out);
+        }
     };
     let current = world.resource::<History>().current.clone();
     let back_to_saved = world.resource::<History>().saved == snap;
     let now = apply_snapshot(world, &snap)?;
     let mut h = world.resource_mut::<History>();
-    h.redo.push((label.clone(), current));
+    h.redo.push(Step::Scene { label: label.clone(), snapshot: current });
     // Re-created objects get new ids, so the text can differ from the saved
     // snapshot although the scene is the saved one (undoing a delete).
     if back_to_saved {
@@ -246,14 +293,23 @@ pub fn redo(world: &mut World) -> Result<String, String> {
     if !editing(world) {
         return Err("redo is only available while editing".into());
     }
-    let Some((label, snap)) = world.resource_mut::<History>().redo.pop() else {
+    let Some(step) = world.resource_mut::<History>().redo.pop() else {
         return Err("nothing to redo".into());
+    };
+    let (label, snap) = match step {
+        Step::Scene { label, snapshot } => (label, snapshot),
+        Step::File { label, rel, before, after } => {
+            write_asset_file(world, &rel, &after)?;
+            let out = label.clone();
+            world.resource_mut::<History>().undo.push(Step::File { label, rel, before, after });
+            return Ok(out);
+        }
     };
     let current = world.resource::<History>().current.clone();
     let back_to_saved = world.resource::<History>().saved == snap;
     let now = apply_snapshot(world, &snap)?;
     let mut h = world.resource_mut::<History>();
-    h.undo.push((label.clone(), current));
+    h.undo.push(Step::Scene { label: label.clone(), snapshot: current });
     if back_to_saved {
         h.saved = now.clone();
     }

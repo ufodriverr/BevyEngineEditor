@@ -359,6 +359,26 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: true,
     },
     MethodSpec {
+        name: "editor.edit_material_file",
+        help: "Change a shared material file (*.material.ron, like Unity's .mat): every object using it updates. Only \
+               the given properties change. The file is written at once and the change is one undo step (editor.undo \
+               writes the old file back). Returns {path, material, objects_using_it}. To change one object only, use \
+               editor.set_material.",
+        params_schema: schema!({
+            "path": string!("Material file relative to assets/, e.g. 'materials/gold.material.ron'."),
+            "color": color!("Base color."),
+            "metallic": number!("0 (dielectric) .. 1 (metal)."),
+            "roughness": number!("Perceptual roughness 0 (mirror) .. 1 (matte)."),
+            "emissive": color!("Emitted light color (black = none)."),
+            "emissive_strength": number!("Multiplier for emissive."),
+            "texture": r#"{"type":["string","null"],"description":"Base color texture relative to assets/; empty string or null removes it."}"#,
+            "unlit": boolean!("Ignore lighting (flat color)."),
+            "transparent": boolean!("Alpha blending on."),
+            "double_sided": boolean!("Render back faces too."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.component_types",
         help: "Component types that can be added: [{name, type_path, category, default}] where default is the default \
                value in reflect JSON (a template for set_component). By default only scene-friendly components; \

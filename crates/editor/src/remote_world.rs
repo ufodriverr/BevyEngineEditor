@@ -726,6 +726,123 @@ fn material_spec_json(m: &MaterialSpec) -> Value {
     })
 }
 
+/// The material properties a call wants changed (`editor.set_material`,
+/// `editor.edit_material_file`); `None` = leave as is.
+#[derive(Clone, Default)]
+pub struct MaterialChanges {
+    color: Option<Color>,
+    emissive: Option<Color>,
+    metallic: Option<f32>,
+    roughness: Option<f32>,
+    strength: Option<f32>,
+    texture: Option<String>,
+    unlit: Option<bool>,
+    transparent: Option<bool>,
+    double_sided: Option<bool>,
+}
+
+impl MaterialChanges {
+    pub fn from_params(params: &Option<Value>) -> Result<Self, String> {
+        let mut c = Self {
+            color: p(params, "color").map(json_color).transpose()?,
+            emissive: p(params, "emissive").map(json_color).transpose()?,
+            metallic: p_f32(params, "metallic"),
+            roughness: p_f32(params, "roughness"),
+            strength: p_f32(params, "emissive_strength"),
+            texture: params
+                .as_ref()
+                .and_then(|v| v.get("texture"))
+                .map(|v| v.as_str().unwrap_or("").trim().replace('\\', "/")),
+            unlit: p_bool(params, "unlit"),
+            transparent: p_bool(params, "transparent"),
+            double_sided: p_bool(params, "double_sided"),
+        };
+        if c.color.is_none()
+            && c.emissive.is_none()
+            && c.metallic.is_none()
+            && c.roughness.is_none()
+            && c.strength.is_none()
+            && c.texture.is_none()
+            && c.unlit.is_none()
+            && c.transparent.is_none()
+            && c.double_sided.is_none()
+        {
+            return Err("nothing to change: pass color, metallic, roughness, emissive, emissive_strength, texture, unlit, transparent or double_sided".into());
+        }
+        // A see-through color turns blending on unless said otherwise.
+        if c.transparent.is_none() && c.color.is_some_and(|c| c.alpha() < 1.0) {
+            c.transparent = Some(true);
+        }
+        Ok(c)
+    }
+
+    pub fn apply(&self, spec: &mut MaterialSpec, warnings: &mut Vec<String>) {
+        if let Some(c) = self.color {
+            spec.base_color = c;
+        }
+        if let Some(v) = self.metallic {
+            spec.metallic = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = self.roughness {
+            spec.roughness = v.clamp(0.0, 1.0);
+        }
+        if let Some(c) = self.emissive {
+            spec.emissive = c;
+        }
+        if let Some(v) = self.strength {
+            spec.emissive_strength = v.max(0.0);
+        }
+        if let Some(t) = &self.texture {
+            spec.texture = t.clone();
+        }
+        if let Some(v) = self.unlit {
+            spec.unlit = v;
+        }
+        if let Some(v) = self.transparent {
+            spec.transparent = v;
+        }
+        if let Some(v) = self.double_sided {
+            spec.double_sided = v;
+        }
+        let em = spec.emissive.to_linear();
+        if self.strength.is_some() && self.emissive.is_none() && em.red + em.green + em.blue == 0.0 {
+            warnings.push("emissive is black, so emissive_strength has no effect; also pass 'emissive'".into());
+        }
+    }
+}
+
+/// `editor.edit_material_file`: change a shared `.material.ron` (every object
+/// using it updates); written at once, one undo step.
+pub fn m_edit_material_file(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let rel = p_str(&params, "path").ok_or("'path' is required (a .material.ron under assets/)")?.trim().replace('\\', "/");
+    if !editor_runtime::material_asset::is_material_file(&rel) {
+        return Err(format!("'{rel}' is not a material file (*.material.ron)"));
+    }
+    let root = crate::project_ops::assets_dir(world)?;
+    if !root.join(&rel).exists() {
+        return Err(format!("'{rel}' was not found under assets/ (see editor.list_assets)"));
+    }
+    let changes = MaterialChanges::from_params(&params)?;
+    let mut spec = match crate::material_ops::current(world, &rel) {
+        Some(s) => s,
+        // Not loaded by the asset server yet: read the file itself.
+        None => {
+            let text = std::fs::read_to_string(root.join(&rel)).map_err(|e| e.to_string())?;
+            editor_runtime::material_asset::material_from_ron(&text)?
+        }
+    };
+    let mut warnings = Vec::new();
+    changes.apply(&mut spec, &mut warnings);
+    crate::material_ops::edit(world, &rel, spec.clone());
+    crate::material_ops::flush_now(world);
+    let users = crate::material_ops::users(world, &rel).len();
+    let mut out = json!({ "path": rel, "material": material_spec_json(&spec), "objects_using_it": users });
+    if !warnings.is_empty() {
+        out["warnings"] = json!(warnings);
+    }
+    Ok(out)
+}
+
 pub fn m_set_material(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let e = entity_param(world, &params)?;
     // Use a shared material file (every object using it changes when the file does).
@@ -745,33 +862,9 @@ pub fn m_set_material(world: &mut World, params: Option<Value>) -> Result<Value,
         return Ok(json!({ "entity": entity_ref_json(world, e), "material_asset": asset, "objects_using_it": users,
                           "hint": "edit the .material.ron file to change every object that uses it" }));
     }
-    let color = p(&params, "color").map(json_color).transpose()?;
-    let emissive = p(&params, "emissive").map(json_color).transpose()?;
-    let metallic = p_f32(&params, "metallic");
-    let roughness = p_f32(&params, "roughness");
-    let strength = p_f32(&params, "emissive_strength");
-    let texture: Option<String> = params
-        .as_ref()
-        .and_then(|v| v.get("texture"))
-        .map(|v| v.as_str().unwrap_or("").trim().replace('\\', "/"));
-    let unlit = p_bool(&params, "unlit");
-    let mut transparent = p_bool(&params, "transparent");
-    let double_sided = p_bool(&params, "double_sided");
-    if color.is_none()
-        && emissive.is_none()
-        && metallic.is_none()
-        && roughness.is_none()
-        && strength.is_none()
-        && texture.is_none()
-        && unlit.is_none()
-        && transparent.is_none()
-        && double_sided.is_none()
-    {
-        return Err("nothing to change: pass color, metallic, roughness, emissive, emissive_strength, texture, unlit, transparent or double_sided".into());
-    }
-    if transparent.is_none() && color.is_some_and(|c| c.alpha() < 1.0) {
-        transparent = Some(true);
-    }
+    let changes = MaterialChanges::from_params(&params)?;
+    let MaterialChanges { color, emissive, metallic, roughness, strength, texture, unlit, transparent, double_sided } =
+        changes.clone();
     let label = ops::entity_label(world, e);
     if world.get::<UsesCustomMaterial>(e).is_some() {
         return Err(format!(
@@ -798,37 +891,7 @@ pub fn m_set_material(world: &mut World, params: Option<Value>) -> Result<Value,
     // Scene objects: edit the saved MaterialSpec (the runtime rebuilds the StandardMaterial).
     if world.get::<MaterialSpec>(e).is_some() || world.get::<MeshPrimitive>(e).is_some() {
         let mut spec = world.get::<MaterialSpec>(e).cloned().unwrap_or_default();
-        if let Some(c) = color {
-            spec.base_color = c;
-        }
-        if let Some(v) = metallic {
-            spec.metallic = v.clamp(0.0, 1.0);
-        }
-        if let Some(v) = roughness {
-            spec.roughness = v.clamp(0.0, 1.0);
-        }
-        if let Some(c) = emissive {
-            spec.emissive = c;
-        }
-        if let Some(v) = strength {
-            spec.emissive_strength = v.max(0.0);
-        }
-        if let Some(t) = &texture {
-            spec.texture = t.clone();
-        }
-        if let Some(v) = unlit {
-            spec.unlit = v;
-        }
-        if let Some(v) = transparent {
-            spec.transparent = v;
-        }
-        if let Some(v) = double_sided {
-            spec.double_sided = v;
-        }
-        let em = spec.emissive.to_linear();
-        if strength.is_some() && emissive.is_none() && em.red + em.green + em.blue == 0.0 {
-            warnings.push("emissive is black, so emissive_strength has no effect; also pass 'emissive'".into());
-        }
+        changes.apply(&mut spec, &mut warnings);
         world.entity_mut(e).insert(spec.clone());
         let mut out = json!({ "entity": entity_ref_json(world, e), "material": material_spec_json(&spec), "saved_in_scene": true });
         if !warnings.is_empty() {

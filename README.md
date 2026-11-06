@@ -28,8 +28,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   work as in the list.
 * **Material assets** – `.material.ron` files shared by every object that uses
   them, like Unity's `.mat`: ➕ Material in Assets, drag one onto an object,
-  click it to edit it in the Inspector (all users update live), with a live 3D
-  preview (sphere or cube, drag to turn; `.wgsl` shaders get one too). See
+  click it to edit it in the Inspector (all users update live; Ctrl+Z undoes
+  it like any edit), with a live 3D preview (sphere or cube, drag to turn;
+  `.wgsl` shaders get one too). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#sharedmaterial--editor_runtimematerial_assetsharedmaterial).
 * **Custom shaders** – a ShaderMaterial component gives any object its own WGSL
   file, hot reloaded on save, with a small prelude and sample shaders

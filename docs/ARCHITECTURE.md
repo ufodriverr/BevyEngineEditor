@@ -155,7 +155,11 @@ reports the real entity tree.
 
 * **Undo/redo** stores a RON snapshot of the scene after every committed edit
   (`editor/src/history.rs`). Restoring keeps the ids of entities that still
-  exist, so selections and the LLM's entity ids survive undo.
+  exist, so selections and the LLM's entity ids survive undo. Asset files the
+  editor writes (material edits from the Inspector or `editor.edit_material_file`)
+  are steps on the same stack, in order with scene edits: the file's text before
+  and after, so undo writes the original back exactly (comments included) and
+  the loaded material updates at once.
 * **Snapshots scale with the edit, not the scene** (`runtime/src/snapshot.rs`):
   a cache keeps each entity's text and re-serializes only entities whose saved
   components changed (Bevy change ticks; the archetype catches added/removed

@@ -362,6 +362,37 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("set_material", "nothing to change" in call_err("set_material", {"entity": "SmokeCube"}), "error for no properties")
     step("set_material", set_material)
 
+    def edit_material_file():
+        # A throwaway copy of a sample material, removed again below.
+        rel = "materials/_smoke_test.material.ron"
+        src = os.path.join(assets_dir, "materials", "gold.material.ron")
+        dst = os.path.join(assets_dir, *rel.split("/"))
+        with open(src, encoding="utf-8", newline="") as f:
+            original = "// smoke test copy: comments must survive undo\n" + f.read()
+        with open(dst, "w", encoding="utf-8", newline="") as f:
+            f.write(original)
+        try:
+            steps = call("info")["undo_steps"]
+            r = call("edit_material_file", {"path": rel, "color": "#20ff60", "roughness": 0.9})
+            ok("edit_material_file", r["material"]["color"]["hex"].lower().startswith("#20ff60") and r["material"]["roughness"] == 0.9, f"{r}")
+            with open(dst, encoding="utf-8", newline="") as f:
+                written = f.read()
+            ok("edit_material_file", written != original and "0.9" in written, "file written at once")
+            ok("edit_material_file", call("info")["undo_steps"] == steps + 1, "one undo step")
+            u = call("undo")
+            with open(dst, encoding="utf-8", newline="") as f:
+                ok("edit_material_file", f.read() == original, f"undo ({u}) restored the exact file, comment included")
+            call("redo")
+            with open(dst, encoding="utf-8", newline="") as f:
+                ok("edit_material_file", f.read() == written, "redo wrote the edit again")
+            call("undo")
+            ok("edit_material_file", "not a material" in call_err("edit_material_file", {"path": "scenes/x.scn.ron", "color": "red"}), "wrong file type error")
+            ok("edit_material_file", "nothing to change" in call_err("edit_material_file", {"path": rel}), "no properties error")
+        finally:
+            if os.path.exists(dst):
+                os.remove(dst)
+    step("edit_material_file", edit_material_file)
+
     # --- hierarchy ---------------------------------------------------------------
     def duplicate():
         r = call("duplicate", {"entity": "SmokeGroup"})

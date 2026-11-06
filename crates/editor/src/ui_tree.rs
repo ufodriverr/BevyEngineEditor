@@ -193,21 +193,26 @@ pub fn widgets(world: &World) -> Result<Vec<UiWidget>, String> {
 
 /// How well `w` matches `query` (lower is better), `None` = no match.
 pub fn match_rank(w: &UiWidget, query: &str) -> Option<u8> {
-    let q = query.trim().to_lowercase();
+    let query = query.trim();
+    let q = query.to_lowercase();
     let fields = [Some(w.text.as_str()), w.value.as_deref(), w.placeholder.as_deref()];
     let best = fields
         .iter()
         .flatten()
-        .filter_map(|f| {
-            let f = f.to_lowercase();
+        .filter_map(|original| {
             // Icons in front ("▶ Play") do not count against an exact match.
-            let bare = f.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string();
-            if f == q || bare == q {
+            let bare_original = original.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+            let f = original.to_lowercase();
+            let bare = bare_original.to_lowercase();
+            if *original == query || bare_original == query {
+                // Same capitals too: "Assets" is the tab, not the "assets" folder.
                 Some(0)
-            } else if bare.starts_with(&q) {
+            } else if f == q || bare == q {
                 Some(1)
-            } else if f.contains(&q) {
+            } else if bare.starts_with(&q) {
                 Some(2)
+            } else if f.contains(&q) {
+                Some(3)
             } else {
                 None
             }
@@ -258,6 +263,10 @@ mod tests {
         assert_eq!(resolve(&ws, "play", None, None).unwrap().text, "▶ Play", "exact match despite the icon");
         assert_eq!(resolve(&ws, "Paus", None, None).unwrap().text, "Pause");
         assert!(resolve(&ws, "Stop", None, None).unwrap_err().contains("no visible widget"));
+        // Same capitals break a tie between exact matches.
+        let tabs = vec![w("button", "📁 Assets", 340.0, 641.0), w("button", "assets", 320.0, 666.0)];
+        assert_eq!(resolve(&tabs, "Assets", None, None).unwrap().text, "📁 Assets");
+        assert_eq!(resolve(&tabs, "assets", None, None).unwrap().text, "assets");
         // Two equal matches: ambiguous unless an index or role picks one.
         let ws = vec![w("button", "Ball", 40.0, 236.0), w("text_input", "Ball", 1100.0, 82.0)];
         assert_eq!(resolve(&ws, "Ball", None, None).unwrap().role, "button", "a button ranks above a field holding the same text");
