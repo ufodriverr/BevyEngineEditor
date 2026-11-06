@@ -1,0 +1,9 @@
+[package]
+name = "editor_shaders"
+version.workspace = true
+edition.workspace = true
+description = "Unity-style custom WGSL shaders for Bevy Engine Editor scene objects (one .wgsl file per object, hot reloaded)."
+
+[dependencies]
+bevy = { workspace = true, features = ["3d"] }
+editor_runtime = { workspace = true }
