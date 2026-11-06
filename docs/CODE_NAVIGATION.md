@@ -114,7 +114,8 @@ same-named fn in another crate is not picked (`code_map.rs::resolve_system`).
 
 Ctrl+K (or Edit ▸ Search…) opens one search box for scene objects, asset files, code symbols
 (structs, fns, plugins, Rhai and WGSL fns from the index) and editor commands. Ranking is exact >
-prefix > word prefix > substring > fuzzy (only on names); `>` limits it to commands, `o:` objects,
+prefix > word prefix > substring > fuzzy (only on names); among code symbols, ones in test files
+come last and types / plugins before functions, the query's exact case first. `>` limits it to commands, `o:` objects,
 `a:` assets, `c:` code. ↑ / ↓ and Enter: an object is selected and framed, a code symbol opens in
 the Code tab at its line, a scene opens, a script or shader opens in the Code tab, any other asset
 is shown in the Inspector and the Assets panel. `editor.search` returns the same results

@@ -3,6 +3,8 @@
 //!
 //! Ranking: exact > prefix > word prefix > substring > fuzzy subsequence,
 //! leading icons ignored; ties go to commands, then objects, assets, code.
+//! Among code symbols: test files last, then types and plugins before
+//! functions before the rest, then the exact case of the query, then shorter.
 //! A prefix narrows the search: `>` commands, `o:` objects, `a:` assets,
 //! `c:` code. The asset file list is cached and refreshed at most every few
 //! seconds; code comes from the source index.
@@ -57,7 +59,8 @@ pub struct Hit {
     pub title: String,
     pub detail: String,
     pub target: Target,
-    rank: (u8, Kind, usize),
+    /// (match quality, kind, tie-break within the kind, title length)
+    rank: (u8, Kind, u8, usize),
 }
 
 /// How well `text` matches `q` (lowercase); lower is better.
@@ -181,6 +184,12 @@ pub fn search(
     limit: usize,
 ) -> Vec<Hit> {
     let (prefix_kind, q) = parse_query(query);
+    // The query as typed (for the exact-case tie-break of code symbols).
+    let typed = {
+        let t = query.trim_start();
+        let t = ["o:", "a:", "c:", ">"].iter().find_map(|p| t.strip_prefix(p)).unwrap_or(t);
+        t.trim().to_string()
+    };
     let wants = |k: Kind| match (prefix_kind, only) {
         (Some(p), _) => p == k,
         (None, Some(list)) => list.contains(&k),
@@ -191,14 +200,14 @@ pub fn search(
         return Vec::new();
     }
     let mut hits: Vec<Hit> = Vec::new();
-    let push = |hits: &mut Vec<Hit>, kind: Kind, s: u8, title: String, detail: String, target: Target| {
+    let push = |hits: &mut Vec<Hit>, kind: Kind, s: u8, tie: u8, title: String, detail: String, target: Target| {
         let len = title.len();
-        hits.push(Hit { kind, title, detail, target, rank: (s, kind, len) });
+        hits.push(Hit { kind, title, detail, target, rank: (s, kind, tie, len) });
     };
     if wants(Kind::Command) {
         for (i, (title, detail)) in commands.iter().enumerate() {
             if let Some(s) = score(title, &q) {
-                push(&mut hits, Kind::Command, s, title.to_string(), detail.to_string(), Target::Command(i));
+                push(&mut hits, Kind::Command, s, 0, title.to_string(), detail.to_string(), Target::Command(i));
             }
         }
     }
@@ -213,7 +222,7 @@ pub fn search(
         found.sort_by(|a, b| (a.0, a.2.len()).cmp(&(b.0, b.2.len())));
         for (s, e, name) in found.into_iter().take(PER_KIND) {
             let path = object_path(world, e);
-            push(&mut hits, Kind::Object, s, name, path, Target::Object(e));
+            push(&mut hits, Kind::Object, s, 0, name, path, Target::Object(e));
         }
     }
     if wants(Kind::Asset) {
@@ -236,7 +245,7 @@ pub fn search(
             found.sort_by(|a, b| (a.0, a.1.len()).cmp(&(b.0, b.1.len())));
             for (s, rel) in found.into_iter().take(PER_KIND) {
                 let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
-                push(&mut hits, Kind::Asset, s, name, rel.clone(), Target::Asset { rel: rel.clone(), path: root.join(rel) });
+                push(&mut hits, Kind::Asset, s, 0, name, rel.clone(), Target::Asset { rel: rel.clone(), path: root.join(rel) });
             }
         }
     }
@@ -244,7 +253,8 @@ pub fn search(
         && let Some(index) = index
         && !q.is_empty()
     {
-        for i in index.search(&q, None, PER_KIND * 2) {
+        let mut code: Vec<Hit> = Vec::new();
+        for i in index.search(&q, None, PER_KIND * 5) {
             let sym = &index.symbols[i as usize];
             if matches!(sym.kind, SymbolKind::SystemReg | SymbolKind::PluginReg | SymbolKind::Impl) {
                 continue;
@@ -253,20 +263,42 @@ pub fn search(
             let file = &index.files[sym.file as usize];
             let title = if sym.container.is_empty() { sym.name.clone() } else { format!("{}::{}", sym.container, sym.name) };
             let detail = format!("{} · {}:{}", sym.kind.name(), file.rel, sym.line);
-            push(&mut hits, Kind::Code, s, title, detail, Target::Code { path: file.path.clone(), line: sym.line });
-            if hits.iter().filter(|h| h.kind == Kind::Code).count() >= PER_KIND {
-                break;
-            }
+            let tie = code_tie(sym.kind, &file.rel, sym.name == typed);
+            push(&mut code, Kind::Code, s, tie, title, detail, Target::Code { path: file.path.clone(), line: sym.line });
         }
+        code.sort_by(|a, b| a.rank.cmp(&b.rank));
+        hits.extend(code.into_iter().take(PER_KIND));
     }
     hits.sort_by(|a, b| a.rank.cmp(&b.rank));
     hits.truncate(limit);
     hits
 }
 
+/// Within equally good code matches: test files last, types and plugins
+/// before functions before the rest, the query's exact case first.
+fn code_tie(kind: SymbolKind, rel: &str, exact_case: bool) -> u8 {
+    let rel = rel.replace('\\', "/");
+    let test = rel.contains("/tests/") || rel.ends_with("_test.rs") || rel.ends_with("/tests.rs");
+    let kind_rank = match kind {
+        SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Trait | SymbolKind::Type | SymbolKind::Plugin => 0,
+        SymbolKind::Fn => 1,
+        _ => 2,
+    };
+    (test as u8) * 8 + kind_rank * 2 + (!exact_case) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_ties_prefer_types_outside_tests() {
+        let s = |k, rel: &str, exact| code_tie(k, rel, exact);
+        assert!(s(SymbolKind::Struct, "game/src/inventory.rs", true) < s(SymbolKind::Fn, "game/src/inventory.rs", true));
+        assert!(s(SymbolKind::Struct, "a/src/x.rs", false) < s(SymbolKind::Fn, "a/src/x.rs", true), "a type before a fn");
+        assert!(s(SymbolKind::Fn, "a/src/x.rs", true) < s(SymbolKind::Fn, "a/src/x.rs", false), "exact case first");
+        assert!(s(SymbolKind::Const, "a/src/x.rs", false) < s(SymbolKind::Struct, "a/tests/x.rs", true), "tests last");
+    }
 
     #[test]
     fn ranks_and_prefixes() {
