@@ -8,3 +8,4 @@ description = "Everything a game made with the editor needs at runtime, as one p
 bevy = { workspace = true, features = ["3d"] }
 editor_runtime = { workspace = true }
 editor_scripting = { workspace = true }
+editor_gameplay = { workspace = true }
