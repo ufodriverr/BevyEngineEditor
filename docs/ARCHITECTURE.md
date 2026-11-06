@@ -168,7 +168,8 @@ instance's Inspector shows *N overrides* with **Revert** (back to the prefab)
 and **Apply** (write the instance into the prefab file: every instance gets the
 change; the file edit is an undo step); `editor.prefab_overrides` does the
 same for the LLM. Not covered yet: adding or deleting objects inside an
-instance.
+instance. Measured with 200 Lamp instances (debug build): `refresh` 1 ms per
+undo step, the per-frame system 0.04 ms.
 
 ## Undo, Play mode
 
