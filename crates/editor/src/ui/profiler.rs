@@ -26,6 +26,8 @@ pub struct WorldStats {
     visible_meshes: usize,
     lights: usize,
     active_cameras: usize,
+    undo_steps: usize,
+    undo_bytes: usize,
 }
 
 fn refresh_stats(world: &mut World, stats: &mut WorldStats) {
@@ -56,6 +58,10 @@ fn refresh_stats(world: &mut World, stats: &mut WorldStats) {
         + world.query::<&SpotLight>().iter(world).count()
         + world.query::<&DirectionalLight>().iter(world).count();
     stats.active_cameras = world.query::<&Camera>().iter(world).filter(|c| c.is_active).count();
+    if let Some(h) = world.get_resource::<crate::history::History>() {
+        stats.undo_steps = h.undo_count() + h.redo_count();
+        stats.undo_bytes = h.memory_bytes();
+    }
 }
 
 pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
@@ -156,6 +162,8 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
                 row(ui, "Archetypes", stats.archetypes.to_string());
                 row(ui, "Tables", stats.tables.to_string());
                 row(ui, "Component types", stats.component_types.to_string());
+                // Scene text the steps keep beyond the current scene (unchanged objects are shared).
+                row(ui, "Undo history", format!("{} steps, {:.1} MB", stats.undo_steps, stats.undo_bytes as f64 / 1e6));
             });
             cols[1].strong("Rendering & assets");
             egui::Grid::new("render_stats").num_columns(2).striped(true).show(&mut cols[1], |ui| {

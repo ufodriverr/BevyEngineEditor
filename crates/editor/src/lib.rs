@@ -203,6 +203,17 @@ impl Plugin for EditorPlugin {
             .add_systems(Update, session::track_window)
             .init_resource::<code_errors::CodeErrors>()
             .add_systems(Update, code_errors::collect);
+        if standalone {
+            // Like Unity, the fixed loop (FixedUpdate and avian's physics sets) runs
+            // only in Play: edit mode keeps virtual time running (shaders animate),
+            // so it ran its five schedules about 3 times per frame at 20 FPS for
+            // nothing. Paused already stops it (virtual time is paused). An attached
+            // game keeps its own loop.
+            app.configure_sets(
+                RunFixedMainLoop,
+                RunFixedMainLoopSystems::FixedMainLoop.run_if(not(in_state(editor_runtime::SimulationState::Editing))),
+            );
+        }
 
         app.insert_resource(EditorOverlay(self.overlay && !standalone));
         app.insert_resource(EditorState::new(self.mode.clone()))

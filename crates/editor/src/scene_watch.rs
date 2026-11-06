@@ -66,7 +66,7 @@ pub fn watch_scene_file(world: &mut World) {
     world.resource_mut::<SceneWatch>().stamp = Some(current);
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     // Touched but identical to what is loaded: nothing to do.
-    if crate::history::snapshot(world).is_ok_and(|s| s == text) {
+    if crate::history::snapshot(world).is_ok_and(|s| s.text() == text) {
         return;
     }
     if world.resource::<crate::history::History>().is_dirty() {

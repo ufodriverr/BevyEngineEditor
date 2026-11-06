@@ -8,12 +8,18 @@
 //! components), so an edit in a 20 000-object scene costs one entity's worth of
 //! serialization instead of the whole scene.
 //!
+//! A [`Snapshot`] keeps that text as one shared piece per entity: pieces of
+//! entities that did not change are the same allocation as in the snapshot
+//! before, so a long undo history costs about what changed per step instead of
+//! a copy of the whole scene (2.8 MB per step for 3 700 objects before).
+//!
 //! [`restore_changed`] goes the other way: it re-applies only the entities whose
 //! text differs from the live scene, and reports `None` when a full
 //! [`restore_snapshot`](crate::scene::restore_snapshot) is needed (entities that
 //! must be re-created, or a changed hierarchy order).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bevy::ecs::archetype::ArchetypeId;
 use bevy::ecs::change_detection::Tick;
@@ -36,8 +42,90 @@ pub struct SnapshotCache {
 
 struct Cached {
     archetype: ArchetypeId,
-    text: String,
+    text: Arc<str>,
 }
+
+/// A scene snapshot: the scene's RON text as one shared piece per entity (see
+/// the module docs). [`Snapshot::text`] gives the text, byte for byte what
+/// `save_scene_to_string` writes. Equal snapshots have equal text; comparing
+/// shared pieces is a pointer check.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot(Repr);
+
+#[derive(Clone, Debug)]
+enum Repr {
+    /// One piece per entity, between [`HEADER`] and [`FOOTER`].
+    Parts(Vec<Arc<str>>),
+    /// Text without that layout (an empty scene, or not a scene).
+    Text(Arc<str>),
+}
+
+impl Default for Repr {
+    fn default() -> Self {
+        Repr::Text(Arc::from(""))
+    }
+}
+
+impl Snapshot {
+    /// From scene text (split per entity when it has the usual layout).
+    pub fn from_text(text: &str) -> Self {
+        match split(text) {
+            Some(parts) => Snapshot(Repr::Parts(parts.into_iter().map(|(_, p)| Arc::from(p)).collect())),
+            None => Snapshot(Repr::Text(Arc::from(text))),
+        }
+    }
+
+    /// The scene text.
+    pub fn text(&self) -> String {
+        match &self.0 {
+            Repr::Parts(parts) => assemble(parts.iter().map(|p| &**p)),
+            Repr::Text(t) => t.to_string(),
+        }
+    }
+
+    fn pieces(&self) -> &[Arc<str>] {
+        match &self.0 {
+            Repr::Parts(parts) => parts,
+            Repr::Text(t) => std::slice::from_ref(t),
+        }
+    }
+}
+
+/// Bytes of text `snaps` hold together beyond `base`, each shared piece
+/// counted once (what an undo history costs on top of the live scene). Pass
+/// neighbours in order (newest undo step first): a piece that is the same
+/// allocation as the previous snapshot's at the same place is skipped without
+/// hashing, so this stays cheap on big histories.
+pub fn held_bytes<'a>(snaps: impl IntoIterator<Item = &'a Snapshot>, base: &Snapshot) -> usize {
+    let mut seen: HashSet<*const u8> = base.pieces().iter().map(|p| p.as_ptr()).collect();
+    let mut prev = base.pieces();
+    let mut total = 0;
+    for s in snaps {
+        let pieces = s.pieces();
+        for (i, p) in pieces.iter().enumerate() {
+            if prev.get(i).is_some_and(|q| Arc::ptr_eq(p, q)) {
+                continue;
+            }
+            if seen.insert(p.as_ptr()) {
+                total += p.len();
+            }
+        }
+        prev = pieces;
+    }
+    total
+}
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            // Same split rule on both sides, so equal pieces <=> equal text.
+            (Repr::Parts(a), Repr::Parts(b)) => a == b,
+            _ => self.text() == other.text(),
+        }
+    }
+}
+
+impl Eq for Snapshot {}
 
 impl SnapshotCache {
     /// Forget everything (the next snapshot serializes the whole scene).
@@ -105,13 +193,14 @@ fn scene_component_ids(world: &World) -> Vec<ComponentId> {
         .collect()
 }
 
-/// The scene as RON text (same bytes as `save_scene_to_string`), re-serializing
-/// only what changed since the previous call with this cache.
-pub fn snapshot(world: &mut World, cache: &mut SnapshotCache) -> Result<String, String> {
+/// The scene's snapshot (its text is what `save_scene_to_string` writes),
+/// re-serializing only what changed since the previous call with this cache;
+/// unchanged entities share their piece with the previous snapshot.
+pub fn snapshot(world: &mut World, cache: &mut SnapshotCache) -> Result<Snapshot, String> {
     let entities = scene::collect_scene_entities(world);
     if entities.is_empty() {
         cache.clear();
-        return scene::serialize_entities(world, &entities);
+        return scene::serialize_entities(world, &entities).map(|t| Snapshot::from_text(&t));
     }
     let ids = scene_component_ids(world);
     let this_run = world.read_change_tick();
@@ -132,22 +221,29 @@ pub fn snapshot(world: &mut World, cache: &mut SnapshotCache) -> Result<String, 
         let parts = split(&text).ok_or("unexpected scene text layout")?;
         if parts.len() != dirty.len() {
             cache.clear();
-            return scene::serialize_entities(world, &entities);
+            return scene::serialize_entities(world, &entities).map(|t| Snapshot::from_text(&t));
         }
         for ((bits, part), &e) in parts.into_iter().zip(&dirty) {
             if bits != e.to_bits() {
                 cache.clear();
-                return scene::serialize_entities(world, &entities);
+                return scene::serialize_entities(world, &entities).map(|t| Snapshot::from_text(&t));
             }
             let archetype = world.entity(e).archetype().id();
-            cache.entries.insert(e, Cached { archetype, text: part.to_string() });
+            // Serialized again but unchanged (a change tick without a real change): keep sharing.
+            if let Some(old) = cache.entries.get_mut(&e)
+                && &*old.text == part
+            {
+                old.archetype = archetype;
+                continue;
+            }
+            cache.entries.insert(e, Cached { archetype, text: Arc::from(part) });
         }
     }
     let live: EntityHashSet = entities.iter().copied().collect();
     cache.entries.retain(|e, _| live.contains(e));
     // Writes after this point carry a newer tick than `taken_at`.
     cache.taken_at = Some(world.increment_change_tick());
-    Ok(assemble(entities.iter().map(|e| cache.entries[e].text.as_str())))
+    Ok(Snapshot(Repr::Parts(entities.iter().map(|e| cache.entries[e].text.clone()).collect())))
 }
 
 /// The `ChildOf` line of an entity's text (its parent), if any.
@@ -175,7 +271,7 @@ pub fn restore_changed(
     target: &str,
     cache: &mut SnapshotCache,
 ) -> Result<Option<EntityHashMap<Entity>>, String> {
-    let live_text = snapshot(world, cache)?;
+    let live_text = snapshot(world, cache)?.text();
     let (Some(want), Some(have)) = (split(target), split(&live_text)) else { return Ok(None) };
     let have_map: HashMap<u64, &str> = have.iter().copied().collect();
     let want_ids: HashSet<u64> = want.iter().map(|(id, _)| *id).collect();
@@ -262,6 +358,24 @@ mod tests {
         assert!(parts[0].1.starts_with("    12: (\n") && parts[0].1.ends_with("    ),\n"));
         assert_eq!(assemble(parts.iter().map(|p| p.1)), TEXT);
         assert_eq!(parent_line(parts[1].1).map(str::trim), Some("\"bevy_ecs::hierarchy::ChildOf\": (12),"));
+    }
+
+    #[test]
+    fn snapshots_compare_by_text_and_share_pieces() {
+        let a = Snapshot::from_text(TEXT);
+        let b = Snapshot::from_text(TEXT);
+        assert_eq!(a, b);
+        assert_eq!(a.text(), TEXT);
+        assert_eq!(held_bytes([&b], &a), TEXT.len() - HEADER.len() - FOOTER.len(), "separate allocations");
+        let changed = "    34: (\n    ),\n";
+        let shared = Snapshot(Repr::Parts(vec![a.pieces()[0].clone(), Arc::from(changed)]));
+        assert_ne!(shared, a);
+        assert_eq!(held_bytes([&shared], &a), changed.len(), "only the changed entity");
+        assert_eq!(held_bytes([&shared, &shared.clone()], &a), changed.len(), "a shared piece counts once");
+        let odd = Snapshot::from_text("(entities: {})");
+        assert_eq!(odd.text(), "(entities: {})");
+        assert_eq!(odd, Snapshot::from_text("(entities: {})"));
+        assert_eq!(Snapshot::default().text(), "");
     }
 
     #[test]
