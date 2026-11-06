@@ -15,6 +15,7 @@ pub mod camera_preview;
 pub mod helpers;
 pub mod history;
 pub mod log_capture;
+pub mod multi_edit;
 pub mod ops;
 pub mod picking;
 pub mod playmode;
