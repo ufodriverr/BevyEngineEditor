@@ -113,6 +113,13 @@ pub fn frame_scene(world: &mut World) {
     world.get_resource_or_insert_with(PendingFrameScene::default).0 = Some(0);
 }
 
+/// Drop a pending [`frame_scene`] (e.g. when a saved camera pose was restored).
+pub fn cancel_pending_frame(world: &mut World) {
+    if let Some(mut p) = world.get_resource_mut::<PendingFrameScene>() {
+        p.0 = None;
+    }
+}
+
 /// Last: run a pending [`frame_scene`] when all primitives have bounds and the
 /// models have spawned, or after ~2 seconds at most.
 pub fn apply_pending_frame_scene(world: &mut World) {
