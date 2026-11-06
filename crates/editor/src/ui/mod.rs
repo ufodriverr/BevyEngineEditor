@@ -2,6 +2,7 @@
 
 mod assets;
 pub mod code;
+pub mod source_links;
 mod console;
 mod highlight;
 mod hierarchy;
