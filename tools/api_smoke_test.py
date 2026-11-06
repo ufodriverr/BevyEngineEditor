@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""Regression smoke test for the editor's `editor.*` remote API.
+
+Exercises every method declared in crates/api_spec (as reported by editor.help)
+against a running standalone editor and prints PASS/FAIL per method. Exit code
+is non-zero if any check fails or a method was not exercised.
+
+    python tools/api_smoke_test.py --url http://127.0.0.1:15702
+
+What it does to the editor: starts a new scene, spawns and edits objects, plays
+and stops, takes a screenshot (<project>/screenshots/), saves a scratch scene
+under <project>/assets/scenes/_smoke/, packages the game into <project>/build/
+(skip with --skip-build), and finally re-opens the scene that was open at the
+start. It refuses to run if that scene has unsaved changes (use --force).
+It never deletes files. Python standard library only.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.request
+
+URL = "http://127.0.0.1:15702"
+_next_id = 0
+
+
+class RpcError(Exception):
+    pass
+
+
+def rpc(method, params=None, timeout=60):
+    global _next_id
+    _next_id += 1
+    body = {"jsonrpc": "2.0", "id": _next_id, "method": method}
+    if params is not None:
+        body["params"] = params
+    req = urllib.request.Request(
+        URL, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        reply = json.loads(resp.read().decode("utf-8"))
+    if reply.get("error"):
+        raise RpcError(reply["error"].get("message", str(reply["error"])))
+    return reply.get("result")
+
+
+def call(name, params=None):
+    method = name if "." in name else "editor." + name
+    return rpc(method, params)
+
+
+def call_err(name, params=None):
+    """Call a method that must fail; return the error message."""
+    try:
+        result = call(name, params)
+    except RpcError as e:
+        return str(e)
+    raise AssertionError(f"{name} {json.dumps(params)} should have failed but returned {json.dumps(result)[:300]}")
+
+
+# ---------------------------------------------------------------------------
+# Result bookkeeping
+# ---------------------------------------------------------------------------
+
+passes = {}  # method -> count
+failures = {}  # method -> [messages]
+
+
+def ok(method, cond, what):
+    method = method if method.startswith("editor.") else "editor." + method
+    if cond:
+        passes[method] = passes.get(method, 0) + 1
+    else:
+        failures.setdefault(method, []).append(what)
+        print(f"  FAIL {method}: {what}")
+    return cond
+
+
+def step(method, fn):
+    """Run one check block; an exception counts as a failure of `method`."""
+    method = method if method.startswith("editor.") else "editor." + method
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001 - report everything
+        failures.setdefault(method, []).append(f"{type(e).__name__}: {e}")
+        print(f"  FAIL {method}: {type(e).__name__}: {e}")
+        if os.environ.get("SMOKE_TRACE"):
+            traceback.print_exc()
+
+
+def close(a, b, eps=1e-3):
+    return all(abs(x - y) <= eps for x, y in zip(a, b)) and len(a) == len(b)
+
+
+def find_one(name):
+    hits = [h for h in call("find", {"name": name}) if h["name"] == name]
+    return hits[0] if hits else None
+
+
+def entity(ref):
+    return call("entity", {"entity": ref})
+
+
+def comp(info, short):
+    for c in info["components"]:
+        if c["short"] == short:
+            return c
+    return None
+
+
+def tree_find(nodes, name):
+    for n in nodes:
+        if n["name"] == name:
+            return n
+        hit = tree_find(n.get("children", []), name)
+        if hit:
+            return hit
+    return None
+
+
+def wait_for(cond, timeout=5.0, interval=0.1):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(interval)
+    return cond()
+
+
+# ---------------------------------------------------------------------------
+# The test
+# ---------------------------------------------------------------------------
+
+
+def main():
+    global URL
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url", default=os.environ.get("BEVY_EDITOR_URL", URL))
+    ap.add_argument("--skip-build", action="store_true", help="do not call editor.build (it copies ~100 MB)")
+    ap.add_argument("--force", action="store_true", help="run even if the open scene has unsaved changes")
+    args = ap.parse_args()
+    URL = args.url
+
+    try:
+        methods = call("help")
+    except Exception as e:  # noqa: BLE001
+        print(f"cannot reach the editor at {URL}: {e}")
+        return 2
+    all_methods = [m["method"] for m in methods]
+    ok("help", len(all_methods) > 30, "help lists the methods")
+    ok("help", all(m["implemented"] for m in methods),
+       "unimplemented: " + ", ".join(m["method"] for m in methods if not m["implemented"]))
+
+    info = call("info")
+    ok("info", info["mode"] == "standalone", f"standalone mode expected, got {info['mode']}")
+    ok("info", "port_in_use" in info and info["port_in_use"] is False, "port_in_use is false")
+    if info["mode"] != "standalone":
+        print("this test needs the standalone editor (bevy-editor --project ...)")
+        return 2
+    if info["simulation"] != "Editing":
+        call("stop")
+        wait_for(lambda: call("info")["simulation"] == "Editing")
+        info = call("info")
+    if info["unsaved_changes"] and not args.force:
+        print("the open scene has unsaved changes; save it first or pass --force")
+        return 2
+    original_scene = info.get("scene_asset_path")
+    project_dir = info["project_dir"]
+    assets_dir = os.path.join(project_dir, "assets")
+    print(f"editor at {URL}, project {project_dir}, scene {original_scene}")
+
+    try:
+        run_checks(args, project_dir, assets_dir, original_scene)
+    finally:
+        # Always leave the editor on the scene it had at the start.
+        try:
+            if call("info")["simulation"] != "Editing":
+                call("stop")
+                wait_for(lambda: call("info")["simulation"] == "Editing")
+            if original_scene:
+                call("open_scene", {"path": original_scene})
+                info = call("info")
+                ok("open_scene", info["scene_asset_path"] == original_scene and not info["unsaved_changes"],
+                   "original scene re-opened")
+        except Exception as e:  # noqa: BLE001
+            failures.setdefault("editor.open_scene", []).append(f"restoring the original scene: {e}")
+
+    # Report
+    print()
+    bad = 0
+    for m in all_methods:
+        if m in failures:
+            bad += 1
+            print(f"FAIL  {m}  ({passes.get(m, 0)} ok, {len(failures[m])} failed: {failures[m][0]})")
+        elif passes.get(m, 0) == 0:
+            bad += 1
+            print(f"FAIL  {m}  (not exercised)")
+        else:
+            print(f"PASS  {m}  ({passes[m]} checks)")
+    print()
+    print(f"{len(all_methods) - bad}/{len(all_methods)} methods passed")
+    return 1 if bad else 0
+
+
+def run_checks(args, project_dir, assets_dir, original_scene):
+    # --- scenes -----------------------------------------------------------
+    def scenes():
+        lst = call("list_scenes")
+        ok("list_scenes", isinstance(lst, list), "returns a list")
+        if original_scene:
+            ok("list_scenes", original_scene in lst, f"{original_scene} listed")
+    step("list_scenes", scenes)
+
+    def new_scene():
+        r = call("new_scene")
+        ok("new_scene", r.get("ok") is True, "ok")
+        info = call("info")
+        ok("new_scene", info["scene_path"] is None and info["undo_steps"] == 0, "fresh untitled scene, empty history")
+        names = [h["name"] for h in call("find", {})]
+        ok("new_scene", "Ground" in names and "Sun" in names, f"default objects present: {names}")
+    step("new_scene", new_scene)
+
+    # --- spawning ---------------------------------------------------------
+    ids = {}
+
+    def spawn():
+        r = call("spawn", {"kind": "cube", "name": "SmokeCube", "position": [0, 0.5, 0], "color": "red"})
+        ok("spawn", r["name"] == "SmokeCube" and isinstance(r["id"], int), "cube spawned")
+        ids["cube"] = r["id"]
+        ids["sphere"] = call("spawn", {"kind": "sphere", "name": "SmokeSphere", "position": [2, 0.5, 0], "color": [0.2, 0.9, 0.3]})["id"]
+        ids["lamp"] = call("spawn", {"kind": "point_light", "name": "SmokeLamp", "position": [0, 3, 1], "color": "#ffddaa"})["id"]
+        ids["group"] = call("spawn", {"kind": "empty", "name": "SmokeGroup", "position": [0, 0, -2]})["id"]
+        ids["cyl"] = call("spawn", {"kind": "cylinder", "name": "SmokeCylinder", "parent": "SmokeGroup", "position": [1, 0.5, 0]})["id"]
+        info = call("info")
+        ok("spawn", [s["name"] for s in info["selection"]] == ["SmokeCylinder"], "new entity selected")
+        ok("spawn", info["undo_steps"] == 5, f"one undo step per spawn (got {info['undo_steps']})")
+        e = entity("SmokeGroup/SmokeCylinder")
+        ok("spawn", e["parent"]["name"] == "SmokeGroup", "spawned under parent, path reference works")
+        ok("spawn", "unknown kind" in call_err("spawn", {"kind": "dragon"}), "unknown kind error")
+    step("spawn", spawn)
+
+    # --- find / tree / entity ----------------------------------------------
+    def find():
+        hits = call("find", {"name": "smoke"})
+        ok("find", len(hits) == 5, f"5 Smoke* entities (got {len(hits)})")
+        ok("find", all("path" in h for h in hits), "results carry paths")
+        lights = call("find", {"component": "PointLight"})
+        ok("find", [h["name"] for h in lights] == ["SmokeLamp"], f"by component: {lights}")
+        ok("find", len(call("find", {"name": "smoke", "limit": 2})) == 2, "limit")
+        msg = call_err("find", {"component": "PointLigth"})
+        ok("find", "PointLight" in msg, f"typo suggestion: {msg}")
+    step("find", find)
+
+    def tree():
+        t = call("scene_tree", {"components": True})
+        group = tree_find(t["entities"], "SmokeGroup")
+        ok("scene_tree", group is not None and [c["name"] for c in group["children"]] == ["SmokeCylinder"], "hierarchy nested")
+        cube = tree_find(t["entities"], "SmokeCube")
+        ok("scene_tree", cube is not None and "MeshPrimitive" in cube["components"], "component names")
+        ok("scene_tree", t["truncated"] is False and t["count"] == t["total"], "not truncated")
+        small = call("scene_tree", {"max_entities": 2})
+        ok("scene_tree", small["truncated"] is True and small["count"] == 2, "max_entities truncates")
+        big = call("scene_tree", {"all": True, "max_entities": 50})
+        ok("scene_tree", big["total"] > t["total"] and big["count"] <= 50, "all=true includes engine entities")
+    step("scene_tree", tree)
+
+    def ent():
+        e = entity("SmokeCube")
+        ok("entity", e["id"] == ids["cube"] and e["name"] == "SmokeCube", "id/name")
+        prim = comp(e, "MeshPrimitive")
+        ok("entity", prim is not None and prim["saved"] and "Cube" in prim["value"], f"MeshPrimitive value {prim}")
+        ok("entity", close(e["transform"]["position"], [0, 0.5, 0]), "transform summary")
+        ok("entity", e["scene_entity"] is True, "scene entity")
+        ok("entity", entity(ids["cube"])["name"] == "SmokeCube", "lookup by numeric id")
+        ok("entity", "no entity named" in call_err("entity", {"entity": "NoSuchThing"}), "unknown entity error")
+    step("entity", ent)
+
+    # --- transform / rename ----------------------------------------------------
+    def transform():
+        r = call("set_transform", {"entity": "SmokeSphere", "position": [2, 1, 0], "rotation": [0, 45, 0], "scale": 1.5})
+        ok("set_transform", close(r["position"], [2, 1, 0]) and close(r["rotation"], [0, 45, 0]) and close(r["scale"], [1.5] * 3), f"absolute {r}")
+        r = call("set_transform", {"entity": "SmokeSphere", "position": [0, 1, 0], "relative": True})
+        ok("set_transform", close(r["position"], [2, 2, 0]), f"relative {r}")
+        r = call("set_transform", {"entity": "SmokeSphere", "position": [2, 0.5, 0], "scale": 1, "look_at": [2, 0.5, -5]})
+        ok("set_transform", close(r["rotation"], [0, 0, 0], 1e-2), f"look_at -Z keeps identity rotation {r}")
+    step("set_transform", transform)
+
+    def rename():
+        r = call("rename", {"entity": "SmokeSphere", "name": "SmokeBall"})
+        ok("rename", r["name"] == "SmokeBall" and r["id"] == ids["sphere"], "renamed")
+        ok("rename", find_one("SmokeBall") is not None and find_one("SmokeSphere") is None, "find sees the new name")
+    step("rename", rename)
+
+    # --- components ------------------------------------------------------------
+    def set_component():
+        before = comp(entity("SmokeLamp"), "PointLight")["value"]
+        r = call("set_component", {"entity": "SmokeLamp", "component": "PointLight", "value": {"intensity": 123456}})
+        v = r["value"]
+        ok("set_component", v["intensity"] == 123456 and v["range"] == before["range"], "merge keeps other fields")
+        r = call("set_component", {"entity": "SmokeLamp", "component": "PointLight", "value": {"color": "#00ff00"}})
+        col = r["value"]["color"]
+        ok("set_component", "Srgba" in col and abs(col["Srgba"]["green"] - 1) < 1e-4 and col["Srgba"]["red"] == 0, f"color shorthand {col}")
+        r = call("set_component", {"entity": "SmokeBall", "component": "MeshPrimitive", "value": {"radius": 0.8}})
+        ok("set_component", list(r["value"]) == ["Sphere"] and abs(r["value"]["Sphere"]["radius"] - 0.8) < 1e-5,
+           f"enum payload merge {r['value']}")
+        r = call("set_component", {"entity": "SmokeBall", "component": "MeshPrimitive", "value": {"Cube": {"size": [1, 2, 1]}}})
+        ok("set_component", "Cube" in r["value"], "enum variant switch")
+        call("set_component", {"entity": "SmokeBall", "component": "MeshPrimitive", "value": {"Sphere": {"radius": 0.5}}})
+        r = call("set_component", {"entity": "SmokeBall", "component": "Rotator", "value": {"degrees_per_second": 45}, "merge": False})
+        ok("set_component", r["inserted"] and r["value"]["degrees_per_second"] == 45 and close(r["value"]["axis"], [0, 1, 0]), f"insert missing with defaults {r}")
+        msg = call_err("set_component", {"entity": "SmokeLamp", "component": "PointLigth", "value": {}})
+        ok("set_component", "Did you mean" in msg and "PointLight" in msg, f"unknown type suggestion: {msg}")
+        msg = call_err("set_component", {"entity": "SmokeLamp", "component": "PointLight", "value": {"intensity": "bright"}})
+        ok("set_component", "Expected format" in msg, f"bad value explains format: {msg[:200]}")
+        r = call("set_component", {"entity": "SmokeBall", "component": "Transform", "value": {"translation": [3, 0.5, 0]}})
+        ok("set_component", close(r["value"]["translation"], [3, 0.5, 0]) and close(r["value"]["scale"], [1, 1, 1]), "Transform partial")
+    step("set_component", set_component)
+
+    def add_component():
+        r = call("add_component", {"entity": "SmokeCube", "component": "Rotator", "value": {"degrees_per_second": 180}})
+        ok("add_component", r["value"]["degrees_per_second"] == 180 and close(r["value"]["axis"], [0, 1, 0]), f"value merged over default {r}")
+        ok("add_component", "already has" in call_err("add_component", {"entity": "SmokeCube", "component": "Rotator"}), "duplicate add error")
+        r = call("add_component", {"entity": "SmokeGroup", "component": "editor_runtime::components::Oscillator"})
+        ok("add_component", r["value"]["amplitude"] == 0.5, "full type path + default")
+    step("add_component", add_component)
+
+    def remove_component():
+        r = call("remove_component", {"entity": "SmokeCube", "component": "Rotator"})
+        ok("remove_component", r["removed"].endswith("Rotator"), "removed")
+        ok("remove_component", comp(entity("SmokeCube"), "Rotator") is None, "gone")
+        ok("remove_component", "has no" in call_err("remove_component", {"entity": "SmokeCube", "component": "Rotator"}), "missing error")
+        call("remove_component", {"entity": "SmokeGroup", "component": "Oscillator"})
+    step("remove_component", remove_component)
+
+    def component_types():
+        lst = call("component_types")
+        names = {t["name"]: t for t in lst}
+        ok("component_types", "Rotator" in names and names["Rotator"]["category"] == "Behaviour", "scene components with category")
+        ok("component_types", names["Rotator"]["default"]["degrees_per_second"] == 90, "default value")
+        f = call("component_types", {"filter": "pointlight"})
+        ok("component_types", [t["name"] for t in f] == ["PointLight"], f"filter {f}")
+        a = call("component_types", {"all": True, "filter": "camera"})
+        ok("component_types", any(t["name"] == "Camera" for t in a), "all=true lists engine types")
+    step("component_types", component_types)
+
+    def set_material():
+        r = call("set_material", {"entity": "SmokeCube", "color": "#2060ff", "metallic": 0.5, "roughness": 0.3,
+                                  "emissive": "orange", "emissive_strength": 2})
+        m = r["material"]
+        ok("set_material", m["color"]["hex"].lower().startswith("#2060ff") and m["metallic"] == 0.5 and m["roughness"] == 0.3, f"{m}")
+        ok("set_material", r["saved_in_scene"] is True, "edits the saved MaterialSpec")
+        spec = comp(entity("SmokeCube"), "MaterialSpec")["value"]
+        ok("set_material", spec["emissive_strength"] == 2.0, "MaterialSpec updated")
+        call("set_material", {"entity": "SmokeCube", "emissive": "black", "emissive_strength": 1})
+        r = call("set_material", {"entity": "SmokeBall", "color": [1, 1, 1, 0.5]})
+        ok("set_material", r["material"]["transparent"] is True, "alpha < 1 turns transparency on")
+        ok("set_material", "no StandardMaterial" in call_err("set_material", {"entity": "SmokeGroup", "color": "red"}), "error for non-mesh")
+        ok("set_material", "nothing to change" in call_err("set_material", {"entity": "SmokeCube"}), "error for no properties")
+    step("set_material", set_material)
+
+    # --- hierarchy ---------------------------------------------------------------
+    def duplicate():
+        r = call("duplicate", {"entity": "SmokeGroup"})
+        ok("duplicate", len(r["ids"]) == 1, f"one copy {r}")
+        copy = entity(r["ids"][0])
+        ok("duplicate", copy["name"] != "SmokeGroup" and copy["name"].startswith("SmokeGroup"), f"unique name {copy['name']}")
+        ok("duplicate", [c["name"] for c in copy["children"]][:1] and copy["children"][0]["name"].startswith("SmokeCylinder"), "children copied")
+        sel = call("info")["selection"]
+        ok("duplicate", [s["id"] for s in sel] == r["ids"], "copies selected")
+        call("delete", {"entity": r["ids"][0]})
+    step("duplicate", duplicate)
+
+    def reparent():
+        before = entity("SmokeBall")["world_position"]
+        r = call("reparent", {"entity": "SmokeBall", "parent": "SmokeGroup"})
+        ok("reparent", r["parent"]["name"] == "SmokeGroup", "new parent")
+        after = entity("SmokeGroup/SmokeBall")["world_position"]
+        ok("reparent", close(before, after), f"world position kept {before} -> {after}")
+        r = call("reparent", {"entity": "SmokeBall", "index": 0})
+        ok("reparent", r["index"] == 0, f"reorder to index 0: {r}")
+        names = [c["name"] for c in entity("SmokeGroup")["children"]]
+        ok("reparent", names[0] == "SmokeBall", f"children order {names}")
+        r = call("reparent", {"entity": "SmokeBall", "parent": None})
+        ok("reparent", r["parent"] is None and close(entity("SmokeBall")["world_position"], before), "back to root, position kept")
+        ok("reparent", "descendant" in call_err("reparent", {"entity": "SmokeGroup", "parent": "SmokeGroup/SmokeCylinder"}), "cycle error")
+    step("reparent", reparent)
+
+    # --- undo / redo ----------------------------------------------------------------
+    def undo_redo():
+        r = call("undo")
+        ok("undo", "reparent" in r["undone"], f"undid {r}")
+        ok("undo", entity("SmokeBall")["parent"]["name"] == "SmokeGroup", "SmokeBall back under the group")
+        r = call("redo")
+        ok("redo", "reparent" in r["redone"], f"redid {r}")
+        ok("redo", entity("SmokeBall")["parent"] is None, "SmokeBall is a root again")
+    step("undo", undo_redo)
+
+    # --- batch -------------------------------------------------------------------------
+    def batch():
+        steps_before = call("info")["undo_steps"]
+        r = call("batch", {"commands": [
+            {"method": "editor.spawn", "params": {"kind": "cube", "name": "BatchA", "position": [-3, 0.5, 0]}},
+            {"method": "spawn", "params": {"kind": "sphere", "name": "BatchB", "parent": "BatchA", "position": [0, 1, 0]}},
+            {"method": "editor.set_material", "params": {"entity": "BatchA", "color": "yellow"}},
+            {"method": "editor.reparent", "params": {"entity": "BatchB", "parent": None}},
+        ]})
+        ok("batch", all("ok" in x for x in r), f"all ok {r}")
+        ok("batch", close(entity("BatchB")["world_position"], [-3, 1.5, 0]), "reparent inside a batch keeps the world position")
+        ok("batch", call("info")["undo_steps"] == steps_before + 1, "one undo step")
+        call("undo")
+        ok("batch", find_one("BatchA") is None and find_one("BatchB") is None, "undo removes the whole batch")
+        call("redo")
+        ok("batch", find_one("BatchA") is not None, "redo restores it")
+        r = call("batch", {"commands": [
+            {"method": "editor.spawn", "params": {"kind": "cube", "name": "BatchC"}},
+            {"method": "editor.spawn", "params": {"kind": "dragon"}},
+            {"method": "editor.spawn", "params": {"kind": "cube", "name": "BatchD"}},
+        ]})
+        ok("batch", "ok" in r[0] and "error" in r[1] and "skipped" in r[2], f"stops at first error {r}")
+        r = call("batch", {"continue_on_error": True, "commands": [
+            {"method": "editor.delete", "params": {"entity": "NoSuchThing"}},
+            {"method": "editor.delete", "params": {"entities": ["BatchA", "BatchC"]}},
+            {"method": "world.query", "params": {}},
+        ]})
+        ok("batch", "error" in r[0] and r[1].get("ok", {}).get("deleted") == 2 and "error" in r[2], f"continue_on_error {r}")
+    step("batch", batch)
+
+    def delete():
+        tmp = call("spawn", {"kind": "cube", "name": "SmokeTemp"})
+        r = call("delete", {"entity": tmp["id"]})
+        ok("delete", r["deleted"] == 1 and find_one("SmokeTemp") is None, "deleted")
+        call("spawn", {"kind": "cube", "name": "SmokeTemp"})
+        call("spawn", {"kind": "cube", "name": "SmokeTemp2"})
+        r = call("delete", {"entities": ["SmokeTemp", "SmokeTemp2"]})
+        ok("delete", r["deleted"] == 2, "deleted several")
+    step("delete", delete)
+
+    # --- selection / camera / view / screenshot ----------------------------------------
+    def select():
+        r = call("select", {"entities": ["SmokeCube", "SmokeLamp"]})
+        ok("select", [x["name"] for x in r] == ["SmokeCube", "SmokeLamp"], "selected")
+        ok("select", len(call("info")["selection"]) == 2, "info shows it")
+        call("select", {"entities": []})
+        ok("select", call("info")["selection"] == [], "cleared")
+    step("select", select)
+
+    def focus():
+        r = call("focus", {"entity": "SmokeCube"})
+        ok("focus", r["focused"] == 1, "focused")
+        cam = call("camera")
+        ok("focus", close(cam["pivot"], [0, 0.5, 0], 0.05), f"pivot on the cube {cam['pivot']}")
+        ok("focus", "nothing to focus" in call_err("focus"), "error without selection")
+    step("focus", focus)
+
+    def camera():
+        r = call("camera", {"position": [6, 4, 6], "look_at": "SmokeCube"})
+        ok("camera", close(r["position"], [6, 4, 6], 1e-2) and close(r["pivot"], [0, 0.5, 0], 0.05), f"position + look_at {r}")
+        r = call("camera", {"pivot": [0, 0, 0], "distance": 10, "yaw": 30, "pitch": -20})
+        ok("camera", r["yaw"] == 30 and r["pitch"] == -20 and r["distance"] == 10, f"orbit params {r}")
+        ok("camera", close(call("camera")["position"], r["position"]), "read back")
+        ok("camera", call("info")["editor_camera"]["yaw"] == 30, "info shows the pose")
+        call("camera", {"position": [5, 4, 7], "look_at": [0, 0.5, 0]})
+    step("camera", camera)
+
+    def set_view():
+        call("set_view", {"view": "game"})
+        ok("set_view", call("info")["view"] == "Game", "game view")
+        call("set_view", {"view": "scene"})
+        ok("set_view", call("info")["view"] == "Scene", "scene view")
+        ok("set_view", "scene" in call_err("set_view", {"view": "top"}), "bad view error")
+    step("set_view", set_view)
+
+    def screenshot():
+        time.sleep(0.5)  # let the camera move render
+        r = call("screenshot")
+        path = r["path"]
+        ok("screenshot", r.get("pending") is True and path.endswith(".png"), f"{r}")
+        ok("screenshot", wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 1000, 10), f"PNG written: {path}")
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                ok("screenshot", f.read(8) == b"\x89PNG\r\n\x1a\n", "PNG header")
+        print(f"  screenshot: {path}")
+    step("screenshot", screenshot)
+
+    # --- assets / systems / resources ------------------------------------------------------
+    def list_assets():
+        lst = call("list_assets")
+        kinds = {a["path"]: a["kind"] for a in lst}
+        ok("list_assets", kinds.get("models") == "folder", "folders listed")
+        ok("list_assets", any(k == "model" for k in kinds.values()), "models detected")
+        ok("list_assets", any(k == "scene" for k in kinds.values()), "scenes detected")
+        sub = call("list_assets", {"dir": "scenes"})
+        ok("list_assets", all(a["path"].startswith("scenes/") for a in sub), "subfolder")
+        ok("list_assets", "no folder" in call_err("list_assets", {"dir": "nope"}), "bad dir error")
+    step("list_assets", list_assets)
+
+    def systems():
+        r = call("systems", {"include_engine": True, "schedule": "Update"})
+        ok("systems", len(r["schedules"]) == 1 and r["schedules"][0]["schedule"] == "Update" and r["schedules"][0]["systems"], "Update systems")
+        r = call("systems", {"include_engine": True, "filter": "rotator"})
+        ok("systems", any("run_rotators" in s for sch in r["schedules"] for s in sch["systems"]), "filter finds run_rotators")
+        r = call("systems")
+        ok("systems", "note" in r, "game-only listing with note")
+        ok("systems", "Available" in call_err("systems", {"schedule": "Nope"}), "unknown schedule error")
+    step("systems", systems)
+
+    def resources():
+        r = call("resources", {"include_engine": True, "filter": "SimulationState", "values": True})
+        names = [x["type_path"] for x in r["resources"]]
+        ok("resources", any("State<" in n for n in names), f"state resource found {names}")
+        st = [x for x in r["resources"] if x["name"].startswith("State<")]
+        ok("resources", st and st[0].get("value") == "Editing", f"value {st[:1]}")
+        r = call("resources")
+        ok("resources", "note" in r and isinstance(r["resources"], list), "game-only listing")
+    step("resources", resources)
+
+    # --- play mode ----------------------------------------------------------------------
+    def play():
+        call("set_component", {"entity": "SmokeCube", "component": "Mover", "value": {"velocity": [2, 0, 0]}})
+        start = entity("SmokeCube")["transform"]["position"]
+        steps_before = call("info")["undo_steps"]
+        r = call("play")
+        ok("play", r["simulation"] == "Playing", f"{r}")
+        ok("play", wait_for(lambda: call("info")["simulation"] == "Playing"), "state Playing")
+        call("add_component", {"entity": "SmokeBall", "component": "Oscillator"})  # added during play
+        ok("play", wait_for(lambda: not close(entity("SmokeCube")["transform"]["position"], start), 3), "the Mover moves the cube")
+
+        r = call("pause")
+        ok("pause", wait_for(lambda: call("info")["simulation"] == "Paused"), "state Paused")
+        p1 = entity("SmokeCube")["transform"]["position"]
+        time.sleep(0.3)
+        ok("pause", close(entity("SmokeCube")["transform"]["position"], p1), "nothing moves while paused")
+        call("pause")
+        ok("pause", wait_for(lambda: call("info")["simulation"] == "Paused", 1), "pause is idempotent")
+
+        call("step")
+        ok("step", wait_for(lambda: call("info")["simulation"] == "Paused" and not close(entity("SmokeCube")["transform"]["position"], p1), 3),
+           "one frame advanced, paused again")
+
+        r = call("stop")
+        ok("stop", r["simulation"] == "Editing", f"{r}")
+        ok("stop", wait_for(lambda: call("info")["simulation"] == "Editing"), "state Editing")
+        ok("stop", close(entity("SmokeCube")["transform"]["position"], start), "position restored")
+        ok("stop", comp(entity("SmokeBall"), "Rotator") is not None, "components from before play kept")
+        ok("stop", comp(entity("SmokeBall"), "Oscillator") is None, "components added during play removed")
+        info = call("info")
+        ok("stop", info["undo_steps"] == steps_before, "play does not add undo steps")
+        call("remove_component", {"entity": "SmokeCube", "component": "Mover"})
+        call("remove_component", {"entity": "SmokeBall", "component": "Rotator"})
+        ok("step", "paused" in call_err("step"), "step outside pause errors")
+    step("play", play)
+
+    def logs():
+        r = call("logs", {"limit": 5})
+        ok("logs", isinstance(r["entries"], list) and len(r["entries"]) <= 5 and "next_seq" in r, "entries + next_seq")
+        nxt = r["next_seq"]
+        call("set_view", {"view": "scene"})
+        r2 = call("logs", {"since": nxt})
+        ok("logs", all(e["seq"] >= nxt for e in r2["entries"]), "since")
+        r3 = call("logs", {"filter": "screenshot saved", "limit": 100})
+        ok("logs", any("screenshot saved" in e["message"] for e in r3["entries"]), "filter finds the screenshot line")
+        r4 = call("logs", {"level": "error"})
+        ok("logs", all(e["level"] == "ERROR" for e in r4["entries"]), "level filter")
+    step("logs", logs)
+
+    # --- save / open ------------------------------------------------------------------------
+    scratch = "scenes/_smoke/smoke_test"
+    scratch_file = os.path.join(assets_dir, "scenes", "_smoke", "smoke_test.scn.ron")
+
+    def save_open():
+        r = call("save_scene", {"path": scratch})
+        ok("save_scene", os.path.normcase(os.path.abspath(r["path"])) == os.path.normcase(os.path.abspath(scratch_file)), f"{r}")
+        ok("save_scene", os.path.exists(scratch_file), "file written")
+        info = call("info")
+        ok("save_scene", info["scene_asset_path"] == "scenes/_smoke/smoke_test.scn.ron" and not info["unsaved_changes"], "now the current file, clean")
+        call("rename", {"entity": "SmokeLamp", "name": "SmokeLamp2"})
+        ok("save_scene", call("info")["unsaved_changes"], "dirty after an edit")
+        call("save_scene")
+        ok("save_scene", not call("info")["unsaved_changes"], "save without path")
+        ok("list_scenes", "scenes/_smoke/smoke_test.scn.ron" in call("list_scenes"), "scratch scene listed")
+
+        call("new_scene")
+        ok("open_scene", find_one("SmokeCube") is None, "new scene is empty of smoke objects")
+        r = call("open_scene", {"path": scratch})
+        ok("open_scene", r["entities"] >= 9, f"opened {r}")
+        ok("open_scene", find_one("SmokeLamp2") is not None and entity("SmokeGroup/SmokeCylinder")["parent"]["name"] == "SmokeGroup",
+           "objects and hierarchy loaded")
+        cube = comp(entity("SmokeCube"), "MaterialSpec")["value"]
+        ok("open_scene", abs(cube["metallic"] - 0.5) < 1e-4, "material saved")
+        ok("open_scene", "not found" in call_err("open_scene", {"path": "scenes/_smoke/missing"}), "missing scene error")
+    step("save_scene", save_open)
+
+    def build():
+        if args.skip_build:
+            print("  (editor.build skipped: --skip-build)")
+            ok("build", "editor.build" in [m["method"] for m in call("help")], "skipped")
+            return
+        r = call("build")
+        ok("build", os.path.exists(r["exe"]) and r["running"] is False, f"{r}")
+        ok("build", os.path.exists(os.path.join(r["dir"], "assets")), "assets copied")
+    step("build", build)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

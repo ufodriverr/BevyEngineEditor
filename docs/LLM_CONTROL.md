@@ -29,6 +29,14 @@ Flags: `--project <dir>` (created if missing; default: the bundled `sample_proje
 bevy-editor-mcp call info
 ```
 
+If the port is already taken (another editor or game listens there), the editor logs a warning at startup and
+`editor.info` reports `"port_in_use": true`: requests to that port reach the other process, so start with `--port <n>`.
+
+**Attached mode** (`EditorPlugin::attached()` inside a game): there is no project, so `new_scene`, `open_scene`,
+`save_scene`, `list_scenes`, `list_assets`, `build`, `undo` and `redo` return an error saying so. Everything that
+inspects or edits the live world works (`scene_tree`, `find`, `entity`, `set_component`, `camera`, ...); on big
+worlds use `scene_tree` with `max_entities` (the result has `count`, `total` and `truncated`).
+
 From MCP, the `editor_launch` tool starts the editor (the `bevy-editor` executable next to `bevy-editor-mcp`, else from
 `PATH`) if it is not answering, and waits up to 60 s for it. Its stdout/stderr go to
 `%TEMP%/bevy-editor-mcp-launch.log`.
@@ -134,8 +142,28 @@ what you need, and pass back only the changed fields (`set_component` deep-merge
 {"entity": "Lamp", "component": "PointLight", "value": {"intensity": 200000, "color": {"Srgba": {"red": 1, "green": 0.8, "blue": 0.6, "alpha": 1}}}}
 ```
 
+The merge follows the component's reflected type: struct fields merge one by one, an enum keeps its variant and merges
+its fields (`{"radius": 0.8}` on `{"Sphere": {"radius": 0.5}}`), or switches variant when you name another one
+(`{"Cube": {"size": [1, 2, 1]}}`), `Option` fields accept `null`, and `Color` fields also accept the friendly color
+formats above (`"#ff8800"`, `"orange"`, `[1, 0.5, 0]`). With `merge: false` (or when the component is missing) the value
+is merged over the type's default, so omitted fields get defaults. An unknown component name fails with close
+matches ("Did you mean: PointLight, ..."); an invalid value fails with the expected format (the default value).
+
+Errors are meant to be acted on: they name what is wrong and what to call instead (e.g. a missing scene lists the
+scenes that exist, `set_material` on a model root says to edit its mesh children).
+
 Every successful mutating call (marked "yes" below) is one undo step; `editor.batch` is a single step for all its
-commands. `editor.undo` reverts.
+commands (even if some of them failed). `editor.undo` reverts. Inside a batch each command sees the previous ones'
+results immediately (world transforms are computed on the fly, so `reparent`/`look_at` right after a `spawn` work).
+Batch results are `{"ok": result}`, `{"error": "command i (method): message"}` or, after a failure without
+`continue_on_error`, `{"skipped": ...}` for the commands that were not run.
+
+`set_material` edits the entity's `MaterialSpec` (saved with the scene). Meshes without one (inside glTF models, or game
+entities in attached mode) get their `StandardMaterial` edited directly (copied first when shared); that change is
+runtime-only and the result says so in `warnings`. A color with alpha below 1 turns `transparent` on unless given.
+
+`editor.pause` is idempotent (it does not toggle). `editor.build` packages the game (no cargo build): it saves the
+scene and copies `bevy-player` (built with the workspace), `project.ron` and `assets/` into `<project>/build/<name>/`.
 
 ## 5. Methods
 
@@ -144,7 +172,7 @@ commands. `editor.undo` reverts.
 |---|---|---|
 | `editor.help` |  | List every editor.* method with its description and whether it changes the scene. |
 | `editor.info` |  | Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, selection, editor camera pose and undo/redo depth. Call this first to orient yourself. |
-| `editor.scene_tree` |  | The scene hierarchy as a nested tree: [{id, name, components?, children: [...]}]. By default only scene entities (what gets saved) are listed; all=true adds engine/editor entities. |
+| `editor.scene_tree` |  | The scene hierarchy as a nested tree: {entities: [{id, name, components?, children: [...]}], count, total, truncated}. By default only scene entities (what gets saved) are listed; all=true adds engine/editor entities (and the contents of loaded models). |
 | `editor.find` |  | Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}]. |
 | `editor.entity` |  | Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts (null if the type is not reflected). |
 | `editor.spawn` | yes | Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, torus) get their own StandardMaterial; color sets its base color (or the light color for lights). kind=model loads a glTF scene from path. environment adds sky/ambient lighting. Returns {id, name}. |
@@ -177,7 +205,7 @@ commands. `editor.undo` reverts.
 | `editor.systems` |  | List schedules and their systems (game systems by default). Useful to check that game code is registered and running. |
 | `editor.resources` |  | List resources (game resources by default) and optionally their values in reflect JSON. Change one with the built-in world.mutate_resources through bevy_rpc. |
 | `editor.set_view` |  | Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own camera, as the player sees it). |
-| `editor.build` |  | Build the game (cargo build of the project's player) and report the output path; run=true also starts it. Building runs in the background: follow progress with editor.logs. |
+| `editor.build` |  | Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. Standalone editor only. |
 | `editor.batch` | yes | Run several editor.* calls in one request, in order, as ONE undo step. Returns [{ok: result} \| {error: message}] per command. Stops at the first error unless continue_on_error=true. Use it for multi-step edits like building a small scene. |
 <!-- methods:end -->
 
@@ -187,7 +215,7 @@ What an LLM does to add a red cube, place it, check it visually and save. MCP to
 after.
 
 1. Orient: `editor_info {}` -> `{"mode": "standalone", "scene_path": ".../assets/scenes/main.scn.ron", "unsaved_changes": false, "simulation": "Editing", ...}`
-2. Look at the scene: `editor_scene_tree {}` -> `[{"id": 4294967298, "name": "Ground", "children": []}, {"id": 4294967299, "name": "Sun", "children": []}, ...]`
+2. Look at the scene: `editor_scene_tree {}` -> `{"entities": [{"id": 4294966815, "name": "Ground", "children": []}, {"id": 4294966817, "name": "Sun", "children": []}, ...], "count": 7, "total": 7, "truncated": false}`
 3. Spawn: `editor_spawn {"kind": "cube", "name": "RedCube", "position": [0, 0.5, 0]}` -> `{"id": 4294967305, "name": "RedCube"}`
 4. Color it: `editor_set_material {"entity": "RedCube", "color": "#d02020", "roughness": 0.4, "metallic": 0.1}`
 5. Move and turn it: `editor_set_transform {"entity": "RedCube", "position": [2, 0.5, -1], "rotation": [0, 30, 0]}`
@@ -221,6 +249,13 @@ Or all edits in one request and one undo step:
 
 1. Add or edit its `MethodSpec` in `crates/api_spec/src/lib.rs` (name, help written for an LLM, params schema,
    `mutates`).
-2. Implement it in `crates/editor/src/remote.rs` and list it in `METHODS` there.
-3. Regenerate the table in section 5 with `bevy-editor-mcp docs` (`cargo test -p editor_api_spec` fails while it is
+2. Implement it as `fn(&mut World, Option<Value>) -> Result<Value, String>` (simple methods in
+   `crates/editor/src/remote_core.rs`, inspection/editing ones in `remote_world.rs`; shared helpers such as
+   `resolve_entity`, `json_color`, `merge_json` are in `remote.rs`) and list it in `IMPLS` in `remote.rs`. Don't
+   commit history yourself: `remote::call` records one undo step for methods with `mutates: true`.
+3. Regenerate the table in section 5 with `bevy-editor-mcp docs` (`cargo test --workspace` fails while it is
    stale). The MCP tool list updates by itself after rebuilding `bevy-editor-mcp`.
+4. Extend the regression test `tools/api_smoke_test.py` (Python stdlib only) and run it against a running editor:
+   `python tools/api_smoke_test.py --url http://127.0.0.1:15702 [--skip-build]`. It exercises every method on a new
+   scene, saves a scratch scene under `assets/scenes/_smoke/`, re-opens the original scene at the end and prints
+   PASS/FAIL per method (exit code 1 on any failure).

@@ -10,6 +10,7 @@
 use std::any::TypeId;
 
 use bevy::prelude::*;
+use bevy::asset::{EphemeralHandleBehavior, HandleDeserializeProcessor, HandleSerializeProcessor};
 use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
 use bevy::reflect::{PartialReflect, ReflectFromPtr, TypeRegistry};
 use bevy::remote::{BrpError, BrpResult, RemotePlugin};
@@ -23,6 +24,14 @@ use crate::state::{EditorState, Selection};
 #[derive(Resource, Clone, Debug)]
 pub struct RemoteInfo {
     pub port: u16,
+    /// The port was already taken when the editor started (another editor or
+    /// game listens there), so requests to it probably reach that other process.
+    pub port_in_use: bool,
+}
+
+/// Can we listen on `port`? (Bevy's HTTP server fails silently when it can't.)
+pub fn port_available(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
 pub type MethodFn = fn(&mut World, Option<Value>) -> Result<Value, String>;
@@ -57,7 +66,8 @@ fn call(world: &mut World, name: &str, func: MethodFn, mutates: bool, params: Op
     result
 }
 
-/// Run a method by name (used by `editor.batch`).
+/// Run a method by name without committing history (used by `editor.batch`,
+/// which commits one undo step at the end).
 pub fn dispatch(world: &mut World, method: &str, params: Option<Value>) -> Result<Value, String> {
     let method = if method.starts_with("editor.") { method.to_string() } else { format!("editor.{method}") };
     if editor_api_spec::find(&method).is_none() {
@@ -239,13 +249,36 @@ pub fn entity_ref_json(world: &World, e: Entity) -> Value {
     json!({ "id": e.to_bits(), "name": ops::entity_label(world, e) })
 }
 
+/// Reflect JSON of a value. Asset handles are written as their asset path (or uuid).
 pub fn reflect_to_json(value: &dyn PartialReflect, registry: &TypeRegistry) -> Result<Value, String> {
-    serde_json::to_value(TypedReflectSerializer::new(value, registry)).map_err(|e| e.to_string())
+    let processor = HandleSerializeProcessor { ephemeral_handle_behavior: EphemeralHandleBehavior::Silent };
+    serde_json::to_value(TypedReflectSerializer::with_processor(value, registry, &processor)).map_err(|e| e.to_string())
 }
 
 pub fn json_to_reflect(type_id: TypeId, value: &Value, registry: &TypeRegistry) -> Result<Box<dyn PartialReflect>, String> {
     let reg = registry.get(type_id).ok_or("type not registered")?;
     TypedReflectDeserializer::new(reg, registry).deserialize(value).map_err(|e| e.to_string())
+}
+
+/// Deserialize reflect JSON into a value of `type_id`; asset paths in handle fields are loaded.
+pub fn json_to_reflect_world(world: &World, type_id: TypeId, value: &Value) -> Result<Box<dyn PartialReflect>, String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let reg = registry.get(type_id).ok_or("type not registered")?;
+    let mut server = world.resource::<AssetServer>().clone();
+    let mut processor = HandleDeserializeProcessor { load_from_path: &mut server };
+    TypedReflectDeserializer::with_processor(reg, &registry, &mut processor)
+        .deserialize(value)
+        .map_err(|e| e.to_string())
+}
+
+/// The project folder, or an error explaining that attached mode has none.
+pub fn require_project(world: &World) -> Result<std::path::PathBuf, String> {
+    world.resource::<EditorState>().mode.project_dir().cloned().ok_or_else(|| {
+        "no project is open: the editor is attached to a running game, so scene files, assets, undo/redo and \
+         building are not available. Inspect and edit the live world instead (scene_tree, find, entity, set_component, ...)."
+            .to_string()
+    })
 }
 
 /// Recursively merge `patch` into `base` (objects merge; everything else replaces).
@@ -322,11 +355,8 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
     let (undo, redo, dirty) = (h.undo_count(), h.redo_count(), h.is_dirty());
     let selection: Vec<Value> =
         world.resource::<Selection>().entities.clone().iter().map(|e| entity_ref_json(world, *e)).collect();
-    let cam = world
-        .query::<&crate::camera::EditorCamera>()
-        .iter(world)
-        .next()
-        .map(|c| json!({ "position": vec3_json(c.position()), "pivot": vec3_json(c.pivot), "distance": c.distance }));
+    let cam = crate::remote_world::editor_camera_json(world);
+    let remote = world.get_resource::<RemoteInfo>().cloned();
     let scene_entities = if st.mode.is_standalone() { editor_runtime::scene::collect_scene_entities(world).len() } else { 0 };
     Ok(json!({
         "mode": if st.mode.is_standalone() { "standalone" } else { "attached" },
@@ -344,6 +374,8 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "undo_steps": undo,
         "redo_steps": redo,
         "editor_camera": cam,
+        "remote_port": remote.as_ref().map(|r| r.port),
+        "port_in_use": remote.as_ref().is_some_and(|r| r.port_in_use),
     }))
 }
 
@@ -369,4 +401,21 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.set_view", crate::remote_core::m_set_view),
     ("editor.screenshot", crate::remote_core::m_screenshot),
     ("editor.logs", crate::remote_core::m_logs),
+    ("editor.scene_tree", crate::remote_world::m_scene_tree),
+    ("editor.find", crate::remote_world::m_find),
+    ("editor.entity", crate::remote_world::m_entity),
+    ("editor.duplicate", crate::remote_world::m_duplicate),
+    ("editor.rename", crate::remote_world::m_rename),
+    ("editor.reparent", crate::remote_world::m_reparent),
+    ("editor.set_component", crate::remote_world::m_set_component),
+    ("editor.add_component", crate::remote_world::m_add_component),
+    ("editor.remove_component", crate::remote_world::m_remove_component),
+    ("editor.set_material", crate::remote_world::m_set_material),
+    ("editor.component_types", crate::remote_world::m_component_types),
+    ("editor.camera", crate::remote_world::m_camera),
+    ("editor.list_assets", crate::remote_world::m_list_assets),
+    ("editor.systems", crate::remote_world::m_systems),
+    ("editor.resources", crate::remote_world::m_resources),
+    ("editor.build", crate::remote_world::m_build),
+    ("editor.batch", crate::remote_world::m_batch),
 ];

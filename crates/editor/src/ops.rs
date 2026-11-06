@@ -168,6 +168,30 @@ pub fn duplicate(world: &mut World, entities: &[Entity]) -> Result<Vec<Entity>, 
     Ok(copies)
 }
 
+/// World transform computed from the `Transform`s up the hierarchy. Unlike the
+/// `GlobalTransform` component it is correct right after an edit, before Bevy's
+/// transform propagation runs (e.g. several edits in one `editor.batch`).
+pub fn compute_global_transform(world: &World, e: Entity) -> GlobalTransform {
+    let local = |x: Entity| -> GlobalTransform {
+        match world.get::<Transform>(x) {
+            Some(t) => GlobalTransform::from(*t),
+            None => world.get::<GlobalTransform>(x).copied().unwrap_or_default(),
+        }
+    };
+    let mut global = local(e);
+    let mut cur = world.get::<ChildOf>(e).map(|c| c.parent());
+    let mut guard = 0;
+    while let Some(p) = cur {
+        guard += 1;
+        if guard > 1024 {
+            break;
+        }
+        global = local(p) * global;
+        cur = world.get::<ChildOf>(p).map(|c| c.parent());
+    }
+    global
+}
+
 /// Is `ancestor` an ancestor of (or equal to) `e`?
 pub fn is_ancestor_or_self(world: &World, ancestor: Entity, e: Entity) -> bool {
     let mut cur = Some(e);
@@ -194,10 +218,10 @@ pub fn reparent(world: &mut World, e: Entity, new_parent: Option<Entity>, index:
             return Err("cannot parent an entity to itself or its own descendant".into());
         }
     }
-    let global = world.get::<GlobalTransform>(e).copied().unwrap_or_default();
+    let global = compute_global_transform(world, e);
     match new_parent {
         Some(p) => {
-            let parent_global = world.get::<GlobalTransform>(p).copied().unwrap_or_default();
+            let parent_global = compute_global_transform(world, p);
             let local = global.reparented_to(&parent_global);
             world.entity_mut(e).insert((ChildOf(p), local));
             if let Some(i) = index {
@@ -338,7 +362,8 @@ pub fn world_bounds(world: &World, e: Entity) -> Option<(Vec3, f32)> {
                 }
                 any = true;
             } else if cur == e {
-                let p = gt.translation();
+                // No bounds yet (e.g. spawned this frame): use the up-to-date transform.
+                let p = compute_global_transform(world, e).translation();
                 min = min.min(p - Vec3::splat(0.5));
                 max = max.max(p + Vec3::splat(0.5));
                 any = true;

@@ -100,7 +100,9 @@ pub fn step(world: &mut World) -> Result<(), String> {
             return Err("step only works while paused".into());
         }
         world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
-        world.resource_mut::<PlaySession>().step_frames = 1;
+        // Virtual time is unpaused by OnEnter(Playing), i.e. after `First` updated the clock,
+        // so the first Playing frame has a zero delta; run two frames to advance one real one.
+        world.resource_mut::<PlaySession>().step_frames = 2;
     } else {
         world.resource_mut::<Time<Virtual>>().unpause();
         world.resource_mut::<PlaySession>().step_frames = 1;
