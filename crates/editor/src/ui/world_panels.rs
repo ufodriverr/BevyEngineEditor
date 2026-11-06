@@ -195,6 +195,7 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 ui.horizontal(|ui| {
                     ui.weak(&name);
                     super::code::type_link(ui, world, &name);
+                    super::inspector::uses_button(ui, world, &name);
                 });
                 match (reflected, type_id) {
                     (true, Some(t)) => {

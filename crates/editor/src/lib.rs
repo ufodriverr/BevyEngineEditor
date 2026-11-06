@@ -30,6 +30,7 @@ pub mod remote_world;
 pub mod scene_watch;
 pub mod session;
 pub mod system_profiler;
+pub mod type_uses;
 pub mod source_index;
 pub mod state;
 pub mod ui;

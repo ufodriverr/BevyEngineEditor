@@ -575,6 +575,20 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.type_uses",
+        help: "Which functions in the indexed source use a component, resource or message type, and how: writes (&mut T, \
+               Mut<T>, ResMut<T>, MessageWriter<T>), reads (&T, Res<T>, MessageReader<T>), filters by (With, Without, \
+               Changed, Added, Has) or creates / removes it in the body. Rhai scripts count through get / set / add / \
+               remove(\"T\"). Static analysis of the signatures, so it also finds code that is not running. Returns \
+               {type, count, uses: [{function, access, file, rel, line, snippet}]}, strongest use first. Follow up with \
+               editor.read_source.",
+        params_schema: schema!({
+            "type": string!("Type name or path, e.g. 'Player', 'Health' or 'bevy_transform::components::transform::Transform'."),
+            "limit": integer!("Maximum rows (default 50, max 1000)."),
+        }, required: ["type"]),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.read_source",
         help: "Read a source file from the indexed folders with line numbers ('>' marks the requested line). path can \
                be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. \

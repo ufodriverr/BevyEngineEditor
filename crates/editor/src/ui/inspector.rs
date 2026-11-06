@@ -339,6 +339,7 @@ fn component_card(
             .on_hover_text(format!("{}\nRight-click: copy / paste / reset", row.name));
         title.context_menu(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
         super::code::type_link(ui, world, &row.name);
+        uses_button(ui, world, &row.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if row.removable
                 && editable
@@ -385,6 +386,51 @@ fn component_card(
         {
             ui.separator();
             material_editor(ui, world, &path);
+        }
+    });
+}
+
+/// "🔗": the functions in the indexed code that read, write or filter by this
+/// type (from their signatures), each a link to its source.
+pub fn uses_button(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
+    let Some(index) = super::code::index(world) else { return };
+    let r = ui
+        .small_button("🔗")
+        .on_hover_text("Used by: the systems / functions that read, write or filter by this type (from the source code)");
+    egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_min_width(420.0);
+        let name = crate::type_uses::base_name(type_path);
+        let uses = crate::type_uses::uses(world, &index, type_path);
+        if uses.is_empty() {
+            ui.weak(format!("No function or script in the indexed code uses {name}."));
+            ui.weak("Indexed: the project, plus the folders passed with --source (or the attached game's crate).");
+            return;
+        }
+        ui.label(egui::RichText::new(format!("{name} is used by {} function(s)", uses.len())).strong());
+        let mut open = None;
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            egui::Grid::new(("type_uses", type_path)).num_columns(3).striped(true).show(ui, |ui| {
+                for u in uses.iter().take(300) {
+                    let color = match u.access {
+                        crate::type_uses::Access::Write => egui::Color32::from_rgb(240, 160, 80),
+                        crate::type_uses::Access::Read => egui::Color32::from_rgb(120, 180, 255),
+                        crate::type_uses::Access::Filter => egui::Color32::from_gray(160),
+                        crate::type_uses::Access::Creates => egui::Color32::from_rgb(130, 210, 130),
+                    };
+                    ui.colored_label(color, u.access.label());
+                    let f = &index.files[u.file as usize];
+                    if ui.link(&u.function).on_hover_text(format!("{}:{}\n{}", f.rel, u.line, u.snippet)).clicked() {
+                        open = Some((f.path.clone(), u.line as usize));
+                    }
+                    ui.weak(format!("{}:{}", f.rel, u.line));
+                    ui.end_row();
+                }
+            });
+        });
+        ui.weak("Found in signatures (&T, &mut T, With<T>, Res<T>…), constructions in bodies, and scripts' get / set calls.");
+        if let Some((path, line)) = open {
+            super::code::request_open(world, path, line);
+            ui.close();
         }
     });
 }
