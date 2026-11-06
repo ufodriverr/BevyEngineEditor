@@ -1,6 +1,7 @@
 //! The editor UI (egui + egui_dock): menu bar, toolbar, dockable panels, dialogs.
 
 mod assets;
+mod completion;
 pub mod code;
 pub mod code_map;
 pub mod source_links;

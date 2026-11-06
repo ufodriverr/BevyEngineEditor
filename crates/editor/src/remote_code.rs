@@ -17,6 +17,30 @@ fn index(world: &World) -> Result<std::sync::Arc<SourceIndex>, String> {
 }
 
 /// Plugins -> systems per schedule -> the data each one touches (see `code_map`).
+/// `editor.script_api`: what Rhai scripts can call, straight from the script engine.
+pub fn m_script_api(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use editor_runtime::script_api::{ApiKind, ScriptApi};
+    let filter = p_str(&params, "filter").map(|f| f.to_lowercase()).filter(|f| !f.is_empty());
+    let api = world.get_resource::<ScriptApi>().ok_or("scripting is not part of this app")?;
+    let kind = |k: ApiKind| match k {
+        ApiKind::Function => "function",
+        ApiKind::Method => "method",
+        ApiKind::Property => "property",
+    };
+    let entries: Vec<Value> = api
+        .entries
+        .iter()
+        .filter(|e| filter.as_ref().is_none_or(|f| e.name.to_lowercase().contains(f.as_str())))
+        .map(|e| json!({ "name": e.name, "kind": kind(e.kind), "on": e.receiver, "signatures": e.signatures }))
+        .collect();
+    Ok(json!({
+        "entries": entries,
+        "count": entries.len(),
+        "callbacks": ["start()", "update(dt)", "on_message(name, data, sender)", "on_collision(other)", "on_trigger(other)"],
+        "note": "Methods and properties are on `this` and on other entities (on: Entity) or on vectors (on: Vec3). See docs/SCRIPTING.md.",
+    }))
+}
+
 /// `editor.search`: scene objects, asset files and code symbols for a query.
 pub fn m_search(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let query = p_str(&params, "query").ok_or("'query' is required")?;

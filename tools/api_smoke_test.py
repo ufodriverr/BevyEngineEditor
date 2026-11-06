@@ -623,6 +623,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("search", "required" in call_err("search", {}), "missing query error")
     step("search", search)
 
+    def script_api():
+        r = call("script_api")
+        names = {(e["name"], e["kind"]) for e in r["entries"]}
+        ok("script_api", ("vec3", "function") in names and ("rotate_y", "method") in names and ("position", "property") in names, f"{r['count']} entries")
+        rot = call("script_api", {"filter": "rotate_y"})["entries"]
+        ok("script_api", rot and rot[0]["on"] == "Entity" and rot[0]["signatures"] == ["rotate_y(f64)"], f"signature {rot}")
+    step("script_api", script_api)
+
     def ui_find():
         r = call("ui_find")
         ws = r["widgets"]

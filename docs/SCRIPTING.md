@@ -25,6 +25,10 @@ Console (once per error).
   An object has one Script component; attaching another file replaces its path.
 * **Edit:** double-click a script (or a shader) to open it in the Code tab;
   right-click ▸ Open in external editor uses the program your OS associates.
+* **Completion:** the Code tab completes what scripts can call (`this.` methods
+  and properties, functions such as `vec3`, `find`, `send`), component names in
+  `get("…")`, keywords and words already in the file; Enter or Tab inserts.
+  `editor.script_api` lists the same API (with signatures) for an LLM.
 
 The editor attaches scripts through reflection (it looks up the registered
 `Script` component), so it has no compile-time dependency on the scripting crate.

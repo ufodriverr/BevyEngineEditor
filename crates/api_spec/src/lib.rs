@@ -708,6 +708,17 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.script_api",
+        help: "What Rhai scripts can call, read from the script engine itself: functions (vec3, find, spawn, send, \
+               time…), methods and properties of entities (`this.rotate_y(..)`, `this.position`) and vectors, each \
+               with its signatures, plus the callbacks a script can define. Use it before writing a script. Returns \
+               {entries: [{name, kind, on, signatures}], count, callbacks}.",
+        params_schema: schema!({
+            "filter": string!("Only names containing this (case-insensitive), e.g. 'rotate'."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.code_map",
         help: "The game's architecture from its source: every plugin (impl Plugin, or a fn that calls add_systems / \
                add_plugins), the systems it registers with their schedule (Update, FixedUpdate, OnEnter(..), observer), \

@@ -86,6 +86,10 @@ this to show a running script's variables, last error and cost, without the
 editor depending on the scripting crate. Script parameters work the same way:
 the data types (`ScriptParams`) live in `editor_runtime`, the scripting crate
 fills them from the script source, and the editor registers a widget for the type.
+The script API itself is data too: the scripting plugin turns its Rhai engine's
+function signatures into `editor_runtime::script_api::ScriptApi` at startup
+(rhai's `metadata` feature), which the Code tab's completion and
+`editor.script_api` read.
 
 ### Multi-object editing and component copy / paste
 

@@ -8,8 +8,8 @@ What is being worked on and what comes next. Finished items move to
 ## Next
 - [ ] Prefab overrides for added / deleted objects inside an instance (component
       changes are done).
-- [ ] Code tab: completion for Rhai scripts (the editor's script API, component
-      names and their fields).
+- [ ] Rhai completion, next step: the fields of a component after
+      `this.get("Name").` and a signature hint while typing a call's arguments.
 - [ ] Script debugging: breakpoints and stepping in Rhai scripts while playing,
       with the variables shown.
 
