@@ -123,6 +123,8 @@ pub fn capture_editor_input(
     mut scroll: ResMut<AccumulatedMouseScroll>,
     state: Res<EditorState>,
     editor_window: Res<crate::EditorWindow>,
+    overlay: Res<crate::EditorOverlay>,
+    focus: Res<crate::ui::EguiFocus>,
     windows: Query<&Window>,
 ) {
     let editor_focused = match editor_window.0 {
@@ -140,7 +142,11 @@ pub fn capture_editor_input(
     input.mouse = mouse.clone();
     input.motion = AccumulatedMouseMotion { delta: motion.delta };
     input.scroll = AccumulatedMouseScroll { unit: scroll.unit, delta: scroll.delta };
-    if !state.mode.is_standalone() && !state.hidden {
+    // Overlay: the game gets input while the Game view is under the pointer
+    // (and no editor text field has the keyboard).
+    let game_has_input =
+        overlay.0 && state.view == crate::state::ViewMode::Game && state.viewport_hovered && !focus.wants_keyboard;
+    if !state.mode.is_standalone() && !state.hidden && !game_has_input {
         // Keep the game from reacting to what the user does in the editor window.
         keys.reset_all();
         mouse.reset_all();

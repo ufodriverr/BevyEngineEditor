@@ -268,6 +268,9 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "waiting_ms": { "avg": round(p.waiting.avg_ms), "peak": round(p.waiting.peak_ms),
                         "meaning": "time outside the main schedule: render world / GPU back-pressure, vsync, window events" },
         "editor_ui_ms": round(ui),
+        "render_passes": crate::profiler::render_pass_timings(world).iter().take(20).map(|t| json!({
+            "pass": t.pass, "gpu_ms": t.gpu_ms.map(|v| (v * 1000.0).round() / 1000.0), "cpu_ms": t.cpu_ms.map(|v| (v * 1000.0).round() / 1000.0),
+        })).collect::<Vec<_>>(),
         "debug_build": cfg!(debug_assertions),
         "world": { "entities": entities, "archetypes": archetypes, "meshes": meshes, "standard_materials": materials, "images": images },
     }))

@@ -147,6 +147,44 @@ fn push(q: &mut VecDeque<f32>, v: f32) {
     q.push_back(v);
 }
 
+/// One render pass from Bevy's `RenderDiagnosticsPlugin` (smoothed, ms).
+#[derive(Clone, Debug)]
+pub struct RenderPassTiming {
+    pub pass: String,
+    pub cpu_ms: Option<f64>,
+    pub gpu_ms: Option<f64>,
+}
+
+/// Render passes sorted by GPU time (falls back to CPU time when the GPU has
+/// no timestamp queries). Paths look like `render/<pass>/elapsed_gpu`.
+pub fn render_pass_timings(world: &World) -> Vec<RenderPassTiming> {
+    let Some(store) = world.get_resource::<bevy::diagnostic::DiagnosticsStore>() else { return Vec::new() };
+    let mut map: std::collections::BTreeMap<String, RenderPassTiming> = std::collections::BTreeMap::new();
+    for d in store.iter() {
+        let path = d.path().as_str();
+        let Some(rest) = path.strip_prefix("render/") else { continue };
+        let (pass, field) = match rest.rsplit_once('/') {
+            Some(x) => x,
+            None => continue,
+        };
+        let value = d.smoothed();
+        let entry = map
+            .entry(pass.to_string())
+            .or_insert_with(|| RenderPassTiming { pass: pass.to_string(), cpu_ms: None, gpu_ms: None });
+        match field {
+            "elapsed_cpu" => entry.cpu_ms = value,
+            "elapsed_gpu" => entry.gpu_ms = value,
+            _ => {}
+        }
+    }
+    let mut out: Vec<RenderPassTiming> = map.into_values().filter(|t| t.cpu_ms.is_some() || t.gpu_ms.is_some()).collect();
+    out.sort_by(|a, b| {
+        let key = |t: &RenderPassTiming| t.gpu_ms.or(t.cpu_ms).unwrap_or(0.0);
+        key(b).total_cmp(&key(a))
+    });
+    out
+}
+
 /// Insert the marker schedules. Call from `Plugin::finish`, after every other
 /// plugin had the chance to add its own schedules to the main order.
 pub fn install(app: &mut App) {

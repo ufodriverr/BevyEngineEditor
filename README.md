@@ -84,7 +84,12 @@ if let Some(editor) = editor::EditorPlugin::attached_if_requested() {
 ```
 
 Run with `cargo run --features editor -- --editor` (or set `BEVY_EDITOR=1`).
-The editor opens in its own window. Without the flag or env var, nothing changes,
+The editor opens in its own window. On Windows a second window halves the frame
+rate (both windows are paced by the compositor), so for full speed use
+`--editor=overlay` (or `BEVY_EDITOR=overlay`, or `EditorPlugin::attached().overlay()`):
+the editor is drawn inside the game's window, the game keeps input while the
+Game view is under the mouse, and Ctrl+Shift+E hides the panels.
+`cargo run -p attach_demo -- --editor` (or `--editor=overlay`) tries it on a tiny game. Without the flag or env var, nothing changes,
 so automated runs stay untouched. Build editor-enabled games with their own
 target dir (`--target-dir target-editor`), because the editor turns on
 `bevy_remote` and `serialize`, which makes Cargo rebuild Bevy.

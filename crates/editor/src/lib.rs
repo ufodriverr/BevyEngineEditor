@@ -44,6 +44,13 @@ pub use state::{EditorMode, EditorState, Selection};
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct EditorWindow(pub Option<Entity>);
 
+/// Attached mode only: draw the editor inside the game's own window instead of
+/// opening a second one. On Windows a second window halves the frame rate
+/// (each window's redraw is paced by the compositor), so overlay keeps the
+/// game at full speed.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct EditorOverlay(pub bool);
+
 /// Default port of the remote (LLM) API.
 pub const DEFAULT_PORT: u16 = bevy::remote::http::DEFAULT_PORT;
 
@@ -55,6 +62,8 @@ pub struct EditorPlugin {
     /// empty, the game's cargo workspace is found from `CARGO_MANIFEST_DIR` (set by
     /// `cargo run`) or the current directory. Standalone: added to the project folder.
     pub source_dirs: Vec<PathBuf>,
+    /// Attached mode: draw the editor over the game's window (see [`EditorOverlay`]).
+    pub overlay: bool,
 }
 
 impl EditorPlugin {
@@ -62,12 +71,24 @@ impl EditorPlugin {
     pub fn standalone(project_dir: impl Into<PathBuf>) -> Self {
         let project_dir = editor_runtime::project::absolute(&project_dir.into());
         let config = editor_runtime::project::load_project(&project_dir);
-        Self { mode: EditorMode::Standalone { project_dir, config }, remote_port: Some(DEFAULT_PORT), source_dirs: Vec::new() }
+        Self {
+            mode: EditorMode::Standalone { project_dir, config },
+            remote_port: Some(DEFAULT_PORT),
+            source_dirs: Vec::new(),
+            overlay: false,
+        }
     }
 
     /// Attach to a running game: the editor opens in its own window.
     pub fn attached() -> Self {
-        Self { mode: EditorMode::Attached, remote_port: Some(DEFAULT_PORT), source_dirs: Vec::new() }
+        Self { mode: EditorMode::Attached, remote_port: Some(DEFAULT_PORT), source_dirs: Vec::new(), overlay: false }
+    }
+
+    /// Attached mode: show the editor inside the game's window (full frame rate)
+    /// instead of a second window. Hide the panels with Ctrl+Shift+E to play.
+    pub fn overlay(mut self) -> Self {
+        self.overlay = true;
+        self
     }
 
     /// Index this folder in the Code tab (e.g. `env!("CARGO_MANIFEST_DIR")` of the game crate,
@@ -79,10 +100,16 @@ impl EditorPlugin {
 
     /// `Some(attached())` only when `--editor` is on the command line or `BEVY_EDITOR=1`
     /// is set, so automated / hidden runs of a game stay untouched.
+    /// `--editor=overlay` (or `BEVY_EDITOR=overlay`) draws it inside the game window.
     pub fn attached_if_requested() -> Option<Self> {
-        let flag = std::env::args().any(|a| a == "--editor");
-        let env = std::env::var("BEVY_EDITOR").is_ok_and(|v| v != "0" && !v.is_empty());
-        (flag || env).then(Self::attached)
+        let arg = std::env::args().find(|a| a == "--editor" || a.starts_with("--editor="));
+        let env = std::env::var("BEVY_EDITOR").ok().filter(|v| v != "0" && !v.is_empty());
+        if arg.is_none() && env.is_none() {
+            return None;
+        }
+        let overlay = arg.as_deref() == Some("--editor=overlay") || env.as_deref() == Some("overlay");
+        let plugin = Self::attached();
+        Some(if overlay { plugin.overlay() } else { plugin })
     }
 
     pub fn with_port(mut self, port: Option<u16>) -> Self {
@@ -112,6 +139,10 @@ impl Plugin for EditorPlugin {
         if !app.is_plugin_added::<bevy::diagnostic::SystemInformationDiagnosticsPlugin>() {
             app.add_plugins(bevy::diagnostic::SystemInformationDiagnosticsPlugin);
         }
+        // CPU/GPU time per render pass for the Profiler (GPU timestamps on Vulkan/DX12).
+        if !app.is_plugin_added::<bevy::render::diagnostic::RenderDiagnosticsPlugin>() {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+        }
         if let Some(port) = self.remote_port {
             // Bevy's HTTP server only logs (or silently fails) when the port is taken,
             // and requests would then reach whatever else listens there.
@@ -140,6 +171,7 @@ impl Plugin for EditorPlugin {
         app.insert_resource(source_index::SourceIndexer::start(source_roots))
             .init_resource::<ui::code::CodeNavRequest>();
 
+        app.insert_resource(EditorOverlay(self.overlay && !standalone));
         app.insert_resource(EditorState::new(self.mode.clone()))
             .insert_resource(GameCamerasActive(!standalone))
             .init_resource::<Selection>()
@@ -196,8 +228,13 @@ impl Plugin for EditorPlugin {
     }
 }
 
-fn setup_editor(mut commands: Commands, state: Res<EditorState>, mut editor_window: ResMut<EditorWindow>) {
-    let window = if state.mode.is_standalone() {
+fn setup_editor(
+    mut commands: Commands,
+    state: Res<EditorState>,
+    overlay: Res<EditorOverlay>,
+    mut editor_window: ResMut<EditorWindow>,
+) {
+    let window = if state.mode.is_standalone() || overlay.0 {
         None
     } else {
         let w = commands

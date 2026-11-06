@@ -40,6 +40,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
 
     let state = world.resource::<EditorState>().clone();
     let sim = *world.resource::<State<SimulationState>>().get();
+    let overlay = world.get_resource::<crate::EditorOverlay>().is_some_and(|o| o.0);
 
     // Overlay: view label + hints.
     let painter = ui.painter_at(rect);
@@ -47,6 +48,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         (ViewMode::Game, true, SimulationState::Editing) => "Game view (camera preview)",
         (ViewMode::Game, true, SimulationState::Playing) => "▶ Playing",
         (ViewMode::Game, true, SimulationState::Paused) => "⏸ Paused",
+        (ViewMode::Game, false, _) if overlay => "Game view: the game runs behind the panels (Ctrl+Shift+E hides them).",
         (ViewMode::Game, false, _) => "The game renders in its own window. Switch to Scene view to fly around it.",
         (ViewMode::Scene, _, SimulationState::Playing) => "Scene view ▶ (playing)",
         (ViewMode::Scene, _, SimulationState::Paused) => "Scene view ⏸ (paused)",
