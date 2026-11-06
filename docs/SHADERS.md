@@ -51,6 +51,30 @@ The component is pure authoring data (saved in the scene, undoable). At runtime
 the plugin builds one `CustomShaderMaterial` asset per entity; nothing about it
 is saved.
 
+## Named properties in the Inspector
+
+Document your shader's inputs in its comment header and the Inspector shows
+them by name at the top of the ShaderMaterial card, like a Unity material:
+
+```wgsl
+//   secondary_color  color of the glowing burn edge, e.g. orange
+//   params.x  speed           (default 1)
+//   params.y  noise scale     (default 1; bigger = smaller holes)
+//   extra_params.xy  flow direction (default 0,0 = diagonal)
+```
+
+Each line is `//`, a slot, spaces, a description. Slots: `color`,
+`secondary_color`, `params.<x|y|z|w>`, `extra_params.<x|y|z|w>`; several
+letters (`params.xy`) make one row with several numbers. The label is the
+description up to the first `(`, `,` or `;`; the whole line is the tooltip.
+All sample shaders use this format, and the rows follow the file when you
+save it (hot reload). The raw fields stay editable below the rows.
+
+Implementation: `crates/shaders/src/docs.rs` parses the header from the loaded
+`Shader` asset; the Inspector finds the rows through the generic
+`editor_runtime::ReflectNamedFields` type data, so any component can offer
+named rows the same way.
+
 ## Writing a shader
 
 A shader is a WGSL file with a `fragment` entry point. It runs for every pixel

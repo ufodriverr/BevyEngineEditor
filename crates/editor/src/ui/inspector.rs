@@ -319,10 +319,105 @@ fn component_card(
             live_state_ui(world, e, t, ui);
             return;
         }
+        if named_fields_ui(world, e, t, ui) {
+            world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
+        }
         if component_ui(world, e, t, ui) {
             world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
         }
     });
+}
+
+enum FieldValue {
+    Number(f32),
+    Color(Color),
+}
+
+/// Friendly rows for components with `ReflectNamedFields` (e.g. a shader's
+/// documented `params.x` = "speed"), above the full field list.
+fn named_fields_ui(world: &mut World, e: Entity, component_type: TypeId, ui: &mut egui::Ui) -> bool {
+    use bevy::reflect::GetPath;
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let (fields, reflect) = {
+        let registry = registry.read();
+        let Some(reg) = registry.get(component_type) else { return false };
+        let (Some(named), Some(reflect)) = (reg.data::<editor_runtime::ReflectNamedFields>(), reg.data::<ReflectComponent>())
+        else {
+            return false;
+        };
+        ((named.get)(world, e), reflect.clone())
+    };
+    if fields.is_empty() {
+        return false;
+    }
+    // Current values.
+    let values: Vec<Vec<(String, FieldValue)>> = {
+        let Some(value) = reflect.reflect(world.entity(e)) else { return false };
+        fields
+            .iter()
+            .map(|f| {
+                f.paths
+                    .iter()
+                    .filter_map(|p| {
+                        let v = value.reflect_path(p.as_str()).ok()?;
+                        if let Some(x) = v.try_downcast_ref::<f32>() {
+                            Some((p.clone(), FieldValue::Number(*x)))
+                        } else {
+                            v.try_downcast_ref::<Color>().map(|c| (p.clone(), FieldValue::Color(*c)))
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let mut writes: Vec<(String, FieldValue)> = Vec::new();
+    ui.label(egui::RichText::new("Properties").weak().small());
+    egui::Grid::new(("named_fields", e, component_type)).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+        for (field, vals) in fields.iter().zip(values) {
+            ui.label(&field.label).on_hover_text(&field.hint);
+            ui.horizontal(|ui| {
+                for (path, v) in vals {
+                    match v {
+                        FieldValue::Number(mut x) => {
+                            if ui.add(egui::DragValue::new(&mut x).speed(0.01)).on_hover_text(&path).changed() {
+                                writes.push((path, FieldValue::Number(x)));
+                            }
+                        }
+                        FieldValue::Color(c) => {
+                            let s = c.to_srgba();
+                            let mut rgba = [s.red, s.green, s.blue, s.alpha];
+                            if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+                                writes.push((path, FieldValue::Color(Color::srgba(rgba[0], rgba[1], rgba[2], rgba[3]))));
+                            }
+                        }
+                    }
+                }
+            });
+            ui.end_row();
+        }
+    });
+    ui.separator();
+    if writes.is_empty() {
+        return false;
+    }
+    let mut ec = world.entity_mut(e);
+    let Some(mut value) = reflect.reflect_mut(&mut ec) else { return false };
+    for (path, v) in writes {
+        let Ok(slot) = value.reflect_path_mut(path.as_str()) else { continue };
+        match v {
+            FieldValue::Number(x) => {
+                if let Some(s) = slot.try_downcast_mut::<f32>() {
+                    *s = x;
+                }
+            }
+            FieldValue::Color(c) => {
+                if let Some(s) = slot.try_downcast_mut::<Color>() {
+                    *s = c;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Live state (e.g. a running script's variables): read-only rows, multi-line

@@ -21,8 +21,12 @@
 //   finish(in, color)                 fog + tone mapping for custom-lit colors
 //   value_noise(p), fbm(p), hash_2d(p), hsv_to_rgb(h, s, v)
 //
-// Params used by this shader:
-//   params.x = pulse speed (cycles per second)
+// Inputs of this shader. Lines like these become named rows ("pulse speed")
+// at the top of the ShaderMaterial in the Inspector: a slot (color,
+// secondary_color, params.x..w, extra_params.x..w, or several letters such as
+// params.xy for one row of two numbers), spaces, then a description.
+//   secondary_color  color to pulse towards
+//   params.x  pulse speed (cycles per second)
 
 #import bevy_pbr::forward_io::VertexOutput
 #import editor::shader_material::{material, time, base_color, shade}
