@@ -35,6 +35,7 @@ struct WpSub(Entity);
 #[derive(Component, Debug)]
 struct WpFill(Entity);
 
+#[derive(Clone)]
 struct Info {
     icon: Option<String>,
     title: String,
@@ -43,7 +44,7 @@ struct Info {
     color: Color,
 }
 
-#[derive(Resource, Default)]
+#[derive(Clone, Resource, Default)]
 struct Frame(HashMap<Entity, Info>);
 
 const RANGE_M: f32 = 15.0;

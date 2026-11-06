@@ -63,7 +63,7 @@ pub enum InputSource {
 }
 
 /// A menu is open: the cursor is free and movement/attack input is dropped.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct UiFocus(pub bool);
 
 pub const MOUSE_SENSITIVITY: f32 = 0.0025;

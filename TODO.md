@@ -10,10 +10,11 @@ rewriting them in scripts); whatever is hard to port is an editor gap to fix.
 How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 
 1. **Capture Kit** (`games/capture_kit`, see its PORTING.md): runs with its
-   own code, plays in the Game view, Stop works. Next: derive Reflect on its
-   resources and gameplay components (so Stop resets HP / inventory /
-   progress and the Inspector edits them), content into assets/, cursor lock
-   in Play, its world partly as editor scenes / prefabs, a packaged build.
+   own code, plays in the Game view, Play/Stop gives the same world every
+   time. Next: cursor lock in Play, a "Recompile game code" command (rebuild
+   and reopen the editor where you were), Reflect on the components worth
+   editing, content into assets/, its world partly as editor scenes /
+   prefabs, a packaged build.
 2. Then the next game the same way (dmon / dungeonborne / s4league read
    their original game data from the owner's installs; port their code and
    keep that data outside the repository).

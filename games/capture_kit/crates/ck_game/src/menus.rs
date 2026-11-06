@@ -34,7 +34,7 @@ pub enum Menu {
     Settings,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Clone, Resource, Debug)]
 pub struct MenuState {
     pub menu: Menu,
     pub dirty: bool,
@@ -114,7 +114,7 @@ pub enum Action {
 #[derive(Component, Debug, Clone)]
 pub struct MenuButton(pub Action);
 
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Clicks(pub Vec<Action>);
 
 pub struct MenusPlugin;

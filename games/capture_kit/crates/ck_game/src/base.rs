@@ -22,7 +22,7 @@ use crate::creatures::{AiState, Brain, CreatureActor, CreatureAssets, CreatureBo
 use crate::player::Health;
 
 /// Work per second each station/blueprint gets from creatures this frame.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct WorkContributions(pub HashMap<Entity, f32>);
 
 impl WorkContributions {

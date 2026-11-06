@@ -15,7 +15,7 @@ use crate::player::{Hunger, Player};
 use crate::progress::Progress;
 use ck_core::creature::Place;
 
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Missions {
     /// Seconds left on the "complete" flash.
     flash: f32,
@@ -42,7 +42,7 @@ struct Banner;
 struct BannerText;
 
 /// Level-up banner state: what was seen last, seconds left.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 struct BannerState {
     base: Option<u32>,
     player: Option<u32>,

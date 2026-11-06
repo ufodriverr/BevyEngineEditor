@@ -43,7 +43,7 @@ pub struct CaptureAttempt {
 pub struct InOrb;
 
 /// What the HUD shows while aiming an orb.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct CapturePreview {
     pub aiming: bool,
     pub target: Option<(String, CaptureBreakdown, bool)>,

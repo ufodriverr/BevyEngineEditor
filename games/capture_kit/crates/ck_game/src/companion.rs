@@ -61,7 +61,7 @@ impl Default for Party {
 }
 
 /// The player's current fight: the last wild creature the player hit or was hit by (assist target).
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct PlayerBattle {
     pub target: Option<Entity>,
     pub until: f32,

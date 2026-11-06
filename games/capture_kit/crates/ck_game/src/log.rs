@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct GameLog {
     pub lines: Vec<(f32, String)>,
     /// Lines pushed so far (`lines` keeps only the last 200).

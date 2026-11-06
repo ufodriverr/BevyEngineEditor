@@ -357,7 +357,7 @@ fn construct(
 
 /// Dismantle mode: X or the build menu turns it on, the object under the crosshair is marked red, holding LMB
 /// takes it apart, Esc / Backspace leaves the mode. Hold time and reach: DISMANTLE_HOLD_S / DISMANTLE_RANGE_M.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Dismantle {
     pub on: bool,
     pub target: Option<Entity>,
