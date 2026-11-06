@@ -3,15 +3,17 @@
 //! Every committed edit stores a RON snapshot of the scene, so any change made
 //! by any tool (UI, gizmo, remote API) is undoable without per-operation code.
 //! Snapshots stay cheap on big scenes: [`SnapshotCache`] re-serializes only the
-//! entities that changed since the last one, and undo / redo re-apply only the
-//! entities that differ (see `editor_runtime::snapshot`).
+//! entities that changed since the last one, a [`Snapshot`] shares the text of
+//! unchanged entities with the one before (so a step costs what changed), and
+//! undo / redo re-apply only the entities that differ (see
+//! `editor_runtime::snapshot`).
 //! Set `BEVY_EDITOR_VERIFY_SNAPSHOTS=1` to check every snapshot against a full
 //! serialization (slow; for debugging).
 
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
 use editor_runtime::scene::{restore_snapshot, save_scene_to_string};
-use editor_runtime::snapshot::{self as snap, SnapshotCache};
+use editor_runtime::snapshot::{self as snap, Snapshot, SnapshotCache};
 
 use crate::state::{EditorState, Selection};
 
@@ -20,7 +22,7 @@ const MAX_HISTORY: usize = 200;
 /// One undo step.
 enum Step {
     /// The scene before (on the undo stack) or after (redo) the edit.
-    Scene { label: String, snapshot: String },
+    Scene { label: String, snapshot: Snapshot },
     /// An asset file edited from the editor (a material): its text before and
     /// after, relative to assets/. Undo writes `before`, redo `after`.
     File { label: String, rel: String, before: String, after: String },
@@ -39,9 +41,9 @@ pub struct History {
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// Snapshot of the scene as of the last commit.
-    current: String,
+    current: Snapshot,
     /// Snapshot at the last save/load (for the "unsaved changes" marker).
-    saved: String,
+    saved: Snapshot,
     /// A commit was requested; done once no mouse button is held.
     pending: Option<String>,
     /// `current != saved`, kept up to date (comparing whole scenes every frame is slow).
@@ -85,6 +87,17 @@ impl History {
     pub fn redo_count(&self) -> usize {
         self.redo.len()
     }
+
+    /// Bytes of scene text the undo / redo steps hold beyond the current
+    /// snapshot (shared pieces counted once).
+    pub fn memory_bytes(&self) -> usize {
+        // Newest first on each stack, so neighbours follow each other.
+        let scenes = self.undo.iter().rev().chain(self.redo.iter().rev()).filter_map(|s| match s {
+            Step::Scene { snapshot, .. } => Some(snapshot),
+            Step::File { .. } => None,
+        });
+        snap::held_bytes(scenes, &self.current)
+    }
 }
 
 fn editing(world: &World) -> bool {
@@ -92,23 +105,24 @@ fn editing(world: &World) -> bool {
         && *world.resource::<State<SimulationState>>().get() == SimulationState::Editing
 }
 
-/// The scene as RON text, re-serializing only what changed since the last snapshot.
-pub fn snapshot(world: &mut World) -> Result<String, String> {
+/// The scene's snapshot, re-serializing only what changed since the last one.
+pub fn snapshot(world: &mut World) -> Result<Snapshot, String> {
     // Edits inside prefab instances become their overrides first.
     editor_runtime::prefab_overrides::refresh(world);
     let mut cache = std::mem::take(&mut world.resource_mut::<History>().cache);
     let result = snap::snapshot(world, &mut cache);
     world.resource_mut::<History>().cache = cache;
-    let text = result?;
+    let snapshot = result?;
     if std::env::var_os("BEVY_EDITOR_VERIFY_SNAPSHOTS").is_some() {
         let full = save_scene_to_string(world)?;
+        let text = snapshot.text();
         if full != text {
             error!("snapshot cache mismatch ({} vs {} bytes); using the full snapshot", text.len(), full.len());
             world.resource_mut::<History>().cache.clear();
-            return Ok(full);
+            return Ok(Snapshot::from_text(&full));
         }
     }
-    Ok(text)
+    Ok(snapshot)
 }
 
 /// Forget history and mark the current scene as saved.
@@ -129,11 +143,11 @@ pub fn mark_saved(world: &mut World) {
     mark_saved_as(world, snap);
 }
 
-/// Mark `text` (the scene as just written to its file) as the saved state.
-pub fn mark_saved_as(world: &mut World, text: String) {
+/// Mark `snap` (the scene as just written to its file) as the saved state.
+pub fn mark_saved_as(world: &mut World, snap: Snapshot) {
     let mut h = world.resource_mut::<History>();
-    h.current = text.clone();
-    h.saved = text;
+    h.current = snap.clone();
+    h.saved = snap;
     h.update_dirty();
 }
 
@@ -230,14 +244,14 @@ pub fn restore(world: &mut World, snapshot: &str) -> Result<bevy::ecs::entity::E
     }
 }
 
-/// Restore `text`; returns the scene's text afterwards (the same text, unless
+/// Restore `snap`; returns the scene's snapshot afterwards (the same, unless
 /// re-created entities got new ids).
-fn apply_snapshot(world: &mut World, text: &str) -> Result<String, String> {
-    let map = restore(world, text)?;
+fn apply_snapshot(world: &mut World, snap: &Snapshot) -> Result<Snapshot, String> {
+    let map = restore(world, &snap.text())?;
     let mut sel = world.resource::<Selection>().clone();
     sel.entities = sel.entities.iter().filter_map(|e| map.get(e).copied()).collect();
     *world.resource_mut::<Selection>() = sel;
-    if map.iter().any(|(a, b)| a != b) { snapshot(world) } else { Ok(text.to_string()) }
+    if map.iter().any(|(a, b)| a != b) { snapshot(world) } else { Ok(snap.clone()) }
 }
 
 /// Replace the scene with `text` (a scene file changed outside the editor) as
@@ -249,7 +263,7 @@ pub fn apply_external(world: &mut World, text: &str, label: &str) -> Result<(), 
     if world.resource::<History>().pending.is_some() {
         commit(world, "edit");
     }
-    apply_snapshot(world, text)?;
+    apply_snapshot(world, &Snapshot::from_text(text))?;
     commit(world, label);
     mark_saved(world);
     Ok(())

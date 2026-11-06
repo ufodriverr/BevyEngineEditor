@@ -95,6 +95,16 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Performance pass (measured on a release build, 3 700 objects):
+  - the undo history shares the text of unchanged objects between steps
+    (`editor_runtime::snapshot::Snapshot`, pieces per entity): 30 edits now
+    add 3 MB instead of 85 MB (2.8 MB per step before; 200 steps would have
+    been ~570 MB). Scene comparisons (the unsaved-changes marker) are pointer
+    checks. The Profiler and `editor.profiler` show the history's size.
+  - edit mode no longer runs the fixed loop (FixedUpdate, avian's physics
+    sets), like Unity: it ran five schedules ~3 times per frame for nothing
+    (RunFixedMainLoop 1.4 ms -> 0.2 ms idle; transforms propagated once per
+    frame instead of 4 times). Attached games keep their own loop.
 - Find References: right-click a name (or Shift+F12) to list every use in the
   side panel, grouped by file, declarations marked, click to open; a whole-word
   scan outside comments / strings on a background thread (tested);

@@ -361,6 +361,10 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "systems_note": systems_note,
         "debug_build": cfg!(debug_assertions),
         "world": { "entities": entities, "archetypes": archetypes, "meshes": meshes, "standard_materials": materials, "images": images },
+        "undo_history": world.get_resource::<crate::history::History>().map(|h| json!({
+            "steps": h.undo_count() + h.redo_count(),
+            "bytes": h.memory_bytes(),
+        })),
     }))
 }
 

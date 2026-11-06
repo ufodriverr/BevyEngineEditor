@@ -19,7 +19,7 @@ use crate::state::{EditorState, Selection, ViewMode, set_status};
 
 #[derive(Resource, Default)]
 pub struct PlaySession {
-    snapshot: Option<String>,
+    snapshot: Option<editor_runtime::snapshot::Snapshot>,
     components: EntityHashMap<HashSet<ComponentId>>,
     /// Attached mode: unpause for this many frames, then pause again.
     pub step_frames: u32,
@@ -153,7 +153,7 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Editing);
     world.resource_mut::<EditorState>().view = ViewMode::Scene;
     if let Some(snapshot) = snapshot {
-        let map = crate::history::restore(world, &snapshot)?;
+        let map = crate::history::restore(world, &snapshot.text())?;
         // Remove components that were added while playing (runtime state, physics…).
         for (old, before) in &components {
             let Some(&e) = map.get(old) else { continue };
