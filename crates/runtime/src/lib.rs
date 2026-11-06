@@ -60,6 +60,7 @@ impl Plugin for RuntimePlugin {
             // Also registers State<SimulationState> / NextState<..> so their values are readable remotely.
             .register_type_mutable_state::<SimulationState>()
             .init_resource::<SceneComponentRegistry>()
+            .init_resource::<scene::RootOrder>()
             .init_resource::<PrimitiveMeshCache>()
             .init_resource::<GameCamerasActive>();
 

@@ -77,7 +77,12 @@ fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
         .map(|(e, _)| e)
         .collect();
     roots.retain(|e| visible_entity(world, *e, show_all));
-    // Scene objects (with a Transform) first, then named entities, then the rest.
+    // Scene objects (with a Transform) first, in the scene's root order; then
+    // named entities, then the rest.
+    let order: bevy::ecs::entity::EntityHashMap<usize> = world
+        .get_resource::<editor_runtime::scene::RootOrder>()
+        .map(|o| o.0.iter().enumerate().map(|(i, e)| (*e, i)).collect())
+        .unwrap_or_default();
     roots.sort_by_cached_key(|e| {
         let er = world.entity(*e);
         let rank = if er.contains::<Transform>() {
@@ -87,7 +92,7 @@ fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
         } else {
             2
         };
-        (rank, e.index())
+        (rank, order.get(e).copied().unwrap_or(usize::MAX), e.index())
     });
     roots
 }
@@ -185,7 +190,8 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     let selection = world.resource::<Selection>().clone();
     let mut select_action: Option<(Entity, bool)> = None;
     let mut toggle_expand: Option<Entity> = None;
-    let mut reparent: Option<(Entity, Option<Entity>)> = None;
+    // (entity, new parent, index among the new siblings)
+    let mut reparent: Option<(Entity, Option<Entity>, Option<usize>)> = None;
     let mut double_clicked: Option<Entity> = None;
     let reveal_index = s.hierarchy.reveal.take().and_then(|r| rows.iter().position(|row| row.entity == r));
 
@@ -251,15 +257,47 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                     ui.weak(format!("{}v{}", e.index(), e.generation()));
                 }
                 resp.dnd_set_drag_payload(DragEntity(e));
+                // Top / bottom quarter of a row: insert before / after it
+                // (same parent); the middle: make it a child.
+                let zone = |ui: &egui::Ui| {
+                    let y = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).map_or(resp.rect.center().y, |p| p.y);
+                    let t = (y - resp.rect.top()) / resp.rect.height().max(1.0);
+                    if t < 0.25 {
+                        DropZone::Before
+                    } else if t > 0.75 {
+                        DropZone::After
+                    } else {
+                        DropZone::Child
+                    }
+                };
                 if let Some(p) = resp.dnd_hover_payload::<DragEntity>()
                     && p.0 != e
                 {
-                    ui.painter().rect_stroke(resp.rect, 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+                    let stroke = ui.visuals().selection.stroke;
+                    let r = resp.rect;
+                    match zone(ui) {
+                        DropZone::Before => {
+                            ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(2.0f32, stroke.color));
+                        }
+                        DropZone::After => {
+                            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(2.0f32, stroke.color));
+                        }
+                        DropZone::Child => {
+                            ui.painter().rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside);
+                        }
+                    }
                 }
                 if let Some(p) = resp.dnd_release_payload::<DragEntity>()
                     && p.0 != e
                 {
-                    reparent = Some((p.0, Some(e)));
+                    reparent = Some(match zone(ui) {
+                        DropZone::Child => (p.0, Some(e), None),
+                        side => {
+                            let parent = world.get::<ChildOf>(e).map(|c| c.parent());
+                            let i = ops::sibling_index(world, e, p.0).unwrap_or(0);
+                            (p.0, parent, Some(if side == DropZone::After { i + 1 } else { i }))
+                        }
+                    });
                 }
                 if resp.double_clicked() {
                     double_clicked = Some(e);
@@ -280,7 +318,7 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     if drop_rect.height() > 2.0 {
         let r = ui.interact(drop_rect, ui.id().with("hier_drop_root"), egui::Sense::click());
         if let Some(p) = r.dnd_release_payload::<DragEntity>() {
-            reparent = Some((p.0, None));
+            reparent = Some((p.0, None, None));
         }
         if r.clicked() {
             world.resource_mut::<Selection>().clear();
@@ -309,15 +347,25 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             ops::frame_entities(w, &[e]);
         });
     }
-    if let Some((child, parent)) = reparent {
+    if let Some((child, parent, index)) = reparent {
         if let Some(p) = parent {
             s.hierarchy.expanded.insert(p);
         }
-        s.queue(move |w| match ops::reparent(w, child, parent, None) {
-            Ok(()) => crate::history::commit(w, "Reparent"),
+        s.hierarchy.roots_cache_time = -1.0;
+        let same_parent = world.get::<ChildOf>(child).map(|c| c.parent()) == parent;
+        let label = if same_parent && index.is_some() { "Reorder" } else { "Reparent" };
+        s.queue(move |w| match ops::reparent(w, child, parent, index) {
+            Ok(()) => crate::history::commit(w, label),
             Err(e) => crate::state::set_status(w, e),
         });
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropZone {
+    Before,
+    After,
+    Child,
 }
 
 fn entity_icon(world: &World, e: Entity) -> &'static str {
