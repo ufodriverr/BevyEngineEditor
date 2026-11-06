@@ -655,6 +655,11 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("read_source", src["start_line"] <= rhai["line"] <= src["end_line"], "window around line")
         ok("read_source", "not found" in call_err("read_source", {"path": "definitely_missing_file.rs"}), "missing file error")
         ok("find_symbol", isinstance(call("find_symbol", {"query": "zzzz_no_such_symbol"}), list), "empty result is a list")
+        uses = call("type_uses", {"type": "MaterialSpec"})
+        pulse = [u for u in uses["uses"] if u["rel"].endswith("material_pulse.rhai")]
+        ok("type_uses", uses["type"] == "MaterialSpec" and uses["count"] == len(uses["uses"]), f"{uses['count']} uses")
+        ok("type_uses", any(u["access"] == "writes" for u in pulse), f"material_pulse.rhai writes it: {pulse}")
+        ok("type_uses", call("type_uses", {"type": "ZzzNoSuchType"})["count"] == 0, "unknown type has no uses")
     step("find_symbol", code_navigation)
 
     def build():

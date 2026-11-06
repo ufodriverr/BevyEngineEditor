@@ -16,6 +16,35 @@ fn index(world: &World) -> Result<std::sync::Arc<SourceIndex>, String> {
         .ok_or_else(|| "the source index is still being built; try again in a moment".to_string())
 }
 
+/// Which functions / scripts use a type, and how (see `type_uses`).
+pub fn m_type_uses(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let ty = p_str(&params, "type").ok_or("missing 'type'")?;
+    let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 1000) as usize;
+    let index = index(world)?;
+    let uses = crate::type_uses::uses(world, &index, &ty);
+    let rows: Vec<Value> = uses
+        .iter()
+        .take(limit)
+        .map(|u| {
+            let f = &index.files[u.file as usize];
+            json!({
+                "function": u.function,
+                "access": u.access.label(),
+                "file": f.path.display().to_string(),
+                "rel": f.rel,
+                "line": u.line,
+                "snippet": u.snippet,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "type": crate::type_uses::base_name(&ty),
+        "count": uses.len(),
+        "uses": rows,
+        "note": "static analysis of the indexed source (signatures, constructions in bodies, script get/set calls); uses behind type aliases or custom SystemParams can be missed",
+    }))
+}
+
 pub fn m_find_symbol(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let query = p_str(&params, "query").ok_or("missing 'query'")?;
     let filter = match p_str(&params, "kind") {

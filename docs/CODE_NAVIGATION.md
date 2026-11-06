@@ -79,6 +79,18 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   registers it; the tooltip names the schedule). System names are full paths
   (`my_game::player::move_player`); the module path disambiguates fns with the same name.
 - **Resources / States:** 📄 next to the type path (for `State<Screen>` the button opens `Screen`).
+- **Used by (🔗):** next to 📄 on component cards and resources. It lists every function in the
+  index that uses the type and how, strongest first, each a link to its line:
+  *writes* (`&mut T`, `Mut<T>`, `ResMut<T>`, `MessageWriter<T>`, `NextState<T>`), *reads* (`&T`,
+  `Ref<T>`, `Res<T>`, `MessageReader<T>`, `Query<T>`), *filters by* (`With`, `Without`,
+  `Changed`, `Added`, `Has`, `Or`), or *creates / removes* (`T { .. }`, `T::new(..)`,
+  `remove::<T>()` in the body). Lifetimes and paths are understood (`&'a mut crate::x::T`);
+  `Assets<T>`, `Option<T>` and `Handle<T>` are looked through. Rhai scripts count through
+  `get / has_component` (reads) and `set / add / remove` (writes) with the type's name.
+  It reads signatures, not the running schedules (Bevy keeps a system's access private), so it
+  also finds code that is not running; uses behind type aliases or custom `SystemParam`s are
+  missed. On the dmon codebase (93 components) analysing every component took 2.3 s, and each
+  result is cached until the index changes (`type_uses.rs`).
 - **Console and script errors:** a log line that names a file (`scripts/x.rhai: … (line 5, position 27)`,
   `src/main.rs:42:9`, `shaders/water.wgsl:12:5`) gets a 📄 that opens it at that line; so does
   `last_error` in a running script's ScriptState card. Relative paths are looked up in the
@@ -87,6 +99,8 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
 ## LLM API
 
 - `editor.find_symbol {query, kind?, limit?}` → `[{name, kind, file, rel, line, doc, detail, module, derives?, container?}]`
+- `editor.type_uses {type, limit?}` → `{type, count, uses: [{function, access, file, rel, line, snippet}]}`:
+  the "Used by" list above, e.g. `{"type": "Player"}` to see which systems move or read the player.
 - `editor.read_source {path, line?, context?, show?}` → `{path, start_line, end_line, total_lines, text}`;
   `text` has line numbers and `>` on the requested line. `path` may be absolute, relative to an
   indexed folder, a unique file name (`player.rs`) or `file.rs:42`. Only files inside the indexed
