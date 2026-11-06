@@ -151,6 +151,45 @@ pub fn m_unpack_prefab(world: &mut World, params: Option<Value>) -> Result<Value
     Ok(json!({ "unpacked": entity_ref_json(world, e) }))
 }
 
+/// `editor.prefab_overrides`: list, revert or apply an instance's overrides.
+pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
+    let mut e = resolve_entity(world, &v)?;
+    // An object inside an instance stands for its instance.
+    if world.get::<editor_runtime::Prefab>(e).is_none() {
+        e = editor_runtime::prefab_overrides::overrides_of(world, e)
+            .map(|(root, _)| root)
+            .ok_or_else(|| format!("{} is not a prefab instance or part of one", crate::ops::entity_label(world, e)))?;
+    }
+    // Up to date with edits made since the last undo step.
+    editor_runtime::prefab_overrides::refresh(world);
+    let action = p_str(&params, "action").unwrap_or_else(|| "list".into());
+    let mut out = json!({ "instance": entity_ref_json(world, e) });
+    match action.as_str() {
+        "list" => {}
+        "revert" => {
+            out["reverted"] = json!(crate::prefab_ops::revert_overrides(world, e)?);
+        }
+        "apply" => {
+            out["applied_to"] = json!(crate::prefab_ops::apply_overrides(world, e)?);
+        }
+        other => return Err(format!("unknown action '{other}' (list, revert, apply)")),
+    }
+    let prefab = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()).unwrap_or_default();
+    let entries = world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(e).map(|o| o.entries.clone()).unwrap_or_default();
+    out["prefab"] = json!(prefab);
+    out["overrides"] = json!(entries
+        .iter()
+        .map(|o| json!({
+            "object": o.object,
+            "component": o.component.rsplit("::").next().unwrap_or(&o.component),
+            "type_path": o.component,
+            "removed": o.value.is_empty(),
+        }))
+        .collect::<Vec<_>>());
+    Ok(out)
+}
+
 pub fn m_select(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let list = p(&params, "entities").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let entities: Vec<Entity> = list.iter().map(|v| resolve_entity(world, v)).collect::<Result<_, _>>()?;

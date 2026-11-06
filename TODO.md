@@ -6,8 +6,8 @@ What is being worked on and what comes next. Finished items move to
 ## In progress
 
 ## Next
-- [ ] Prefab overrides: edits to objects inside an instance are lost today (the
-      Inspector warns); record them like Unity's overrides, with Apply / Revert.
+- [ ] Prefab overrides for added / deleted objects inside an instance (component
+      changes are done).
 - [ ] Quick open (Ctrl+P): jump to any asset, scene object, script fn or Rust
       symbol by typing part of its name.
 - [ ] Code tab: completion for Rhai scripts (the editor's script API, component

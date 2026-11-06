@@ -226,6 +226,7 @@ pub fn build_dynamic_world(world: &World, entities: &[Entity]) -> DynamicWorld {
 
 /// Serialize the current scene to a RON string.
 pub fn save_scene_to_string(world: &mut World) -> Result<String, String> {
+    crate::prefab_overrides::refresh(world);
     let entities = collect_scene_entities(world);
     serialize_entities(world, &entities)
 }

@@ -432,6 +432,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.add_component", crate::remote_world::m_add_component),
     ("editor.remove_component", crate::remote_world::m_remove_component),
     ("editor.edit_material_file", crate::remote_world::m_edit_material_file),
+    ("editor.prefab_overrides", crate::remote_core::m_prefab_overrides),
     ("editor.set_material", crate::remote_world::m_set_material),
     ("editor.component_types", crate::remote_world::m_component_types),
     ("editor.camera", crate::remote_world::m_camera),

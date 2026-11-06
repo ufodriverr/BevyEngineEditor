@@ -436,6 +436,50 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 os.remove(file)
     step("create_prefab", prefabs)
 
+    def prefab_overrides():
+        # A throwaway prefab made from a copy of SmokeGroup, removed below.
+        copy_id = call("duplicate", {"entity": "SmokeGroup"})["ids"][0]
+        r = call("create_prefab", {"entity": copy_id})
+        path, inst = r["path"], r["instance"]["id"]
+        file = os.path.join(assets_dir, *path.split("/"))
+        try:
+            def cylinder():
+                kids = entity(inst)["children"]
+                if len(kids) != 1:
+                    return None
+                return next((c for c in entity(kids[0]["id"])["children"] if c["name"].startswith("SmokeCylinder")), None)
+            ok("prefab_overrides", wait_for(lambda: cylinder() is not None), "instance spawned")
+            time.sleep(0.3)  # let the baseline settle
+            r = call("prefab_overrides", {"entity": inst})
+            ok("prefab_overrides", r["overrides"] == [] and r["prefab"] == path, f"fresh instance has none {r}")
+            cyl = cylinder()["id"]
+            call("set_transform", {"entity": cyl, "position": [0, 3, 0]})
+            r = call("prefab_overrides", {"entity": cyl})
+            names = [(o["object"].split("/")[-1], o["component"]) for o in r["overrides"]]
+            ok("prefab_overrides", len(names) == 1 and names[0][1] == "Transform" and names[0][0].startswith("SmokeCylinder"), f"edit recorded {names}")
+            call("undo")
+            ok("prefab_overrides", call("prefab_overrides", {"entity": inst})["overrides"] == [], "undo removes it")
+            call("redo")
+            pos = lambda: comp(entity(cyl), "Transform")["value"]["translation"]
+            ok("prefab_overrides", wait_for(lambda: close(pos(), [0, 3, 0], 1e-3)), "redo puts the value back")
+            r = call("prefab_overrides", {"entity": inst, "action": "revert"})
+            ok("prefab_overrides", r["reverted"] == 1 and r["overrides"] == [], f"revert {r}")
+            ok("prefab_overrides", wait_for(lambda: not close(pos(), [0, 3, 0], 1e-3)), "reverted to the prefab's value")
+            call("set_transform", {"entity": cyl, "position": [0, 4, 0]})
+            with open(file, encoding="utf-8") as f:
+                before = f.read()
+            r = call("prefab_overrides", {"entity": inst, "action": "apply"})
+            with open(file, encoding="utf-8") as f:
+                after = f.read()
+            ok("prefab_overrides", r["applied_to"] == path and r["overrides"] == [] and after != before and "4.0" in after, "apply wrote the prefab file")
+            ok("prefab_overrides", "unknown action" in call_err("prefab_overrides", {"entity": inst, "action": "explode"}), "bad action error")
+            ok("prefab_overrides", "not a prefab instance" in call_err("prefab_overrides", {"entity": "SmokeCube"}), "not an instance error")
+            call("delete", {"entity": inst})
+        finally:
+            if path.startswith("prefabs/Smoke") and os.path.isfile(file):
+                os.remove(file)
+    step("prefab_overrides", prefab_overrides)
+
     def reparent():
         before = entity("SmokeBall")["world_position"]
         r = call("reparent", {"entity": "SmokeBall", "parent": "SmokeGroup"})
