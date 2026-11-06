@@ -533,6 +533,16 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("ui_key", "unknown key" in call_err("ui_key", {"key": "NoSuchKey"}), "bad key error")
     step("ui_key", ui_key)
 
+    def ui_find():
+        r = call("ui_find")
+        ws = r["widgets"]
+        ok("ui_find", r["count"] > 10 and all(len(w["rect"]) == 4 and len(w["center"]) == 2 for w in ws), f"{r['count']} widgets with rects")
+        play = call("ui_find", {"text": "Play", "role": "button"})["widgets"]
+        ok("ui_find", bool(play) and "Play" in play[0]["text"], f"the Play button {play[:1]}")
+        ok("ui_find", any("Hierarchy" in w["text"] for w in ws), "dock tabs are listed")
+        ok("ui_find", call("ui_find", {"text": "zz-not-on-screen"})["count"] == 0, "no match")
+    step("ui_find", ui_find)
+
     def ui_click():
         call("select", {"entities": ["SmokeCube"]})
         x, y, w, h = call("info")["scene_view_rect"]
@@ -541,6 +551,12 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("ui_click", r["queued_frames"] == 2, f"{r}")
         ok("ui_click", ui_idle() and wait_for(lambda: call("info")["selection"] == [], 5), "click on empty sky cleared the selection")
         ok("ui_click", "required" in call_err("ui_click", {"x": 10}), "missing y error")
+        # By a widget's text: the Hierarchy row selects the object.
+        r = call("ui_click", {"target": "SmokeCube"})
+        ok("ui_click", "SmokeCube" in r["clicked"]["text"], f"clicked {r.get('clicked')}")
+        ok("ui_click", ui_idle() and wait_for(lambda: [e["name"] for e in call("info")["selection"]] == ["SmokeCube"], 5), "target click selected SmokeCube")
+        ok("ui_click", "no visible widget" in call_err("ui_click", {"target": "zz-not-on-screen"}), "unknown target error")
+        call("select", {"entities": []})
         ok("ui_click", "button" in call_err("ui_click", {"x": 1, "y": 1, "button": "fourth"}), "bad button error")
     step("ui_click", ui_click)
 

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::remote::{p_bool, p_f32, p_str};
 use crate::synthetic_input::{self as synth, Frame, SyntheticInput};
+use crate::ui_tree::{self, UiWidget};
 
 /// Screenshot pixels → window logical coordinates (what egui and `CursorMoved` use).
 fn scale_factor(world: &mut World) -> f32 {
@@ -26,13 +27,69 @@ fn point(world: &mut World, params: &Option<Value>, xk: &str, yk: &str) -> Resul
     Ok(Vec2::new(x, y) / scale_factor(world))
 }
 
+fn widget_json(w: &UiWidget) -> Value {
+    let mut v = json!({
+        "role": w.role,
+        "text": w.text,
+        "rect": w.rect.map(|f| f.round()),
+        "center": w.center().map(|f| f.round()),
+    });
+    if let Some(x) = &w.value {
+        v["value"] = json!(x);
+    }
+    if let Some(x) = &w.placeholder {
+        v["placeholder"] = json!(x);
+    }
+    if !w.enabled {
+        v["enabled"] = json!(false);
+    }
+    if let Some(c) = w.checked {
+        v["checked"] = json!(c);
+    }
+    v
+}
+
+/// A widget named by its text: `target` plus optional `role` / `index`.
+fn find_target(world: &World, query: &str, params: &Option<Value>) -> Result<UiWidget, String> {
+    let widgets = ui_tree::widgets(world)?;
+    let role = p_str(params, "role");
+    let index = p_f32(params, "index").map(|i| i.max(0.0) as usize);
+    ui_tree::resolve(&widgets, query, role.as_deref(), index).cloned()
+}
+
+/// `editor.ui_find`: the visible widgets, optionally filtered by text / role.
+pub fn m_ui_find(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let widgets = ui_tree::widgets(world)?;
+    let text = p_str(&params, "text").filter(|t| !t.trim().is_empty());
+    let role = p_str(&params, "role");
+    let limit = p_f32(&params, "limit").map_or(150, |l| l.max(1.0) as usize);
+    let mut matched: Vec<(u8, &UiWidget)> = widgets
+        .iter()
+        .filter(|w| role.as_deref().is_none_or(|r| w.role == r))
+        .filter_map(|w| match &text {
+            Some(t) => ui_tree::match_rank(w, t).map(|r| (r, w)),
+            None => Some((0, w)),
+        })
+        .collect();
+    // With a text: best matches first (stable, so reading order within a rank).
+    matched.sort_by_key(|(r, _)| *r);
+    let total = matched.len();
+    let list: Vec<Value> = matched.iter().take(limit).map(|(_, w)| widget_json(w)).collect();
+    Ok(json!({ "widgets": list, "count": list.len(), "total": total, "truncated": total > limit }))
+}
+
 fn pair(world: &mut World, params: &Option<Value>, key: &str) -> Result<Vec2, String> {
+    // A widget's text instead of pixels: its center.
+    if let Some(query) = params.as_ref().and_then(|p| p.get(key)).and_then(Value::as_str) {
+        let c = find_target(world, query, &None)?.center();
+        return Ok(Vec2::new(c[0], c[1]) / scale_factor(world));
+    }
     let a = params
         .as_ref()
         .and_then(|p| p.get(key))
         .and_then(Value::as_array)
         .filter(|a| a.len() == 2)
-        .ok_or_else(|| format!("'{key}' must be [x, y] in pixels"))?;
+        .ok_or_else(|| format!("'{key}' must be [x, y] in pixels, or a widget's text"))?;
     let n = |v: &Value| v.as_f64().map(|f| f as f32).ok_or_else(|| format!("'{key}' must hold numbers"));
     Ok(Vec2::new(n(&a[0])?, n(&a[1])?) / scale_factor(world))
 }
@@ -63,9 +120,20 @@ fn queue(world: &mut World, frames: Vec<Frame>) -> Value {
 }
 
 pub fn m_ui_click(world: &mut World, params: Option<Value>) -> Result<Value, String> {
-    let at = point(world, &params, "x", "y")?;
+    let (at, target) = match p_str(&params, "target") {
+        Some(query) => {
+            let w = find_target(world, &query, &params)?;
+            let c = w.center();
+            (Vec2::new(c[0], c[1]) / scale_factor(world), Some(w))
+        }
+        None => (point(world, &params, "x", "y").map_err(|e| format!("{e}, or give 'target' (a widget's text)"))?, None),
+    };
     let frames = synth::click(at, button(&params)?, p_bool(&params, "double").unwrap_or(false), &modifiers(&params)?);
-    Ok(queue(world, frames))
+    let mut result = queue(world, frames);
+    if let Some(w) = target {
+        result["clicked"] = widget_json(&w);
+    }
+    Ok(result)
 }
 
 pub fn m_ui_drag(world: &mut World, params: Option<Value>) -> Result<Value, String> {
