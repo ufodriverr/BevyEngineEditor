@@ -175,7 +175,9 @@ impl Plugin for EditorPlugin {
         };
         app.insert_resource(source_index::SourceIndexer::start(source_roots))
             .init_resource::<ui::code::CodeNavRequest>()
-            .init_resource::<system_profiler::SystemTimes>();
+            .init_resource::<system_profiler::SystemTimes>()
+            .init_resource::<session::TrackedWindow>()
+            .add_systems(Update, session::track_window);
 
         app.insert_resource(EditorOverlay(self.overlay && !standalone));
         app.insert_resource(EditorState::new(self.mode.clone()))
