@@ -263,7 +263,11 @@ selection / scene actions) and `commands.rs` sit next to one module per panel.
 cards (`mod.rs`), `fields.rs`, `add_component.rs` and `asset_view.rs`. In the
 scripting crate, `lib.rs` has the components, the plugin and the script host,
 `api.rs` everything a script can call, `runner.rs` the per-frame loop and
-`debug.rs` the breakpoint hook.
+`debug.rs` the breakpoint hook. The API handlers in `remote_world/` are one
+file per topic (`inspect`, `hierarchy`, `components`, `materials`, `camera`,
+`assets`, `schedules`, plus `json_merge` for partial component values), and
+`source_index/` has the types in `mod.rs`, `index.rs` (walk, build, query),
+`parse.rs` (the scanner) and `indexer.rs` (the background thread).
 
 **Commands** (`ui/commands.rs`): every editor command (Save, Undo, Play,
 tools, panels, debugger steps …) is one row of `COMMANDS`: a `Cmd`, a title,
