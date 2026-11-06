@@ -1,5 +1,7 @@
-//! Editor session: the editor camera and the last open scene are restored on
-//! the next start (like Unity reopening where you left off). The panel layout
+//! Editor session: the editor camera, the last open scene and the editor
+//! window's position / size / maximized state are restored on the next start
+//! (like Unity reopening where you left off). The first start opens the window
+//! maximized, so it never ends up under the taskbar. The panel layout
 //! is not saved (egui_dock's serde feature would change Bevy's dependency
 //! features and force a full Bevy rebuild).
 //!
@@ -10,7 +12,9 @@
 
 use std::path::PathBuf;
 
+use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
+use bevy::window::{Monitor, PrimaryWindow, WindowPosition};
 use serde::{Deserialize, Serialize};
 
 use crate::camera::EditorCamera;
@@ -24,6 +28,104 @@ struct Session {
     camera: Option<CameraPose>,
     /// Scene file relative to the assets folder (standalone).
     scene: Option<String>,
+    #[serde(default)]
+    window: Option<WindowPose>,
+}
+
+/// The editor window: outer position and inner size in physical pixels (the
+/// last un-maximized rect), plus whether it was maximized.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+struct WindowPose {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    maximized: bool,
+}
+
+/// The editor window's pose, read from winit twice a second ([`track_window`]).
+#[derive(Resource, Default)]
+pub struct TrackedWindow(Option<WindowPose>);
+
+/// The window the editor draws in, if it owns one (not the game's window in overlay mode).
+fn editor_window_entity(world: &mut World) -> Option<Entity> {
+    if world.get_resource::<crate::EditorOverlay>().is_some_and(|o| o.0) {
+        return None;
+    }
+    if let Some(e) = world.get_resource::<crate::EditorWindow>().and_then(|w| w.0) {
+        return Some(e);
+    }
+    world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next()
+}
+
+/// Update (main thread, for winit): remember the window's position, size and
+/// maximized state. Minimized windows are not recorded.
+pub fn track_window(
+    _main_thread: NonSendMarker,
+    time: Res<Time<Real>>,
+    mut last: Local<f64>,
+    mut tracked: ResMut<TrackedWindow>,
+    overlay: Option<Res<crate::EditorOverlay>>,
+    editor_window: Option<Res<crate::EditorWindow>>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+) {
+    let now = time.elapsed_secs_f64();
+    if now - *last < 0.5 || overlay.is_some_and(|o| o.0) {
+        return;
+    }
+    *last = now;
+    let Some(entity) = editor_window.and_then(|w| w.0).or_else(|| primary.iter().next()) else { return };
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+        let Some(w) = windows.get_window(entity) else { return };
+        if w.is_minimized() == Some(true) {
+            return;
+        }
+        let maximized = w.is_maximized();
+        let pose = match (maximized, tracked.0) {
+            // Keep the normal rect while maximized, so un-maximizing after a restart works.
+            (true, Some(prev)) => WindowPose { maximized: true, ..prev },
+            _ => {
+                let Ok(pos) = w.outer_position() else { return };
+                let size = w.inner_size();
+                WindowPose { x: pos.x, y: pos.y, width: size.width, height: size.height, maximized }
+            }
+        };
+        if tracked.0 != Some(pose) {
+            tracked.0 = Some(pose);
+        }
+    });
+}
+
+/// Startup: put the window where it was, or maximize it (first start, or the
+/// saved rect is no longer on any monitor).
+fn restore_window(world: &mut World, pose: Option<WindowPose>) {
+    let Some(entity) = editor_window_entity(world) else { return };
+    let attached_window = world.get_resource::<crate::EditorWindow>().is_some_and(|w| w.0.is_some());
+    let monitors: Vec<(IVec2, UVec2)> =
+        world.query::<&Monitor>().iter(world).map(|m| (m.physical_position, m.physical_size())).collect();
+    let on_screen = |p: &WindowPose| {
+        let center = IVec2::new(p.x + p.width as i32 / 2, p.y + p.height as i32 / 2);
+        monitors.is_empty()
+            || monitors.iter().any(|(pos, size)| {
+                center.x >= pos.x && center.y >= pos.y && center.x < pos.x + size.x as i32 && center.y < pos.y + size.y as i32
+            })
+    };
+    let Some(mut window) = world.get_mut::<Window>(entity) else { return };
+    match pose {
+        Some(p) if on_screen(&p) => {
+            window.position = WindowPosition::At(IVec2::new(p.x, p.y));
+            window.resolution.set_physical_resolution(p.width.max(640), p.height.max(400));
+            if p.maximized {
+                window.set_maximized(true);
+            }
+        }
+        // A second editor window next to a game: centred, the game stays visible.
+        _ if attached_window => window.position = WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
+        _ => window.set_maximized(true),
+    }
+    if let Some(p) = pose {
+        world.insert_resource(TrackedWindow(Some(p)));
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -82,9 +184,11 @@ pub fn last_scene(world: &World) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// PostStartup (after the editor camera exists): restore the camera.
+/// PostStartup (after the editor camera exists): restore the window and the camera.
 pub fn restore_session(world: &mut World) {
-    let Some(session) = load(world.resource::<EditorState>()) else { return };
+    let session = load(world.resource::<EditorState>());
+    restore_window(world, session.as_ref().and_then(|s| s.window));
+    let Some(session) = session else { return };
     if let Some(pose) = session.camera {
         let mut q = world.query::<&mut EditorCamera>();
         for mut cam in q.iter_mut(world) {
@@ -115,7 +219,8 @@ fn snapshot(world: &mut World) -> Option<String> {
         pitch: c.pitch,
         fly_speed: c.fly_speed,
     });
-    let session = Session { version: VERSION, camera, scene };
+    let window = world.get_resource::<TrackedWindow>().and_then(|t| t.0);
+    let session = Session { version: VERSION, camera, scene, window };
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 

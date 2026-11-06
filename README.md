@@ -9,7 +9,7 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   editing (an edited field changes on every selected object), component
   copy / paste / reset (⚙ on each component), multi-object duplicate/delete,
   and reload of a scene file changed on disk. The editor reopens your last scene
-  with the camera where you left it.
+  with the camera and the window where you left them (maximized on first start).
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.
