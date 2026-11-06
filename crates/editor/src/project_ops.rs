@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use editor_runtime::scene::{clear_scene, load_scene_file, save_scene_to_file};
+use editor_runtime::scene::{clear_scene, load_scene_file};
 use editor_runtime::*;
 
 use crate::camera::EditorCamera;
@@ -35,10 +35,14 @@ pub fn save_scene_as(world: &mut World, path: PathBuf) -> Result<PathBuf, String
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         return Err("stop Play mode before saving".into());
     }
-    save_scene_to_file(world, &path)?;
+    let text = crate::history::snapshot(world)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
     crate::scene_watch::note_written(world, &path);
     world.resource_mut::<EditorState>().scene_path = Some(path.clone());
-    crate::history::mark_saved(world);
+    crate::history::mark_saved_as(world, text);
     set_status(world, format!("Saved {}", path.display()));
     Ok(path)
 }

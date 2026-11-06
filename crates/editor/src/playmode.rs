@@ -13,7 +13,7 @@ use bevy::ecs::component::ComponentId;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
-use editor_runtime::scene::{collect_scene_entities, restore_snapshot, save_scene_to_string};
+use editor_runtime::scene::collect_scene_entities;
 
 use crate::state::{EditorState, Selection, ViewMode, set_status};
 
@@ -49,7 +49,7 @@ pub fn play(world: &mut World) -> Result<(), String> {
         SimulationState::Editing => {}
     }
     crate::history::commit(world, "edit");
-    let snapshot = save_scene_to_string(world)?;
+    let snapshot = crate::history::snapshot(world)?;
     let mut components = EntityHashMap::default();
     for e in collect_scene_entities(world) {
         if let Ok(ec) = world.get_entity(e) {
@@ -150,7 +150,7 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Editing);
     world.resource_mut::<EditorState>().view = ViewMode::Scene;
     if let Some(snapshot) = snapshot {
-        let map = restore_snapshot(world, &snapshot)?;
+        let map = crate::history::restore(world, &snapshot)?;
         // Remove components that were added while playing (runtime state, physics…).
         for (old, before) in &components {
             let Some(&e) = map.get(old) else { continue };

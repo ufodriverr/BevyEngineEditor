@@ -17,6 +17,7 @@ pub mod play;
 pub mod project;
 pub mod scene;
 pub mod script_params;
+pub mod snapshot;
 pub mod sync;
 
 use bevy::prelude::*;
