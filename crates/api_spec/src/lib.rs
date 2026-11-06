@@ -694,6 +694,20 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.search",
+        help: "Search everything at once, like the editor's Ctrl+K: scene objects (by name), asset files (by file \
+               name, or path when the query has '/') and code symbols (structs, fns, plugins, Rhai / WGSL fns), best \
+               match first (exact > prefix > word prefix > substring > fuzzy). Returns {results: [{kind, title, \
+               detail, entity | path | file+line}], count, code_index_ready}. Prefix the query with o: a: c: for one \
+               kind, or pass kinds.",
+        params_schema: schema!({
+            "query": string!("What to look for, e.g. 'ball', 'gold', 'player', 'a: textures/', 'c: spawn'."),
+            "kinds": r#"{"type":"array","items":{"type":"string","enum":["object","asset","code"]},"description":"Only these kinds (default all)."}"#,
+            "limit": integer!("At most this many results (default 30, max 200)."),
+        }, required: ["query"]),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.code_map",
         help: "The game's architecture from its source: every plugin (impl Plugin, or a fn that calls add_systems / \
                add_plugins), the systems it registers with their schedule (Update, FixedUpdate, OnEnter(..), observer), \

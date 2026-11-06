@@ -8,8 +8,6 @@ What is being worked on and what comes next. Finished items move to
 ## Next
 - [ ] Prefab overrides for added / deleted objects inside an instance (component
       changes are done).
-- [ ] Quick open (Ctrl+P): jump to any asset, scene object, script fn or Rust
-      symbol by typing part of its name.
 - [ ] Code tab: completion for Rhai scripts (the editor's script API, component
       names and their fields).
 - [ ] Script debugging: breakpoints and stepping in Rhai scripts while playing,

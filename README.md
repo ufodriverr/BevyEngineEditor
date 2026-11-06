@@ -47,6 +47,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   9:16, 1920x1080, 1280x720, 1080x1920; letterboxed, fixed sizes pixel-exact),
   Maximize, Maximize On Play and a Stats box (FPS, resolution, visible meshes,
   triangles, lights, entities). It shows the game camera while editing too.
+* **Search everything (Ctrl+K)** – one box for scene objects, asset files, code
+  symbols and editor commands, ranked like an IDE's quick open (`>` commands,
+  `o:` objects, `a:` assets, `c:` code); Enter selects the object, opens the
+  scene or file, or runs the command. `editor.search` does the same for the LLM.
 * **Console** – level filters with counts, search, Collapse (repeated messages
   counted), a detail pane for the selected message, Clear on Play and Error Pause
   (Play pauses at the first error, e.g. a script error), and 📄 links to the file

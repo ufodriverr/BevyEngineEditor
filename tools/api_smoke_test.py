@@ -611,6 +611,18 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("ui_key", "unknown key" in call_err("ui_key", {"key": "NoSuchKey"}), "bad key error")
     step("ui_key", ui_key)
 
+    def search():
+        r = call("search", {"query": "SmokeCube"})
+        objs = [x for x in r["results"] if x["kind"] == "object"]
+        ok("search", bool(objs) and objs[0]["title"] == "SmokeCube" and objs[0]["entity"]["name"] == "SmokeCube", f"finds the object first {objs[:1]}")
+        r = call("search", {"query": "gold", "kinds": ["asset"]})
+        ok("search", any(x["path"] == "materials/gold.material.ron" for x in r["results"]) and all(x["kind"] == "asset" for x in r["results"]), f"asset by name {r['results'][:2]}")
+        r = call("search", {"query": "a: scripts/"})
+        ok("search", r["count"] > 0 and all(x["path"].startswith("scripts/") for x in r["results"]), "path query with a prefix")
+        ok("search", call("search", {"query": "zzqqxx"})["count"] == 0, "no match")
+        ok("search", "required" in call_err("search", {}), "missing query error")
+    step("search", search)
+
     def ui_find():
         r = call("ui_find")
         ws = r["widgets"]

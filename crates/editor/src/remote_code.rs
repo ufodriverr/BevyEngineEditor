@@ -6,7 +6,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use serde_json::{Value, json};
 
-use crate::remote::{p, p_bool, p_str};
+use crate::remote::{p, p_bool, p_f32, p_str};
 use crate::source_index::{KindFilter, SourceIndex, SourceIndexer};
 
 fn index(world: &World) -> Result<std::sync::Arc<SourceIndex>, String> {
@@ -17,6 +17,37 @@ fn index(world: &World) -> Result<std::sync::Arc<SourceIndex>, String> {
 }
 
 /// Plugins -> systems per schedule -> the data each one touches (see `code_map`).
+/// `editor.search`: scene objects, asset files and code symbols for a query.
+pub fn m_search(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let query = p_str(&params, "query").ok_or("'query' is required")?;
+    let limit = p_f32(&params, "limit").map_or(30, |l| l.clamp(1.0, 200.0) as usize);
+    let kinds: Option<Vec<crate::quick_search::Kind>> = params
+        .as_ref()
+        .and_then(|p| p.get("kinds"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|k| k.as_str().and_then(crate::quick_search::Kind::parse)).collect());
+    let index = crate::ui::code::index(world);
+    let hits = crate::quick_search::search(world, index.as_deref(), &query, &[], kinds.as_deref(), limit);
+    let results: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            let mut v = json!({ "kind": h.kind.name(), "title": h.title, "detail": h.detail });
+            match &h.target {
+                crate::quick_search::Target::Object(e) => v["entity"] = crate::remote::entity_ref_json(world, *e),
+                crate::quick_search::Target::Asset { rel, .. } => v["path"] = json!(rel),
+                crate::quick_search::Target::Code { path, line } => {
+                    v["file"] = json!(path.display().to_string());
+                    v["line"] = json!(line);
+                }
+                crate::quick_search::Target::Command(_) => {}
+            }
+            v
+        })
+        .collect();
+    let indexing = index.is_none();
+    Ok(json!({ "results": results, "count": results.len(), "code_index_ready": !indexing }))
+}
+
 pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     use crate::code_map::{GroupKind, Loc};
     use crate::type_uses::Access;

@@ -9,6 +9,7 @@ mod highlight;
 mod hierarchy;
 pub mod inspector;
 mod profiler;
+mod quick_search;
 pub mod widgets;
 mod viewport;
 pub mod world_panels;
@@ -121,6 +122,8 @@ pub struct EditorUiState {
     pub pending_maximize: bool,
     /// Game view Stats text and when it was computed.
     pub game_stats_text: Option<(f64, String)>,
+    /// The Ctrl+K search popup.
+    pub search: quick_search::QuickSearchState,
 }
 
 impl EditorUiState {
@@ -148,6 +151,7 @@ impl EditorUiState {
             was_playing: false,
             pending_maximize: false,
             game_stats_text: None,
+            search: Default::default(),
         }
     }
 
@@ -307,6 +311,7 @@ pub fn editor_ui_system(world: &mut World) {
         }
 
         dialogs(&ctx, world, &mut ui_state);
+        quick_search::show(&ctx, world, &mut ui_state);
         shortcuts(&ctx, world, &mut ui_state);
 
         let mut focus = world.resource_mut::<EguiFocus>();
@@ -446,6 +451,10 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             }
             if ui.add(egui::Button::new("Select All").shortcut_text("Ctrl+A")).clicked() {
                 s.queue(select_all);
+            }
+            ui.separator();
+            if ui.add(egui::Button::new("Search…").shortcut_text("Ctrl+K")).on_hover_text("Objects, assets, code and commands").clicked() {
+                s.search.toggle();
             }
         });
         if standalone {
@@ -893,6 +902,7 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("Ctrl+N / Ctrl+O", "New / Open scene"),
     ("Ctrl+P", "Play / Stop"),
     ("Ctrl+Shift+P", "Pause"),
+    ("Ctrl+K", "Search objects, assets, code and commands (> commands, o: a: c:)"),
     ("Ctrl+Shift+E", "Hide / show the editor (attached mode)"),
     ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),
 ];
@@ -919,7 +929,14 @@ fn shortcuts(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
             st.hidden = !st.hidden;
         });
     }
-    if world.resource::<EditorState>().hidden || typing {
+    if world.resource::<EditorState>().hidden {
+        return;
+    }
+    // Search everything, also from inside a text field (Unity's Ctrl+K).
+    if pressed(Modifiers::CTRL, Key::K) {
+        s.search.toggle();
+    }
+    if typing {
         return;
     }
     if standalone {

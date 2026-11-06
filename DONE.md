@@ -56,6 +56,8 @@ tests (`cargo test --workspace`) and the API smoke test
 - Source index of the project and any `--source` folder; Code tab with search,
   outline, editing of scripts and shaders; jump-to-source buttons everywhere.
 - "Used by" (🔗): which systems read / write / filter by a component.
+- Search everything (Ctrl+K, `editor.search`): scene objects, assets, code
+  symbols and commands in one ranked list.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,
@@ -68,7 +70,7 @@ tests (`cargo test --workspace`) and the API smoke test
   UI cost, world and asset counts.
 
 ## LLM control
-- 53 `editor.*` methods over BRP (port 15702), MCP server and CLI
+- 54 `editor.*` methods over BRP (port 15702), MCP server and CLI
   (`bevy-editor-mcp`); `docs/LLM_CONTROL.md` lists them (generated, tested).
 - Synthetic UI input (`editor.ui_click` / `ui_drag` / `ui_scroll` / `ui_type` /
   `ui_key`): the LLM clicks and types in the editor without moving the real

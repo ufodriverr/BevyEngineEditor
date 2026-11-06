@@ -32,6 +32,7 @@ pub mod scene_watch;
 pub mod session;
 pub mod system_profiler;
 pub mod asset_preview;
+pub mod quick_search;
 pub mod synthetic_input;
 pub mod ui_tree;
 pub mod code_map;
