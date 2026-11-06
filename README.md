@@ -5,7 +5,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Scene editor** – dockable Scene / Hierarchy / Inspector / Assets / Console /
   Systems / Resources / Profiler / Code panels, a translate/rotate/scale gizmo,
   click and drag-rectangle selection, a picture-in-picture preview of the selected
-  game camera, drag-and-drop reparenting, undo/redo, multi-object duplicate/delete,
+  game camera, drag-and-drop reparenting and reordering, undo/redo, multi-object
+  editing (an edited field changes on every selected object), component
+  copy / paste / reset (⚙ on each component), multi-object duplicate/delete,
   and reload of a scene file changed on disk. The editor reopens your last scene
   with the camera where you left it.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with

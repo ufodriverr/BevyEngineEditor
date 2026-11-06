@@ -87,6 +87,24 @@ editor depending on the scripting crate. Script parameters work the same way:
 the data types (`ScriptParams`) live in `editor_runtime`, the scripting crate
 fills them from the script source, and the editor registers a widget for the type.
 
+### Multi-object editing and component copy / paste
+
+With several objects selected, the Inspector shows the components they all have
+and edits the primary (last selected) one with the normal widgets. Before each
+card is drawn it keeps a reflected copy of the component; when the widgets
+report a change, `multi_edit::propagate` diffs the copy against the new value
+(`changed_paths`: struct fields, tuple fields, list items and enum fields down to
+the leaves) and applies only those paths to the other objects
+(`apply_paths`, via `ReflectPath`). So dragging `Position.y` sets `y` on every
+selected object and keeps their own `x` and `z`. An enum that switches variant
+or a list that changes length is copied whole. The whole edit is one undo step.
+
+Each card's ⚙ button (or a right-click on its title) offers Copy Component,
+Paste Component Values, Paste Component As New, Reset (needs `ReflectDefault`),
+Remove Component and Copy type path. Copy keeps a reflected clone in
+`InspectorState::clipboard` and also puts the values on the system clipboard as
+RON; pastes and resets apply to every selected object.
+
 ### Prefabs
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸
@@ -138,7 +156,9 @@ live in `ops.rs` / `project_ops.rs` / `prefab_ops.rs` and are shared by the UI
 and the remote API.
 
 Viewport helpers (grid, selection boxes, light/camera icons) are Bevy gizmos on
-render layer 31, which only the editor camera sees.
+render layer 31, which only the editor camera sees. The ground grid and axis
+lines are retained gizmos (`GizmoAsset`s built once per grid spacing,
+`helpers::setup_grid` / `update_grid`); the rest are drawn each frame.
 
 ## Performance
 

@@ -19,6 +19,8 @@ use crate::state::{EditorState, Selection};
 pub struct InspectorState {
     pub add_search: String,
     pub show_runtime: bool,
+    /// Copy Component / Paste Component Values.
+    pub clipboard: Option<crate::multi_edit::ComponentClipboard>,
 }
 
 /// Components never shown as cards (handled specially or pure bookkeeping).
@@ -151,21 +153,35 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         return;
     }
     let standalone = world.resource::<EditorState>().mode.is_standalone();
+    // Other selected objects: edits of the primary one are copied to them.
+    let others: Vec<Entity> =
+        selection.entities.iter().copied().filter(|o| *o != e && world.get_entity(*o).is_ok()).collect();
+    let mut targets = others.clone();
+    targets.push(e);
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("inspector_scroll").show(ui, |ui| {
-        if selection.entities.len() > 1 {
-            ui.weak(format!("{} objects selected (showing the last one)", selection.entities.len()));
+        if !others.is_empty() {
+            ui.label(egui::RichText::new(format!("{} objects selected", targets.len())).strong());
+            ui.weak("Edits apply to all of them (only the changed field); only components they all have are shown.");
         }
         // Header: active + name.
         ui.horizontal(|ui| {
             if let Some(vis) = world.get::<Visibility>(e).copied() {
                 let mut active = vis != Visibility::Hidden;
                 if ui.checkbox(&mut active, "").on_hover_text("Active (visible)").changed() {
-                    if let Some(mut v) = world.get_mut::<Visibility>(e) {
-                        *v = if active { Visibility::Inherited } else { Visibility::Hidden };
+                    for &t in &targets {
+                        if let Some(mut v) = world.get_mut::<Visibility>(t) {
+                            *v = if active { Visibility::Inherited } else { Visibility::Hidden };
+                        }
                     }
                     world.resource_mut::<History>().request_commit(if active { "Show" } else { "Hide" });
                 }
+            }
+            if !others.is_empty() {
+                let names: Vec<String> = targets.iter().rev().take(4).map(|t| ops::entity_label(world, *t)).collect();
+                let more = if targets.len() > 4 { ", …" } else { "" };
+                ui.weak(format!("{}{more}", names.join(", ")));
+                return;
             }
             let mut name = world.get::<Name>(e).map(|n| n.as_str().to_string()).unwrap_or_default();
             let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text(ops::entity_label(world, e)).desired_width(f32::INFINITY));
@@ -189,19 +205,28 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         ui.separator();
 
         // Transform.
-        if world.get::<Transform>(e).is_some() {
+        if world.get::<Transform>(e).is_some() && others.iter().all(|o| world.get::<Transform>(*o).is_some()) {
             egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
                 .default_open(true)
                 .id_salt(("transform", e))
                 .show(ui, |ui| {
+                    let before = (!others.is_empty())
+                        .then(|| crate::multi_edit::clone_component(world, e, TypeId::of::<Transform>()))
+                        .flatten();
                     if transform_ui(ui, world, e) {
+                        if !others.is_empty() {
+                            crate::multi_edit::propagate(world, e, &others, TypeId::of::<Transform>(), before.as_deref());
+                        }
                         world.resource_mut::<History>().request_commit("Transform");
                     }
                 });
         }
 
         // Prefab instance banner (like Unity's blue prefab header).
-        if standalone && let Some(path) = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()) {
+        if standalone
+            && others.is_empty()
+            && let Some(path) = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone())
+        {
             ui.horizontal(|ui| {
                 ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 Prefab: {path}"));
                 if ui.small_button("Open").on_hover_text("Edit the prefab file; every instance updates").clicked() {
@@ -226,6 +251,7 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         let (primary_rows, runtime_rows): (Vec<&ComponentRow>, Vec<&ComponentRow>) = rows
             .iter()
             .filter(|r| !is_hidden_component(r.type_id))
+            .filter(|r| others.iter().all(|o| world.get_entity(*o).is_ok_and(|er| er.contains_id(r.id))))
             .partition(|r| {
                 if standalone {
                     r.scene || r.live
@@ -236,7 +262,7 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
 
         let mut remove: Option<TypeId> = None;
         for row in &primary_rows {
-            component_card(ui, world, e, row, true, &mut remove);
+            component_card(ui, world, s, e, &others, row, true, &mut remove);
         }
 
         if !runtime_rows.is_empty() {
@@ -252,13 +278,15 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 .show(ui, |ui| {
                     ui.weak(hint);
                     for row in &runtime_rows {
-                        component_card(ui, world, e, row, false, &mut remove);
+                        component_card(ui, world, s, e, &others, row, false, &mut remove);
                     }
                 });
         }
         if let Some(t) = remove {
+            let targets = targets.clone();
             s.queue(move |w| {
-                if ops::remove_component(w, e, t).is_ok() {
+                let removed = targets.iter().filter(|x| ops::remove_component(w, **x, t).is_ok()).count();
+                if removed > 0 {
                     crate::history::commit(w, "Remove Component");
                 }
             });
@@ -268,16 +296,19 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         ui.vertical_centered(|ui| {
             let r = ui.add_sized([220.0, 24.0], egui::Button::new("Add Component"));
             egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                add_component_popup(ui, world, s, e);
+                add_component_popup(ui, world, s, e, &targets);
             });
         });
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn component_card(
     ui: &mut egui::Ui,
     world: &mut World,
+    s: &mut EditorUiState,
     e: Entity,
+    others: &[Entity],
     row: &ComponentRow,
     editable: bool,
     remove: &mut Option<TypeId>,
@@ -289,17 +320,22 @@ fn component_card(
         if !row.reflected {
             title = title.weak();
         }
-        ui.label(title).on_hover_text(&row.name);
+        let title = ui
+            .add(egui::Label::new(title).sense(egui::Sense::click()))
+            .on_hover_text(format!("{}\nRight-click: copy / paste / reset", row.name));
+        title.context_menu(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
         super::code::type_link(ui, world, &row.name);
-        if row.removable && editable {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✖").on_hover_text("Remove component").clicked()
-                    && let Some(t) = row.type_id
-                {
-                    *remove = Some(t);
-                }
-            });
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if row.removable
+                && editable
+                && ui.small_button("✖").on_hover_text("Remove component").clicked()
+                && let Some(t) = row.type_id
+            {
+                *remove = Some(t);
+            }
+            let menu = ui.small_button("⚙").on_hover_text("Copy, paste, reset…");
+            egui::Popup::menu(&menu).show(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
+        });
     });
     header_res.body(|ui| {
         if !row.reflected {
@@ -319,13 +355,116 @@ fn component_card(
             live_state_ui(world, e, t, ui);
             return;
         }
-        if named_fields_ui(world, e, t, ui) {
-            world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
-        }
-        if component_ui(world, e, t, ui) {
+        let before = (!others.is_empty()).then(|| crate::multi_edit::clone_component(world, e, t)).flatten();
+        let changed = named_fields_ui(world, e, t, ui) | component_ui(world, e, t, ui);
+        if changed {
+            if !others.is_empty() {
+                crate::multi_edit::propagate(world, e, others, t, before.as_deref());
+            }
             world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
         }
     });
+}
+
+/// The ⋮ / right-click menu of a component card (Unity's component context menu).
+#[allow(clippy::too_many_arguments)]
+fn component_menu(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    s: &mut EditorUiState,
+    e: Entity,
+    others: &[Entity],
+    row: &ComponentRow,
+    editable: bool,
+    remove: &mut Option<TypeId>,
+) {
+    use crate::multi_edit::{self, ComponentClipboard};
+    ui.set_min_width(200.0);
+    let mut targets = others.to_vec();
+    targets.push(e);
+    let Some(t) = row.type_id.filter(|_| row.reflected) else {
+        if ui.button("Copy type path").clicked() {
+            ui.ctx().copy_text(row.name.clone());
+            ui.close();
+        }
+        return;
+    };
+    if ui.button("Copy Component").on_hover_text("Also copies its values as RON text").clicked() {
+        match ComponentClipboard::copy(world, e, t, &row.short) {
+            Some(clip) => {
+                if let Some(ron) = multi_edit::to_ron(world, clip.value.as_partial_reflect()) {
+                    ui.ctx().copy_text(ron);
+                }
+                crate::state::set_status(world, format!("Copied {}", row.short));
+                s.inspector.clipboard = Some(clip);
+            }
+            None => crate::state::set_status(world, format!("{} cannot be copied (not clonable through reflection)", row.short)),
+        }
+        ui.close();
+    }
+    let writable = editable && !row.live;
+    let clip = s.inspector.clipboard.as_ref();
+    let same_type = clip.is_some_and(|c| c.type_id == t);
+    let paste_label = match clip {
+        Some(c) if !same_type => format!("Paste Component Values (clipboard has {})", c.short),
+        _ => "Paste Component Values".to_string(),
+    };
+    if ui.add_enabled(writable && same_type, egui::Button::new(paste_label)).clicked()
+        && let Some(value) = clip.and_then(|c| c.value.reflect_clone().ok())
+    {
+        let label = format!("Paste {} Values", row.short);
+        let targets = targets.clone();
+        s.queue(move |w| {
+            if multi_edit::paste_values(w, &targets, t, value.as_partial_reflect()) > 0 {
+                crate::history::commit(w, &label);
+            }
+        });
+        ui.close();
+    }
+    let clip = s.inspector.clipboard.as_ref();
+    let missing = clip.is_some_and(|c| {
+        targets.iter().any(|x| world.get_entity(*x).is_ok_and(|er| !er.contains_type_id(c.type_id)))
+    });
+    let new_label = match clip {
+        Some(c) => format!("Paste Component As New ({})", c.short),
+        None => "Paste Component As New".to_string(),
+    };
+    if ui.add_enabled(editable && missing, egui::Button::new(new_label)).clicked()
+        && let Some(c) = clip
+        && let Ok(value) = c.value.reflect_clone()
+    {
+        let (ct, label) = (c.type_id, format!("Paste {}", c.short));
+        let targets = targets.clone();
+        s.queue(move |w| {
+            if multi_edit::paste_new(w, &targets, ct, value.as_partial_reflect()) > 0 {
+                crate::history::commit(w, &label);
+            }
+        });
+        ui.close();
+    }
+    if ui
+        .add_enabled(writable && multi_edit::has_default(world, t), egui::Button::new("Reset"))
+        .on_hover_text("Back to the component's default values")
+        .clicked()
+    {
+        let label = format!("Reset {}", row.short);
+        let targets = targets.clone();
+        s.queue(move |w| {
+            if multi_edit::reset(w, &targets, t) > 0 {
+                crate::history::commit(w, &label);
+            }
+        });
+        ui.close();
+    }
+    ui.separator();
+    if ui.add_enabled(row.removable && editable, egui::Button::new("Remove Component")).clicked() {
+        *remove = Some(t);
+        ui.close();
+    }
+    if ui.button("Copy type path").on_hover_text(&row.name).clicked() {
+        ui.ctx().copy_text(row.name.clone());
+        ui.close();
+    }
 }
 
 enum FieldValue {
@@ -479,7 +618,28 @@ fn live_state_rows(world: &World, e: Entity, component_type: TypeId) -> Vec<(Str
         .collect()
 }
 
-fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity) {
+/// Add a default component `t` to every target (one undo step).
+fn queue_add(s: &mut EditorUiState, targets: &[Entity], t: TypeId, label: String) {
+    let targets = targets.to_vec();
+    s.queue(move |w| {
+        let mut added = 0;
+        let mut error = None;
+        for &x in &targets {
+            match ops::add_component_default(w, x, t) {
+                Ok(()) => added += 1,
+                Err(err) => error = Some(err),
+            }
+        }
+        if added > 0 {
+            crate::history::commit(w, &label);
+        }
+        if let Some(err) = error {
+            crate::state::set_status(w, err);
+        }
+    });
+}
+
+fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity, targets: &[Entity]) {
     ui.set_min_width(260.0);
     let r = ui.add(egui::TextEdit::singleline(&mut s.inspector.add_search).hint_text("🔍 Search components"));
     r.request_focus();
@@ -508,10 +668,7 @@ fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 if ui.button(&en.name).on_hover_text(&en.type_path).clicked() {
                     let t = en.type_id;
                     let name = en.name.clone();
-                    s.queue(move |w| match ops::add_component_default(w, e, t) {
-                        Ok(()) => crate::history::commit(w, &format!("Add {name}")),
-                        Err(err) => crate::state::set_status(w, err),
-                    });
+                    queue_add(s, targets, t, format!("Add {name}"));
                     s.inspector.add_search.clear();
                     ui.close();
                 }
@@ -538,10 +695,7 @@ fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             others.sort_by(|a, b| a.1.cmp(&b.1));
             for (t, short, path) in others.into_iter().take(200) {
                 if ui.button(&short).on_hover_text(&path).clicked() {
-                    s.queue(move |w| match ops::add_component_default(w, e, t) {
-                        Ok(()) => crate::history::commit(w, &format!("Add {short}")),
-                        Err(err) => crate::state::set_status(w, err),
-                    });
+                    queue_add(s, targets, t, format!("Add {short}"));
                     s.inspector.add_search.clear();
                     ui.close();
                 }
