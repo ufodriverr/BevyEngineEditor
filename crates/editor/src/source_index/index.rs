@@ -23,42 +23,42 @@ pub(super) fn skip_dir(name: &str) -> bool {
     name.starts_with('.') || name.starts_with('_') || SKIP_DIRS.contains(&name)
 }
 
-/// List indexable files under the roots (sorted per root).
+/// List indexable files under the roots (sorted per root). Folders the
+/// project ignores are left out like git does (`.gitignore`, `.ignore`,
+/// `.git/info/exclude`; also outside a git checkout), plus [`skip_dir`]'s
+/// hidden / `_`-prefixed / build folders.
 pub fn walk(roots: &[PathBuf]) -> WalkResult {
     let mut out = WalkResult::default();
     for (ri, root) in roots.iter().enumerate() {
-        let mut stack = vec![root.clone()];
         let mut files = Vec::new();
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            for entry in rd.flatten() {
-                out.walked += 1;
-                if out.walked > MAX_WALK_ENTRIES {
-                    out.truncated = true;
-                    break;
-                }
-                let Ok(ft) = entry.file_type() else { continue };
-                let path = entry.path();
-                if ft.is_dir() {
-                    if !skip_dir(&entry.file_name().to_string_lossy()) {
-                        stack.push(path);
-                    }
-                } else if ft.is_file() && Lang::from_path(&path).is_indexed() {
-                    let meta = entry.metadata().ok();
-                    files.push(WalkEntry {
-                        root: ri,
-                        bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
-                        mtime: meta.and_then(|m| m.modified().ok()),
-                        path,
-                    });
-                }
-            }
-            if out.truncated {
+        let walker = ignore::WalkBuilder::new(root)
+            .hidden(true)
+            .git_global(false)
+            .require_git(false)
+            .filter_entry(|e| !(e.depth() > 0 && e.file_type().is_some_and(|t| t.is_dir()) && skip_dir(&e.file_name().to_string_lossy())))
+            .build();
+        for entry in walker.flatten() {
+            out.walked += 1;
+            if out.walked > MAX_WALK_ENTRIES {
+                out.truncated = true;
                 break;
             }
+            if !entry.file_type().is_some_and(|t| t.is_file()) || !Lang::from_path(entry.path()).is_indexed() {
+                continue;
+            }
+            let meta = entry.metadata().ok();
+            files.push(WalkEntry {
+                root: ri,
+                bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                mtime: meta.and_then(|m| m.modified().ok()),
+                path: entry.into_path(),
+            });
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         out.files.extend(files);
+        if out.truncated {
+            break;
+        }
     }
     out
 }
