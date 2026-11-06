@@ -74,6 +74,8 @@ pub enum Dialog {
     OpenScene,
     SaveSceneAs { name: String },
     ConfirmDiscard { then: PendingAfterConfirm },
+    /// The open scene file changed outside the editor while it had unsaved edits.
+    SceneChangedOnDisk { path: PathBuf },
     Build { status: String },
     Help,
     About,
@@ -687,6 +689,33 @@ fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
                         PendingAfterConfirm::Exit => {
                             w.write_message(AppExit::Success);
                         }
+                    }
+                });
+                close = true;
+            } else if m.should_close() {
+                close = true;
+            }
+        }
+        Dialog::SceneChangedOnDisk { path } => {
+            let mut reload = false;
+            let m = egui::Modal::new(egui::Id::new("scene_changed")).show(ctx, |ui| {
+                ui.heading("Scene changed on disk");
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                ui.label(format!("{name} was changed outside the editor, and you have unsaved edits."));
+                ui.label("Reload applies the file (Ctrl+Z brings your version back).");
+                ui.horizontal(|ui| {
+                    if ui.button("Reload").clicked() {
+                        reload = true;
+                    }
+                    if ui.button("Keep mine").clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            if reload {
+                s.queue(move |w| {
+                    if let Err(e) = crate::scene_watch::reload_from_disk(w, &path) {
+                        crate::state::set_status(w, format!("Reload failed: {e}"));
                     }
                 });
                 close = true;

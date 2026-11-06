@@ -124,6 +124,21 @@ fn apply_snapshot(world: &mut World, snapshot: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Replace the scene with `text` (a scene file changed outside the editor) as
+/// one undoable step, and mark the result as saved.
+pub fn apply_external(world: &mut World, text: &str, label: &str) -> Result<(), String> {
+    if !editing(world) {
+        return Err("only while editing".into());
+    }
+    if world.resource::<History>().pending.is_some() {
+        commit(world, "edit");
+    }
+    apply_snapshot(world, text)?;
+    commit(world, label);
+    mark_saved(world);
+    Ok(())
+}
+
 pub fn undo(world: &mut World) -> Result<String, String> {
     if !editing(world) {
         return Err("undo is only available while editing".into());
