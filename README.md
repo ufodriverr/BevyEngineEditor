@@ -15,8 +15,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   scene exactly as it was before Play.
 * **Components** – primitives, PBR materials, glTF models, lights, cameras,
   environment, built-in behaviours (Rotator, Oscillator, Mover,
-  KeyboardController, FollowTarget) and **Rhai scripts**. Any reflected Bevy
-  component can also be added from the inspector.
+  KeyboardController, FollowTarget) and **Rhai scripts** (➕ Script creates one
+  from a commented template; drag it onto an object to attach it). Any reflected
+  Bevy component can also be added from the inspector.
 * **Custom shaders** – a ShaderMaterial component gives any object its own WGSL
   file, hot reloaded on save, with a small prelude and sample shaders
   (hologram, toon, dissolve, gradient, rainbow, water). See [docs/SHADERS.md](docs/SHADERS.md).

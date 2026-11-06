@@ -1063,3 +1063,31 @@ fn format_value(v: &Dynamic, entities: &HashMap<u64, EntityData>) -> String {
     }
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::ScriptHost;
+
+    /// Every sample script and the editor's "New script" template must parse.
+    #[test]
+    fn sample_scripts_and_template_compile() {
+        let host = ScriptHost::new();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = vec![root.join("crates/editor/src/templates/new_script.rhai")];
+        for entry in std::fs::read_dir(root.join("sample_project/assets/scripts")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|x| x == "rhai") {
+                files.push(path);
+            }
+        }
+        assert!(files.len() > 3, "sample scripts not found");
+        for file in &files {
+            let source = std::fs::read_to_string(file).unwrap().replace("{{NAME}}", "test");
+            if let Err(e) = host.engine.compile(&source) {
+                panic!("{}: {e}", file.display());
+            }
+        }
+    }
+}

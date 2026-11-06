@@ -43,6 +43,29 @@ pub fn pick_at(
     Some((selectable_owner(hit_entity, parents, models, state), hit))
 }
 
+/// The selectable object under the mouse cursor in the Scene view (for drops).
+pub fn pick_under_cursor(world: &mut World) -> Option<Entity> {
+    use bevy::ecs::system::RunSystemOnce;
+    world
+        .run_system_once(
+            |state: Res<EditorState>,
+             cams: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+             mut ray_cast: MeshRayCast,
+             editor_only: Query<(), With<EditorOnly>>,
+             parents: Query<&ChildOf>,
+             models: Query<(), InstanceRoots>,
+             windows: Query<&Window>,
+             primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
+             editor_window: Res<crate::EditorWindow>| {
+                let window = editor_window.0.or_else(|| primary.iter().next())?;
+                let pos = windows.get(window).ok()?.cursor_position()?;
+                pick_at(pos, &cams, &mut ray_cast, &editor_only, &parents, &models, &state).map(|(e, _)| e)
+            },
+        )
+        .ok()
+        .flatten()
+}
+
 /// Clicking a part of an imported model selects the model root (like Unity selects the prefab root).
 fn selectable_owner(
     e: Entity,

@@ -27,6 +27,7 @@ pub struct AssetBrowserState {
     cache_time: f64,
     pub new_folder_name: Option<String>,
     pub new_shader_name: Option<String>,
+    pub new_script_name: Option<String>,
     pub confirm_delete: Option<PathBuf>,
 }
 
@@ -116,6 +117,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             if ui.button("➕ Shader").on_hover_text("New shader… (commented .wgsl template)").clicked() {
                 s.assets.new_shader_name = Some("new_shader".into());
             }
+            if ui.button("➕ Script").on_hover_text("New script… (commented .rhai template)").clicked() {
+                s.assets.new_script_name = Some("new_script".into());
+            }
             ui.add(egui::TextEdit::singleline(&mut s.assets.search).hint_text("🔍").desired_width(120.0));
         });
     });
@@ -158,6 +162,31 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if let Some(name) = create_shader {
         let dir2 = dir.clone();
         s.queue(move |w| crate::project_ops::new_shader_file(w, &dir2, &name));
+        s.assets.cache_time = -10.0;
+    }
+    let mut create_script = None;
+    if let Some(name) = &mut s.assets.new_script_name {
+        let mut done = false;
+        ui.horizontal(|ui| {
+            ui.label("New script:");
+            let r = ui.text_edit_singleline(name);
+            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                create_script = Some(name.clone());
+                done = true;
+            }
+            if ui.button("Cancel").clicked() {
+                done = true;
+            }
+        });
+        if done {
+            s.assets.new_script_name = None;
+        }
+    }
+    if let Some(name) = create_script {
+        let dir2 = dir.clone();
+        s.queue(move |w| {
+            crate::project_ops::new_script_file(w, &dir2, &name);
+        });
         s.assets.cache_time = -10.0;
     }
     ui.separator();
@@ -219,13 +248,23 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         s.queue(move |w| super::request_open_scene(w, p));
                         ui.close();
                     }
-                    if editor_shaders::is_shader_file(&entry.name) {
-                        if ui.button("Apply shader to selection").clicked() {
-                            let rel2 = rel.clone();
-                            s.queue(move |w| crate::project_ops::apply_shader_to_selection(w, &rel2));
+                    if is_script(&entry.name) && ui.button("Attach to selection").clicked() {
+                        let rel2 = rel.clone();
+                        s.queue(move |w| crate::project_ops::attach_script_to_selection(w, &rel2));
+                        ui.close();
+                    }
+                    if editor_shaders::is_shader_file(&entry.name) && ui.button("Apply shader to selection").clicked() {
+                        let rel2 = rel.clone();
+                        s.queue(move |w| crate::project_ops::apply_shader_to_selection(w, &rel2));
+                        ui.close();
+                    }
+                    if is_script(&entry.name) || editor_shaders::is_shader_file(&entry.name) {
+                        if ui.button("Open in Code tab").clicked() {
+                            let p = entry.path.clone();
+                            s.queue(move |w| super::code::request_open(w, p, 1));
                             ui.close();
                         }
-                        if ui.button("Open in editor").clicked() {
+                        if ui.button("Open in external editor").clicked() {
                             crate::project_ops::open_with_default_app(&entry.path);
                             ui.close();
                         }
@@ -258,6 +297,10 @@ pub fn is_scene(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".scn.ron")
 }
 
+pub fn is_script(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".rhai")
+}
+
 pub fn is_image(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with(".png") || n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".ktx2")
@@ -271,8 +314,8 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
         crate::project_ops::spawn_asset(world, rel, None);
     } else if is_image(&name) {
         crate::project_ops::apply_texture_to_selection(world, rel);
-    } else if editor_shaders::is_shader_file(&name) {
-        crate::project_ops::open_with_default_app(path);
+    } else if editor_shaders::is_shader_file(&name) || is_script(&name) {
+        super::code::request_open(world, path.to_path_buf(), 1);
     } else {
         crate::project_ops::open_in_file_manager(path);
     }
