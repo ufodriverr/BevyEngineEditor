@@ -108,8 +108,9 @@ pub fn extract_material(world: &mut World, e: Entity, targets: &[Entity]) -> Opt
 #[derive(Resource, Default)]
 pub struct MaterialEdits {
     handles: HashMap<String, Handle<MaterialAsset>>,
-    /// rel path -> (value, time of the last change)
-    pending: HashMap<String, (MaterialSpec, f64)>,
+    /// rel path -> (value, time of the last change, the file's text before
+    /// this burst of edits: the undo step restores it exactly)
+    pending: HashMap<String, (MaterialSpec, f64, Option<String>)>,
 }
 
 fn handle(world: &mut World, rel: &str) -> Handle<MaterialAsset> {
@@ -145,12 +146,44 @@ pub fn edit(world: &mut World, rel: &str, spec: MaterialSpec) {
         asset.spec = spec.clone();
     }
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    world.get_resource_or_insert_with(MaterialEdits::default).pending.insert(normalize(rel), (spec, now));
+    let rel = normalize(rel);
+    let before = match world.get_resource::<MaterialEdits>().and_then(|m| m.pending.get(&rel)) {
+        Some((_, _, before)) => before.clone(),
+        None => crate::project_ops::assets_dir(world).ok().and_then(|root| std::fs::read_to_string(root.join(&rel)).ok()),
+    };
+    world.get_resource_or_insert_with(MaterialEdits::default).pending.insert(rel, (spec, now, before));
+}
+
+/// Write every pending edit now (before an undo, or for an API call).
+pub fn flush_now(world: &mut World) {
+    write_pending(world, true);
+}
+
+/// Undo / redo of a material file step: the file was written with `text`;
+/// show it at once (the file watcher would reload it a moment later).
+pub fn file_restored(world: &mut World, rel: &str, text: &str) {
+    if !material_asset::is_material_file(rel) {
+        return;
+    }
+    let rel = normalize(rel);
+    if let Some(m) = world.get_resource_mut::<MaterialEdits>().as_mut() {
+        m.pending.remove(&rel);
+    }
+    if let Ok(spec) = material_asset::material_from_ron(text) {
+        let h = handle(world, &rel);
+        if let Some(mut asset) = world.resource_mut::<Assets<MaterialAsset>>().get_mut(&h) {
+            asset.spec = spec;
+        }
+    }
 }
 
 /// Update: write edited materials 0.4 s after the last change, once no mouse
 /// button is held (so a drag writes once, at the end).
 pub fn flush_material_edits(world: &mut World) {
+    write_pending(world, false);
+}
+
+fn write_pending(world: &mut World, all: bool) {
     let Some(edits) = world.get_resource::<MaterialEdits>() else { return };
     if edits.pending.is_empty() {
         return;
@@ -161,15 +194,22 @@ pub fn flush_material_edits(world: &mut World) {
     let due: Vec<String> = edits
         .pending
         .iter()
-        .filter(|(_, (_, t))| exiting || (!holding && now - *t > 0.4))
+        .filter(|(_, (_, t, _))| all || exiting || (!holding && now - *t > 0.4))
         .map(|(rel, _)| rel.clone())
         .collect();
     let Some(assets) = world.resource::<crate::state::EditorState>().mode.assets_dir() else { return };
     for rel in due {
-        let Some((spec, _)) = world.resource_mut::<MaterialEdits>().pending.remove(&rel) else { continue };
+        let Some((spec, _, before)) = world.resource_mut::<MaterialEdits>().pending.remove(&rel) else { continue };
         let path = assets.join(&rel);
-        if let Err(e) = std::fs::write(&path, material_asset::material_to_ron(&spec)) {
-            set_status(world, format!("Could not save {}: {e}", path.display()));
+        let after = material_asset::material_to_ron(&spec);
+        match std::fs::write(&path, &after) {
+            Ok(()) => {
+                if let Some(before) = before.filter(|b| *b != after) {
+                    let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+                    crate::history::push_file_step(world, &format!("Edit {name}"), &rel, before, after);
+                }
+            }
+            Err(e) => set_status(world, format!("Could not save {}: {e}", path.display())),
         }
     }
 }

@@ -35,6 +35,9 @@ tests (`cargo test --workspace`) and the API smoke test
   edited live, saved to the file.
 - Live 3D preview of a selected material or shader in the Inspector (sphere or
   cube, drag to turn), rendered off to the side and free when not shown.
+- Material file edits are undoable (same undo stack as scene edits; the
+  original file text comes back exactly); `editor.edit_material_file` lets the
+  LLM change a shared material.
 
 ## Scripting, shaders, components
 - Rhai scripts: callbacks, component get / set / add / remove, messages,
@@ -58,7 +61,7 @@ tests (`cargo test --workspace`) and the API smoke test
   UI cost, world and asset counts.
 
 ## LLM control
-- 51 `editor.*` methods over BRP (port 15702), MCP server and CLI
+- 52 `editor.*` methods over BRP (port 15702), MCP server and CLI
   (`bevy-editor-mcp`); `docs/LLM_CONTROL.md` lists them (generated, tested).
 - Synthetic UI input (`editor.ui_click` / `ui_drag` / `ui_scroll` / `ui_type` /
   `ui_key`): the LLM clicks and types in the editor without moving the real
