@@ -76,8 +76,9 @@ tests (`cargo test --workspace`) and the API smoke test
 - Split the four 1000+ line files by concern: `ui/mod.rs` → bars / dialogs /
   actions; `ui/code.rs` → `ui/code/` (browser, text view, debugger view,
   links); `ui/inspector.rs` → `ui/inspector/` (fields, add component, asset
-  view); scripting `lib.rs` → `api.rs` + `runner.rs`. The largest UI file is
-  now 567 lines.
+  view); scripting `lib.rs` → `api.rs` + `runner.rs`; `remote_world.rs` →
+  one file per API topic; `source_index.rs` → types / index / parse / indexer.
+  No file is over 860 lines now (the largest is the API spec table, 856).
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,
