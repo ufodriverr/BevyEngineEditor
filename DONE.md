@@ -95,6 +95,11 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- The source index honours .gitignore (the ignore crate, ripgrep's walker;
+  also nested files and copies outside git): jade-cocoon-bevy-public-v1 went
+  from 112 509 files / 12.3M symbols / 325 s to 207 files / 0.85 s (its
+  release-review folders vendor every dependency), dmon public 21 268 -> 138
+  files; s4league matches git's 64 tracked files exactly. Tested.
 - Vertex shaders: a ShaderMaterial file with a `@vertex` function moves its
   vertices (main pass); the prelude has `displaced` / `displaced_world` /
   `vertex_world_position` (Bevy's mesh transform incl. skinning); entry points

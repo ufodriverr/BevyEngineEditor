@@ -504,13 +504,45 @@ trait Shape {
         assert_eq!(comps.len(), 1);
     }
 
+    #[test]
+    fn walk_honours_gitignore() {
+        let dir = std::env::temp_dir().join(format!("walk_ignore_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["src/gen", "vendor/dep/src", "releases/v1/src", "target/debug", "_data", "assets/scripts"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(dir.join(".gitignore"), "/vendor/\nreleases/\n*.gen.rs\n").unwrap();
+        std::fs::write(dir.join("src/.gitignore"), "gen/\n").unwrap();
+        for f in [
+            "src/lib.rs",
+            "src/x.gen.rs",
+            "src/gen/out.rs",
+            "vendor/dep/src/lib.rs",
+            "releases/v1/src/main.rs",
+            "target/debug/build.rs",
+            "_data/dump.rs",
+            "assets/scripts/player.rhai",
+        ] {
+            std::fs::write(dir.join(f), "fn a() {}\n").unwrap();
+        }
+        let walked = walk(std::slice::from_ref(&dir));
+        let mut got: Vec<String> = walked
+            .files
+            .iter()
+            .map(|f| f.path.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect();
+        got.sort();
+        assert_eq!(got, vec!["assets/scripts/player.rhai", "src/lib.rs"], "ignored: vendor, releases, *.gen.rs, nested gen/, target, _data");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Index the user's Bevy games (read-only) and print counts + timing:
     /// `cargo test -p editor --lib source_index::tests::index_user_repos -- --ignored --nocapture`
     #[test]
     #[ignore = "reads repositories on the developer's machine"]
     fn index_user_repos() {
         let base = PathBuf::from("C:/Users/ufodr/Desktop/Projects/Rust_Bevy");
-        for name in ["capture-kit-bevy", "palworld-bevy", "dungeonborne-bevy", "dmon-1-bevy", "s4league-bevy", "jade-cocoon-bevy"] {
+        for name in ["capture-kit-bevy", "palworld-bevy", "dungeonborne-bevy", "dmon-1-bevy", "s4league-bevy", "jade-cocoon-bevy", "dmon-1-bevy-public-v1", "jade-cocoon-bevy-public-v1"] {
             let root = base.join(name);
             if !root.is_dir() {
                 continue;

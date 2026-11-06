@@ -17,10 +17,13 @@ When the game is not started with `cargo run`, point the editor at the source ex
 app.add_plugins(editor::EditorPlugin::attached().with_source_dir(env!("CARGO_MANIFEST_DIR")));
 ```
 
-File types: `.rs`, `.rhai`, `.wgsl`, `.ron`, `.toml`. Skipped folders: `target`, `node_modules`,
-`dist`, `build`, `screenshots` and every folder whose name starts with `.` or `_` (for example
-`.git` and data dumps such as `_data`). Files over 2 MB are listed but not parsed; the walk stops
-after 200,000 directory entries.
+File types: `.rs`, `.rhai`, `.wgsl`, `.ron`, `.toml`. Like git, the index leaves out what the
+project ignores: `.gitignore` files (also nested ones), `.ignore` and `.git/info/exclude`, even
+in a copy that isn't a git checkout. So vendored dependency copies, release / review folders and
+decompiled dumps listed there don't flood search and Go to Definition. Also skipped: `target`,
+`node_modules`, `dist`, `build`, `screenshots` and every folder whose name starts with `.` or `_`
+(for example `.git` and data dumps such as `_data`). Files over 2 MB are listed but not parsed;
+the walk stops after 200,000 directory entries.
 
 Symbols, found by a line-based scanner (no compiler involved):
 
