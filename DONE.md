@@ -95,6 +95,10 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Go to Definition in the Code tab: Ctrl+hover card (kind, file:line,
+  declaration, docs), Ctrl+click / F12 to jump, a pick list when several
+  declarations share the name (same file, then crate, then others), Alt+Left /
+  ◀ back. `editor.ui_hover` lets tests (and the LLM) hover with keys held.
 - Shader and script errors where you work: a banner and a red line in the
   Code tab, the error on the file and on objects using it in the Inspector,
   `editor.code_errors` for the LLM (read from the log; saving clears it until

@@ -97,6 +97,23 @@ pub fn click(at: Vec2, button: MouseButton, double: bool, modifiers: &[(KeyCode,
     frames
 }
 
+/// Rest the pointer at `at` for `frames` frames (no button), with modifier
+/// keys held meanwhile: tooltips, hover cards, Ctrl+hover.
+pub fn hover(at: Vec2, frames: usize, modifiers: &[(KeyCode, Key)]) -> Vec<Frame> {
+    let mut out: Vec<Frame> = Vec::new();
+    if !modifiers.is_empty() {
+        out.push(modifiers.iter().map(|(c, k)| key_event(*c, k.clone(), None, true)).collect());
+    }
+    // A tiny wiggle so every frame has a pointer event (egui shows tooltips on still pointers too).
+    for i in 0..frames.max(1) {
+        out.push(vec![Synth::Move(at + Vec2::new(if i % 2 == 0 { 0.0 } else { 0.01 }, 0.0))]);
+    }
+    if !modifiers.is_empty() {
+        out.push(modifiers.iter().map(|(c, k)| key_event(*c, k.clone(), None, false)).collect());
+    }
+    out
+}
+
 /// Press at `from`, move to `to` over `steps` frames, release there.
 pub fn drag(from: Vec2, to: Vec2, button: MouseButton, steps: usize) -> Vec<Frame> {
     let steps = steps.max(2);
