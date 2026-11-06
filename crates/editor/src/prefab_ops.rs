@@ -87,19 +87,57 @@ pub fn instantiate(world: &mut World, rel: &str, transform: Option<Transform>, p
     e
 }
 
-/// Turn a prefab instance into ordinary scene objects: its children become
-/// part of this scene (and are saved with it); the link to the file is cut.
-pub fn unpack(world: &mut World, e: Entity) -> Result<(), String> {
+/// Turn a prefab instance into ordinary scene objects that are saved with this
+/// scene; the link to the file is cut. A prefab with one root object (the
+/// usual case) gives back that object in the instance's place, with the
+/// instance's name and transform, like Unity's Unpack. Returns the entity
+/// that now stands where the instance was.
+pub fn unpack(world: &mut World, e: Entity) -> Result<Entity, String> {
     if world.get::<Prefab>(e).is_none() {
         return Err("not a prefab instance".into());
     }
-    let mut ec = world.entity_mut(e);
-    ec.remove::<Prefab>();
-    ec.remove::<DynamicWorldRoot>();
-    ec.remove::<WorldInstance>();
+    {
+        // Detach from the scene spawner first (its entities stay).
+        let mut ec = world.entity_mut(e);
+        ec.remove::<Prefab>();
+        ec.remove::<DynamicWorldRoot>();
+        ec.remove::<WorldInstance>();
+    }
+    let children: Vec<Entity> = world.get::<Children>(e).map(|c| c.to_vec()).unwrap_or_default();
+    let result = match children[..] {
+        [root] => {
+            let transform = world.get::<Transform>(e).copied().unwrap_or_default();
+            let name = world.get::<Name>(e).cloned();
+            let parent = world.get::<ChildOf>(e).map(|c| c.parent());
+            let index = parent.and_then(|p| world.get::<Children>(p).and_then(|c| c.iter().position(|x| x == e)));
+            {
+                let mut rc = world.entity_mut(root);
+                rc.remove::<ChildOf>();
+                rc.insert(transform);
+                if let Some(name) = name {
+                    rc.insert(name);
+                }
+            }
+            if let Some(p) = parent {
+                world.entity_mut(root).insert(ChildOf(p));
+                if let Some(i) = index {
+                    ops::place_child(world, p, root, i);
+                }
+            }
+            world.despawn(e);
+            let mut sel = world.resource_mut::<Selection>();
+            for s in sel.entities.iter_mut() {
+                if *s == e {
+                    *s = root;
+                }
+            }
+            root
+        }
+        _ => e,
+    };
     history::commit(world, "Unpack Prefab");
     set_status(world, "Unpacked prefab");
-    Ok(())
+    Ok(result)
 }
 
 /// Absolute path of a prefab instance's file.
