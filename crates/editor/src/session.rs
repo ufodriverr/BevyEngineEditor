@@ -87,9 +87,10 @@ pub fn track_window(
     overlay: Option<Res<crate::EditorOverlay>>,
     editor_window: Option<Res<crate::EditorWindow>>,
     primary: Query<Entity, With<PrimaryWindow>>,
+    background: Option<Res<crate::BackgroundWindow>>,
 ) {
     let now = time.elapsed_secs_f64();
-    if now - *last < 0.5 || overlay.is_some_and(|o| o.0) {
+    if now - *last < 0.5 || overlay.is_some_and(|o| o.0) || background.is_some() {
         return;
     }
     *last = now;
@@ -118,6 +119,11 @@ pub fn track_window(
 /// Startup: put the window where it was, or maximize it (first start, or the
 /// saved rect is no longer on any monitor).
 fn restore_window(world: &mut World, pose: Option<WindowPose>) {
+    if world.contains_resource::<crate::BackgroundWindow>() {
+        // Maximizing would activate the window; keep the saved pose as it is.
+        world.insert_resource(TrackedWindow(pose));
+        return;
+    }
     let Some(entity) = editor_window_entity(world) else { return };
     let attached_window = world.get_resource::<crate::EditorWindow>().is_some_and(|w| w.0.is_some());
     let monitors: Vec<(IVec2, UVec2)> =

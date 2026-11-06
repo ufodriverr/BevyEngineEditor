@@ -220,7 +220,13 @@ lines are retained gizmos (`GizmoAsset`s built once per grid spacing,
   folder you left are skipped, and a file changed on disk is decoded again. A
   42 MB 4096² PNG decodes without a dropped frame.
 * When the window is unfocused the editor redraws reactively (50 ms), so the API
-  keeps answering without burning a core.
+  keeps answering without burning a core. Synthetic input (`editor.ui_*`) requests
+  redraws while it plays, so it runs at full speed in the background too.
+* Material / shader preview (`editor/src/asset_preview.rs`): a sphere or cube,
+  light and camera on render layer 29 (left out of the editor camera's layers)
+  5 km below the scene, rendering a 256² image. The Inspector only requests it
+  while it shows a preview; the camera turns off within 0.25 s after and the
+  object is despawned, so it costs nothing otherwise.
 * **Profiler tab**: `editor/src/profiler.rs` inserts a marker schedule after
   every schedule in `MainScheduleOrder` and shows the CPU time of First,
   PreUpdate, Update, PostUpdate, … per frame, the "waiting" time (render

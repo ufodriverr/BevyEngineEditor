@@ -228,9 +228,15 @@ pub fn undo(world: &mut World) -> Result<String, String> {
         return Err("nothing to undo".into());
     };
     let current = world.resource::<History>().current.clone();
+    let back_to_saved = world.resource::<History>().saved == snap;
     let now = apply_snapshot(world, &snap)?;
     let mut h = world.resource_mut::<History>();
     h.redo.push((label.clone(), current));
+    // Re-created objects get new ids, so the text can differ from the saved
+    // snapshot although the scene is the saved one (undoing a delete).
+    if back_to_saved {
+        h.saved = now.clone();
+    }
     h.current = now;
     h.update_dirty();
     Ok(label)
@@ -244,9 +250,13 @@ pub fn redo(world: &mut World) -> Result<String, String> {
         return Err("nothing to redo".into());
     };
     let current = world.resource::<History>().current.clone();
+    let back_to_saved = world.resource::<History>().saved == snap;
     let now = apply_snapshot(world, &snap)?;
     let mut h = world.resource_mut::<History>();
     h.undo.push((label.clone(), current));
+    if back_to_saved {
+        h.saved = now.clone();
+    }
     h.current = now;
     h.update_dirty();
     Ok(label)

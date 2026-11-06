@@ -23,7 +23,8 @@ cargo run -p editor_app --release -- --project path/to/my_game   # or: bevy-edit
 ```
 
 Flags: `--project <dir>` (created if missing; default: the bundled `sample_project`), `--port <n>` (default 15702),
-`--no-remote` (disable LLM control). Check it answers:
+`--no-remote` (disable LLM control), `--background` (the window opens without taking focus, stays behind other
+windows and does not restore or save its position: for automated runs while someone uses the PC). Check it answers:
 
 ```sh
 bevy-editor-mcp call info
@@ -167,6 +168,21 @@ Batch results are `{"ok": result}`, `{"error": "command i (method): message"}` o
 entities in attached mode) get their `StandardMaterial` edited directly (copied first when shared); that change is
 runtime-only and the result says so in `warnings`. A color with alpha below 1 turns `transparent` on unless given.
 
+**Driving the UI itself** (`editor.ui_click`, `ui_drag`, `ui_scroll`, `ui_type`, `ui_key`): synthetic mouse and
+keyboard events written into the editor's own input stream (`editor/src/synthetic_input.rs`), so the real cursor never
+moves and the window can stay in the background, unfocused. Coordinates are pixels of an
+`editor.screenshot region=window` image; `editor.info` gives `scene_view_rect` ([x, y, w, h] of the 3D view in those
+pixels). The events play one step per frame (a click is press, then release), so wait until `editor.info`
+`ui_input_pending` is 0 before the next screenshot. Separate clicks are spaced so egui does not merge them into a double
+or triple click. Scene-view picking and drops follow the synthetic pointer. Use the dedicated methods to edit the
+scene; use these to test the UI or to reach something only the UI offers.
+
+```sh
+bevy-editor-mcp call ui_click '{"x": 53, "y": 236}'              # a Hierarchy row
+bevy-editor-mcp call ui_key '{"key": "Z", "modifiers": ["ctrl"]}'  # undo
+bevy-editor-mcp call ui_click '{"x": 347, "y": 722, "double": true}'
+```
+
 `editor.pause` is idempotent (it does not toggle). `editor.build` packages the game (no cargo build): it saves the
 scene and copies `bevy-player` (built with the workspace), `project.ron` and `assets/` into `<project>/build/<name>/`.
 
@@ -197,6 +213,11 @@ scene and copies `bevy-player` (built with the workspace), `project.ron` and `as
 | `editor.focus` |  | Frame an entity (default: the current selection) in the editor camera, like pressing F in the viewport. |
 | `editor.camera` |  | Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch}. It orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. Call with no params to read it. |
 | `editor.screenshot` |  | Save a PNG screenshot of the 3D viewport (or the whole editor window). Returns {path, pending: true}; the file is written 1-3 frames later. Through MCP the image is waited for and returned inline. |
+| `editor.ui_click` |  | Click in the editor UI like a user: synthetic input (the real mouse never moves; works with the window in the background). x/y are pixels of an editor.screenshot region=window image. Returns {queued_frames, pending_frames}: the events play over the next frames (one press or release per frame); wait until editor.info ui_input_pending is 0 before the next screenshot. Prefer the dedicated editor.* methods; use this to test the UI itself. |
+| `editor.ui_drag` |  | Drag in the editor UI (synthetic input, like editor.ui_click): press at `from`, move to `to` over `steps` frames, release. Use it for sliders, dock tabs, drag-and-drop (an asset onto a field or the Scene view, a Hierarchy row onto another) and the Scene view's rectangle selection. |
+| `editor.ui_scroll` |  | Scroll the mouse wheel over a point of the editor UI (synthetic input): lists, the Code tab, the Scene view (zoom). |
+| `editor.ui_type` |  | Type text into the focused editor field (synthetic key presses; click the field with editor.ui_click first). '\n' presses Enter, '\t' Tab. Up to 2000 characters. |
+| `editor.ui_key` |  | Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12. |
 | `editor.new_scene` | yes | Close the current scene and start an empty one. Unsaved changes are lost: check editor.info unsaved_changes and editor.save_scene first. |
 | `editor.open_scene` | yes | Open a scene file (.scn.ron). Unsaved changes in the current scene are lost. |
 | `editor.save_scene` |  | Save the scene. Without path it saves to the current file; with path it saves as a new file (relative to assets/, .scn.ron added) and makes that the current file. Not allowed during Play mode. Returns {path}. |

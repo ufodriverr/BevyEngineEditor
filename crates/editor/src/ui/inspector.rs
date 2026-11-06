@@ -554,6 +554,8 @@ fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, 
             || name.ends_with(".json")
             || name.ends_with(".toml");
         if editor_runtime::material_asset::is_material_file(&name) {
+            crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Material(rel.to_string()));
+            ui.separator();
             material_editor(ui, world, rel);
             ui.add_space(6.0);
             if ui.button("Assign to selection").on_hover_text("Or drag the file onto an object").clicked() {
@@ -564,6 +566,9 @@ fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, 
             image_preview(ui, world, s, rel);
         } else if super::assets::is_script(&name) {
             ui.weak("A Rhai script. Drag it onto an object to attach it.");
+        } else if editor_shaders::is_shader_file(&name) {
+            crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Shader(rel.to_string()));
+            ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
         }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {

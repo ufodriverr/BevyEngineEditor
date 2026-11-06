@@ -56,9 +56,11 @@ pub fn pick_under_cursor(world: &mut World) -> Option<Entity> {
              models: Query<(), InstanceRoots>,
              windows: Query<&Window>,
              primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
-             editor_window: Res<crate::EditorWindow>| {
+             editor_window: Res<crate::EditorWindow>,
+             synth: Option<Res<crate::synthetic_input::SyntheticInput>>,
+             time: Res<Time<Real>>| {
                 let window = editor_window.0.or_else(|| primary.iter().next())?;
-                let pos = windows.get(window).ok()?.cursor_position()?;
+                let pos = crate::synthetic_input::cursor(synth.as_deref(), time.elapsed_secs_f64(), windows.get(window).ok()?)?;
                 pick_at(pos, &cams, &mut ray_cast, &editor_only, &parents, &models, &state).map(|(e, _)| e)
             },
         )
@@ -103,13 +105,18 @@ pub fn process_pick(
     windows: Query<(Entity, &Window)>,
     primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
     editor_window: Res<crate::EditorWindow>,
+    synth: Option<Res<crate::synthetic_input::SyntheticInput>>,
+    time: Res<Time<Real>>,
 ) {
     if !request.requested {
         return;
     }
     request.requested = false;
     let window = editor_window.0.or_else(|| primary.iter().next());
-    let cursor = window.and_then(|w| windows.get(w).ok()).and_then(|(_, w)| w.cursor_position());
+    let now = time.elapsed_secs_f64();
+    let cursor = window
+        .and_then(|w| windows.get(w).ok())
+        .and_then(|(_, w)| crate::synthetic_input::cursor(synth.as_deref(), now, w));
     let Some(pos) = request.position.take().or(cursor) else { return };
     if state.view != ViewMode::Scene {
         return;

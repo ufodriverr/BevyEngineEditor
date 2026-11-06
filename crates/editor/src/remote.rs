@@ -376,6 +376,12 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "editor_camera": cam,
         "remote_port": remote.as_ref().map(|r| r.port),
         "port_in_use": remote.as_ref().is_some_and(|r| r.port_in_use),
+        "ui_input_pending": world.get_resource::<crate::synthetic_input::SyntheticInput>().map_or(0, |s| s.pending()),
+        // Where the 3D view is, in pixels of a window screenshot (for editor.ui_*).
+        "scene_view_rect": st.viewport_rect.map(|r| {
+            let p = st.pixels_per_point;
+            [r.min.x * p, r.min.y * p, r.width() * p, r.height() * p]
+        }),
     }))
 }
 
@@ -404,6 +410,11 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.show_tab", crate::remote_core::m_show_tab),
     ("editor.profiler", crate::remote_core::m_profiler),
     ("editor.screenshot", crate::remote_core::m_screenshot),
+    ("editor.ui_click", crate::remote_ui::m_ui_click),
+    ("editor.ui_drag", crate::remote_ui::m_ui_drag),
+    ("editor.ui_scroll", crate::remote_ui::m_ui_scroll),
+    ("editor.ui_type", crate::remote_ui::m_ui_type),
+    ("editor.ui_key", crate::remote_ui::m_ui_key),
     ("editor.logs", crate::remote_core::m_logs),
     ("editor.scene_tree", crate::remote_world::m_scene_tree),
     ("editor.find", crate::remote_world::m_find),
