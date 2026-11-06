@@ -91,6 +91,13 @@ A game's architecture at a glance, built from the index in ~40 ms (dmon: 125 sys
   MaterialSpec, `set_text` = HudText, `emit` = ParticleEmitter), its `param(..)`s, what else it does
   (`plays "audio/coin.ogg"`, `spawns "cube"`, `finds "Sparkle"`, `destroys objects`) and the
   messages it sends (`"hello" to Ball`, `"game_over" to everyone`).
+- **Messages are linked:** each send shows where it is handled (`→ door.rhai:12`, the line of the
+  `on_message` check), and each script lists what its `on_message` receives (`name == "hit"`,
+  `switch name { "hit" => .. }`; no check = any message) with the scripts that send it
+  (`← lever.rhai:30`). A send to an object by name is checked against the open scene: only the
+  scripts on objects with that name count, so `⚠ the scripts on "Ball" do not handle "hello"`
+  or `⚠ no object named "Ball"` point out messages that go nowhere. `editor.code_map` returns the
+  same as `handled_by` / `note` per send and `receives` per script.
 - The filter matches plugin, system, schedule and type names, and script names, data, messages and objects.
 
 A registration's system is resolved with its written module path (`model_view::turn` must live in a

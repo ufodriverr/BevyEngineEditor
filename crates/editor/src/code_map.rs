@@ -4,10 +4,11 @@
 //! code, grouped by the plugin (or fn) that makes it, with each system's
 //! schedule, its definition and the data its signature reads, writes or
 //! filters by (`type_uses::signature_uses`). Rhai scripts get their own
-//! entries: callbacks, the components they get / set, the messages they send.
+//! entries: callbacks, the components they get / set, the messages they send
+//! and the ones their `on_message` handles ([`deliver`] links the two).
 //! Built once per index generation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -65,8 +66,11 @@ pub struct MapScript {
     /// Components it reads / writes (`this.get("T")`, `this.set("T", ..)`,
     /// `this.position`, `this.color`), strongest access, first line.
     pub types: Vec<(String, Access, u32)>,
-    /// `send(target, "message", ..)` / `broadcast("message", ..)`: (target, message, line); target "*" = broadcast.
-    pub sends: Vec<(String, String, u32)>,
+    /// `send(target, "message", ..)` / `broadcast("message", ..)`.
+    pub sends: Vec<ScriptSend>,
+    /// Messages its `on_message` handles (`name == "hit"`, `switch name { "hit" => .. }`),
+    /// with the line; "*" = it handles every message (no check on the name).
+    pub receives: Vec<(String, u32)>,
     /// `param("name", default)` names.
     pub params: Vec<String>,
     /// What else it does, readable: `plays "audio/coin.ogg"`, `sets text of "Score"`, `spawns "cube"`.
@@ -137,9 +141,107 @@ fn calls<'a>(line: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
+/// One `send(..)` / `broadcast(..)` in a script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptSend {
+    /// An object name (`to_name`), an expression such as `sender`, or "*" for broadcast.
+    pub to: String,
+    pub to_name: bool,
+    pub message: String,
+    pub line: u32,
+}
+
+impl MapScript {
+    /// The line of its `on_message` that handles `message`, if it does.
+    pub fn handles(&self, message: &str) -> Option<u32> {
+        self.receives.iter().find(|(m, _)| m == message).or_else(|| self.receives.iter().find(|(m, _)| m == "*")).map(|(_, l)| *l)
+    }
+}
+
+/// The open scene's scripted objects, for linking messages to the objects
+/// that receive them: script path -> objects using it, and every object name.
+#[derive(Default)]
+pub struct SceneScripts {
+    pub users: HashMap<String, Vec<(Entity, String)>>,
+    pub names: HashSet<String>,
+}
+
+impl SceneScripts {
+    pub fn read(world: &mut World) -> Self {
+        let users = crate::project_ops::script_users(world);
+        let names = world
+            .query_filtered::<&Name, Without<editor_runtime::EditorOnly>>()
+            .iter(world)
+            .map(|n| n.as_str().to_string())
+            .collect();
+        Self { users, names }
+    }
+}
+
+/// Where a send arrives: (index into `map.scripts`, handling line), plus a
+/// note when nothing handles it. A send to an object name is checked against
+/// the open scene (the scripts on objects with that name); a broadcast or an
+/// expression target (`sender`) lists every script that handles the message.
+pub fn deliver(map: &CodeMap, index: &SourceIndex, send: &ScriptSend, scene: &SceneScripts) -> (Vec<(usize, u32)>, Option<String>) {
+    let handling = |filter: &dyn Fn(&MapScript) -> bool| -> Vec<(usize, u32)> {
+        map.scripts.iter().enumerate().filter(|(_, s)| filter(s)).filter_map(|(i, s)| s.handles(&send.message).map(|l| (i, l))).collect()
+    };
+    if !send.to_name {
+        let found = handling(&|_| true);
+        let note = found.is_empty().then(|| format!("no script handles \"{}\" in on_message", send.message));
+        return (found, note);
+    }
+    if !scene.names.contains(&send.to) {
+        return (
+            handling(&|_| true),
+            Some(format!("no object named \"{}\" in the open scene (it may be spawned while playing)", send.to)),
+        );
+    }
+    let rels: Vec<&String> =
+        scene.users.iter().filter(|(_, objs)| objs.iter().any(|(_, n)| *n == send.to)).map(|(rel, _)| rel).collect();
+    let on_target = |s: &MapScript| {
+        let path = index.files[s.file as usize].path.to_string_lossy().replace('\\', "/");
+        rels.iter().any(|rel| path.ends_with(&format!("/{rel}")))
+    };
+    let found = handling(&on_target);
+    let note = found.is_empty().then(|| {
+        if rels.is_empty() {
+            format!("\"{}\" has no script, so \"{}\" is not handled", send.to, send.message)
+        } else {
+            format!("the scripts on \"{}\" do not handle \"{}\" in on_message", send.to, send.message)
+        }
+    });
+    (found, note)
+}
+
+/// String literals in a line with the text before and after each.
+fn string_literals(line: &str) -> Vec<(&str, &str, &str)> {
+    let mut out = Vec::new();
+    let mut rest_from = 0;
+    while let Some(open) = line[rest_from..].find('"') {
+        let start = rest_from + open + 1;
+        let Some(len) = line[start..].find('"') else { break };
+        let end = start + len;
+        out.push((&line[start..end], &line[..start - 1], &line[end + 1..]));
+        rest_from = end + 1;
+    }
+    out
+}
+
+/// Tracks the body of `fn on_message(name, ..)` while scanning.
+struct OnMessage {
+    param: String,
+    depth: i32,
+    opened: bool,
+    line: u32,
+    found: bool,
+    switch_on_param: bool,
+}
+
 /// What a Rhai script's source touches (callbacks come from the index).
 pub fn scan_script(text: &str) -> MapScript {
     let mut s = MapScript::default();
+    let mut on_message: Option<OnMessage> = None;
     let note = |s: &mut MapScript, name: &str, access: Access, line: u32| match s.types.iter_mut().find(|(n, _, _)| n == name) {
         Some((_, a, _)) if access < *a => *a = access,
         Some(_) => {}
@@ -180,15 +282,60 @@ pub fn scan_script(text: &str) -> MapScript {
             }
         }
         for args in calls(line, "send") {
-            let target = match leading_string(args) {
-                Some(t) => t.to_string(),
-                None => args.split(',').next().unwrap_or("").trim().to_string(),
+            let (to, to_name) = match leading_string(args) {
+                Some(t) => (t.to_string(), true),
+                None => (args.split(',').next().unwrap_or("").trim().to_string(), false),
             };
-            let message = args.split_once(',').and_then(|(_, rest)| leading_string(rest)).unwrap_or("?");
-            s.sends.push((target, message.to_string(), n));
+            let message = args.split_once(',').and_then(|(_, rest)| leading_string(rest)).unwrap_or("?").to_string();
+            s.sends.push(ScriptSend { to, to_name, message, line: n });
         }
         for args in calls(line, "broadcast") {
-            s.sends.push(("*".into(), leading_string(args).unwrap_or("?").to_string(), n));
+            let message = leading_string(args).unwrap_or("?").to_string();
+            s.sends.push(ScriptSend { to: "*".into(), to_name: false, message, line: n });
+        }
+        // Which messages on_message handles.
+        if on_message.is_none()
+            && let Some(at) = line.find("fn on_message(")
+        {
+            let args = &line[at + "fn on_message(".len()..];
+            let param = args.split([',', ')']).next().unwrap_or("").trim().to_string();
+            on_message = Some(OnMessage { param, depth: 0, opened: false, line: n, found: false, switch_on_param: false });
+        }
+        if let Some(st) = on_message.as_mut() {
+            let p = st.param.as_str();
+            if !p.is_empty() && line.contains(&format!("switch {p}")) {
+                st.switch_on_param = true;
+            }
+            for (lit, before, after) in string_literals(line) {
+                let (b, a) = (before.trim_end(), after.trim_start());
+                let compared = !p.is_empty()
+                    && (b.ends_with(&format!("{p} =="))
+                        || b.ends_with(&format!("{p}=="))
+                        || a.strip_prefix("==").is_some_and(|r| r.trim_start().starts_with(p))
+                        || (st.switch_on_param && a.starts_with("=>")));
+                if compared {
+                    st.found = true;
+                    if !s.receives.iter().any(|(m, _)| m == lit) {
+                        s.receives.push((lit.to_string(), n));
+                    }
+                }
+            }
+            for c in line.chars() {
+                match c {
+                    '{' => {
+                        st.depth += 1;
+                        st.opened = true;
+                    }
+                    '}' => st.depth -= 1,
+                    _ => {}
+                }
+            }
+            if st.opened && st.depth <= 0 {
+                if !st.found {
+                    s.receives.push(("*".into(), st.line));
+                }
+                on_message = None;
+            }
         }
         for (call, verb, component) in SCRIPT_ACTIONS {
             for args in calls(line, call) {
@@ -211,6 +358,11 @@ pub fn scan_script(text: &str) -> MapScript {
                 s.params.push(p.to_string());
             }
         }
+    }
+    if let Some(st) = on_message
+        && !st.found
+    {
+        s.receives.push(("*".into(), st.line));
     }
     s
 }
@@ -428,10 +580,30 @@ fn update(dt) {
             ]
         );
         assert_eq!(s.params, vec!["speed".to_string()]);
-        assert_eq!(
-            s.sends,
-            vec![("Ball".into(), "hello".into(), 10), ("sender".into(), "hi back".into(), 11), ("*".into(), "game_over".into(), 12)]
+        let sends: Vec<(&str, bool, &str, u32)> = s.sends.iter().map(|x| (x.to.as_str(), x.to_name, x.message.as_str(), x.line)).collect();
+        assert_eq!(sends, vec![("Ball", true, "hello", 10), ("sender", false, "hi back", 11), ("*", false, "game_over", 12)]);
+        assert!(s.receives.is_empty(), "no on_message");
+    }
+
+    #[test]
+    fn finds_the_messages_on_message_handles() {
+        let s = scan_script(
+            r#"fn on_message(msg, data, sender) {
+    print(`${this.name} got ${msg}`);
+    if msg == "hello" { send(sender, "hi back", #{}); }
+    if "bye" == msg { this.destroy(); }
+    switch data.kind { "ignored" => 1, _ => 0 }
+}
+fn update(dt) { if x == "not a message" {} }"#,
         );
+        assert_eq!(s.receives, vec![("hello".to_string(), 3), ("bye".to_string(), 4)]);
+        assert_eq!(s.handles("hello"), Some(3));
+        assert_eq!(s.handles("other"), None);
+        let s = scan_script("fn on_message(name, data, sender) {\n    switch name {\n        \"hit\" => this.destroy(),\n    }\n}");
+        assert_eq!(s.receives, vec![("hit".to_string(), 3)]);
+        // No check on the name: it takes every message.
+        let s = scan_script("fn on_message(name, data, sender) {\n    print(name);\n}");
+        assert_eq!(s.handles("anything"), Some(1));
     }
 
     #[test]

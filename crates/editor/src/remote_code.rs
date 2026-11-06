@@ -79,7 +79,8 @@ pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, Str
             break;
         }
     }
-    let users = crate::project_ops::script_users(world);
+    let scene = crate::code_map::SceneScripts::read(world);
+    let users = &scene.users;
     let mut scripts = Vec::new();
     for sc in &map.scripts {
         let file = &index.files[sc.file as usize];
@@ -93,7 +94,8 @@ pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, Str
         let hit = filter.as_ref().is_none_or(|f| {
             file.rel.to_lowercase().contains(f)
                 || sc.types.iter().any(|(t, _, _)| t.to_lowercase().contains(f))
-                || sc.sends.iter().any(|(t, m, _)| t.to_lowercase().contains(f) || m.to_lowercase().contains(f))
+                || sc.sends.iter().any(|x| x.to.to_lowercase().contains(f) || x.message.to_lowercase().contains(f))
+                || sc.receives.iter().any(|(m, _)| m.to_lowercase().contains(f))
                 || used_by.iter().any(|n| n.to_lowercase().contains(f))
         });
         if !hit {
@@ -107,7 +109,21 @@ pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, Str
             "reads": pick(Access::Read),
             "params": sc.params,
             "does": sc.actions.iter().map(|(a, l)| json!({"what": a, "line": l})).collect::<Vec<_>>(),
-            "sends": sc.sends.iter().map(|(t, m, l)| json!({"to": t, "message": m, "line": l})).collect::<Vec<_>>(),
+            "sends": sc.sends.iter().map(|x| {
+                let (handlers, note) = crate::code_map::deliver(&map, &index, x, &scene);
+                let mut v = json!({
+                    "to": x.to,
+                    "to_object_named": x.to_name,
+                    "message": x.message,
+                    "line": x.line,
+                    "handled_by": handlers.iter().map(|(i, l)| json!({"rel": index.files[map.scripts[*i].file as usize].rel, "line": l})).collect::<Vec<_>>(),
+                });
+                if let Some(n) = note {
+                    v["note"] = json!(n);
+                }
+                v
+            }).collect::<Vec<_>>(),
+            "receives": sc.receives.iter().map(|(m, l)| json!({"message": m, "line": l})).collect::<Vec<_>>(),
             "used_by": used_by,
         }));
     }

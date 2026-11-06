@@ -20,7 +20,8 @@ pub struct CodeMapState {
     open: Option<bool>,
     running_only: bool,
     /// Scene objects per script path, refreshed once a second.
-    users: Option<(f64, std::collections::HashMap<String, Vec<(Entity, String)>>)>,
+    /// The open scene's scripted objects, refreshed once a second.
+    scene: Option<(f64, std::sync::Arc<code_map::SceneScripts>)>,
 }
 
 /// Whether a script file is the one a `Script { path }` names (relative to assets/).
@@ -70,8 +71,8 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
     let map = code_map::get(world, &index);
     let running = code_map::running_systems(world);
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    if s.code_map.users.as_ref().is_none_or(|(t, _)| now - t > 1.0) {
-        s.code_map.users = Some((now, crate::project_ops::script_users(world)));
+    if s.code_map.scene.as_ref().is_none_or(|(t, _)| now - t > 1.0) {
+        s.code_map.scene = Some((now, std::sync::Arc::new(code_map::SceneScripts::read(world))));
     }
     let st = &mut s.code_map;
     ui.horizontal(|ui| {
@@ -114,7 +115,8 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
         );
         return;
     }
-    let users = s.code_map.users.as_ref().map(|(_, u)| u.clone()).unwrap_or_default();
+    let scene = s.code_map.scene.as_ref().map(|(_, sc)| sc.clone()).unwrap_or_default();
+    let users = &scene.users;
     let st = &mut s.code_map;
     let filter = st.filter.to_lowercase();
     let open = st.open.take();
@@ -235,7 +237,8 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
             let hit = filter.is_empty()
                 || f.rel.to_lowercase().contains(&filter)
                 || sc.types.iter().any(|(t, _, _)| t.to_lowercase().contains(&filter))
-                || sc.sends.iter().any(|(t, m, _)| t.to_lowercase().contains(&filter) || m.to_lowercase().contains(&filter))
+                || sc.sends.iter().any(|x| x.to.to_lowercase().contains(&filter) || x.message.to_lowercase().contains(&filter))
+                || sc.receives.iter().any(|(m, _)| m.to_lowercase().contains(&filter))
                 || users_of.iter().any(|(_, n)| n.to_lowercase().contains(&filter));
             if !hit || (running_only && users_of.is_empty()) {
                 continue;
@@ -306,13 +309,51 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
                         }
                     });
                 }
-                if !sc.sends.is_empty() {
+                for send in &sc.sends {
                     ui.horizontal_wrapped(|ui| {
                         ui.weak("sends:");
-                        for (to, msg, line) in &sc.sends {
-                            let text = if to == "*" { format!("\"{msg}\" to everyone") } else { format!("\"{msg}\" to {to}") };
-                            if ui.link(text).on_hover_text(format!("line {line}")).clicked() {
+                        let text = if send.to == "*" {
+                            format!("\"{}\" to everyone", send.message)
+                        } else if send.to_name {
+                            format!("\"{}\" to \"{}\"", send.message, send.to)
+                        } else {
+                            format!("\"{}\" to {}", send.message, send.to)
+                        };
+                        if ui.link(text).on_hover_text(format!("line {}", send.line)).clicked() {
+                            action = Some(Action::Open(f.path.clone(), send.line as usize));
+                        }
+                        let (handlers, note) = code_map::deliver(&map, &index, send, &scene);
+                        for (hi, line) in handlers {
+                            let hf = &index.files[map.scripts[hi].file as usize];
+                            let name = hf.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            ui.weak("→");
+                            if ui.link(format!("{name}:{line}")).on_hover_text("Handled here (on_message); click to open").clicked() {
+                                action = Some(Action::Open(hf.path.clone(), line as usize));
+                            }
+                        }
+                        if let Some(note) = note {
+                            ui.colored_label(egui::Color32::from_rgb(230, 190, 80), format!("⚠ {note}"));
+                        }
+                    });
+                }
+                if !sc.receives.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak("receives:");
+                        for (msg, line) in &sc.receives {
+                            let text = if msg == "*" { "any message".to_string() } else { format!("\"{msg}\"") };
+                            if ui.link(text).on_hover_text(format!("on_message, line {line}")).clicked() {
                                 action = Some(Action::Open(f.path.clone(), *line as usize));
+                            }
+                            // Scripts that send it (by name match).
+                            for other in &map.scripts {
+                                for x in other.sends.iter().filter(|x| msg == "*" || x.message == *msg) {
+                                    let of = &index.files[other.file as usize];
+                                    let name = of.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                    ui.weak("←");
+                                    if ui.link(format!("{name}:{}", x.line)).on_hover_text(format!("sends \"{}\"", x.message)).clicked() {
+                                        action = Some(Action::Open(of.path.clone(), x.line as usize));
+                                    }
+                                }
                             }
                         }
                     });

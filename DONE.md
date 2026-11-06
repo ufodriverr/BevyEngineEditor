@@ -54,6 +54,8 @@ tests (`cargo test --workspace`) and the API smoke test
 - "Used by" (🔗): which systems read / write / filter by a component.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
+  Messages are linked from `send` to the `on_message` that handles them,
+  checked against the objects in the open scene (warns when nobody does).
 
 ## Console and profiling
 - Console: level filters with counts, search, Collapse, detail pane, Clear on

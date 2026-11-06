@@ -380,6 +380,8 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "remote_port": remote.as_ref().map(|r| r.port),
         "port_in_use": remote.as_ref().is_some_and(|r| r.port_in_use),
         "ui_input_pending": world.get_resource::<crate::synthetic_input::SyntheticInput>().map_or(0, |s| s.pending()),
+        // A text field has keyboard focus: keys (also Ctrl+Z) go to it; Escape leaves it.
+        "ui_text_focus": world.resource::<crate::ui::EguiFocus>().wants_keyboard,
         // Where the 3D view is, in pixels of a window screenshot (for editor.ui_*).
         "scene_view_rect": st.viewport_rect.map(|r| {
             let p = st.pixels_per_point;

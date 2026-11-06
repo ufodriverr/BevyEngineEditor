@@ -498,7 +498,8 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.ui_key",
         help: "Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, \
-               F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12.",
+               F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12. While a text field has keyboard \
+               focus (editor.info ui_text_focus) keys go to it, Ctrl+Z included; press Escape first to leave it.",
         params_schema: schema!({
             "key": string!("Key name: Enter, Escape, Tab, Backspace, Delete, Space, Up/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, or one letter or digit."),
             "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held, e.g. ['ctrl'] for ctrl+key."}"#,
