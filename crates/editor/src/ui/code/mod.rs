@@ -34,14 +34,31 @@ const SEARCH_ID: &str = "code_symbol_search";
 const FIND_ID: &str = "code_find_field";
 const EDITOR_ID: &str = "code_editor_text";
 
-/// Ask the editor UI to open a file in the Code tab at a 1-based line (0 = no line).
-/// Used by the panels' source links and the `editor.read_source` API.
-#[derive(Resource, Default)]
-pub struct CodeNavRequest(pub Option<(PathBuf, usize)>);
+/// What another panel or the API asks the Code tab to show.
+pub enum CodeNav {
+    /// A file at a 1-based line (0 = no line).
+    Open(PathBuf, usize),
+    /// The references to a name, in the side panel.
+    References(String),
+}
 
+/// A pending [`CodeNav`] for the Code tab (the panels' source links, the
+/// Inspector's "Used by" list, `editor.read_source` / `editor.find_references`
+/// with `show`).
+#[derive(Resource, Default)]
+pub struct CodeNavRequest(pub Option<CodeNav>);
+
+/// Open a file in the Code tab at a 1-based line (0 = no line).
 pub fn request_open(world: &mut World, path: PathBuf, line: usize) {
     if let Some(mut r) = world.get_resource_mut::<CodeNavRequest>() {
-        r.0 = Some((path, line));
+        r.0 = Some(CodeNav::Open(path, line));
+    }
+}
+
+/// List the references to `name` in the Code tab.
+pub fn request_references(world: &mut World, name: &str) {
+    if let Some(mut r) = world.get_resource_mut::<CodeNavRequest>() {
+        r.0 = Some(CodeNav::References(name.to_string()));
     }
 }
 
@@ -200,6 +217,15 @@ impl CodeState {
     fn next_rev(&mut self) -> u64 {
         self.rev_counter += 1;
         self.rev_counter
+    }
+
+    /// Carry out a request from another panel or the API.
+    pub fn navigate(&mut self, nav: CodeNav) {
+        match nav {
+            CodeNav::Open(path, line) => self.open_at(path, line),
+            // Started when the tab draws (it has the index at hand).
+            CodeNav::References(name) => self.refs_request = Some(name),
+        }
     }
 
     /// Open `path` (1-based `line`, 0 = top / keep position) in the viewer.

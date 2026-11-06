@@ -232,6 +232,9 @@ pub fn m_find_references(world: &mut World, params: Option<Value>) -> Result<Val
     let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(200).clamp(1, 5000) as usize;
     let index = index(world)?;
     let found = crate::source_index::references(&index, &name, limit);
+    if p_bool(&params, "show").unwrap_or(false) {
+        crate::ui::code::request_references(world, &name);
+    }
     let rows: Vec<Value> = found
         .refs
         .iter()
