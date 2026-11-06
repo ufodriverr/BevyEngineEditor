@@ -379,6 +379,7 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             if !standalone && ui.button("Hide Editor (Ctrl+Shift+E)").clicked() {
                 st.hidden = true;
             }
+            physics_colliders_checkbox(ui, world);
         });
         ui.menu_button("Help", |ui| {
             if ui.button("Controls & Shortcuts").clicked() {
@@ -389,6 +390,25 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             }
         });
     });
+}
+
+/// "Show Physics Colliders": toggles `editor_physics::PhysicsDebugSettings::show_colliders`
+/// through reflection, so the editor doesn't depend on the physics crate (hidden when absent).
+fn physics_colliders_checkbox(ui: &mut egui::Ui, world: &mut World) {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let Some(type_id) = registry.read().get_with_type_path("editor_physics::PhysicsDebugSettings").map(|r| r.type_id())
+    else {
+        return;
+    };
+    let Some(entity) = world.components().get_id(type_id).and_then(|id| world.resource_entities().get(id)) else {
+        return;
+    };
+    let Ok(mut value) = world.get_reflect_mut(entity, type_id) else { return };
+    if let Ok(show) = value.reflect_path_mut("show_colliders")
+        && let Some(show) = show.try_downcast_mut::<bool>()
+    {
+        ui.checkbox(show, "Show Physics Colliders");
+    }
 }
 
 /// "Create" menu entries (used by GameObject menu and hierarchy context menus).

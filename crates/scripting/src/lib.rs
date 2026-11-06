@@ -26,6 +26,9 @@ use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, SimulationState};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope, AST};
 
+#[cfg(feature = "physics")]
+mod physics;
+
 /// Attach a Rhai script to an entity.
 #[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
 #[reflect(Component, Default, Debug, Clone)]
@@ -69,8 +72,20 @@ impl Plugin for ScriptingPlugin {
             .insert_resource(ScriptRoot(self.assets_dir.clone()))
             .insert_resource(ScriptHost::new())
             .add_message::<ScriptEvent>()
-            .add_systems(Update, run_scripts.run_if(in_state(SimulationState::Playing)))
             .add_systems(OnEnter(SimulationState::Editing), reset_scripts);
+        // Scripts see physics bodies the frame play starts (and drive characters before they move).
+        #[cfg(feature = "physics")]
+        app.add_systems(
+            Update,
+            run_scripts
+                .run_if(in_state(SimulationState::Playing))
+                .after(editor_physics::PhysicsSetupSystems::Apply)
+                .before(editor_physics::PhysicsSetupSystems::Characters),
+        );
+        #[cfg(not(feature = "physics"))]
+        app.add_systems(Update, run_scripts.run_if(in_state(SimulationState::Playing)));
+        #[cfg(feature = "physics")]
+        physics::build(app);
     }
 }
 
@@ -113,6 +128,8 @@ struct Ctx {
     dt: f64,
     rng: u64,
     current_script: String,
+    #[cfg(feature = "physics")]
+    phys: physics::PhysCtx,
 }
 
 const PENDING_BASE: u64 = u64::MAX / 2;
@@ -135,6 +152,9 @@ pub struct ScriptHost {
     ctx: Shared,
     asts: HashMap<String, (AST, Option<SystemTime>, f64)>,
     errors_logged: HashMap<String, String>,
+    /// Scripts that call `raycast` (they need a collider snapshot each frame).
+    #[cfg(feature = "physics")]
+    raycast_paths: std::collections::HashSet<String>,
 }
 
 fn normalize_key(name: &str) -> String {
@@ -172,6 +192,9 @@ impl ScriptHost {
         let mut engine = Engine::new();
         engine.set_max_operations(2_000_000);
         engine.set_max_call_levels(64);
+        // Rhai's debug-build defaults (32 / 16) reject ordinary code such as a string
+        // interpolation inside two nested `if`s in a function.
+        engine.set_max_expr_depths(128, 128);
         {
             let c = ctx.clone();
             engine.on_print(move |s| {
@@ -520,7 +543,17 @@ impl ScriptHost {
             });
         }
 
-        Self { engine, ctx, asts: HashMap::new(), errors_logged: HashMap::new() }
+        #[cfg(feature = "physics")]
+        physics::register(&mut engine, &ctx);
+
+        Self {
+            engine,
+            ctx,
+            asts: HashMap::new(),
+            errors_logged: HashMap::new(),
+            #[cfg(feature = "physics")]
+            raycast_paths: Default::default(),
+        }
     }
 
     fn log_error_once(&mut self, key: &str, msg: String) {
@@ -546,6 +579,12 @@ impl ScriptHost {
         let source = std::fs::read_to_string(&full).map_err(|e| format!("{}: {e}", full.display()))?;
         let ast = self.engine.compile(&source).map_err(|e| format!("{path}: {e}"))?;
         let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).ok();
+        #[cfg(feature = "physics")]
+        if source.contains("raycast") {
+            self.raycast_paths.insert(path.to_string());
+        } else {
+            self.raycast_paths.remove(path);
+        }
         if self.asts.contains_key(path) {
             info!(target: "script", "reloaded {path}");
         }
@@ -582,6 +621,13 @@ pub fn run_scripts(world: &mut World) {
 
     // Snapshot the world for scripts.
     world.resource_scope::<ScriptHost, _>(|world, mut host| {
+        // Compile first, so we know which physics data the scripts need.
+        #[cfg(feature = "physics")]
+        let needs_colliders = scripted.iter().any(|(_, path, _)| {
+            !path.is_empty() && host.ast(&root, path, now).is_ok() && host.raycast_paths.contains(path)
+        });
+        #[cfg(feature = "physics")]
+        let collisions = physics::collect_collisions(world);
         {
             let mut ctx = lock(&host.ctx);
             ctx.entities.clear();
@@ -620,6 +666,8 @@ pub fn run_scripts(world: &mut World) {
                     ctx.vars.insert(e.to_bits(), inst.vars.clone());
                 }
             }
+            #[cfg(feature = "physics")]
+            physics::snapshot(world, &mut ctx, needs_colliders);
         }
 
         // Run scripts.
@@ -662,6 +710,21 @@ pub fn run_scripts(world: &mut World) {
                 if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "update", (dt,)) {
                     let msg = format!("{path}: update(): {er}");
                     host.log_error_once(&format!("{path}#update"), msg);
+                }
+            }
+            #[cfg(feature = "physics")]
+            if let Some(list) = collisions.get(e) {
+                for (other, trigger) in list {
+                    let f = if *trigger { "on_trigger" } else { "on_collision" };
+                    if !has_fn(&ast, f) {
+                        continue;
+                    }
+                    let other = Dynamic::from(ScriptEntity { id: other.to_bits() });
+                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
+                    if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, f, (other,)) {
+                        let msg = format!("{path}: {f}(): {er}");
+                        host.log_error_once(&format!("{path}#{f}"), msg);
+                    }
                 }
             }
         }
@@ -718,6 +781,8 @@ pub fn run_scripts(world: &mut World) {
                 *v = if data.visible { Visibility::Inherited } else { Visibility::Hidden };
             }
         }
+        #[cfg(feature = "physics")]
+        physics::apply(world, &mut ctx, &spawned);
         let destroy = std::mem::take(&mut ctx.destroy);
         let events = std::mem::take(&mut ctx.events);
         drop(ctx);

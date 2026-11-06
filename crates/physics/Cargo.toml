@@ -1,0 +1,10 @@
+[package]
+name = "editor_physics"
+version.workspace = true
+edition.workspace = true
+description = "Unity-style rigid-body physics (avian3d) for Bevy Engine Editor scenes."
+
+[dependencies]
+bevy = { workspace = true, features = ["3d"] }
+editor_runtime = { workspace = true }
+avian3d = { workspace = true }
