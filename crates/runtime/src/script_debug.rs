@@ -50,6 +50,34 @@ impl ScriptBreakpoints {
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
+
+    /// Lines were inserted (`delta` > 0) or deleted (< 0) in `script`, leaving
+    /// the cursor on line `cursor`: breakpoints below the edit move with their
+    /// lines; ones on deleted lines join the line the cursor is on.
+    pub fn shift(&mut self, script: &str, cursor: u32, delta: i32) {
+        if delta == 0 {
+            return;
+        }
+        let Some(set) = self.lines.get_mut(script) else { return };
+        let anchor = if delta > 0 { cursor.saturating_sub(delta as u32) } else { cursor };
+        let gone = delta.unsigned_abs();
+        let moved: BTreeSet<u32> = set
+            .iter()
+            .map(|&l| {
+                if l <= anchor {
+                    l
+                } else if delta < 0 && l <= anchor + gone {
+                    anchor.max(1)
+                } else {
+                    (l as i64 + delta as i64).max(1) as u32
+                }
+            })
+            .collect();
+        if moved != *set {
+            *set = moved;
+            self.generation += 1;
+        }
+    }
 }
 
 /// One recorded statement (the state just before it runs), or a function's return.
@@ -186,6 +214,26 @@ mod tests {
         let r = s.revision;
         s.clear();
         assert!(s.trace.is_none() && s.revision > r);
+    }
+
+    #[test]
+    fn breakpoints_follow_inserted_and_deleted_lines() {
+        let mut b = ScriptBreakpoints::default();
+        for l in [3, 5, 9] {
+            b.set("s", l, true);
+        }
+        // Enter at the end of line 4 (cursor now on 5): 5 and 9 move down.
+        b.shift("s", 5, 1);
+        assert_eq!(b.lines["s"].iter().copied().collect::<Vec<_>>(), vec![3, 6, 10]);
+        // Backspace joins line 6 into 5 (cursor on 5): 6 joins 5, 10 moves up.
+        b.shift("s", 5, -1);
+        assert_eq!(b.lines["s"].iter().copied().collect::<Vec<_>>(), vec![3, 5, 9]);
+        // Three lines pasted after line 1.
+        b.shift("s", 4, 3);
+        assert_eq!(b.lines["s"].iter().copied().collect::<Vec<_>>(), vec![6, 8, 12]);
+        let g = b.generation;
+        b.shift("s", 100, 2);
+        assert_eq!(b.generation, g, "an edit below every breakpoint changes nothing");
     }
 
     #[test]

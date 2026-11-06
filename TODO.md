@@ -10,8 +10,8 @@ What is being worked on and what comes next. Finished items move to
       changes are done).
 - [ ] Rhai completion, next step: the fields of a component after
       `this.get("Name").` and a signature hint while typing a call's arguments.
-- [ ] Script debugging, next steps: keep breakpoints in the session file, move
-      them with the lines when the script is edited, conditional breakpoints.
+- [ ] Script debugging, next step: conditional breakpoints (stop only when an
+      expression is true) and logpoints.
 
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`

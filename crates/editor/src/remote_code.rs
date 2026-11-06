@@ -272,6 +272,9 @@ pub fn m_read_source(world: &mut World, params: Option<Value>) -> Result<Value, 
     let resolved = index
         .resolve_path(&path)
         .ok_or_else(|| format!("'{path}' not found in the indexed folders (or the name is ambiguous); use editor.find_symbol to get paths"))?;
+    if !resolved.is_file() {
+        return Err(format!("{} does not exist any more (the index catches up within seconds)", resolved.display()));
+    }
     if !index.contains_path(&resolved) {
         return Err(format!("{} is outside the indexed source folders", resolved.display()));
     }

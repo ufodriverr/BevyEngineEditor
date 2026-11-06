@@ -145,8 +145,10 @@ pub struct CodeState {
     completion: super::completion::CompletionState,
     /// Breakpoints and the debugger's line for the open script (set each frame).
     debug_view: Option<DebugView>,
-    /// A gutter click / F9 on this 1-based line.
+    /// A gutter click / F9 on this 1-based line, and lines inserted / deleted
+    /// this frame (cursor line after the edit, change in line count).
     breakpoint_toggle: Option<u32>,
+    line_shift: Option<(u32, i32)>,
     /// The debugger session revision last shown.
     debug_revision: u64,
     had_trace: bool,
@@ -560,6 +562,11 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             status = Some(msg);
         }
     });
+    if let (Some((cursor, delta)), Some(view)) = (st.line_shift.take(), st.debug_view.as_ref())
+        && let Some(mut b) = world.get_resource_mut::<editor_runtime::script_debug::ScriptBreakpoints>()
+    {
+        b.shift(&view.rel, cursor, delta);
+    }
     if let (Some(line), Some(view)) = (st.breakpoint_toggle.take(), st.debug_view.as_ref()) {
         let on = crate::script_debugger::toggle_breakpoint(world, &view.rel, line);
         status = Some(format!("Breakpoint {} at {}:{line}", if on { "set" } else { "cleared" }, view.rel));
@@ -921,7 +928,7 @@ fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&SourceIndex>) ->
         } else {
             None
         };
-        let debug = st.debug_view.as_ref().map(|v| (v, &mut st.breakpoint_toggle));
+        let debug = st.debug_view.as_ref().map(|v| (v, &mut st.breakpoint_toggle, &mut st.line_shift));
         let clicked_line =
             if o.editable { editable_body(ui, o, &matches, current, comp, debug) } else { readonly_body(ui, o, &matches, current) };
         if let Some(l) = clicked_line {
@@ -1017,13 +1024,15 @@ fn editable_body(
     matches: &[(usize, usize, usize)],
     current: usize,
     mut comp: Option<(&super::completion::Source, &mut super::completion::CompletionState)>,
-    debug: Option<(&DebugView, &mut Option<u32>)>,
+    debug: Option<(&DebugView, &mut Option<u32>, &mut Option<(u32, i32)>)>,
 ) -> Option<usize> {
-    let (debug, toggle) = match debug {
-        Some((v, t)) => (Some(v), Some(t)),
-        None => (None, None),
+    let (debug, toggle, shift) = match debug {
+        Some((v, t, s)) => (Some(v), Some(t), Some(s)),
+        None => (None, None, None),
     };
     let mut toggle_line: Option<u32> = None;
+    let mut shifted: Option<(u32, i32)> = None;
+    let lines_before = o.line_count();
     use super::completion;
     let edit_id = egui::Id::new(EDITOR_ID);
     let mut inserted = false;
@@ -1106,6 +1115,18 @@ fn editable_body(
                         .show(ui);
                 let resp = &out.response.response;
                 changed = resp.changed();
+                // Breakpoints follow inserted / deleted lines.
+                if changed
+                    && debug.is_some()
+                    && let Some(r) = out.cursor_range
+                {
+                    let now = o.text.matches('\n').count() + 1;
+                    let delta = now as i64 - lines_before as i64;
+                    if delta != 0 {
+                        let line = o.text.chars().take(r.primary.index).filter(|c| *c == '\n').count() as u32 + 1;
+                        shifted = Some((line, delta as i32));
+                    }
+                }
                 if let Some((source, st)) = comp.as_mut() {
                     let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary);
                     // (The outer response of the TextEdit doesn't carry its focus.)
@@ -1167,6 +1188,9 @@ fn editable_body(
     }
     if let (Some(l), Some(t)) = (toggle_line, toggle) {
         *t = Some(l);
+    }
+    if let (Some(v), Some(s)) = (shifted, shift) {
+        *s = Some(v);
     }
     None
 }

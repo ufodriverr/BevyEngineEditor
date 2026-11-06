@@ -1,5 +1,5 @@
-//! Editor session: the editor camera, the last open scene and the editor
-//! window's position / size / maximized state are restored on the next start
+//! Editor session: the editor camera, the last open scene, script breakpoints
+//! and the editor window's position / size / maximized state are restored on the next start
 //! (like Unity reopening where you left off). The first start opens the window
 //! maximized, so it never ends up under the taskbar. The panel layout
 //! is not saved (egui_dock's serde feature would change Bevy's dependency
@@ -36,6 +36,9 @@ struct Session {
     /// Game view aspect / Maximize On Play / Stats.
     #[serde(default)]
     game_view: Option<GameViewOptions>,
+    /// Script breakpoints: (script relative to assets, 1-based line).
+    #[serde(default)]
+    breakpoints: Vec<(String, u32)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -220,6 +223,16 @@ pub fn restore_session(world: &mut World) {
         st.maximize_on_play = g.maximize_on_play;
         st.game_stats = g.stats;
     }
+    if !session.breakpoints.is_empty()
+        && let Some(assets) = world.resource::<EditorState>().mode.assets_dir()
+    {
+        let mut b = world.get_resource_or_insert_with(editor_runtime::script_debug::ScriptBreakpoints::default);
+        for (script, line) in &session.breakpoints {
+            if assets.join(script).is_file() {
+                b.set(script, *line, true);
+            }
+        }
+    }
     if let Some(c) = session.console {
         let mut prefs = world.get_resource_or_insert_with(crate::log_capture::ConsolePrefs::default);
         prefs.clear_on_play = c.clear_on_play;
@@ -263,7 +276,9 @@ fn snapshot(world: &mut World) -> Option<String> {
         let st = world.resource::<EditorState>();
         Some(GameViewOptions { aspect: st.game_aspect.label(), maximize_on_play: st.maximize_on_play, stats: st.game_stats })
     };
-    let session = Session { version: VERSION, camera, scene, window, console, game_view };
+    let breakpoints =
+        world.get_resource::<editor_runtime::script_debug::ScriptBreakpoints>().map(|b| b.all()).unwrap_or_default();
+    let session = Session { version: VERSION, camera, scene, window, console, game_view, breakpoints };
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 
