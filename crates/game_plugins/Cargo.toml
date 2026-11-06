@@ -9,3 +9,4 @@ bevy = { workspace = true, features = ["3d"] }
 editor_runtime = { workspace = true }
 editor_scripting = { workspace = true }
 editor_shaders = { workspace = true }
+editor_gameplay = { workspace = true }

@@ -15,6 +15,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Custom shaders** – a ShaderMaterial component gives any object its own WGSL
   file, hot reloaded on save, with a small prelude and sample shaders
   (hologram, toon, dissolve, gradient, rainbow, water). See [docs/SHADERS.md](docs/SHADERS.md).
+* **Standard component library** – audio sources, glTF animation playback,
+  camera effects (HDR, bloom, tonemapping, fog), HUD text, CPU particles,
+  lifetimes and spawners, all scriptable. Every built-in component is listed in
+  [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`.
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.

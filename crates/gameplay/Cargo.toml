@@ -1,0 +1,13 @@
+[package]
+name = "editor_gameplay"
+version.workspace = true
+edition.workspace = true
+description = "Standard component library for Bevy Engine Editor scenes: audio, animation, camera effects, HUD text, particles, lifetime and spawners."
+
+[dependencies]
+# "ui" and "audio" are part of Bevy's default features, which the editor app and
+# the player already enable, so this does not change the workspace feature set.
+bevy = { workspace = true, features = ["3d", "ui", "audio"] }
+editor_runtime = { workspace = true }
+editor_scripting = { workspace = true }
+serde_json = { workspace = true }

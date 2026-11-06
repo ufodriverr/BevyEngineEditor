@@ -22,6 +22,7 @@ editor_runtime = { path = "crates/runtime" }
 editor = { path = "crates/editor" }
 editor_scripting = { path = "crates/scripting" }
 editor_shaders = { path = "crates/shaders" }
+editor_gameplay = { path = "crates/gameplay" }
 game_plugins = { path = "crates/game_plugins" }
 editor_api_spec = { path = "crates/api_spec" }
 
