@@ -50,6 +50,13 @@ shares the editor's compiled Bevy (no second Bevy build). Run the editor with
   is put back; avian's own bookkeeping (collider-tree keys, island links) is
   never copied. An object the game despawned while playing comes back
   without its avian body and collider.
+- **Input and the cursor, like Unity's Game view.** Play gives the game the
+  keyboard and mouse; Escape (the game sees it too, e.g. for its pause menu)
+  or a click on an editor panel takes them back, and a click on the game
+  returns them. Without the focus the game gets no input and can't lock or
+  hide the cursor, so mouse-look can't trap you in the editor.
+- **Quitting.** When the game quits while playing (`AppExit`, a "Quit Game"
+  button), Play stops and the editor stays open.
 - **The game's reflected components** become scene components (category
   "Game"): Inspector, Add Component, saved with scenes.
 - **Its camera and UI.** A 3D camera the game spawns becomes a game camera:
@@ -71,4 +78,5 @@ shares the editor's compiled Bevy (no second Bevy build). Run the editor with
    that changed but can't be copied. Add `Clone` to their derive (and to the
    types of their fields). For editing them in the Inspector, derive
    `Reflect` with `#[reflect(Component)]`.
-5. Cursor grabbing on the primary window grabs the editor's window in Play.
+5. Nothing to do for the cursor or quitting: the editor's Game view focus
+   keeps a cursor lock inside Play, and quitting stops Play.

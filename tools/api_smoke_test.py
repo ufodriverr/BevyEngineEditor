@@ -1010,6 +1010,27 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             os.remove(path)
     step("code_errors", code_errors)
 
+    def game_quit():
+        # A game that quits while playing stops Play; the editor stays open.
+        rel = "scripts/_smoke_quit.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_quit.rhai")
+        with open(path, "w", newline="\n", encoding="utf-8") as f:
+            f.write('fn update(dt) {\n    if key_just_pressed("Q") { quit(); }\n}\n')
+        obj = call("spawn", {"kind": "empty", "name": "SmokeQuit"})["id"]
+        try:
+            call("add_component", {"entity": obj, "component": "Script", "value": {"path": rel}})
+            call("play")
+            ok("play", wait_for(lambda: call("info")["game_focus"], 3), "Play gives the game the input (game_focus)")
+            call("ui_key", {"key": "Q"})
+            ok("play", wait_for(lambda: call("info")["simulation"] == "Editing", 5), "quit() in a script stops Play")
+            ok("play", call("info")["simulation"] == "Editing", "the editor is still running")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            call("delete", {"entity": obj})
+            os.remove(path)
+    step("game_quit", game_quit)
+
     def logs():
         r = call("logs", {"limit": 5})
         ok("logs", isinstance(r["entries"], list) and len(r["entries"]) <= 5 and "next_seq" in r, "entries + next_seq")

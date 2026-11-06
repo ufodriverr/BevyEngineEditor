@@ -86,7 +86,7 @@ pub fn request_exit(world: &mut World) {
     if standalone && world.resource::<History>().is_dirty() {
         world.resource_mut::<EditorUiState>().dialog = Dialog::ConfirmDiscard { then: PendingAfterConfirm::Exit };
     } else {
-        world.write_message(AppExit::Success);
+        crate::playmode::exit_editor(world, AppExit::Success);
     }
 }
 

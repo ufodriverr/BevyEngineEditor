@@ -316,9 +316,7 @@ pub fn handle_keys(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState
     }
     let typing = ctx.egui_wants_keyboard_input();
     let flying = world.query::<&crate::camera::EditorCamera>().iter(world).any(|c| c.drag.is_some());
-    let game_has_keys = standalone(world)
-        && playmode::sim_state(world) == SimulationState::Playing
-        && world.resource::<EditorState>().view == ViewMode::Game;
+    let game_has_keys = world.resource::<EditorState>().game_focus;
     // egui matches Ctrl+S while Shift is held too: try the keys with more modifiers first.
     let mut keys: Vec<(When, std::cmp::Reverse<u8>, KeyboardShortcut, Cmd)> = COMMANDS
         .iter()

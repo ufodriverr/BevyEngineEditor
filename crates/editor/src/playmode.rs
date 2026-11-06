@@ -47,6 +47,7 @@ pub fn play(world: &mut World) -> Result<(), String> {
         SimulationState::Playing => return Ok(()),
         SimulationState::Paused => {
             world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+            give_game_focus(world);
             set_status(world, "Resumed");
             return Ok(());
         }
@@ -81,6 +82,7 @@ pub fn play(world: &mut World) -> Result<(), String> {
     }
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
     world.resource_mut::<EditorState>().view = ViewMode::Game;
+    give_game_focus(world);
     set_status(world, "Playing");
     Ok(())
 }
@@ -100,10 +102,12 @@ pub fn pause(world: &mut World) -> Result<(), String> {
     match sim_state(world) {
         SimulationState::Playing => {
             world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Paused);
+            world.resource_mut::<EditorState>().game_focus = false;
             set_status(world, "Paused");
         }
         SimulationState::Paused => {
             world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+            give_game_focus(world);
             set_status(world, "Resumed");
         }
         SimulationState::Editing => return Err("not playing".into()),
@@ -168,6 +172,7 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     let mut status = "Stopped".to_string();
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Editing);
     world.resource_mut::<EditorState>().view = ViewMode::Scene;
+    world.resource_mut::<EditorState>().game_focus = false;
     if let Some(snapshot) = snapshot {
         let map = crate::history::restore(world, &snapshot.text())?;
         // Remove components that were added while playing (runtime state, physics…).
@@ -206,6 +211,44 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     }
     set_status(world, status);
     Ok(())
+}
+
+/// The editor itself is quitting (File > Exit, closing the window, a fatal
+/// GPU error), as opposed to the game asking to quit while playing.
+#[derive(Resource, Default)]
+pub struct EditorExiting;
+
+/// Quit the editor (see [`stop_on_game_exit`]).
+pub fn exit_editor(world: &mut World, exit: AppExit) {
+    world.insert_resource(EditorExiting);
+    world.write_message(exit);
+}
+
+/// Last: a game that quits while playing ("Quit Game", `AppExit`) stops Play
+/// instead of closing the editor, like Unity ignores `Application.Quit` in
+/// the editor.
+pub fn stop_on_game_exit(world: &mut World) {
+    if world.contains_resource::<EditorExiting>()
+        || !world.resource::<EditorState>().mode.is_standalone()
+        || sim_state(world) == SimulationState::Editing
+    {
+        return;
+    }
+    let mut exits = world.resource_mut::<Messages<AppExit>>();
+    if exits.is_empty() {
+        return;
+    }
+    exits.clear();
+    info!("The game asked to quit: Play stopped (the editor stays open).");
+    if let Err(e) = stop(world) {
+        warn!("could not stop after the game quit: {e}");
+    }
+}
+
+/// Play and Resume give the game the input when the Game view shows it (like Unity).
+fn give_game_focus(world: &mut World) {
+    let mut st = world.resource_mut::<EditorState>();
+    st.game_focus = st.view == ViewMode::Game;
 }
 
 pub fn is_running(world: &World) -> bool {

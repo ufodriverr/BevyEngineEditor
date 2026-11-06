@@ -210,6 +210,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<material_ops::MaterialEdits>()
             .init_resource::<log_capture::ConsolePrefs>()
             .add_systems(Last, log_capture::error_pause)
+            .add_systems(Last, playmode::stop_on_game_exit)
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
             .add_systems(Update, session::track_window)
@@ -254,6 +255,7 @@ impl Plugin for EditorPlugin {
             app.add_systems(PostStartup, session::restore_session);
         }
         app.add_systems(PreUpdate, camera::capture_editor_input.after(bevy::input::InputSystems));
+        app.add_systems(PostUpdate, camera::free_cursor_without_game_focus);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
         app.init_resource::<ui_tree::UiTree>()
             .add_systems(Update, ui_tree::toggle_ui_tree)

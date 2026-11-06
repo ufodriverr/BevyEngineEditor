@@ -35,6 +35,8 @@ workspace.
 | Stop could not reset the game's state: none of its 52 resources and 106 components is reflected, so the second Play had no creatures (the roster still listed the first Play's) and the player started where the last Play ended | at Play every game object and resource is copied with its `Clone` (Bevy's `EntityCloner`, into disabled backups); Stop puts back what changed and names the types it couldn't copy |
 | Copying everything also copied avian's bookkeeping: the backups shared collider-tree slots with the originals and avian panicked on the next Play | only a body's motion is copied; avian's own components stay with the original |
 | The first Play counted as an edit (the scene showed as modified) | adopting the game's camera is derived data, not an undo step |
+| Mouse-look locked the cursor in the editor window as soon as Play started; typing in an editor field moved the player | Game view focus like Unity's: the game gets input and may lock the cursor only while it has the focus (Play or a click on it; Escape or a click elsewhere takes it back) |
+| "Quit Game" in its menu would have closed the editor | a game quitting while playing stops Play |
 
 ## Still to do
 
@@ -45,7 +47,5 @@ workspace.
   Stop without its avian body and collider.
 - `content/` (creatures, items, recipes as RON) sits next to `assets/`; moving
   it into `assets/content` would show it in the editor's Assets tab.
-- The game locks the cursor for mouse-look; in the editor that grabs the
-  editor window while playing.
 - Turn parts of the code-built world into editor scenes / prefabs (the
   importer, `editor.import_project`, can capture them).

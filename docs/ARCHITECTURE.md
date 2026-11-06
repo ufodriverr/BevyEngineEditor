@@ -224,7 +224,19 @@ stay around 50 ms).
   **Stop** restores the snapshot, removes components that were added while
   playing, and respawns glTF models and prefab instances from their files
   (`editor/src/playmode.rs`). Runtime state can therefore live in components.
-  Attached mode only pauses virtual time.
+  A ported game's own Rust state is copied at Play and put back on Stop by
+  `editor/src/game_state.rs` (see docs/GAME_CODE.md). A game that quits
+  while playing (`AppExit`, a script's `quit()`) stops Play instead
+  (`playmode::stop_on_game_exit`; the editor's own exits go through
+  `exit_editor`). Attached mode only pauses virtual time.
+* **Game view focus** (`EditorState::game_focus`, Unity's): Play, Resume and
+  a click on the game give the game the keyboard and mouse; Escape (which
+  the game still sees) or a click elsewhere takes them back. Without it
+  `camera.rs::capture_editor_input` clears the game's input, single-key
+  editor shortcuts work again, and `free_cursor_without_game_focus` undoes
+  a cursor lock before winit applies it, so a mouse-look game can't trap the
+  cursor. The click is hit-tested where it happens (`CursorMoved`), not where
+  the pointer was last frame.
 * **Game view** (`ui/viewport.rs::game_view_chrome`): a toolbar above the
   image with the aspect menu (`state.rs::GameAspect`: free, ratios, fixed
   resolutions shown 1:1 or scaled down), Maximize, Maximize On Play and Stats.

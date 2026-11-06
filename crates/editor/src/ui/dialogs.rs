@@ -100,7 +100,7 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                             }
                         }
                         PendingAfterConfirm::Exit => {
-                            w.write_message(AppExit::Success);
+                            crate::playmode::exit_editor(w, AppExit::Success);
                         }
                     }
                 });

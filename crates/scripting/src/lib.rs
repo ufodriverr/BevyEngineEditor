@@ -175,6 +175,8 @@ struct Ctx {
     /// The running scene (relative to assets) and a `load_scene` request.
     current_scene: String,
     scene_request: Option<String>,
+    /// `quit()` was called this frame.
+    quit: bool,
     #[cfg(feature = "physics")]
     phys: physics::PhysCtx,
 }

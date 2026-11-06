@@ -11,8 +11,9 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 
 1. **Capture Kit** (`games/capture_kit`, see its PORTING.md): runs with its
    own code, plays in the Game view, Play/Stop gives the same world every
-   time. Next: cursor lock in Play, a "Recompile game code" command (rebuild
-   and reopen the editor where you were), Reflect on the components worth
+   time; mouse-look and its Quit button behave in the editor. Next: a
+   "Recompile game code" command (rebuild and reopen the editor where you
+   were), Reflect on the components worth
    editing, content into assets/, its world partly as editor scenes /
    prefabs, a packaged build.
 2. Then the next game the same way (dmon / dungeonborne / s4league read
