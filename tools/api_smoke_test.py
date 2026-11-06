@@ -793,6 +793,27 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("script_debug", {"action": "continue"})
             ok("script_debug", wait_for(lambda: call("info")["simulation"] == "Playing", 3) and not call("script_debug")["stopped"], "no breakpoints: plays on")
             ok("script_debug", "not stopped" in call_err("script_debug", {"action": "over"}), "stepping needs a breakpoint stop")
+            # A logpoint logs (with {expr} filled in) and doesn't stop.
+            since = call("logs", {"limit": 1})["next_seq"]
+            r = call("script_breakpoints", {"path": rel, "line": 9, "log": "seen {b} a={a}"})
+            ok("script_breakpoints", r["breakpoints"] == [{"path": rel, "line": 9, "condition": None, "log": "seen {b} a={a}"}], f"logpoint listed {r['breakpoints']}")
+            logged = lambda text: any(text in e["message"] for e in call("logs", {"since": since, "filter": text})["entries"])
+            ok("script_debug", wait_for(lambda: logged("seen 2 a=1"), 3), "the logpoint logs its message")
+            ok("script_debug", not call("script_debug")["stopped"] and call("info")["simulation"] == "Playing", "a logpoint doesn't stop")
+            # A condition: false plays on, a broken one is reported, true stops.
+            call("script_breakpoints", {"path": rel, "line": 9, "set": False})
+            call("script_breakpoints", {"path": rel, "line": 7, "condition": "this.seen == 99"})
+            time.sleep(0.8)
+            ok("script_debug", not call("script_debug")["stopped"], "a false condition doesn't stop")
+            since = call("logs", {"limit": 1})["next_seq"]
+            call("script_breakpoints", {"path": rel, "line": 7, "condition": "this.seen =="})
+            ok("script_debug", wait_for(lambda: logged("breakpoint condition"), 3) and not call("script_debug")["stopped"], "a broken condition is reported and doesn't stop")
+            call("script_breakpoints", {"path": rel, "line": 7, "condition": "this.seen == 2 && dt > 0.0"})
+            ok("script_debug", wait_for(lambda: call("script_debug")["stopped"], 5), "a true condition stops")
+            d = call("script_debug")
+            ok("script_debug", d["line"] == 7 and d["breakpoints"][0].get("condition") == "this.seen == 2 && dt > 0.0", f"stopped on the conditional line {d.get('line')} {d['breakpoints']}")
+            call("script_breakpoints", {"path": rel, "clear": True})
+            call("script_debug", {"action": "continue"})
         finally:
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")

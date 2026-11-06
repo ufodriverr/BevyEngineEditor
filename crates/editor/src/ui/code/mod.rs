@@ -158,6 +158,8 @@ pub struct CodeState {
     /// this frame (cursor line after the edit, change in line count).
     breakpoint_toggle: Option<u32>,
     line_shift: Option<(u32, i32)>,
+    breakpoint_menu: Option<BreakpointMenu>,
+    breakpoint_edit: Option<(u32, editor_runtime::script_debug::BreakpointOptions)>,
     /// The debugger session revision last shown.
     debug_revision: u64,
     had_trace: bool,
@@ -381,11 +383,15 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     // Breakpoints and the debugger's line for the open script.
     st.debug_view = st.open.as_ref().filter(|o| o.lang == Lang::Rhai).and_then(|o| crate::script_debugger::script_rel(world, &o.path)).map(|rel| {
         use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession};
-        let breakpoints = world.get_resource::<ScriptBreakpoints>().and_then(|b| b.lines.get(&rel).cloned()).unwrap_or_default();
+        let b = world.get_resource::<ScriptBreakpoints>();
+        let breakpoints = b.and_then(|b| b.lines.get(&rel).cloned()).unwrap_or_default();
+        let options = b
+            .map(|b| b.options.range((rel.clone(), 0)..=(rel.clone(), u32::MAX)).map(|((_, l), o)| (*l, o.clone())).collect())
+            .unwrap_or_default();
         let exec_line = world
             .get_resource::<ScriptDebugSession>()
             .and_then(|s| s.trace.as_ref().filter(|t| t.script == rel).and(s.step_now()).map(|s| s.line));
-        DebugView { rel, breakpoints, exec_line }
+        DebugView { rel, breakpoints, options, exec_line }
     });
 
     // Shortcuts while the pointer is over this tab or one of its text fields has focus.
@@ -430,6 +436,17 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         && let Some(mut b) = world.get_resource_mut::<editor_runtime::script_debug::ScriptBreakpoints>()
     {
         b.shift(&view.rel, cursor, delta);
+    }
+    if let (Some((line, opts)), Some(view)) = (st.breakpoint_edit.take(), st.debug_view.as_ref()) {
+        let what = if opts.log.is_some() {
+            "Logpoint"
+        } else if opts.condition.is_some() {
+            "Conditional breakpoint"
+        } else {
+            "Breakpoint"
+        };
+        world.get_resource_or_insert_with(editor_runtime::script_debug::ScriptBreakpoints::default).set_options(&view.rel, line, opts);
+        status = Some(format!("{what} at {}:{line}", view.rel));
     }
     if let (Some(line), Some(view)) = (st.breakpoint_toggle.take(), st.debug_view.as_ref()) {
         let on = crate::script_debugger::toggle_breakpoint(world, &view.rel, line);

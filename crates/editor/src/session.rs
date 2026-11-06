@@ -39,6 +39,9 @@ struct Session {
     /// Script breakpoints: (script relative to assets, 1-based line).
     #[serde(default)]
     breakpoints: Vec<(String, u32)>,
+    /// Conditions and log messages: (script, line, condition, log).
+    #[serde(default)]
+    breakpoint_options: Vec<(String, u32, Option<String>, Option<String>)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -232,6 +235,11 @@ pub fn restore_session(world: &mut World) {
                 b.set(script, *line, true);
             }
         }
+        for (script, line, condition, log) in &session.breakpoint_options {
+            if b.has(script, *line) {
+                b.set_options(script, *line, editor_runtime::script_debug::BreakpointOptions::new(condition.clone(), log.clone()));
+            }
+        }
     }
     if let Some(c) = session.console {
         let mut prefs = world.get_resource_or_insert_with(crate::log_capture::ConsolePrefs::default);
@@ -276,9 +284,11 @@ fn snapshot(world: &mut World) -> Option<String> {
         let st = world.resource::<EditorState>();
         Some(GameViewOptions { aspect: st.game_aspect.label(), maximize_on_play: st.maximize_on_play, stats: st.game_stats })
     };
-    let breakpoints =
-        world.get_resource::<editor_runtime::script_debug::ScriptBreakpoints>().map(|b| b.all()).unwrap_or_default();
-    let session = Session { version: VERSION, camera, scene, window, console, game_view, breakpoints };
+    let bps = world.get_resource::<editor_runtime::script_debug::ScriptBreakpoints>().map(|b| b.all_with_options()).unwrap_or_default();
+    let breakpoints = bps.iter().map(|(s, l, _)| (s.clone(), *l)).collect();
+    let breakpoint_options =
+        bps.into_iter().filter(|(_, _, o)| !o.is_plain()).map(|(s, l, o)| (s, l, o.condition, o.log)).collect();
+    let session = Session { version: VERSION, camera, scene, window, console, game_view, breakpoints, breakpoint_options };
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 

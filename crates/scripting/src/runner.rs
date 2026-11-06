@@ -45,7 +45,7 @@ pub fn run_scripts(world: &mut World) {
         let play_time = now - *host.play_start.get_or_insert(now);
         // Breakpoints are armed while some are set and no trace is being looked at.
         {
-            let bps = world.get_resource::<ScriptBreakpoints>().map(|b| b.all()).unwrap_or_default();
+            let bps = world.get_resource::<ScriptBreakpoints>().map(|b| b.all_with_options()).unwrap_or_default();
             let looking = world.get_resource::<ScriptDebugSession>().is_some_and(|s| s.trace.is_some());
             let mut g = debug::dlock(&host.dbg);
             g.armed = !bps.is_empty() && !looking;

@@ -7,8 +7,31 @@ use super::*;
 pub(super) struct DebugView {
     pub(super) rel: String,
     pub(super) breakpoints: std::collections::BTreeSet<u32>,
+    /// Conditions / log messages by line.
+    pub(super) options: BTreeMap<u32, editor_runtime::script_debug::BreakpointOptions>,
     /// The line the debugger is on (1-based), when this script is the one stopped.
     pub(super) exec_line: Option<u32>,
+}
+
+/// The gutter's right-click menu: a breakpoint's condition and log message being edited.
+#[derive(Clone, Debug, Default)]
+pub(super) struct BreakpointMenu {
+    pub(super) line: u32,
+    pub(super) exists: bool,
+    pub(super) condition: String,
+    pub(super) log: String,
+}
+
+/// What the editable view reads and reports about breakpoints.
+pub(super) struct DebugIo<'a> {
+    pub(super) view: &'a DebugView,
+    /// A click on a line number: toggle that line.
+    pub(super) toggle: &'a mut Option<u32>,
+    /// Lines inserted / deleted: (cursor line, delta).
+    pub(super) shift: &'a mut Option<(u32, i32)>,
+    pub(super) menu: &'a mut Option<BreakpointMenu>,
+    /// Set a breakpoint with options (from the menu).
+    pub(super) edit: &'a mut Option<(u32, editor_runtime::script_debug::BreakpointOptions)>,
 }
 
 pub(super) const BREAKPOINT: egui::Color32 = egui::Color32::from_rgb(220, 64, 64);

@@ -83,6 +83,10 @@ tests (`cargo test --workspace`) and the API smoke test
   fields (type + first doc line, from reflection), also on a variable assigned
   a component and on nested structs; a call hint shows the signatures with the
   current argument underlined.
+- Conditional breakpoints and logpoints for Rhai scripts: right-click a line
+  number; conditions see the line's locals and `this`, logpoints log with
+  `{expr}` filled in and never stop; failing conditions are reported; markers
+  (dot, dot with "=", diamond), API `condition` / `log`, kept in the session.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,

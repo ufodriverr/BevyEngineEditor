@@ -12,10 +12,36 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 
+/// What a breakpoint does besides stopping.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BreakpointOptions {
+    /// Stop only when this Rhai expression is true. It sees the statement's
+    /// local variables and `this`, e.g. `this.speed > 2.0`.
+    pub condition: Option<String>,
+    /// A logpoint: log this message to the Console instead of stopping; each
+    /// `{expr}` part is evaluated, e.g. `speed = {this.speed}`.
+    pub log: Option<String>,
+}
+
+impl BreakpointOptions {
+    /// Blank texts count as none.
+    pub fn new(condition: Option<String>, log: Option<String>) -> Self {
+        let clean = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        Self { condition: clean(condition), log: clean(log) }
+    }
+
+    /// A plain breakpoint: always stops.
+    pub fn is_plain(&self) -> bool {
+        self.condition.is_none() && self.log.is_none()
+    }
+}
+
 /// Breakpoints per script (asset-relative path, e.g. `scripts/spinner.rhai`) and 1-based line.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct ScriptBreakpoints {
     pub lines: BTreeMap<String, BTreeSet<u32>>,
+    /// The breakpoints that have a condition or a log message.
+    pub options: BTreeMap<(String, u32), BreakpointOptions>,
     /// Increases with every change.
     pub generation: u64,
 }
@@ -32,10 +58,39 @@ impl ScriptBreakpoints {
         if set.is_empty() {
             self.lines.remove(script);
         }
+        if !on {
+            self.options.remove(&(script.to_string(), line));
+        }
         if changed {
             self.generation += 1;
         }
         on
+    }
+
+    pub fn options(&self, script: &str, line: u32) -> Option<&BreakpointOptions> {
+        self.options.get(&(script.to_string(), line))
+    }
+
+    /// Set a breakpoint with these options (a plain one when they are empty).
+    pub fn set_options(&mut self, script: &str, line: u32, opts: BreakpointOptions) {
+        self.set(script, line, true);
+        let key = (script.to_string(), line);
+        let changed =
+            if opts.is_plain() { self.options.remove(&key).is_some() } else { self.options.insert(key, opts.clone()) != Some(opts) };
+        if changed {
+            self.generation += 1;
+        }
+    }
+
+    /// Every breakpoint with its options.
+    pub fn all_with_options(&self) -> Vec<(String, u32, BreakpointOptions)> {
+        self.all()
+            .into_iter()
+            .map(|(s, l)| {
+                let o = self.options(&s, l).cloned().unwrap_or_default();
+                (s, l, o)
+            })
+            .collect()
     }
 
     pub fn toggle(&mut self, script: &str, line: u32) -> bool {
@@ -61,20 +116,31 @@ impl ScriptBreakpoints {
         let Some(set) = self.lines.get_mut(script) else { return };
         let anchor = if delta > 0 { cursor.saturating_sub(delta as u32) } else { cursor };
         let gone = delta.unsigned_abs();
-        let moved: BTreeSet<u32> = set
-            .iter()
-            .map(|&l| {
-                if l <= anchor {
-                    l
-                } else if delta < 0 && l <= anchor + gone {
-                    anchor.max(1)
-                } else {
-                    (l as i64 + delta as i64).max(1) as u32
-                }
-            })
-            .collect();
+        let map = |l: u32| {
+            if l <= anchor {
+                l
+            } else if delta < 0 && l <= anchor + gone {
+                anchor.max(1)
+            } else {
+                (l as i64 + delta as i64).max(1) as u32
+            }
+        };
+        let moved: BTreeSet<u32> = set.iter().map(|&l| map(l)).collect();
         if moved != *set {
             *set = moved;
+            // Options move with their line (on a merge, the topmost one's are kept).
+            let script = script.to_string();
+            let keys: Vec<(String, u32)> =
+                self.options.range((script.clone(), 0)..=(script.clone(), u32::MAX)).map(|(k, _)| k.clone()).collect();
+            let mut moved_opts = Vec::new();
+            for k in keys {
+                if let Some(o) = self.options.remove(&k) {
+                    moved_opts.push((map(k.1), o));
+                }
+            }
+            for (l, o) in moved_opts {
+                self.options.entry((script.clone(), l)).or_insert(o);
+            }
             self.generation += 1;
         }
     }
@@ -234,6 +300,22 @@ mod tests {
         let g = b.generation;
         b.shift("s", 100, 2);
         assert_eq!(b.generation, g, "an edit below every breakpoint changes nothing");
+    }
+
+    #[test]
+    fn options_follow_their_breakpoint() {
+        let mut b = ScriptBreakpoints::default();
+        b.set_options("s", 5, BreakpointOptions::new(Some("x > 1".into()), None));
+        assert!(b.has("s", 5), "options set the breakpoint");
+        b.shift("s", 3, 2);
+        assert_eq!(b.options("s", 7).and_then(|o| o.condition.as_deref()), Some("x > 1"), "they move with the line");
+        assert!(b.options("s", 5).is_none());
+        b.set_options("s", 7, BreakpointOptions::new(Some("  ".into()), Some(String::new())));
+        assert!(b.options("s", 7).is_none() && b.has("s", 7), "blank options make a plain breakpoint");
+        b.set_options("s", 7, BreakpointOptions::new(None, Some("hi {x}".into())));
+        assert_eq!(b.all_with_options()[0].2.log.as_deref(), Some("hi {x}"));
+        b.set("s", 7, false);
+        assert!(b.options.is_empty() && b.is_empty(), "clearing the breakpoint drops its options");
     }
 
     #[test]
