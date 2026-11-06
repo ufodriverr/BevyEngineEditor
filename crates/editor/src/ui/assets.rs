@@ -26,6 +26,7 @@ pub struct AssetBrowserState {
     cache_dir: Option<PathBuf>,
     cache_time: f64,
     pub new_folder_name: Option<String>,
+    pub new_shader_name: Option<String>,
     pub confirm_delete: Option<PathBuf>,
 }
 
@@ -50,7 +51,7 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         "🖼"
     } else if n.ends_with(".ogg") || n.ends_with(".wav") || n.ends_with(".mp3") || n.ends_with(".flac") {
         "🔊"
-    } else if n.ends_with(".rhai") || n.ends_with(".lua") || n.ends_with(".rs") {
+    } else if n.ends_with(".rhai") || n.ends_with(".lua") || n.ends_with(".rs") || n.ends_with(".wgsl") {
         "📜"
     } else if n.ends_with(".ron") || n.ends_with(".json") || n.ends_with(".toml") {
         "📄"
@@ -112,6 +113,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             if ui.button("➕ Folder").clicked() {
                 s.assets.new_folder_name = Some("New Folder".into());
             }
+            if ui.button("➕ Shader").on_hover_text("New shader… (commented .wgsl template)").clicked() {
+                s.assets.new_shader_name = Some("new_shader".into());
+            }
             ui.add(egui::TextEdit::singleline(&mut s.assets.search).hint_text("🔍").desired_width(120.0));
         });
     });
@@ -132,6 +136,29 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         if done {
             s.assets.new_folder_name = None;
         }
+    }
+    let mut create_shader = None;
+    if let Some(name) = &mut s.assets.new_shader_name {
+        let mut done = false;
+        ui.horizontal(|ui| {
+            ui.label("New shader:");
+            let r = ui.text_edit_singleline(name);
+            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                create_shader = Some(name.clone());
+                done = true;
+            }
+            if ui.button("Cancel").clicked() {
+                done = true;
+            }
+        });
+        if done {
+            s.assets.new_shader_name = None;
+        }
+    }
+    if let Some(name) = create_shader {
+        let dir2 = dir.clone();
+        s.queue(move |w| crate::project_ops::new_shader_file(w, &dir2, &name));
+        s.assets.cache_time = -10.0;
     }
     ui.separator();
 
@@ -185,6 +212,17 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         s.queue(move |w| super::request_open_scene(w, p));
                         ui.close();
                     }
+                    if editor_shaders::is_shader_file(&entry.name) {
+                        if ui.button("Apply shader to selection").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| crate::project_ops::apply_shader_to_selection(w, &rel2));
+                            ui.close();
+                        }
+                        if ui.button("Open in editor").clicked() {
+                            crate::project_ops::open_with_default_app(&entry.path);
+                            ui.close();
+                        }
+                    }
                     if is_image(&entry.name) && ui.button("Apply as texture to selection").clicked() {
                         let rel2 = rel.clone();
                         s.queue(move |w| crate::project_ops::apply_texture_to_selection(w, &rel2));
@@ -226,6 +264,8 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
         crate::project_ops::spawn_asset(world, rel, None);
     } else if is_image(&name) {
         crate::project_ops::apply_texture_to_selection(world, rel);
+    } else if editor_shaders::is_shader_file(&name) {
+        crate::project_ops::open_with_default_app(path);
     } else {
         crate::project_ops::open_in_file_manager(path);
     }
