@@ -1,12 +1,19 @@
 //! Completion for Rhai scripts in the Code tab: the script API (functions,
 //! `this.` methods and properties, from the scripting plugin's engine via
 //! `editor_runtime::script_api`), component names inside `get("`, `set("` …,
-//! keywords, callbacks and the words already in the file.
+//! a component's fields after `this.get("Name").` (from reflection), keywords,
+//! callbacks and the words already in the file. Inside a call's parentheses a
+//! hint shows the function's signatures with the current argument in bold.
 //!
 //! The popup opens while typing a name (2+ letters, or right after `.`);
 //! ↑ / ↓ pick, Enter or Tab insert, Esc closes.
 
+use std::any::TypeId;
+use std::collections::HashMap;
+
 use bevy::prelude::*;
+use bevy::reflect::enums::VariantInfo;
+use bevy::reflect::{ReflectSerialize, TypeInfo, TypeRegistry};
 use bevy_egui::egui;
 use editor_runtime::script_api::{ApiKind, ScriptApi};
 
@@ -18,12 +25,66 @@ pub struct Item {
     pub icon: &'static str,
 }
 
+/// A field of a reflected struct, as a script sees it in `get("C")`'s map.
+#[derive(Clone, Debug)]
+struct Field {
+    item: Item,
+    /// Its type, when that is a struct whose fields scripts also see by name.
+    nested: Option<TypeId>,
+}
+
 /// Everything that can be completed (built once from the world).
 #[derive(Default)]
 pub struct Source {
     functions: Vec<Item>,
     members: Vec<Item>,
     components: Vec<Item>,
+    /// Component names (short and full type path) → type.
+    component_types: HashMap<String, TypeId>,
+    /// Structs reachable from components → their fields.
+    structs: HashMap<TypeId, Vec<Field>>,
+    /// Function / method name → signatures, for the call hint.
+    signatures: HashMap<String, Vec<String>>,
+}
+
+/// The struct type whose fields a script sees by name for a value of type
+/// `id`: a reflected struct without its own serde format (`Vec3` is an array),
+/// or the `T` of an `Option<T>` (serialized as the value itself).
+fn by_name_struct(registry: &TypeRegistry, id: TypeId) -> Option<TypeId> {
+    let reg = registry.get(id)?;
+    match reg.type_info() {
+        TypeInfo::Struct(_) if reg.data::<ReflectSerialize>().is_none() => Some(id),
+        TypeInfo::Enum(e) if e.type_path_table().module_path() == Some("core::option") => {
+            let VariantInfo::Tuple(some) = e.variant("Some")? else { return None };
+            by_name_struct(registry, some.field_at(0)?.type_id())
+        }
+        _ => None,
+    }
+}
+
+/// Record the fields of struct `id` (and of the structs inside it).
+fn add_struct(registry: &TypeRegistry, id: TypeId, out: &mut HashMap<TypeId, Vec<Field>>, depth: u8) {
+    if depth > 4 || out.contains_key(&id) {
+        return;
+    }
+    let Some(TypeInfo::Struct(info)) = registry.get(id).map(|r| r.type_info()) else { return };
+    out.insert(id, Vec::new()); // (stops recursive types)
+    let mut fields = Vec::new();
+    for f in info.iter() {
+        let nested = by_name_struct(registry, f.type_id());
+        if let Some(n) = nested {
+            add_struct(registry, n, out, depth + 1);
+        }
+        let ty = f.type_path_table().short_path();
+        let doc = f.docs().and_then(|d| d.lines().map(str::trim).find(|l| !l.is_empty()));
+        let detail = match doc {
+            Some(d) => format!("{ty} — {d}"),
+            None => ty.to_string(),
+        };
+        let name = f.name().to_string();
+        fields.push(Field { item: Item { label: name.clone(), insert: name, detail, icon: "◆" }, nested });
+    }
+    out.insert(id, fields);
 }
 
 const KEYWORDS: &[&str] = &[
@@ -43,6 +104,7 @@ impl Source {
         let mut s = Source::default();
         if let Some(api) = world.get_resource::<ScriptApi>() {
             for e in &api.entries {
+                s.signatures.entry(e.name.clone()).or_default().extend(e.signatures.iter().cloned());
                 let detail = e.signatures.join("  |  ");
                 let item = |insert: String, icon| Item { label: e.name.clone(), insert, detail: detail.clone(), icon };
                 match e.kind {
@@ -63,8 +125,150 @@ impl Source {
                 s.components.push(Item { label: c.name.clone(), insert: c.name.clone(), detail: format!("component · {}", c.category), icon: "▣" });
             }
         }
+        // `get("…")` takes any reflected component, by short name or type path.
+        if let Some(registry) = world.get_resource::<AppTypeRegistry>() {
+            let registry = registry.read();
+            for reg in registry.iter().filter(|r| r.data::<ReflectComponent>().is_some()) {
+                let paths = reg.type_info().type_path_table();
+                s.component_types.insert(paths.short_path().to_string(), reg.type_id());
+                s.component_types.insert(paths.path().to_string(), reg.type_id());
+                add_struct(&registry, reg.type_id(), &mut s.structs, 0);
+            }
+        }
         s
     }
+}
+
+/// What the expression ending at char `end` is, if it is a component value:
+/// `this.get("PointLight")`, a `.field` chain on one, or a variable assigned
+/// one (`let l = this.get("PointLight");`). `None`: not a component value;
+/// `Some(None)`: one whose fields aren't known by name.
+fn value_type(source: &Source, chars: &[char], end: usize, depth: u8) -> Option<Option<TypeId>> {
+    let mut path: Vec<String> = Vec::new();
+    let mut i = end;
+    let base = loop {
+        if i == 0 {
+            return None;
+        }
+        let c = chars[i - 1];
+        if is_word(c) {
+            let mut j = i;
+            while j > 0 && is_word(chars[j - 1]) {
+                j -= 1;
+            }
+            let ident: String = chars[j..i].iter().collect();
+            if j > 0 && chars[j - 1] == '.' {
+                path.push(ident);
+                i = j - 1;
+                continue;
+            }
+            if depth >= 2 {
+                return None;
+            }
+            let rhs_end = assigned_from(chars, j, &ident)?;
+            break value_type(source, chars, rhs_end, depth + 1)?;
+        } else if c == ')' {
+            let open = matching_open(chars, i - 1)?;
+            let mut k = open;
+            while k > 0 && is_word(chars[k - 1]) {
+                k -= 1;
+            }
+            if chars[k..open].iter().collect::<String>() != "get" {
+                return None;
+            }
+            let arg: String = chars[open + 1..i - 1].iter().collect();
+            let name = arg.trim().strip_prefix('"')?.strip_suffix('"')?;
+            let ty = source.component_types.get(name).copied();
+            break ty.filter(|t| source.structs.get(t).is_some_and(|f| !f.is_empty()));
+        } else {
+            return None;
+        }
+    };
+    let mut ty = base;
+    for field in path.iter().rev() {
+        ty = ty.and_then(|t| source.structs.get(&t)?.iter().find(|f| f.item.label == *field)?.nested);
+    }
+    Some(ty)
+}
+
+/// The end (char index) of the value last assigned with `let name = …` before `before`.
+fn assigned_from(chars: &[char], before: usize, name: &str) -> Option<usize> {
+    let text: String = chars[..before].iter().collect();
+    let pat = format!("let {name} =");
+    let at = text.rmatch_indices(&pat).find(|(b, _)| *b == 0 || !text[..*b].ends_with(is_word))?.0;
+    let rhs_byte = at + pat.len();
+    let rest = &text[rhs_byte..];
+    let stop = rest.find([';', '\n']).unwrap_or(rest.len());
+    let mut end = text[..rhs_byte + stop].chars().count();
+    while end > 0 && chars[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    Some(end)
+}
+
+/// The `(` matching the `)` at char `close`.
+fn matching_open(chars: &[char], close: usize) -> Option<usize> {
+    let mut depth = 0;
+    for i in (0..=close).rev() {
+        match chars[i] {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            '\n' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The call the cursor (char index) is in, on its line: the function's
+/// signatures and which argument (0-based) the cursor is on.
+pub fn call_hint(source: &Source, text: &str, cursor: usize) -> Option<(Vec<String>, usize)> {
+    let before: Vec<char> = text.chars().take(cursor).collect();
+    let line_start = before.iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
+    let line = &before[line_start..];
+    // (open paren index, argument) for every call still open at the cursor.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut in_string = false;
+    let mut i = 0;
+    while i < line.len() {
+        let c = line[i];
+        if in_string {
+            if c == '\\' {
+                i += 1;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else {
+            match c {
+                '"' => in_string = true,
+                '/' if line.get(i + 1) == Some(&'/') => return None,
+                '(' => open.push((i, 0)),
+                ')' => {
+                    open.pop();
+                }
+                ',' => {
+                    if let Some(top) = open.last_mut() {
+                        top.1 += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    let &(paren, arg) = open.last()?;
+    let mut k = paren;
+    while k > 0 && is_word(line[k - 1]) {
+        k -= 1;
+    }
+    let name: String = line[k..paren].iter().collect();
+    let sigs = source.signatures.get(&name)?;
+    Some((sigs.clone(), arg))
 }
 
 /// What the cursor is in.
@@ -118,7 +322,12 @@ pub fn suggest(source: &Source, text: &str, cursor: usize) -> Option<(usize, Vec
     let (ctx, start, word) = context(&chars, cursor)?;
     let lower = word.to_lowercase();
     let pool: Vec<Item> = match ctx {
-        Context::Member => source.members.clone(),
+        Context::Member => match value_type(source, &chars, start - 1, 0) {
+            // `this.get("PointLight").` : the component's fields.
+            Some(Some(t)) => source.structs.get(&t).map(|f| f.iter().map(|f| f.item.clone()).collect()).unwrap_or_default(),
+            Some(None) => Vec::new(),
+            None => source.members.clone(),
+        },
         Context::Component => source.components.clone(),
         Context::Plain => {
             let mut v = source.functions.clone();
@@ -182,6 +391,12 @@ pub struct CompletionState {
     pub anchor: egui::Pos2,
     /// The top of the cursor's line (the popup goes above it when there is no room below).
     pub line_top: f32,
+    /// The call hint: signatures and the argument the cursor is on.
+    pub hint: Option<(Vec<String>, usize)>,
+    /// Where the hint goes (top left of the cursor's line).
+    pub hint_at: egui::Pos2,
+    /// The cursor the hint was computed for.
+    pub hint_cursor: Option<usize>,
 }
 
 impl CompletionState {
@@ -269,23 +484,117 @@ pub fn popup(ctx: &egui::Context, st: &mut CompletionState) -> Option<Item> {
     clicked
 }
 
+/// The call hint above the cursor's line (hidden while the list is open).
+pub fn hint_popup(ctx: &egui::Context, st: &CompletionState) {
+    let Some((sigs, arg)) = &st.hint else { return };
+    if st.is_open() {
+        return;
+    }
+    egui::Area::new(egui::Id::new("rhai_call_hint"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(egui::pos2(st.hint_at.x, st.hint_at.y - 2.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                for sig in sigs.iter().take(4) {
+                    ui.add(egui::Label::new(signature_job(ui, sig, *arg)).extend());
+                }
+            });
+        });
+}
+
+/// `vec3(f64, f64, f64) -> Vec3` with argument `arg` in bold; overloads that
+/// don't take that many arguments are dimmed.
+fn signature_job(ui: &egui::Ui, sig: &str, arg: usize) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let normal = ui.visuals().text_color();
+    let weak = ui.visuals().weak_text_color();
+    let strong = ui.visuals().strong_text_color();
+    let mut job = egui::text::LayoutJob::default();
+    let (Some(open), Some(close)) = (sig.find('('), sig.rfind(')')) else {
+        job.append(sig, 0.0, egui::TextFormat::simple(font, normal));
+        return job;
+    };
+    let params: Vec<&str> = if sig[open + 1..close].trim().is_empty() { Vec::new() } else { sig[open + 1..close].split(", ").collect() };
+    let base = if arg < params.len() || (params.is_empty() && arg == 0) { normal } else { weak };
+    let fmt = |c| egui::TextFormat::simple(font.clone(), c);
+    job.append(&sig[..=open], 0.0, fmt(base));
+    for (i, p) in params.iter().enumerate() {
+        if i > 0 {
+            job.append(", ", 0.0, fmt(base));
+        }
+        let mut f = fmt(if i == arg { strong } else { base });
+        if i == arg {
+            f.underline = egui::Stroke::new(1.0_f32, strong);
+        }
+        job.append(p, 0.0, f);
+    }
+    job.append(&sig[close..], 0.0, fmt(base));
+    job
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn source() -> Source {
         let it = |l: &str, ins: &str| Item { label: l.into(), insert: ins.into(), detail: String::new(), icon: "" };
+        // A component `Light { intensity, shadow: Shadow { bias }, color }` (fake type ids).
+        let (light, shadow) = (TypeId::of::<u8>(), TypeId::of::<u16>());
+        let field = |name: &str, nested| Field { item: it(name, name), nested };
         Source {
             functions: vec![it("vec3", "vec3("), it("send", "send("), it("print", "print")],
             members: vec![it("position", "position"), it("rotate_y", "rotate_y(")],
             components: vec![it("Rotator", "Rotator"), it("MaterialSpec", "MaterialSpec")],
+            component_types: [("Light".to_string(), light), ("Name".to_string(), TypeId::of::<u32>())].into_iter().collect(),
+            structs: [
+                (light, vec![field("intensity", None), field("shadow", Some(shadow)), field("color", None)]),
+                (shadow, vec![field("bias", None)]),
+            ]
+            .into_iter()
+            .collect(),
+            signatures: [("vec3".to_string(), vec!["vec3(f64) -> Vec3".to_string(), "vec3(f64, f64, f64) -> Vec3".to_string()])]
+                .into_iter()
+                .collect(),
         }
+    }
+
+    fn labels(s: &Source, text: &str) -> Option<Vec<String>> {
+        suggest(s, text, text.chars().count()).map(|(_, v)| v.into_iter().map(|i| i.label).collect())
+    }
+
+    #[test]
+    fn component_fields_after_get() {
+        let s = source();
+        let v = |x: &[&str]| Some(x.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(labels(&s, "this.get(\"Light\").in"), v(&["intensity"]));
+        assert_eq!(labels(&s, "let s = this.get(\"Light\").shadow.b"), v(&["bias"]));
+        assert_eq!(labels(&s, "let l = this.get(\"Light\");\nl.sh"), v(&["shadow"]), "a variable assigned a component");
+        assert_eq!(labels(&s, "let l = this.get(\"Light\");\nl.shadow."), v(&["bias"]));
+        assert_eq!(labels(&s, "this.get(\"Name\").po"), None, "a component without named fields offers nothing");
+        assert_eq!(labels(&s, "this.get(\"Light\").color."), None, "a field without named fields");
+        assert_eq!(labels(&s, "let p = this.position;\np.ro"), v(&["rotate_y"]), "other values still get members");
+        assert_eq!(labels(&s, "this.ro"), v(&["rotate_y"]));
+    }
+
+    #[test]
+    fn call_hint_tracks_the_argument() {
+        let s = source();
+        let hint = |text: &str| call_hint(&s, text, text.chars().count()).map(|(sigs, arg)| (sigs.len(), arg));
+        assert_eq!(hint("let v = vec3("), Some((2, 0)));
+        assert_eq!(hint("let v = vec3(1.0, 2.0, "), Some((2, 2)));
+        assert_eq!(hint("let v = vec3(f(1, 2), "), Some((2, 1)), "commas inside inner calls don't count");
+        assert_eq!(hint("let v = vec3(\"a, b\", "), Some((2, 1)), "nor commas in strings");
+        assert_eq!(hint("let v = vec3(1.0)"), None, "closed");
+        assert_eq!(hint("// vec3("), None, "comment");
+        assert_eq!(hint("unknown("), None);
     }
 
     #[test]
     fn suggests_by_context() {
         let s = source();
-        let labels = |text: &str| suggest(&s, text, text.chars().count()).map(|(_, v)| v.into_iter().map(|i| i.label).collect::<Vec<_>>());
+        let labels = |text: &str| labels(&s, text);
         assert_eq!(labels("let v = ve"), Some(vec!["vec3".to_string()]));
         assert_eq!(labels("this.ro"), Some(vec!["rotate_y".to_string()]));
         assert_eq!(labels("this."), Some(vec!["position".to_string(), "rotate_y".to_string()]));

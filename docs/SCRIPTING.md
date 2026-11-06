@@ -27,8 +27,12 @@ Console (once per error).
   right-click ▸ Open in external editor uses the program your OS associates.
 * **Completion:** the Code tab completes what scripts can call (`this.` methods
   and properties, functions such as `vec3`, `find`, `send`), component names in
-  `get("…")`, keywords and words already in the file; Enter or Tab inserts.
-  `editor.script_api` lists the same API (with signatures) for an LLM.
+  `get("…")`, a component's fields after `this.get("PointLight").` (also on a
+  variable assigned one, and on nested structs, with each field's type and doc
+  line), keywords and words already in the file; Enter or Tab inserts. Inside a
+  call's parentheses a hint shows its signatures with the current argument
+  underlined. `editor.script_api` lists the same API (with signatures) for an
+  LLM.
 
 The editor attaches scripts through reflection (it looks up the registered
 `Script` component), so it has no compile-time dependency on the scripting crate.

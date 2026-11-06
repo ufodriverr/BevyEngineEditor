@@ -79,6 +79,10 @@ tests (`cargo test --workspace`) and the API smoke test
   view); scripting `lib.rs` → `api.rs` + `runner.rs`; `remote_world.rs` →
   one file per API topic; `source_index.rs` → types / index / parse / indexer.
   No file is over 860 lines now (the largest is the API spec table, 856).
+- Rhai completion of component fields: `this.get("PointLight").` lists the
+  fields (type + first doc line, from reflection), also on a variable assigned
+  a component and on nested structs; a call hint shows the signatures with the
+  current argument underlined.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,
