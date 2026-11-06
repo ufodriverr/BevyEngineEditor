@@ -266,7 +266,17 @@ impl ScriptHost {
 
     /// The functions, methods and properties scripts can use.
     pub fn api(&self) -> editor_runtime::script_api::ScriptApi {
-        editor_runtime::script_api::ScriptApi::from_signatures(&self.engine.gen_fn_signatures(false), &["Entity", "Vec3"])
+        self.api_and_unnamed().0
+    }
+
+    /// The API, and the signatures whose arguments have no names yet.
+    fn api_and_unnamed(&self) -> (editor_runtime::script_api::ScriptApi, Vec<String>) {
+        let mut api = editor_runtime::script_api::ScriptApi::from_signatures(&self.engine.gen_fn_signatures(false), &["Entity", "Vec3"]);
+        let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
+        #[cfg(feature = "physics")]
+        names.extend_from_slice(physics::PARAM_NAMES);
+        let unnamed = api.name_params(&names);
+        (api, unnamed)
     }
 
     fn new() -> Self {
@@ -379,6 +389,23 @@ mod api_tests {
         assert!(find("rotate_y", ApiKind::Method).is_some_and(|e| e.receiver == "Entity"));
         assert!(find("x", ApiKind::Property).is_some_and(|e| e.receiver == "Vec3"));
         assert!(api.entries.len() > 40, "{} entries", api.entries.len());
+    }
+
+    #[test]
+    fn every_argument_has_a_name() {
+        let (api, unnamed) = ScriptHost::new().api_and_unnamed();
+        assert!(unnamed.is_empty(), "add these to PARAM_NAMES (api.rs / physics.rs): {unnamed:#?}");
+        let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
+        #[cfg(feature = "physics")]
+        names.extend_from_slice(physics::PARAM_NAMES);
+        for (n, args) in names {
+            let used = api.entries.iter().any(|e| {
+                e.name == n && e.signatures.iter().any(|s| s.contains(&format!("({}: ", args[0])) && s.matches(": ").count() == args.len())
+            });
+            assert!(used, "PARAM_NAMES row ({n}, {args:?}) matches no function");
+        }
+        let rotate = api.entries.iter().find(|e| e.name == "rotate_y").unwrap();
+        assert_eq!(rotate.signatures, vec!["rotate_y(degrees: f64)"]);
     }
 }
 

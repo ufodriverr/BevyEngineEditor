@@ -87,6 +87,11 @@ tests (`cargo test --workspace`) and the API smoke test
   number; conditions see the line's locals and `this`, logpoints log with
   `{expr}` filled in and never stop; failing conditions are reported; markers
   (dot, dot with "=", diamond), API `condition` / `log`, kept in the session.
+- Script signatures with argument names (`rotate_y(degrees: f64)`,
+  `raycast(origin: Vec3, direction: Vec3, max_distance: f64)`) in completion,
+  the call hint and `editor.script_api`: a names table next to the
+  registrations (`api.rs`, `physics.rs`); a test fails when a function with
+  arguments has no names or a row matches no function.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,
