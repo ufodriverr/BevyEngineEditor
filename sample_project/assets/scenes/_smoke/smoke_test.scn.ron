@@ -1,42 +1,7 @@
 (
   resources: {},
   entities: {
-    4294966747: (
-      components: {
-        "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "BatchB",
-        "bevy_transform::components::transform::Transform": (
-          translation: (-3.0, 1.5, 0.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 1.0, 1.0),
-        ),
-        "editor_runtime::components::MaterialSpec": (
-          base_color: Srgba((
-            red: 0.8,
-            green: 0.8,
-            blue: 0.8,
-            alpha: 1.0,
-          )),
-          metallic: 0.0,
-          roughness: 0.5,
-          emissive: LinearRgba((
-            red: 0.0,
-            green: 0.0,
-            blue: 0.0,
-            alpha: 1.0,
-          )),
-          emissive_strength: 1.0,
-          texture: "",
-          unlit: false,
-          double_sided: false,
-          transparent: false,
-        ),
-        "editor_runtime::components::MeshPrimitive": Sphere(
-          radius: 0.5,
-        ),
-      },
-    ),
-    4294966712: (
+    4294966615: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Environment",
@@ -62,7 +27,7 @@
         ),
       },
     ),
-    4294966711: (
+    4294966614: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sun",
@@ -87,7 +52,7 @@
         ),
       },
     ),
-    4294966710: (
+    4294966613: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
@@ -107,7 +72,7 @@
         ),
       },
     ),
-    4294966709: (
+    4294966612: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ground",
@@ -142,7 +107,7 @@
         ),
       },
     ),
-    4294966708: (
+    4294966611: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "SmokeCube",
@@ -177,7 +142,7 @@
         ),
       },
     ),
-    4294966707: (
+    4294966610: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "SmokeBall",
@@ -212,7 +177,7 @@
         ),
       },
     ),
-    4294966706: (
+    4294966609: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "SmokeLamp2",
@@ -240,7 +205,7 @@
         ),
       },
     ),
-    4294966705: (
+    4294966608: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "SmokeGroup",
@@ -251,10 +216,10 @@
         ),
       },
     ),
-    4294966704: (
+    4294966607: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966705),
+        "bevy_ecs::hierarchy::ChildOf": (4294966608),
         "bevy_ecs::name::Name": "SmokeCylinder",
         "bevy_transform::components::transform::Transform": (
           translation: (1.0, 0.5, 0.0),
@@ -285,6 +250,41 @@
         "editor_runtime::components::MeshPrimitive": Cylinder(
           radius: 0.5,
           height: 1.0,
+        ),
+      },
+    ),
+    8589933838: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "BatchB",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.0, 1.5, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.8,
+            green: 0.8,
+            blue: 0.8,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 0.5,
         ),
       },
     ),

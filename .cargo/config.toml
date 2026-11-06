@@ -1,5 +1,8 @@
 [build]
 jobs = 2
+# Intermediate build files (final executables still land in target/). The name is
+# historical: this is where Bevy was first built with avian3d's feature set.
+build-dir = "target-physics"
 
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
