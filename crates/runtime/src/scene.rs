@@ -138,11 +138,26 @@ pub fn collect_scene_entities(world: &mut World) -> Vec<Entity> {
             world.resource_mut::<RootOrder>().0 = roots.clone();
         }
     }
+    // Objects added to prefab instances are saved after their instance.
+    let mut added: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    for (e, a) in world.query::<(Entity, &crate::prefab_overrides::PrefabAttach)>().iter(world) {
+        if candidates.contains_key(&e) {
+            added.entry(a.instance).or_default().push(e);
+        }
+    }
+    for list in added.values_mut() {
+        list.sort_by_key(|e| e.index());
+    }
     let mut out = Vec::with_capacity(candidates.len());
-    let mut stack: Vec<Entity> = roots.into_iter().rev().collect();
+    // (A loaded added object is a root until it is put back: it is saved with its instance.)
+    let with_instance = |e: &Entity| world.get::<crate::prefab_overrides::PrefabAttach>(*e).is_some_and(|a| candidates.contains_key(&a.instance));
+    let mut stack: Vec<Entity> = roots.into_iter().filter(|e| !with_instance(e)).rev().collect();
     while let Some(e) = stack.pop() {
         out.push(e);
         if is_instance_root(world, e) {
+            if let Some(list) = added.get(&e) {
+                stack.extend(list.iter().rev().copied());
+            }
             continue;
         }
         if let Some(children) = world.get::<Children>(e) {
@@ -221,6 +236,19 @@ pub fn build_dynamic_world(world: &World, entities: &[Entity]) -> DynamicWorld {
     dyn_world
         .entities
         .sort_by_key(|de| order.get(&de.entity).copied().unwrap_or(usize::MAX));
+    // An object added to a prefab instance is saved without its parent link
+    // (the parent is spawned from the prefab); `PrefabAttach` says where it goes.
+    let child_of = TypeId::of::<ChildOf>();
+    // (Also while it waits on the instance itself for a respawn.)
+    for de in dyn_world.entities.iter_mut() {
+        let Some(a) = world.get::<crate::prefab_overrides::PrefabAttach>(de.entity) else { continue };
+        let drop_link = world
+            .get::<ChildOf>(de.entity)
+            .is_some_and(|c| !order.contains_key(&c.parent()) || (c.parent() == a.instance && !a.path.is_empty()));
+        if drop_link {
+            de.components.retain(|c| c.get_represented_type_info().map(|t| t.type_id()) != Some(child_of));
+        }
+    }
     dyn_world
 }
 
@@ -247,6 +275,11 @@ pub fn serialize_prefab(world: &World, root: Entity) -> Result<String, String> {
     let mut dyn_world = build_dynamic_world(world, &entities);
     let child_of = TypeId::of::<ChildOf>();
     let transform = TypeId::of::<Transform>();
+    // Objects added to an instance become the prefab's own objects.
+    let attach = TypeId::of::<crate::prefab_overrides::PrefabAttach>();
+    for de in dyn_world.entities.iter_mut() {
+        de.components.retain(|c| c.get_represented_type_info().map(|t| t.type_id()) != Some(attach));
+    }
     if let Some(de) = dyn_world.entities.iter_mut().find(|de| de.entity == root) {
         let type_of = |c: &Box<dyn PartialReflect>| c.get_represented_type_info().map(|t| t.type_id());
         de.components.retain(|c| type_of(c) != Some(child_of));
@@ -371,6 +404,7 @@ pub fn restore_snapshot(world: &mut World, text: &str) -> Result<EntityHashMap<E
     scene
         .write_to_world_with(world, &mut map, &registry.read())
         .map_err(|e| format!("failed to restore snapshot: {e}"))?;
+    replace_shrunk_components(world, &scene, &mut map);
     let ordered: Vec<Entity> = scene.entities.iter().filter_map(|de| map.get(&de.entity).copied()).collect();
     rebuild_children(world, &ordered);
     set_root_order(world, &ordered);
@@ -426,7 +460,35 @@ pub fn apply_entities(world: &mut World, text: &str, known: &[Entity]) -> Result
     scene
         .write_to_world_with(world, &mut map, &registry.read())
         .map_err(|e| format!("failed to apply entities: {e}"))?;
+    replace_shrunk_components(world, &scene, &mut map);
     Ok(map)
+}
+
+/// Writing a scene onto existing components goes through reflection's
+/// `apply`, which leaves a list's extra elements in place (a `Vec` that was
+/// shorter in the scene keeps its tail). Components that still differ from
+/// the scene after the write are inserted again from it (entities mapped).
+fn replace_shrunk_components(world: &mut World, scene: &DynamicWorld, map: &mut EntityHashMap<Entity>) {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let child_of = TypeId::of::<ChildOf>();
+    for de in &scene.entities {
+        let Some(&live) = map.get(&de.entity) else { continue };
+        for c in &de.components {
+            let Some(info) = c.get_represented_type_info() else { continue };
+            if info.type_id() == child_of {
+                continue;
+            }
+            let Some(rc) = registry.get(info.type_id()).and_then(|r| r.data::<ReflectComponent>()) else { continue };
+            let Ok(er) = world.get_entity(live) else { continue };
+            let differs = rc.reflect(er).and_then(|now| now.reflect_partial_eq(c.as_partial_reflect())) == Some(false);
+            if differs {
+                let mut ec = world.entity_mut(live);
+                rc.remove(&mut ec);
+                rc.apply_or_insert_mapped(&mut ec, c.as_partial_reflect(), &registry, map, bevy::ecs::relationship::RelationshipHookMode::Skip);
+            }
+        }
+    }
 }
 
 /// Re-insert `ChildOf` (with hooks) for the given entities in order, so that
@@ -491,4 +553,30 @@ pub fn duplicate_entities(world: &mut World, roots: &[Entity]) -> Result<Vec<Ent
         }
     }
     Ok(top_roots.iter().filter_map(|r| map.get(r).copied()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefab_overrides::PrefabOverrides;
+
+    #[test]
+    fn restoring_a_shorter_list_drops_the_tail() {
+        let registry = AppTypeRegistry::default();
+        registry.write().register::<PrefabOverrides>();
+        // The snapshot: one removed object.
+        let mut src = World::new();
+        src.insert_resource(registry.clone());
+        let saved = src.spawn(PrefabOverrides { entries: vec![], removed: vec!["a".into()] }).id();
+        let scene = DynamicWorldBuilder::from_world(&src, &registry.read()).extract_entities([saved].into_iter()).build();
+        // The live entity has one more.
+        let mut world = World::new();
+        world.insert_resource(registry.clone());
+        let live = world.spawn(PrefabOverrides { entries: vec![], removed: vec!["a".into(), "b".into()] }).id();
+        let mut map: EntityHashMap<Entity> = [(saved, live)].into_iter().collect();
+        scene.write_to_world_with(&mut world, &mut map, &registry.read()).unwrap();
+        assert_eq!(world.get::<PrefabOverrides>(live).unwrap().removed.len(), 2, "reflection's apply keeps the tail");
+        replace_shrunk_components(&mut world, &scene, &mut map);
+        assert_eq!(world.get::<PrefabOverrides>(live).unwrap().removed, vec!["a".to_string()]);
+    }
 }

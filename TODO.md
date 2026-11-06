@@ -6,8 +6,6 @@ What is being worked on and what comes next. Finished items move to
 ## In progress
 
 ## Next
-- [ ] Prefab overrides for added / deleted objects inside an instance (component
-      changes are done).
 - [ ] Rhai completion, next step: the fields of a component after
       `this.get("Name").` and a signature hint while typing a call's arguments.
 - [ ] Script debugging, next step: conditional breakpoints (stop only when an

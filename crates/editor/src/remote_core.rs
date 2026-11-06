@@ -187,6 +187,18 @@ pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Va
             "removed": o.value.is_empty(),
         }))
         .collect::<Vec<_>>());
+    out["removed_objects"] = json!(world
+        .get::<editor_runtime::prefab_overrides::PrefabOverrides>(e)
+        .map(|o| o.removed.clone())
+        .unwrap_or_default());
+    let added: Vec<(Entity, String)> = world
+        .query::<(Entity, &editor_runtime::prefab_overrides::PrefabAttach)>()
+        .iter(world)
+        .filter(|(_, a)| a.instance == e)
+        .map(|(x, a)| (x, a.path.clone()))
+        .collect();
+    out["added_objects"] =
+        json!(added.iter().map(|(x, under)| json!({ "entity": entity_ref_json(world, *x), "under": under })).collect::<Vec<_>>());
     Ok(out)
 }
 

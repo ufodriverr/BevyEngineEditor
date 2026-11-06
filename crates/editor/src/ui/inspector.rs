@@ -40,6 +40,7 @@ fn is_hidden_component(type_id: Option<TypeId>) -> bool {
         || t == TypeId::of::<Visibility>()
         || t == TypeId::of::<editor_runtime::EditorOnly>()
         || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabOverrides>()
+        || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabAttach>()
 }
 
 /// Short names of the overridden components of `object` (inside an instance).

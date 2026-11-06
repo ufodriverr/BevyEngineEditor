@@ -171,9 +171,29 @@ changing) the overrides are applied again, also in a built game. The
 instance's Inspector shows *N overrides* with **Revert** (back to the prefab)
 and **Apply** (write the instance into the prefab file: every instance gets the
 change; the file edit is an undo step); `editor.prefab_overrides` does the
-same for the LLM. Not covered yet: adding or deleting objects inside an
-instance. Measured with 200 Lamp instances (debug build): `refresh` 1 ms per
-undo step, the per-frame system 0.04 ms.
+same for the LLM. Measured with 200 Lamp instances (debug build): `refresh`
+1 ms per undo step, the per-frame system 0.04 ms.
+
+*Added and deleted objects.* An object put under an instance's object is
+marked by `refresh` with `PrefabAttach` (the instance and its parent's path);
+an object put on the instance itself goes under the prefab's root object, as in
+Unity. Scene collection saves marked objects after their instance and
+serialization drops their `ChildOf` (the parent is spawned, not saved); after
+the instance spawns they go back under that path. A respawn (prefab file
+reloaded, Stop, a deleted object coming back) would despawn them with their
+parent, so `detach_added` parks them on the instance first
+(`PrefabRespawning` holds re-attaching and recomputing until the new objects
+exist). Deleted prefab objects are listed in `PrefabOverrides::removed` and
+despawned on every spawn. A marker written after the last refresh (loaded
+scene, undo) means "waiting to go back"; an older marker on an object outside
+the instance means it was dragged out, and it is dropped.
+
+*Restoring lists.* Writing a snapshot onto existing components uses
+reflection's `apply`, which leaves the extra elements of a list that was
+shorter in the snapshot. `replace_shrunk_components` (scene.rs) re-inserts the
+components that still differ after the write, so undo is exact for `Vec`
+fields too (one comparison per written component; Stop / undo on 2000 objects
+stay around 50 ms).
 
 ## Undo, Play mode
 
