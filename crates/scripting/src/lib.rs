@@ -23,10 +23,12 @@ use std::time::SystemTime;
 
 use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
+use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, ScriptTrace};
 use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, SimulationState};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope, AST};
 
 mod components;
+mod debug;
 pub mod params;
 #[cfg(feature = "physics")]
 mod physics;
@@ -98,7 +100,9 @@ impl Plugin for ScriptingPlugin {
             .register_type::<ScriptState>()
             .init_resource::<params::ParamCache>()
             .add_systems(Update, params::sync_script_params)
-            .add_systems(OnEnter(SimulationState::Editing), reset_scripts);
+            .init_resource::<ScriptBreakpoints>()
+            .init_resource::<ScriptDebugSession>()
+            .add_systems(OnEnter(SimulationState::Editing), (reset_scripts, |mut s: ResMut<ScriptDebugSession>| s.clear()));
         // Scripts see physics bodies the frame play starts (and drive characters before they move).
         #[cfg(feature = "physics")]
         app.add_systems(
@@ -185,7 +189,11 @@ pub struct ScriptEntity {
 #[derive(Resource)]
 pub struct ScriptHost {
     engine: Engine,
+    /// The same engine with the debugger hook (runs while breakpoints are armed).
+    debug_engine: Engine,
     ctx: Shared,
+    /// Breakpoints and the recording in progress (see `debug`).
+    dbg: debug::DebugHandle,
     asts: HashMap<String, (AST, Option<SystemTime>, f64)>,
     errors_logged: HashMap<String, String>,
     /// Per entity: smoothed script time (ms) and the latest error (for [`ScriptState`]).
@@ -231,6 +239,27 @@ fn err(msg: impl Into<String>) -> Box<EvalAltResult> {
 }
 
 impl ScriptHost {
+    /// Before a script callback runs (named in a breakpoint's trace).
+    fn begin_call(&self, name: &str) {
+        let mut g = debug::dlock(&self.dbg);
+        if g.armed {
+            g.call = name.to_string();
+        }
+    }
+
+    /// After a callback: the trace it recorded, if a breakpoint was hit (one per frame).
+    fn end_call(&self, hit: &mut Option<ScriptTrace>) {
+        if let Some(t) = debug::take_trace(&self.dbg, &self.ctx) {
+            debug::dlock(&self.dbg).armed = false;
+            hit.get_or_insert(t);
+        }
+    }
+
+    /// The engine to run scripts with this call.
+    fn runner(&self) -> &Engine {
+        if debug::dlock(&self.dbg).armed { &self.debug_engine } else { &self.engine }
+    }
+
     /// The functions, methods and properties scripts can use.
     pub fn api(&self) -> editor_runtime::script_api::ScriptApi {
         editor_runtime::script_api::ScriptApi::from_signatures(&self.engine.gen_fn_signatures(false), &["Entity", "Vec3"])
@@ -238,6 +267,32 @@ impl ScriptHost {
 
     fn new() -> Self {
         let ctx: Shared = Arc::new(Mutex::new(Ctx { rng: 0x9E37_79B9_7F4A_7C15, next_pending: PENDING_BASE, ..default() }));
+        // Two engines with the same functions: Rhai's debugger hook slows every statement
+        // (15-25% in a tight loop) and can't be removed again, so the hooked copy only
+        // runs while breakpoints are set. A compiled script (AST) runs on either.
+        let engine = Self::build_engine(&ctx);
+        let mut debug_engine = Self::build_engine(&ctx);
+        let dbg = debug::DebugHandle::default();
+        debug::install(&mut debug_engine, dbg.clone(), ctx.clone());
+        Self {
+            engine,
+            debug_engine,
+            ctx,
+            dbg,
+            asts: HashMap::new(),
+            errors_logged: HashMap::new(),
+            inbox: HashMap::new(),
+            play_start: None,
+            cost_ms: HashMap::new(),
+            entity_errors: HashMap::new(),
+            state_refreshed: f64::NEG_INFINITY,
+            #[cfg(feature = "physics")]
+            raycast_paths: Default::default(),
+        }
+    }
+
+    /// An engine with every script function registered (they share `ctx`).
+    fn build_engine(ctx: &Shared) -> Engine {
         let mut engine = Engine::new();
         engine.set_max_operations(2_000_000);
         engine.set_max_call_levels(64);
@@ -685,21 +740,9 @@ impl ScriptHost {
         }
 
         #[cfg(feature = "physics")]
-        physics::register(&mut engine, &ctx);
+        physics::register(&mut engine, ctx);
 
-        Self {
-            engine,
-            ctx,
-            asts: HashMap::new(),
-            errors_logged: HashMap::new(),
-            inbox: HashMap::new(),
-            play_start: None,
-            cost_ms: HashMap::new(),
-            entity_errors: HashMap::new(),
-            state_refreshed: f64::NEG_INFINITY,
-            #[cfg(feature = "physics")]
-            raycast_paths: Default::default(),
-        }
+        engine
     }
 
     fn log_error_once(&mut self, key: &str, msg: String) {
@@ -723,7 +766,9 @@ impl ScriptHost {
             }
         }
         let source = std::fs::read_to_string(&full).map_err(|e| format!("{}: {e}", full.display()))?;
-        let ast = self.engine.compile(&source).map_err(|e| format!("{path}: {e}"))?;
+        let mut ast = self.engine.compile(&source).map_err(|e| format!("{path}: {e}"))?;
+        // Breakpoints match by source name.
+        ast.set_source(path);
         let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).ok();
         #[cfg(feature = "physics")]
         if source.contains("raycast") {
@@ -780,6 +825,16 @@ pub fn run_scripts(world: &mut World) {
         #[cfg(feature = "physics")]
         let collisions = physics::collect_collisions(world);
         let play_time = now - *host.play_start.get_or_insert(now);
+        // Breakpoints are armed while some are set and no trace is being looked at.
+        {
+            let bps = world.get_resource::<ScriptBreakpoints>().map(|b| b.all()).unwrap_or_default();
+            let looking = world.get_resource::<ScriptDebugSession>().is_some_and(|s| s.trace.is_some());
+            let mut g = debug::dlock(&host.dbg);
+            g.armed = !bps.is_empty() && !looking;
+            g.breakpoints = bps;
+            g.recording = None;
+        }
+        let mut hit: Option<ScriptTrace> = None;
         {
             let mut ctx = lock(&host.ctx);
             ctx.entities.clear();
@@ -865,31 +920,37 @@ pub fn run_scripts(world: &mut World) {
                     let sender = Dynamic::from(ScriptEntity { id: sender });
                     let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
                     let args = (Dynamic::from(ImmutableString::from(name)), data, sender);
-                    if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "on_message", args) {
+                    host.begin_call("on_message");
+                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "on_message", args) {
                         let msg = format!("{path}: on_message(): {er}");
                         frame_errors.insert(*e, msg.clone());
                         host.log_error_once(&format!("{path}#on_message"), msg);
                     }
+                    host.end_call(&mut hit);
                 }
             }
             if !started {
                 started_now.push(*e);
                 if has_fn(&ast, "start") {
                     let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                    if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "start", ()) {
+                    host.begin_call("start");
+                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "start", ()) {
                         let msg = format!("{path}: start(): {er}");
                         frame_errors.insert(*e, msg.clone());
                         host.log_error_once(&format!("{path}#start"), msg);
                     }
+                    host.end_call(&mut hit);
                 }
             }
             if has_fn(&ast, "update") {
                 let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "update", (dt,)) {
+                host.begin_call("update");
+                if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "update", (dt,)) {
                     let msg = format!("{path}: update(): {er}");
                     frame_errors.insert(*e, msg.clone());
                     host.log_error_once(&format!("{path}#update"), msg);
                 }
+                host.end_call(&mut hit);
             }
             #[cfg(feature = "physics")]
             if let Some(list) = collisions.get(e) {
@@ -900,11 +961,13 @@ pub fn run_scripts(world: &mut World) {
                     }
                     let other = Dynamic::from(ScriptEntity { id: other.to_bits() });
                     let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                    if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, f, (other,)) {
+                    host.begin_call(f);
+                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, f, (other,)) {
                         let msg = format!("{path}: {f}(): {er}");
                         frame_errors.insert(*e, msg.clone());
                         host.log_error_once(&format!("{path}#{f}"), msg);
                     }
+                    host.end_call(&mut hit);
                 }
             }
             frame_costs.insert(*e, timer.elapsed().as_secs_f32() * 1000.0);
@@ -1014,6 +1077,12 @@ pub fn run_scripts(world: &mut World) {
         let events = std::mem::take(&mut ctx.events);
         drop(ctx);
         components::apply_ops(world, ops);
+        if let Some(trace) = hit {
+            let at = trace.steps.first().map_or(0, |s| s.line);
+            info!(target: "script", "breakpoint: {}:{at} in {}() on {} (game paused)", trace.script, trace.call, trace.entity_name);
+            world.resource_mut::<ScriptDebugSession>().start(trace);
+            world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Paused);
+        }
         for (sender, name, data) in events {
             if let Some(entity) = Entity::try_from_bits(sender) {
                 world.write_message(ScriptEvent { entity, name, data });
@@ -1117,3 +1186,4 @@ mod api_tests {
         assert!(api.entries.len() > 40, "{} entries", api.entries.len());
     }
 }
+

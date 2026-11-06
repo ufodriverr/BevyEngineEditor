@@ -239,6 +239,19 @@ render layer 31, which only the editor camera sees. The ground grid and axis
 lines are retained gizmos (`GizmoAsset`s built once per grid spacing,
 `helpers::setup_grid` / `update_grid`); the rest are drawn each frame.
 
+### Script debugging
+
+Breakpoints live in `editor_runtime::script_debug` (`ScriptBreakpoints`, set by
+the editor; `ScriptDebugSession`, filled by the scripting plugin), so neither
+side depends on the other. A script reads the world through a pointer while it
+runs, so it can't be suspended with the editor still drawing; instead Rhai's
+debugger hook steps through the rest of the call that hit the breakpoint and
+records each statement (`scripting/src/debug.rs`, at most 2000 steps), then the
+plugin pauses the game. Stepping is a walk over the recorded call depths
+(`ScriptDebugSession::step`). The hook costs 15-25% per statement and can't be
+removed from an engine, so `ScriptHost` keeps two engines with the same
+functions and runs the hooked one only while breakpoints are set.
+
 ## Performance
 
 * The hierarchy is virtualized (only visible rows are built) and caches its root

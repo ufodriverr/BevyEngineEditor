@@ -274,6 +274,7 @@ pub fn editor_ui_system(world: &mut World) {
                 ui_state.code.open_at(path, line);
                 ui_state.open_tab(EditorTab::Code);
             }
+            code::follow_debugger(world, &mut ui_state);
             // Maximize On Play: maximize when Play starts, restore on Stop.
             let playing = world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
             if playing != ui_state.was_playing {
@@ -904,6 +905,8 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("Ctrl+P", "Play / Stop"),
     ("Ctrl+Shift+P", "Pause"),
     ("Ctrl+K", "Search objects, assets, code and commands (> commands, o: a: c:)"),
+    ("Code tab: click a line number / F9", "Script breakpoint on / off (stops while playing)"),
+    ("F10 / F11 / Shift+F11 / F5", "At a breakpoint: step over / into / out, continue"),
     ("Ctrl+Shift+E", "Hide / show the editor (attached mode)"),
     ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),
 ];
@@ -936,6 +939,28 @@ fn shortcuts(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
     // Search everything, also from inside a text field (Unity's Ctrl+K).
     if pressed(Modifiers::CTRL, Key::K) {
         s.search.toggle();
+    }
+    // Script debugger keys (also while typing in the Code tab), only while stopped at a breakpoint.
+    if crate::script_debugger::is_debugging(world) {
+        use crate::script_debugger::DebugAction;
+        use editor_runtime::script_debug::StepAction;
+        let action = if pressed(Modifiers::NONE, Key::F5) {
+            Some(DebugAction::Continue)
+        } else if pressed(Modifiers::NONE, Key::F10) {
+            Some(DebugAction::Step(StepAction::Over))
+        } else if pressed(Modifiers::SHIFT, Key::F11) {
+            Some(DebugAction::Step(StepAction::Out))
+        } else if pressed(Modifiers::NONE, Key::F11) {
+            Some(DebugAction::Step(StepAction::Into))
+        } else {
+            None
+        };
+        if let Some(a) = action {
+            s.queue(move |w| {
+                let msg = crate::script_debugger::act(w, a).unwrap_or_else(|e| e);
+                crate::state::set_status(w, msg);
+            });
+        }
     }
     if typing {
         return;

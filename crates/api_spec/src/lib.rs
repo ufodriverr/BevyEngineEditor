@@ -708,6 +708,33 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.script_breakpoints",
+        help: "Rhai script breakpoints. With path + line: toggle it (or set: true / false); path + clear: true \
+               removes the script's breakpoints; no params lists them. While playing, the first breakpoint hit \
+               records the rest of that call (each statement's line, locals, this. variables, call stack) and \
+               pauses the game at the end of the frame; read and step it with editor.script_debug. Returns the \
+               debugger state (as editor.script_debug).",
+        params_schema: schema!({
+            "path": string!("Script path relative to assets/ (as in the Script component), e.g. 'scripts/spinner.rhai'."),
+            "line": integer!("1-based line."),
+            "set": boolean!("true sets, false clears (default: toggle)."),
+            "clear": boolean!("true removes every breakpoint in the script."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.script_debug",
+        help: "Where a script breakpoint stopped: {stopped, script, entity, call, step, steps, line, function, locals, \
+               this, stack, returned, truncated, breakpoints}. action moves through the recorded steps: 'over' (next \
+               statement in this function), 'into' (next statement, into calls), 'out' (after this function \
+               returns), 'back', or 'continue' (play on until a breakpoint is hit again; the result is in a later \
+               call). The game stays paused while stopped.",
+        params_schema: schema!({
+            "action": string!("into | over | out | back | continue"),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.script_api",
         help: "What Rhai scripts can call, read from the script engine itself: functions (vec3, find, spawn, send, \
                time…), methods and properties of entities (`this.rotate_y(..)`, `this.position`) and vectors, each \

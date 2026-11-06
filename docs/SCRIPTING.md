@@ -47,6 +47,30 @@ under the Script, refreshed 4 times a second:
 It is not saved and disappears on Stop. The same data is readable through the
 API: `editor.entity` lists `ScriptState` among the components.
 
+## Breakpoints and stepping
+
+* **Set one:** open the script in the Code tab and click a line number (a red
+  dot appears), or put the cursor on the line and press **F9**. Breakpoints
+  only act while playing.
+* **When one is hit**, the script runs to the end of that call (`update`,
+  `start`, `on_message` …) while the editor records every statement it runs:
+  the line, the local variables, the object's `this.` variables and the call
+  stack. Then the game pauses, the Code tab shows the script with a ▶ on the
+  line, and the object is selected.
+* **Step through the recording:** ➡ Over (F10) goes to the next statement in
+  the same function, ⬇ Into (F11) also goes into the functions it calls,
+  ⬆ Out (Shift+F11) jumps to after the function returns, ⬅ Back goes one step
+  back. Return steps show the value the function returned.
+* **▶ Continue (F5)** plays on until a breakpoint is hit again (a breakpoint in
+  `update` stops on the next frame). Remove it (click the dot) to play freely;
+  Stop ends the session.
+
+Why recorded? A script reads the game world while it runs, so it can't be
+frozen mid-frame while the editor keeps drawing. Recording one call (up to
+2000 statements) gives real stepping with the editor live, and Back for free.
+For the LLM: `editor.script_breakpoints` sets them and `editor.script_debug`
+reads and steps the recording.
+
 ## Parameters (Inspector fields)
 
 Like Unity's serialized fields: call `param("name", default)` and the value
