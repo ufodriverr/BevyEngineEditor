@@ -57,6 +57,80 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("has", &["variable"]),
 ];
 
+/// What each function, method and property does, for the Code tab's hover
+/// card, completion and `editor.script_api` (one line each; the physics ones
+/// are in `physics::DOCS`). A test checks that every API entry has one.
+pub(crate) const DOCS: &[(&str, &str)] = &[
+    // Math and vectors
+    ("vec3", "A 3D vector: vec3(x, y, z), or vec3(v) for all three. Supports + - * /, .x .y .z, length(), normalized()."),
+    ("clamp", "The value limited to min..max."),
+    ("lerp", "Blend from a to b by t (0 = a, 1 = b); numbers or vectors."),
+    ("min", "The smaller of two numbers."),
+    ("max", "The larger of two numbers."),
+    ("deg", "Radians to degrees."),
+    ("rad", "Degrees to radians."),
+    ("random", "A random number in 0..1."),
+    ("random_range", "A random number in min..max."),
+    ("dot", "Dot product of two vectors (1 = same direction, 0 = perpendicular for unit vectors)."),
+    ("cross", "Cross product: a vector perpendicular to both."),
+    ("distance", "Distance between two points."),
+    ("length", "Length of the vector."),
+    ("normalized", "The vector scaled to length 1 (same direction)."),
+    ("x", "The vector's X component."),
+    ("y", "The vector's Y component (up)."),
+    ("z", "The vector's Z component."),
+    ("to_string", "The value as text (print does this for you)."),
+    ("to_debug", "The value as text with type details."),
+    // Time
+    ("time", "Seconds since the app started."),
+    ("delta_time", "Seconds since the previous frame: multiply speeds by it for frame-rate-independent movement."),
+    ("play_time", "Seconds since Play started."),
+    // Input
+    ("key_pressed", "True while a key is held: letters, digits, Space, Enter, Escape, Up/Down/Left/Right, Shift, Ctrl, Alt, or Bevy KeyCode names (F1, ArrowUp...)."),
+    ("key_just_pressed", "True on the frame a key went down (key names as for key_pressed)."),
+    ("mouse_pressed", "True while a mouse button is held: Left, Right or Middle."),
+    ("mouse_just_pressed", "True on the frame a mouse button went down: Left, Right or Middle."),
+    ("axis", "-1, 0 or +1 from two keys, e.g. axis(\"A\", \"D\") for left / right."),
+    // Scene
+    ("find", "The first entity with this name, or () when there is none."),
+    ("find_all", "An array of the entities whose name starts with the prefix."),
+    ("spawn", "Spawn a primitive (cube, sphere, plane, cylinder, capsule, cone, torus) or a model path (\"models/tree.glb\"), optionally at a position. Returns the entity."),
+    ("destroy", "Despawn an entity at the end of the frame."),
+    ("param", "A parameter with a default, shown and edited in the Inspector (Script > params), e.g. let speed = param(\"speed\", 3.0)."),
+    // Messages and game events
+    ("send", "Send a message to one entity (or the entity with that name); its script gets it next frame in fn on_message(name, data, sender)."),
+    ("broadcast", "Send a message to every script; they get it next frame in fn on_message(name, data, sender)."),
+    ("emit", "Trigger a built-in game event, e.g. emit(\"play_animation\", \"Door\") or emit(\"burst\", #{ target: \"Sparkle\", count: 40 })."),
+    ("play_sound", "Play a sound file once, e.g. play_sound(\"audio/coin.ogg\")."),
+    ("set_text", "Set the text of the HudText entity with this name."),
+    // this.
+    ("position", "Local position (relative to the parent); get / set."),
+    ("rotation", "Local rotation as Euler degrees (x = pitch, y = yaw, z = roll); get / set."),
+    ("scale", "Local scale; get / set."),
+    ("world_position", "Position in world space (as of the last frame)."),
+    ("forward", "The direction the entity faces (its -Z axis), world space."),
+    ("right", "The entity's right (+X axis), world space."),
+    ("up", "The entity's up (+Y axis), world space."),
+    ("color", "The MaterialSpec base color as vec3 rgb 0..1; get / set."),
+    ("visible", "Shown or hidden; get / set."),
+    ("name", "The entity's name."),
+    ("id", "The entity's id (a number)."),
+    ("exists", "False once the entity has been despawned."),
+    ("translate", "Move by an offset along the world axes."),
+    ("translate_local", "Move by an offset along the entity's own axes."),
+    ("rotate_x", "Rotate around the local X axis (pitch) by degrees."),
+    ("rotate_y", "Rotate around the local Y axis (yaw) by degrees."),
+    ("rotate_z", "Rotate around the local Z axis (roll) by degrees."),
+    ("look_at", "Turn to face a point."),
+    ("distance_to", "World distance to another entity."),
+    ("get", "A component as a map, or () when missing, e.g. this.get(\"PointLight\").intensity."),
+    ("set", "Merge fields into a component (added from its defaults when missing), e.g. this.set(\"MaterialSpec\", #{ metallic: 1.0 })."),
+    ("add", "Add a component with its default values, by name (\"PointLight\")."),
+    ("remove", "Remove a component."),
+    ("has_component", "Whether the entity has the component."),
+    ("has", "Whether a custom variable (this.anything = ...) has been set."),
+];
+
 impl ScriptHost {
     /// An engine with every script function registered (they share `ctx`).
     pub(super) fn build_engine(ctx: &Shared) -> Engine {

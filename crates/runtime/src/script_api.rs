@@ -23,6 +23,8 @@ pub struct ApiEntry {
     pub receiver: String,
     /// Every overload, e.g. `vec3(f64, f64, f64) -> Vec3`.
     pub signatures: Vec<String>,
+    /// What it does (one or two sentences), from the scripting crate's docs table.
+    pub doc: String,
 }
 
 #[derive(Resource, Default, Clone, Debug)]
@@ -148,7 +150,7 @@ impl ScriptApi {
                         e.signatures.push(signature);
                     }
                 }
-                None => entries.push(ApiEntry { name, kind, receiver, signatures: vec![signature] }),
+                None => entries.push(ApiEntry { name, kind, receiver, signatures: vec![signature], doc: String::new() }),
             }
         }
         entries.sort_by(|a, b| (a.kind, &a.receiver, &a.name).cmp(&(b.kind, &b.receiver, &b.name)));
@@ -160,6 +162,20 @@ impl ScriptApi {
     /// of arguments (a method's receiver doesn't count), so
     /// `rotate_y(f64)` reads `rotate_y(degrees: f64)`. Rhai only knows the
     /// types. Returns the signatures with arguments that `names` didn't cover.
+    /// Attach `docs` (name, what it does) to the entries of that name. Returns
+    /// the names that got none (each once).
+    pub fn document(&mut self, docs: &[(&str, &str)]) -> Vec<String> {
+        let mut missing: Vec<String> = Vec::new();
+        for e in &mut self.entries {
+            match docs.iter().find(|(n, _)| *n == e.name) {
+                Some((_, doc)) => e.doc = doc.to_string(),
+                None if !missing.contains(&e.name) => missing.push(e.name.clone()),
+                None => {}
+            }
+        }
+        missing
+    }
+
     pub fn name_params(&mut self, names: &[(&str, &[&str])]) -> Vec<String> {
         let mut unnamed = Vec::new();
         for e in self.entries.iter_mut().filter(|e| e.kind != ApiKind::Property) {

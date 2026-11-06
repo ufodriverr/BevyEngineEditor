@@ -133,6 +133,35 @@ pub(super) fn definition_ui(ui: &mut egui::Ui, st: &mut CodeState, index: &Sourc
     let mut act = None;
     if let Some((word, rect)) = &nav.hovered {
         let defs = st.definitions(index, word, from);
+        // A script API function / method / property: its signatures and what it does.
+        if defs.is_empty()
+            && st.open.as_ref().is_some_and(|o| o.lang == Lang::Rhai)
+            && let Some((sigs, doc)) = st.completion_source.as_ref().and_then(|s| s.api_info(word))
+        {
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("def_underline")));
+            painter.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()));
+            egui::Area::new(egui::Id::new("def_hover"))
+                .order(egui::Order::Tooltip)
+                .interactable(false)
+                .fixed_pos(beside(&ctx, *rect).0)
+                .pivot(beside(&ctx, *rect).1)
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width(560.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("ƒ  {word}")).strong());
+                            ui.weak("script API");
+                        });
+                        for sig in sigs {
+                            ui.label(egui::RichText::new(sig).monospace().small());
+                        }
+                        if !doc.is_empty() {
+                            ui.label(doc);
+                        }
+                        ui.weak("Built into the editor (docs/SCRIPTING.md)");
+                    });
+                });
+        }
         if let Some(&best) = defs.first() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("def_underline")));

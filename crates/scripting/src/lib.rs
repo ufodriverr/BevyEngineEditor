@@ -269,14 +269,20 @@ impl ScriptHost {
         self.api_and_unnamed().0
     }
 
-    /// The API, and the signatures whose arguments have no names yet.
-    fn api_and_unnamed(&self) -> (editor_runtime::script_api::ScriptApi, Vec<String>) {
+    /// The API, the signatures whose arguments have no names yet, and the
+    /// names without a doc.
+    fn api_and_unnamed(&self) -> (editor_runtime::script_api::ScriptApi, Vec<String>, Vec<String>) {
         let mut api = editor_runtime::script_api::ScriptApi::from_signatures(&self.engine.gen_fn_signatures(false), &["Entity", "Vec3"]);
         let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
+        let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
         #[cfg(feature = "physics")]
-        names.extend_from_slice(physics::PARAM_NAMES);
+        {
+            names.extend_from_slice(physics::PARAM_NAMES);
+            docs.extend_from_slice(physics::DOCS);
+        }
         let unnamed = api.name_params(&names);
-        (api, unnamed)
+        let undocumented = api.document(&docs);
+        (api, unnamed, undocumented)
     }
 
     fn new() -> Self {
@@ -393,7 +399,7 @@ mod api_tests {
 
     #[test]
     fn every_argument_has_a_name() {
-        let (api, unnamed) = ScriptHost::new().api_and_unnamed();
+        let (api, unnamed, _) = ScriptHost::new().api_and_unnamed();
         assert!(unnamed.is_empty(), "add these to PARAM_NAMES (api.rs / physics.rs): {unnamed:#?}");
         let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
         #[cfg(feature = "physics")]
@@ -406,6 +412,19 @@ mod api_tests {
         }
         let rotate = api.entries.iter().find(|e| e.name == "rotate_y").unwrap();
         assert_eq!(rotate.signatures, vec!["rotate_y(degrees: f64)"]);
+    }
+
+    #[test]
+    fn every_api_entry_has_a_doc() {
+        let (api, _, undocumented) = ScriptHost::new().api_and_unnamed();
+        assert!(undocumented.is_empty(), "add these to DOCS (api.rs / physics.rs): {undocumented:#?}");
+        let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
+        #[cfg(feature = "physics")]
+        docs.extend_from_slice(physics::DOCS);
+        for (n, doc) in docs {
+            assert!(api.entries.iter().any(|e| e.name == n), "DOCS row {n} matches no API entry");
+            assert!(doc.ends_with('.') && !doc.contains("  "), "DOCS row {n}: one or two full sentences");
+        }
     }
 }
 
