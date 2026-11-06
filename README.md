@@ -20,7 +20,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   environment, built-in behaviours (Rotator, Oscillator, Mover,
   KeyboardController, FollowTarget) and **Rhai scripts** (➕ Script creates one
   from a commented template, the Code tab completes the script API while you
-  type and has breakpoints with step over / into / out; drag it onto an object
+  type and has breakpoints (also conditional ones and logpoints) with step
+  over / into / out; drag it onto an object
   to attach it). Any reflected
   Bevy component can also be added from the inspector.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's

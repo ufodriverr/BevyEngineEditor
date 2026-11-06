@@ -58,6 +58,14 @@ API: `editor.entity` lists `ScriptState` among the components.
   only act while playing. They are kept with the editor session (reopening
   the project restores them) and move with their lines when you add or
   remove lines above them.
+* **Conditions and logpoints:** right-click a line number. *Stop only when*
+  takes a Rhai expression that sees the line's local variables and `this`
+  (`this.speed > 2.0 && dt > 0.01`); the breakpoint stops only when it is
+  true (a dot with `=`). *Log instead of stopping* turns it into a logpoint
+  (a diamond): every time the line runs, the message goes to the Console with
+  each `{expr}` filled in (`bob at {this.position.y}`), and the game keeps
+  playing. A condition that fails to evaluate is reported in the Console and
+  doesn't stop. Hover a marker to see its condition / message.
 * **When one is hit**, the script runs to the end of that call (`update`,
   `start`, `on_message` …) while the editor records every statement it runs:
   the line, the local variables, the object's `this.` variables and the call
@@ -74,8 +82,8 @@ API: `editor.entity` lists `ScriptState` among the components.
 Why recorded? A script reads the game world while it runs, so it can't be
 frozen mid-frame while the editor keeps drawing. Recording one call (up to
 2000 statements) gives real stepping with the editor live, and Back for free.
-For the LLM: `editor.script_breakpoints` sets them and `editor.script_debug`
-reads and steps the recording.
+For the LLM: `editor.script_breakpoints` sets them (with `condition` / `log`)
+and `editor.script_debug` reads and steps the recording.
 
 ## Parameters (Inspector fields)
 

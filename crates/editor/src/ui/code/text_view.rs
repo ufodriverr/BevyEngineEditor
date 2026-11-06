@@ -127,7 +127,13 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
         } else {
             None
         };
-        let debug = st.debug_view.as_ref().map(|v| (v, &mut st.breakpoint_toggle, &mut st.line_shift));
+        let debug = st.debug_view.as_ref().map(|view| DebugIo {
+            view,
+            toggle: &mut st.breakpoint_toggle,
+            shift: &mut st.line_shift,
+            menu: &mut st.breakpoint_menu,
+            edit: &mut st.breakpoint_edit,
+        });
         let clicked_line =
             if o.editable { editable_body(ui, o, &matches, current, comp, debug) } else { readonly_body(ui, o, &matches, current) };
         if let Some(l) = clicked_line {
@@ -216,6 +222,38 @@ pub(super) fn readonly_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usi
     clicked
 }
 
+/// The gutter's right-click menu: condition and log message of a breakpoint.
+fn breakpoint_menu(
+    ui: &mut egui::Ui,
+    m: &mut BreakpointMenu,
+    toggle_line: &mut Option<u32>,
+    edit: Option<&mut Option<(u32, editor_runtime::script_debug::BreakpointOptions)>>,
+) {
+    ui.set_min_width(300.0);
+    ui.strong(format!("Breakpoint on line {}", m.line));
+    let field = |ui: &mut egui::Ui, text: &mut String, hint: &str| {
+        ui.add(egui::TextEdit::singleline(text).hint_text(hint).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY))
+    };
+    ui.label("Stop only when (Rhai, sees locals and this):");
+    let c = field(ui, &mut m.condition, "this.speed > 2.0");
+    ui.label("Log instead of stopping ({expr} is filled in):");
+    let l = field(ui, &mut m.log, "speed = {this.speed}");
+    let enter = (c.lost_focus() || l.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    ui.horizontal(|ui| {
+        if ui.button(if m.exists { "Apply" } else { "Add" }).clicked() || enter {
+            if let Some(e) = edit {
+                let opts = editor_runtime::script_debug::BreakpointOptions::new(Some(m.condition.clone()), Some(m.log.clone()));
+                *e = Some((m.line, opts));
+            }
+            ui.close();
+        }
+        if m.exists && ui.button("Remove").clicked() {
+            *toggle_line = Some(m.line);
+            ui.close();
+        }
+    });
+}
+
 /// Editable view for scripts / shaders / RON: a code TextEdit with highlighting and a line-number gutter.
 pub(super) fn editable_body(
     ui: &mut egui::Ui,
@@ -223,11 +261,11 @@ pub(super) fn editable_body(
     matches: &[(usize, usize, usize)],
     current: usize,
     mut comp: Option<(&crate::ui::completion::Source, &mut crate::ui::completion::CompletionState)>,
-    debug: Option<(&DebugView, &mut Option<u32>, &mut Option<(u32, i32)>)>,
+    debug: Option<DebugIo<'_>>,
 ) -> Option<usize> {
-    let (debug, toggle, shift) = match debug {
-        Some((v, t, s)) => (Some(v), Some(t), Some(s)),
-        None => (None, None, None),
+    let (debug, toggle, shift, mut menu, mut bp_edit) = match debug {
+        Some(d) => (Some(d.view), Some(d.toggle), Some(d.shift), Some(d.menu), Some(d.edit)),
+        None => (None, None, None, None, None),
     };
     let mut toggle_line: Option<u32> = None;
     let mut shifted: Option<(u32, i32)> = None;
@@ -280,20 +318,73 @@ pub(super) fn editable_body(
                     let y = |l: u32| top + (l as f32 - 0.5) * row_h;
                     let painter = ui.painter();
                     for &l in d.breakpoints.iter().filter(|l| **l as usize <= n) {
-                        painter.circle_filled(egui::pos2(x, y(l)), row_h * 0.3, BREAKPOINT);
+                        let (c, r) = (egui::pos2(x, y(l)), row_h * 0.3);
+                        match d.options.get(&l) {
+                            // A logpoint: a diamond.
+                            Some(o) if o.log.is_some() => {
+                                let k = r * 1.2;
+                                let pts = vec![c + egui::vec2(0.0, -k), c + egui::vec2(k, 0.0), c + egui::vec2(0.0, k), c + egui::vec2(-k, 0.0)];
+                                painter.add(egui::Shape::convex_polygon(pts, BREAKPOINT, egui::Stroke::NONE));
+                            }
+                            // With a condition: a dot with "=".
+                            Some(_) => {
+                                painter.circle_filled(c, r, BREAKPOINT);
+                                let s = egui::Stroke::new(1.3_f32, egui::Color32::WHITE);
+                                for dy in [-r * 0.32, r * 0.32] {
+                                    painter.line_segment([c + egui::vec2(-r * 0.55, dy), c + egui::vec2(r * 0.55, dy)], s);
+                                }
+                            }
+                            None => {
+                                painter.circle_filled(c, r, BREAKPOINT);
+                            }
+                        }
                     }
                     if let Some(l) = d.exec_line {
                         painter.text(egui::pos2(x, y(l)), egui::Align2::CENTER_CENTER, "▶", font.clone(), EXEC_ARROW);
                     }
+                    let line_at = |p: egui::Pos2| ((p.y - top) / row_h).floor() as u32 + 1;
                     if gutter.clicked()
                         && let Some(p) = gutter.interact_pointer_pos()
                     {
-                        let l = ((p.y - top) / row_h).floor() as u32 + 1;
+                        let l = line_at(p);
                         if l as usize <= n {
                             toggle_line = Some(l);
                         }
                     }
-                    gutter.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click a line number: breakpoint on / off (F9)");
+                    // Right-click: the condition / log message of that line's breakpoint.
+                    if gutter.secondary_clicked()
+                        && let Some(p) = gutter.interact_pointer_pos()
+                        && let Some(m) = menu.as_deref_mut()
+                    {
+                        let l = line_at(p).min(n as u32).max(1);
+                        let o = d.options.get(&l).cloned().unwrap_or_default();
+                        *m = Some(BreakpointMenu {
+                            line: l,
+                            exists: d.breakpoints.contains(&l),
+                            condition: o.condition.unwrap_or_default(),
+                            log: o.log.unwrap_or_default(),
+                        });
+                    }
+                    let tip = match gutter.hover_pos().map(line_at).and_then(|l| d.options.get(&l)) {
+                        Some(o) => {
+                            let mut t = Vec::new();
+                            if let Some(c) = &o.condition {
+                                t.push(format!("Stops when: {c}"));
+                            }
+                            if let Some(m) = &o.log {
+                                t.push(format!("Logs: {m}"));
+                            }
+                            t.push("Right-click to edit".into());
+                            t.join("\n")
+                        }
+                        None => "Click a line number: breakpoint on / off (F9)\nRight-click: a condition or a log message".into(),
+                    };
+                    let gutter = gutter.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+                    // (Menus close on any click by default; this one has text fields.)
+                    egui::Popup::context_menu(&gutter).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                        let Some(m) = menu.as_deref_mut().and_then(|m| m.as_mut()) else { return };
+                        breakpoint_menu(ui, m, &mut toggle_line, bp_edit.as_deref_mut());
+                    });
                 }
                 let font_l = font.clone();
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {

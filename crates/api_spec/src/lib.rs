@@ -712,15 +712,20 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.script_breakpoints",
-        help: "Rhai script breakpoints. With path + line: toggle it (or set: true / false); path + clear: true \
-               removes the script's breakpoints; no params lists them. While playing, the first breakpoint hit \
-               records the rest of that call (each statement's line, locals, this. variables, call stack) and \
-               pauses the game at the end of the frame; read and step it with editor.script_debug. Returns the \
-               debugger state (as editor.script_debug).",
+        help: "Rhai script breakpoints. With path + line: toggle it (or set: true / false); with condition and / \
+               or log it is set with those (a condition stops only when the Rhai expression is true, e.g. \
+               'this.speed > 2.0'; a log message makes a logpoint that logs to the console instead of stopping, \
+               {expr} parts filled in, e.g. 'speed = {this.speed}'; an empty string clears one). path + clear: true removes \
+               the script's breakpoints; no params lists them. While playing, the first breakpoint hit records \
+               the rest of that call (each statement's line, locals, this. variables, call stack) and pauses the \
+               game at the end of the frame; read and step it with editor.script_debug. Returns the debugger \
+               state (as editor.script_debug).",
         params_schema: schema!({
             "path": string!("Script path relative to assets/ (as in the Script component), e.g. 'scripts/spinner.rhai'."),
             "line": integer!("1-based line."),
             "set": boolean!("true sets, false clears (default: toggle)."),
+            "condition": string!("Stop only when this Rhai expression is true (sees locals and this). An empty string removes it."),
+            "log": string!("Log this message instead of stopping ({expr} parts are evaluated). An empty string removes it."),
             "clear": boolean!("true removes every breakpoint in the script."),
         }),
         mutates: false,

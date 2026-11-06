@@ -7,7 +7,7 @@ use std::path::Path;
 
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
-use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, StepAction};
+use editor_runtime::script_debug::{BreakpointOptions, ScriptBreakpoints, ScriptDebugSession, StepAction};
 use serde_json::{Value, json};
 
 use crate::remote::{p_f32, p_str};
@@ -89,7 +89,15 @@ fn pairs(list: &[(String, String)]) -> Value {
 fn state_json(world: &World) -> Value {
     let breakpoints: Vec<Value> = world
         .get_resource::<ScriptBreakpoints>()
-        .map(|b| b.all().into_iter().map(|(path, line)| json!({ "path": path, "line": line })).collect())
+        .map(|b| {
+            b.all_with_options()
+                .into_iter()
+                .map(|(path, line, o)| match (o.condition, o.log) {
+                    (None, None) => json!({ "path": path, "line": line }),
+                    (condition, log) => json!({ "path": path, "line": line, "condition": condition, "log": log }),
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let Some(session) = world.get_resource::<ScriptDebugSession>() else {
         return json!({ "stopped": false, "breakpoints": breakpoints });
@@ -143,11 +151,20 @@ pub fn m_script_breakpoints(world: &mut World, params: Option<Value>) -> Result<
                 return Err("'line' is 1-based".into());
             }
             let set = params.as_ref().and_then(|p| p.get("set")).and_then(Value::as_bool);
+            let given = |k: &str| params.as_ref().and_then(|p| p.get(k)).map(|v| v.as_str().unwrap_or_default().to_string());
+            let (condition, log) = (given("condition"), given("log"));
             let mut b = world.get_resource_or_insert_with(ScriptBreakpoints::default);
-            match set {
-                Some(on) => b.set(&rel, line as u32, on),
-                None => b.toggle(&rel, line as u32),
-            };
+            let line = line as u32;
+            if (condition.is_some() || log.is_some()) && set != Some(false) {
+                // Keys left out keep their current value; "" clears one.
+                let now = b.options(&rel, line).cloned().unwrap_or_default();
+                b.set_options(&rel, line, BreakpointOptions::new(condition.or(now.condition), log.or(now.log)));
+            } else {
+                match set {
+                    Some(on) => b.set(&rel, line, on),
+                    None => b.toggle(&rel, line),
+                };
+            }
         }
     }
     Ok(state_json(world))

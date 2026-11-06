@@ -8,8 +8,6 @@ What is being worked on and what comes next. Finished items move to
 ## Next
 - [ ] Rhai signatures with parameter names (`rotate_y(degrees: f64)`): the
       engine only knows types; register the functions with parameter info.
-- [ ] Script debugging, next step: conditional breakpoints (stop only when an
-      expression is true) and logpoints.
 
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`
