@@ -21,8 +21,10 @@
 #define_import_path editor::shader_material
 
 #import bevy_pbr::{
-    forward_io::VertexOutput,
+    forward_io::{Vertex, VertexOutput},
     mesh_functions,
+    skinning,
+    view_transformations::position_world_to_clip,
     mesh_view_bindings::{view, lights, globals},
     pbr_fragment::pbr_input_from_vertex_output,
     pbr_functions,
@@ -61,6 +63,92 @@ const FLAG_TRANSPARENT: u32 = 8u;
 // The component's `texture` (a plain white 1x1 image when none is set).
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var material_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var material_sampler: sampler;
+
+// -----------------------------------------------------------------------------
+// Vertex stage (optional): move the vertices
+// -----------------------------------------------------------------------------
+//
+// A shader file can also have a vertex entry point (marked `@vertex`, any
+// name); the editor then uses it for the object. Most only need to move each
+// vertex: work out an offset and let `displaced` / `displaced_world` do the
+// rest of the standard mesh transform:
+//
+//     #import bevy_pbr::forward_io::{Vertex, VertexOutput}
+//     #import editor::shader_material::{material, time, vertex_world_position, displaced_world}
+//
+//     @vertex
+//     fn vertex(v: Vertex) -> VertexOutput {
+//         let p = vertex_world_position(v);
+//         let wave = sin(p.x * 2.0 + time() * 3.0) * 0.1 * material.params.x;
+//         return displaced_world(v, vec3(0.0, wave, 0.0));
+//     }
+//
+// Shadows and click selection use the mesh's own shape, normals are not bent,
+// and morph targets are ignored by these helpers (skinned meshes work).
+
+// Object-to-world matrix of the vertex (skinned meshes: their skin).
+fn vertex_world_from_local(v: Vertex) -> mat4x4<f32> {
+#ifdef SKINNED
+    return skinning::skin_model(v.joint_indices, v.joint_weights, v.instance_index);
+#else
+    return mesh_functions::get_world_from_local(v.instance_index);
+#endif
+}
+
+// World position of the vertex as the mesh has it (before any offset).
+fn vertex_world_position(v: Vertex) -> vec3<f32> {
+    return mesh_functions::mesh_position_local_to_world(vertex_world_from_local(v), vec4<f32>(v.position, 1.0)).xyz;
+}
+
+// The standard mesh transform with `offset` added to the vertex position in the
+// object's own space (it scales and rotates with the object).
+fn displaced(v: Vertex, offset: vec3<f32>) -> VertexOutput {
+    return transform_vertex(v, offset, vec3<f32>(0.0));
+}
+
+// The standard mesh transform with `offset` added in world space (wind, waves
+// that line up across several objects).
+fn displaced_world(v: Vertex, offset: vec3<f32>) -> VertexOutput {
+    return transform_vertex(v, vec3<f32>(0.0), offset);
+}
+
+// Bevy's mesh vertex shader (mesh.wgsl) with the two offsets.
+fn transform_vertex(v: Vertex, local_offset: vec3<f32>, world_offset: vec3<f32>) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = vertex_world_from_local(v);
+#ifdef VERTEX_NORMALS
+#ifdef SKINNED
+    out.world_normal = skinning::skin_normals(world_from_local, v.normal);
+#else
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v.instance_index);
+#endif
+#endif
+#ifdef VERTEX_POSITIONS
+    let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(v.position + local_offset, 1.0));
+    out.world_position = vec4<f32>(world.xyz + world_offset, world.w);
+    out.position = position_world_to_clip(out.world_position.xyz);
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = v.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = v.uv_b;
+#endif
+#ifdef VERTEX_TANGENTS
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, v.tangent, v.instance_index);
+#endif
+#ifdef VERTEX_COLORS
+    out.color = v.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = v.instance_index;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
+        v.instance_index, mesh_functions::get_world_from_local(v.instance_index)[3]);
+#endif
+    return out;
+}
 
 // -----------------------------------------------------------------------------
 // Time

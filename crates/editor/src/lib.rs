@@ -30,6 +30,7 @@ pub mod remote_core;
 pub mod remote_world;
 pub mod scene_watch;
 pub mod code_errors;
+pub mod render_errors;
 pub mod session;
 pub mod system_profiler;
 pub mod asset_preview;
@@ -202,7 +203,8 @@ impl Plugin for EditorPlugin {
             .add_systems(Last, material_ops::flush_material_edits)
             .add_systems(Update, session::track_window)
             .init_resource::<code_errors::CodeErrors>()
-            .add_systems(Update, code_errors::collect);
+            .add_systems(Update, code_errors::collect)
+            .insert_resource(render_errors::handler());
         if standalone {
             // Like Unity, the fixed loop (FixedUpdate and avian's physics sets) runs
             // only in Play: edit mode keeps virtual time running (shaders animate),

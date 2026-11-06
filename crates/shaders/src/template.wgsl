@@ -21,6 +21,10 @@
 //   finish(in, color)                 fog + tone mapping for custom-lit colors
 //   value_noise(p), fbm(p), hash_2d(p), hsv_to_rgb(h, s, v)
 //
+// To move vertices too (waves, wind, wobble), add a `@vertex` function that
+// returns displaced(v, offset) / displaced_world(v, offset); see
+// shaders/waves.wgsl in the sample project and docs/SHADERS.md.
+//
 // Inputs of this shader. Lines like these become named rows ("pulse speed")
 // at the top of the ShaderMaterial in the Inspector: a slot (color,
 // secondary_color, params.x..w, extra_params.x..w, or several letters such as
