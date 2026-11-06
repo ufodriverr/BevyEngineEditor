@@ -38,6 +38,9 @@ pub(super) fn side_panel(ui: &mut egui::Ui, st: &mut CodeState, indexer: Option<
                 .hint_text("🔍 Find symbol (Player, move_, Type::fn)")
                 .desired_width((ui.available_width() - 28.0).max(60.0)),
         );
+        if r.changed() {
+            st.refs = None;
+        }
         if r.lost_focus()
             && ui.input(|i| i.key_pressed(egui::Key::Enter))
             && let (Some(index), Some(&first)) = (index, st.results.first())
@@ -86,7 +89,9 @@ pub(super) fn side_panel(ui: &mut egui::Ui, st: &mut CodeState, indexer: Option<
     });
     ui.separator();
     let Some(index) = index else { return };
-    if st.query.trim().is_empty() && st.filter.is_none() {
+    if st.refs.is_some() {
+        super::references_panel(ui, st, index);
+    } else if st.query.trim().is_empty() && st.filter.is_none() {
         file_tree(ui, st, index);
     } else {
         search_results(ui, st, index);

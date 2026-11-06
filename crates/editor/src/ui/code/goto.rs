@@ -1,8 +1,13 @@
-//! Go to Definition in the Code tab: the name under the pointer or the text
-//! cursor, the hover card, the pick list for several declarations, and the
-//! jump (Back is `Act::Back` in the parent).
+//! Go to Definition and Find References in the Code tab: the name under the
+//! pointer or the text cursor, the hover card, the right-click menu, the pick
+//! list for several declarations, the jump (Back is `Act::Back` in the parent)
+//! and the side panel's list of references.
 
 use super::*;
+use crate::source_index::References;
+
+/// The most references one search lists.
+const REFS_LIMIT: usize = 2000;
 
 /// What a code view reports for Go to Definition.
 #[derive(Default)]
@@ -11,6 +16,28 @@ pub(super) struct NavIo {
     pub(super) hovered: Option<(String, egui::Rect)>,
     /// Ctrl+click or F12 on a name.
     pub(super) goto: Option<GotoReq>,
+    /// Right-click on a name (opens the name menu).
+    pub(super) menu: Option<GotoReq>,
+    /// Shift+F12 on a name.
+    pub(super) refs: Option<GotoReq>,
+}
+
+/// Find References results in the side panel.
+pub(super) struct RefsPanel {
+    pub(super) name: String,
+    /// The scan running on a background thread (in a Mutex: UI state must be Sync).
+    job: Option<std::sync::Mutex<std::sync::mpsc::Receiver<References>>>,
+    result: Option<References>,
+    /// File headers and references in list order (built once per result).
+    rows: Vec<RefRow>,
+}
+
+#[derive(Clone, Copy)]
+enum RefRow {
+    /// (file index, references in it)
+    File(u32, u32),
+    /// Index into the result's references.
+    Ref(u32),
 }
 
 /// Go to Definition of a name in the open file.
@@ -35,6 +62,20 @@ impl CodeState {
         let d = index.definitions(name, from);
         self.def_cache = Some((key.0, key.1, d.clone()));
         d
+    }
+
+    /// Start Find References for `name` on a background thread; the side panel
+    /// shows the list (replacing the file tree until it is closed).
+    pub(super) fn find_references(&mut self, index: std::sync::Arc<SourceIndex>, name: String) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let n = name.clone();
+        let started = std::thread::Builder::new()
+            .name("find-references".into())
+            .spawn(move || {
+                let _ = tx.send(crate::source_index::references(&index, &n, REFS_LIMIT));
+            })
+            .is_ok();
+        self.refs = Some(RefsPanel { name, job: started.then(|| std::sync::Mutex::new(rx)), result: None, rows: Vec::new() });
     }
 }
 
@@ -116,13 +157,47 @@ pub(super) fn definition_ui(ui: &mut egui::Ui, st: &mut CodeState, index: &Sourc
                             ui.label(egui::RichText::new(l).small());
                         }
                         let more = if defs.len() > 1 { format!("  ·  {} definitions", defs.len()) } else { String::new() };
-                        ui.weak(format!("Ctrl+click to go there{more}"));
+                        ui.weak(format!("Ctrl+click to go there · right-click for references{more}"));
                     });
                 });
         }
     }
+    // Right-click on a name: Go to Definition / Find References.
+    let mut goto = nav.goto;
+    if let Some(req) = nav.refs {
+        st.refs_request = Some(req.name);
+    }
+    let menu_opened_now = nav.menu.is_some();
+    if let Some(req) = nav.menu {
+        st.name_menu = Some(req);
+    }
+    if let Some(req) = st.name_menu.clone() {
+        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let has_def = !st.definitions(index, &req.name, from).is_empty();
+        let (pos, pivot) = beside(&ctx, req.rect);
+        let shown = egui::Area::new(egui::Id::new("name_menu")).order(egui::Order::Foreground).fixed_pos(pos).pivot(pivot).show(&ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(230.0);
+                ui.weak(&req.name);
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                if ui.add_enabled(has_def, egui::Button::new("Go to Definition").shortcut_text("F12")).clicked() {
+                    goto = Some(req.clone());
+                    close = true;
+                }
+                if ui.add(egui::Button::new("Find References").shortcut_text("Shift+F12")).clicked() {
+                    st.refs_request = Some(req.name.clone());
+                    close = true;
+                }
+                });
+            });
+        });
+        let clicked_outside = !menu_opened_now && ui.input(|i| i.pointer.any_click()) && !shown.response.contains_pointer();
+        if close || clicked_outside {
+            st.name_menu = None;
+        }
+    }
     let mut opened_now = false;
-    if let Some(req) = nav.goto {
+    if let Some(req) = goto {
         let defs = st.definitions(index, &req.name, from);
         opened_now = defs.len() > 1;
         match defs.len() {
@@ -170,6 +245,146 @@ fn beside(ctx: &egui::Context, name: egui::Rect) -> (egui::Pos2, egui::Align2) {
     } else {
         (name.left_top() - egui::vec2(0.0, 4.0), egui::Align2::LEFT_BOTTOM)
     }
+}
+
+/// The side panel's Find References list, grouped by file; a click opens the line.
+pub(super) fn references_panel(ui: &mut egui::Ui, st: &mut CodeState, index: &SourceIndex) {
+    let mut close = false;
+    let mut target: Option<(PathBuf, usize)> = None;
+    if let Some(panel) = st.refs.as_mut() {
+        if let Some(job) = &panel.job {
+            let got = job.lock().map_or(Err(std::sync::mpsc::TryRecvError::Disconnected), |rx| rx.try_recv());
+            match got {
+                Ok(r) => {
+                    panel.rows = ref_rows(&r);
+                    panel.result = Some(r);
+                    panel.job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(50)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => panel.job = None,
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("References to {}", panel.name)).strong());
+            if panel.job.is_some() {
+                ui.spinner();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.small_button("✖").on_hover_text("Close (back to the file tree)").clicked();
+            });
+        });
+        match &panel.result {
+            Some(r) => {
+                let more = if r.truncated { " (stopped at the limit)" } else { "" };
+                ui.weak(format!("{} in {} file(s){more}", r.refs.len(), r.files)).on_hover_text(
+                    "Whole-word matches outside comments and strings, in the indexed folders. By name only (no type \
+                     checking), so other items with the same name are listed too. ◆ marks a declaration.",
+                );
+            }
+            None if panel.job.is_some() => {
+                ui.weak("Searching…");
+            }
+            None => {
+                ui.weak("The search could not run.");
+            }
+        }
+        ui.separator();
+        if let Some(r) = &panel.result {
+            if r.refs.is_empty() {
+                ui.weak("No uses outside comments and strings.");
+            } else {
+                target = refs_list(ui, index, &panel.name, r, &panel.rows);
+            }
+        }
+    }
+    if close {
+        st.refs = None;
+    }
+    if let Some((to, line)) = target {
+        let from_line = st.open.as_ref().and_then(|o| o.highlight).map_or(1, |l| l + 1);
+        st.act(Act::Jump { to, line, from_line });
+    }
+}
+
+/// File headers followed by their references.
+fn ref_rows(r: &References) -> Vec<RefRow> {
+    let mut rows = Vec::with_capacity(r.refs.len() + r.files);
+    let mut i = 0;
+    while i < r.refs.len() {
+        let file = r.refs[i].file;
+        let n = r.refs[i..].iter().take_while(|x| x.file == file).count();
+        rows.push(RefRow::File(file, n as u32));
+        rows.extend((i..i + n).map(|k| RefRow::Ref(k as u32)));
+        i += n;
+    }
+    rows
+}
+
+/// The rows (only the visible ones are laid out). Returns the clicked file and line.
+fn refs_list(ui: &mut egui::Ui, index: &SourceIndex, name: &str, r: &References, rows: &[RefRow]) -> Option<(PathBuf, usize)> {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+    let mono = egui::FontId::monospace(mono.size * 0.92);
+    let row_h = ui.spacing().interact_size.y;
+    let (normal, weak, strong, link) = (ui.visuals().text_color(), ui.visuals().weak_text_color(), ui.visuals().strong_text_color(), ui.visuals().hyperlink_color);
+    let name_len = name.chars().count();
+    let mut clicked = None;
+    egui::ScrollArea::vertical().id_salt("code_refs").auto_shrink([false, false]).show_rows(ui, row_h, rows.len(), |ui, range| {
+        for row in &rows[range] {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::click());
+            let painter = ui.painter_at(rect);
+            let y = rect.center().y;
+            match *row {
+                RefRow::File(f, n) => {
+                    let file = &index.files[f as usize];
+                    let shown = painter.text(egui::pos2(rect.left() + 2.0, y), egui::Align2::LEFT_CENTER, format!("📄 {}", file_name(&file.rel)), body.clone(), strong);
+                    let dir = file.rel.rsplit_once('/').map_or("", |(d, _)| d);
+                    painter.text(egui::pos2(shown.right() + 6.0, y), egui::Align2::LEFT_CENTER, format!("{n}  ·  {dir}"), egui::FontId::proportional(body.size * 0.85), weak);
+                    resp.on_hover_text(&file.rel);
+                }
+                RefRow::Ref(k) => {
+                    let rf = &r.refs[k as usize];
+                    if resp.hovered() {
+                        painter.rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    }
+                    if rf.declaration {
+                        painter.text(egui::pos2(rect.left() + 6.0, y), egui::Align2::LEFT_CENTER, "◆", mono.clone(), kind_color(SymbolKind::Struct));
+                    }
+                    painter.text(egui::pos2(rect.left() + 52.0, y), egui::Align2::RIGHT_CENTER, rf.line.to_string(), mono.clone(), weak);
+                    let job = snippet_job(&rf.text, rf.text_col as usize, name_len, &mono, normal, link);
+                    let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
+                    painter.galley(egui::pos2(rect.left() + 60.0, y - galley.size().y / 2.0), galley, normal);
+                    let file = &index.files[rf.file as usize];
+                    if resp.on_hover_text(format!("{}:{}{}", file.rel, rf.line, if rf.declaration { " (declaration)" } else { "" })).clicked() {
+                        clicked = Some((file.path.clone(), rf.line as usize));
+                    }
+                }
+            }
+        }
+    });
+    clicked
+}
+
+/// A reference's line with the name underlined; a long lead-in is cut so the
+/// name stays in view in the narrow panel.
+fn snippet_job(text: &str, at: usize, len: usize, font: &egui::FontId, normal: egui::Color32, hl: egui::Color32) -> egui::text::LayoutJob {
+    const LEAD: usize = 14;
+    let mut chars: Vec<char> = text.chars().collect();
+    let mut at = at.min(chars.len());
+    if at > LEAD + 2 {
+        let cut = at - LEAD;
+        chars = std::iter::once('…').chain(chars[cut..].iter().copied()).collect();
+        at = at - cut + 1;
+    }
+    let end = (at + len).min(chars.len());
+    let part = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&part(0, at), 0.0, egui::TextFormat::simple(font.clone(), normal));
+    let mut name = egui::TextFormat::simple(font.clone(), hl);
+    name.underline = egui::Stroke::new(1.0_f32, hl);
+    job.append(&part(at, end), 0.0, name);
+    job.append(&part(end, chars.len()), 0.0, egui::TextFormat::simple(font.clone(), normal));
+    job
 }
 
 #[cfg(test)]

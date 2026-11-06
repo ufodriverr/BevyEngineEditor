@@ -258,9 +258,10 @@ Files: `ui/mod.rs` holds the UI state, dock layout and the UI system;
 `bars.rs` (menu bar, toolbar, status bar), `dialogs.rs`, `actions.rs` (shared
 selection / scene actions) and `commands.rs` sit next to one module per panel.
 `ui/code/` splits the Code tab into `browser.rs` (symbol search, file tree),
-`text_view.rs` (read-only and editable views), `goto.rs` (Go to Definition:
-the name under the pointer, the hover card, the pick list; lookups ranked by
-`SourceIndex::definitions`), `debugger_view.rs` and
+`text_view.rs` (read-only and editable views), `goto.rs` (Go to Definition and
+Find References: the name under the pointer, the hover card, the name menu, the
+pick list and the references list; lookups ranked by `SourceIndex::definitions`,
+uses found by `source_index::references` on a thread), `debugger_view.rs` and
 `links.rs` (jump-to-source buttons for other panels); `ui/inspector/` into the
 cards (`mod.rs`), `fields.rs`, `add_component.rs` and `asset_view.rs`. In the
 scripting crate, `lib.rs` has the components, the plugin and the script host,

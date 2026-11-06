@@ -6,7 +6,7 @@ description = "Unity-like editor for Bevy 0.19: standalone scene editor, or atta
 
 [dependencies]
 # `trace`: per-system spans for the Profiler's system table (system_profiler.rs).
-bevy = { workspace = true, features = ["2d", "3d", "bevy_remote", "trace"] }
+bevy = { workspace = true, features = ["2d", "3d", "ui", "bevy_remote", "trace"] }
 bevy_egui = { workspace = true }
 bevy-inspector-egui = { workspace = true }
 egui_dock = { workspace = true }
