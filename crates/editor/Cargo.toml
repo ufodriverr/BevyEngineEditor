@@ -10,6 +10,8 @@ bevy = { workspace = true, features = ["2d", "3d", "bevy_remote", "trace"] }
 bevy_egui = { workspace = true }
 bevy-inspector-egui = { workspace = true }
 egui_dock = { workspace = true }
+# Asset thumbnails (thumbnails.rs); the same version and features Bevy already builds.
+image = { version = "0.25", default-features = false, features = ["png"] }
 transform-gizmo-egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

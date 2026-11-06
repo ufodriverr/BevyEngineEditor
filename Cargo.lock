@@ -2884,6 +2884,7 @@ dependencies = [
  "editor_runtime",
  "editor_shaders",
  "egui_dock",
+ "image",
  "ron",
  "serde",
  "serde_json",
