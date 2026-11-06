@@ -92,6 +92,9 @@ tests (`cargo test --workspace`) and the API smoke test
   the call hint and `editor.script_api`: a names table next to the
   registrations (`api.rs`, `physics.rs`); a test fails when a function with
   arguments has no names or a row matches no function.
+- Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
+  s4league 212, dmon 104) are split by the module each system is defined in,
+  biggest first; `editor.code_map` systems carry their `module`.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,
