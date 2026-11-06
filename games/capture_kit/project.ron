@@ -1,6 +1,6 @@
 (
-    name: "capture_kit",
-    startup_scene: "scenes/island.scn.ron",
+    name: "Capture Kit",
+    startup_scene: "scenes/main.scn.ron",
     window_width: 1280,
     window_height: 720,
 )

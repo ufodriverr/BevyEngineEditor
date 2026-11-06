@@ -259,6 +259,29 @@ pub fn save_scene_to_string(world: &mut World) -> Result<String, String> {
     serialize_entities(world, &entities)
 }
 
+/// The scene entities that belong in the scene file: all of them, except what
+/// a ported game's code built at start-up ([`crate::game_code::GameSpawned`]).
+pub fn collect_file_entities(world: &mut World) -> Vec<Entity> {
+    let all = collect_scene_entities(world);
+    let mut game = world.query_filtered::<(), With<crate::game_code::GameSpawned>>();
+    if game.iter(world).next().is_none() {
+        return all;
+    }
+    all.into_iter().filter(|e| world.get::<crate::game_code::GameSpawned>(*e).is_none()).collect()
+}
+
+/// The text of the scene file for an editor snapshot: the snapshot itself,
+/// or without what the game's code built when there is such a thing.
+pub fn file_text(world: &mut World, snapshot: &crate::snapshot::Snapshot) -> Result<String, String> {
+    let mut game = world.query_filtered::<(), With<crate::game_code::GameSpawned>>();
+    if game.iter(world).next().is_none() {
+        return Ok(snapshot.text());
+    }
+    crate::prefab_overrides::refresh(world);
+    let entities = collect_file_entities(world);
+    serialize_entities(world, &entities)
+}
+
 /// Serialize the given entities (in order) to a RON string.
 pub fn serialize_entities(world: &World, entities: &[Entity]) -> Result<String, String> {
     let dyn_world = build_dynamic_world(world, entities);
@@ -320,9 +343,10 @@ pub fn parse_scene_with(
     seed.deserialize(&mut de).map_err(|e| format!("scene parse error: {e}"))
 }
 
-/// Despawn every scene entity.
+/// Despawn every scene entity (what a ported game's code built stays, see
+/// [`crate::game_code::GameSpawned`]).
 pub fn clear_scene(world: &mut World) {
-    let entities = collect_scene_entities(world);
+    let entities = collect_file_entities(world);
     for e in entities.into_iter().rev() {
         if let Ok(ec) = world.get_entity_mut(e) {
             ec.despawn();

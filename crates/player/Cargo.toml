@@ -3,6 +3,9 @@ name = "player"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "bevy-player"
 path = "src/main.rs"

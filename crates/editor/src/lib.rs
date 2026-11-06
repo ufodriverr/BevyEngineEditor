@@ -244,7 +244,11 @@ impl Plugin for EditorPlugin {
 
         app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid));
         if standalone {
-            app.add_systems(PostStartup, (load_startup_scene, session::restore_session).chain());
+            // After a ported game's Startup world is marked (game_code::mark_game_spawned).
+            app.add_systems(
+                PostStartup,
+                (load_startup_scene, session::restore_session).chain().after(editor_runtime::game_code::mark_game_spawned),
+            );
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }

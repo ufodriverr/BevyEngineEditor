@@ -1,0 +1,17 @@
+[package]
+name = "ck_core"
+description = "Capture Kit core without Bevy: content loading, rules (capture, stats, damage, experience), inventory."
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+ron = { workspace = true }
+rand_core = "0.10"
+rand_chacha = "0.10.0"
+anyhow = "1"
+
+[lints.rust]
+unsafe_code = "forbid"

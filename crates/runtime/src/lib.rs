@@ -13,6 +13,7 @@
 //! ```
 
 pub mod components;
+pub mod game_code;
 pub mod material_asset;
 pub mod named_fields;
 pub mod play;
@@ -29,6 +30,7 @@ pub mod sync;
 use bevy::prelude::*;
 
 pub use components::*;
+pub use game_code::GameAppExt;
 pub use material_asset::{MaterialAsset, SharedMaterial};
 pub use named_fields::{NamedField, NamedFields, ReflectNamedFields};
 pub use script_params::{ParamValue, ScriptParam, ScriptParams};
@@ -132,6 +134,14 @@ impl Plugin for RuntimePlugin {
         .add_systems(Update, prefab_overrides::protect_added_on_reload)
         // Camera activity must change before PostUpdate (see update_game_camera_activity).
         .add_systems(Update, update_game_camera_activity.in_set(RuntimeSystems::Sync))
+        // A ported game's own cameras and UI (only with game code, see game_code.rs).
+        .add_systems(
+            PostUpdate,
+            (game_code::adopt_game_cameras, game_code::route_game_ui)
+                .chain()
+                .before(sync_game_cameras)
+                .run_if(resource_exists::<game_code::GameResources>),
+        )
         .add_systems(
             Update,
             (
