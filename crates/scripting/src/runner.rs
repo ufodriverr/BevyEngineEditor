@@ -1,0 +1,361 @@
+//! The per-frame loop: run each playing entity's `start` / `update` /
+//! `on_message`, apply what the scripts changed, and the Inspector's variable text.
+
+use super::*;
+
+pub(super) fn has_fn(ast: &AST, name: &str) -> bool {
+    ast.iter_functions().any(|f| f.name == name)
+}
+
+/// Exclusive system: run every script once per frame.
+pub fn run_scripts(world: &mut World) {
+    let root = world.resource::<ScriptRoot>().0.clone();
+    let (now, dt) = {
+        let t = world.resource::<Time>();
+        (t.elapsed_secs_f64(), t.delta_secs_f64())
+    };
+
+    // Scripted entities (add instance state where missing).
+    let mut q = world.query_filtered::<(Entity, &Script, Option<&ScriptInstance>), Without<EditorOnly>>();
+    let scripted: Vec<(Entity, String, bool)> =
+        q.iter(world).map(|(e, s, i)| (e, s.path.trim().to_string(), i.is_some())).collect();
+    let script_params: HashMap<u64, editor_runtime::ScriptParams> = q
+        .iter(world)
+        .filter(|(_, s, _)| !s.params.0.is_empty())
+        .map(|(e, s, _)| (e.to_bits(), s.params.clone()))
+        .collect();
+    if scripted.is_empty() {
+        return;
+    }
+    for (e, _, has_instance) in &scripted {
+        if !has_instance {
+            world.entity_mut(*e).insert(ScriptInstance::default());
+        }
+    }
+
+    // Snapshot the world for scripts.
+    world.resource_scope::<ScriptHost, _>(|world, mut host| {
+        // Compile first, so we know which physics data the scripts need.
+        #[cfg(feature = "physics")]
+        let needs_colliders = scripted.iter().any(|(_, path, _)| {
+            !path.is_empty() && host.ast(&root, path, now).is_ok() && host.raycast_paths.contains(path)
+        });
+        #[cfg(feature = "physics")]
+        let collisions = physics::collect_collisions(world);
+        let play_time = now - *host.play_start.get_or_insert(now);
+        // Breakpoints are armed while some are set and no trace is being looked at.
+        {
+            let bps = world.get_resource::<ScriptBreakpoints>().map(|b| b.all()).unwrap_or_default();
+            let looking = world.get_resource::<ScriptDebugSession>().is_some_and(|s| s.trace.is_some());
+            let mut g = debug::dlock(&host.dbg);
+            g.armed = !bps.is_empty() && !looking;
+            g.breakpoints = bps;
+            g.recording = None;
+        }
+        let mut hit: Option<ScriptTrace> = None;
+        {
+            let mut ctx = lock(&host.ctx);
+            ctx.entities.clear();
+            ctx.destroy.clear();
+            ctx.spawns.clear();
+            ctx.next_pending = PENDING_BASE;
+            ctx.time = now;
+            ctx.dt = dt;
+            ctx.component_ops.clear();
+            ctx.messages.clear();
+            ctx.play_time = play_time;
+            ctx.params = script_params;
+            let mut q = world.query_filtered::<
+                (Entity, Option<&Name>, &Transform, Option<&GlobalTransform>, Option<&MaterialSpec>, Option<&Visibility>),
+                Without<EditorOnly>,
+            >();
+            for (e, name, t, gt, mat, vis) in q.iter(world) {
+                ctx.entities.insert(
+                    e.to_bits(),
+                    EntityData {
+                        name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
+                        transform: *t,
+                        world_position: gt.map(|g| g.translation()).unwrap_or(t.translation),
+                        color: mat.map(|m| m.base_color),
+                        visible: vis.is_none_or(|v| *v != Visibility::Hidden),
+                        ..default()
+                    },
+                );
+            }
+            let keys = world.resource::<ButtonInput<KeyCode>>();
+            ctx.keys_down = keys.get_pressed().map(|k| format!("{k:?}")).collect();
+            ctx.keys_just = keys.get_just_pressed().map(|k| format!("{k:?}")).collect();
+            let mouse = world.resource::<ButtonInput<MouseButton>>();
+            ctx.mouse_down = mouse.get_pressed().map(|b| format!("{b:?}")).collect();
+            ctx.mouse_just = mouse.get_just_pressed().map(|b| format!("{b:?}")).collect();
+            // Per-entity variables live in ScriptInstance.
+            ctx.vars.clear();
+            for (e, _, _) in &scripted {
+                if let Some(inst) = world.get::<ScriptInstance>(*e) {
+                    ctx.vars.insert(e.to_bits(), inst.vars.clone());
+                }
+            }
+            #[cfg(feature = "physics")]
+            physics::snapshot(world, &mut ctx, needs_colliders);
+        }
+
+        // Run scripts.
+        let mut started_now: Vec<Entity> = Vec::new();
+        let mut frame_errors: HashMap<Entity, String> = HashMap::new();
+        let mut frame_costs: HashMap<Entity, f32> = HashMap::new();
+        for (e, path, _) in &scripted {
+            if path.is_empty() {
+                continue;
+            }
+            let ast = match host.ast(&root, path, now) {
+                Ok(a) => a,
+                Err(msg) => {
+                    frame_errors.insert(*e, msg.clone());
+                    host.log_error_once(path, msg);
+                    continue;
+                }
+            };
+            let timer = std::time::Instant::now();
+            let (started, loaded_path) = world
+                .get::<ScriptInstance>(*e)
+                .map(|i| (i.started, i.loaded_path.clone()))
+                .unwrap_or_default();
+            let started = started && loaded_path == *path;
+            {
+                let mut g = lock(&host.ctx);
+                g.current_script = path.clone();
+                g.current_entity = e.to_bits();
+            }
+            let mut this = Dynamic::from(ScriptEntity { id: e.to_bits() });
+            let mut scope = Scope::new();
+            // Scripts may read components through this while they run.
+            lock(&host.ctx).world = Some(components::WorldPtr(&*world as *const World));
+            // Messages sent to this entity last frame.
+            if let Some(inbox) = host.inbox.remove(&e.to_bits())
+                && has_fn(&ast, "on_message")
+            {
+                for (name, data, sender) in inbox {
+                    let sender = Dynamic::from(ScriptEntity { id: sender });
+                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
+                    let args = (Dynamic::from(ImmutableString::from(name)), data, sender);
+                    host.begin_call("on_message");
+                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "on_message", args) {
+                        let msg = format!("{path}: on_message(): {er}");
+                        frame_errors.insert(*e, msg.clone());
+                        host.log_error_once(&format!("{path}#on_message"), msg);
+                    }
+                    host.end_call(&mut hit);
+                }
+            }
+            if !started {
+                started_now.push(*e);
+                if has_fn(&ast, "start") {
+                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
+                    host.begin_call("start");
+                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "start", ()) {
+                        let msg = format!("{path}: start(): {er}");
+                        frame_errors.insert(*e, msg.clone());
+                        host.log_error_once(&format!("{path}#start"), msg);
+                    }
+                    host.end_call(&mut hit);
+                }
+            }
+            if has_fn(&ast, "update") {
+                let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
+                host.begin_call("update");
+                if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "update", (dt,)) {
+                    let msg = format!("{path}: update(): {er}");
+                    frame_errors.insert(*e, msg.clone());
+                    host.log_error_once(&format!("{path}#update"), msg);
+                }
+                host.end_call(&mut hit);
+            }
+            #[cfg(feature = "physics")]
+            if let Some(list) = collisions.get(e) {
+                for (other, trigger) in list {
+                    let f = if *trigger { "on_trigger" } else { "on_collision" };
+                    if !has_fn(&ast, f) {
+                        continue;
+                    }
+                    let other = Dynamic::from(ScriptEntity { id: other.to_bits() });
+                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
+                    host.begin_call(f);
+                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, f, (other,)) {
+                        let msg = format!("{path}: {f}(): {er}");
+                        frame_errors.insert(*e, msg.clone());
+                        host.log_error_once(&format!("{path}#{f}"), msg);
+                    }
+                    host.end_call(&mut hit);
+                }
+            }
+            frame_costs.insert(*e, timer.elapsed().as_secs_f32() * 1000.0);
+        }
+
+        // Apply results.
+        let ctx_arc = host.ctx.clone();
+        let mut ctx = lock(&ctx_arc);
+        ctx.world = None;
+        // Messages are delivered next frame (u64::MAX = every scripted entity).
+        host.inbox.clear();
+        for (target, name, data, sender) in std::mem::take(&mut ctx.messages) {
+            if target == u64::MAX {
+                for (e, _, _) in &scripted {
+                    host.inbox.entry(e.to_bits()).or_default().push((name.clone(), data.clone(), sender));
+                }
+            } else {
+                host.inbox.entry(target).or_default().push((name, data, sender));
+            }
+        }
+        for (e, path, _) in &scripted {
+            if let Some(mut inst) = world.get_mut::<ScriptInstance>(*e) {
+                if let Some(vars) = ctx.vars.remove(&e.to_bits()) {
+                    inst.vars = vars;
+                }
+                if started_now.contains(e) {
+                    inst.started = true;
+                    inst.loaded_path = path.clone();
+                }
+            }
+        }
+        // Live script state for the Inspector.
+        for (e, cost) in frame_costs {
+            let avg = host.cost_ms.entry(e).or_insert(cost);
+            *avg = *avg * 0.9 + cost * 0.1;
+        }
+        for (e, _, _) in &scripted {
+            match frame_errors.remove(e) {
+                Some(msg) => {
+                    host.entity_errors.insert(*e, msg);
+                }
+                None => {
+                    host.entity_errors.remove(e);
+                }
+            }
+        }
+        if now - host.state_refreshed >= 0.25 || now < host.state_refreshed {
+            host.state_refreshed = now;
+            for (e, _, _) in &scripted {
+                let variables =
+                    world.get::<ScriptInstance>(*e).map(|i| format_vars(&i.vars, &ctx.entities)).unwrap_or_default();
+                let state = ScriptState {
+                    variables,
+                    last_error: host.entity_errors.get(e).cloned().unwrap_or_default(),
+                    cpu_ms: host.cost_ms.get(e).copied().unwrap_or_default(),
+                };
+                if let Ok(mut ec) = world.get_entity_mut(*e) {
+                    ec.insert(state);
+                }
+            }
+        }
+        let mut spawned: HashMap<u64, Entity> = HashMap::new();
+        let spawns = std::mem::take(&mut ctx.spawns);
+        for req in spawns {
+            let data = ctx.entities.get(&req.pending_id).cloned().unwrap_or_default();
+            let mut ec = world.spawn((Name::new(data.name.clone()), data.transform, Visibility::default()));
+            let kind = req.kind.to_ascii_lowercase();
+            if let Some(p) = MeshPrimitive::from_name(&kind) {
+                ec.insert((p, MaterialSpec { base_color: data.color.unwrap_or(Color::srgb(0.8, 0.8, 0.8)), ..default() }));
+            } else if kind.ends_with(".glb") || kind.ends_with(".gltf") {
+                ec.insert(editor_runtime::GltfModel { path: req.kind.clone(), scene: 0 });
+            }
+            spawned.insert(req.pending_id, ec.id());
+        }
+        for (id, data) in ctx.entities.iter() {
+            let entity = match spawned.get(id) {
+                Some(e) => *e,
+                None => match Entity::try_from_bits(*id) {
+                    Some(e) => e,
+                    None => continue,
+                },
+            };
+            let Ok(mut ec) = world.get_entity_mut(entity) else { continue };
+            if data.dirty_transform
+                && let Some(mut t) = ec.get_mut::<Transform>()
+            {
+                *t = data.transform;
+            }
+            if data.dirty_color
+                && let (Some(c), Some(mut m)) = (data.color, ec.get_mut::<MaterialSpec>())
+            {
+                m.base_color = c;
+            }
+            if data.dirty_visible
+                && let Some(mut v) = ec.get_mut::<Visibility>()
+            {
+                *v = if data.visible { Visibility::Inherited } else { Visibility::Hidden };
+            }
+        }
+        #[cfg(feature = "physics")]
+        physics::apply(world, &mut ctx, &spawned);
+        let ops: Vec<(Entity, components::ComponentOp)> = std::mem::take(&mut ctx.component_ops)
+            .into_iter()
+            .filter_map(|(id, op)| spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)).map(|e| (e, op)))
+            .collect();
+        let destroy = std::mem::take(&mut ctx.destroy);
+        let events = std::mem::take(&mut ctx.events);
+        drop(ctx);
+        components::apply_ops(world, ops);
+        if let Some(trace) = hit {
+            let at = trace.steps.first().map_or(0, |s| s.line);
+            info!(target: "script", "breakpoint: {}:{at} in {}() on {} (game paused)", trace.script, trace.call, trace.entity_name);
+            world.resource_mut::<ScriptDebugSession>().start(trace);
+            world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Paused);
+        }
+        for (sender, name, data) in events {
+            if let Some(entity) = Entity::try_from_bits(sender) {
+                world.write_message(ScriptEvent { entity, name, data });
+            }
+        }
+        for id in destroy {
+            let entity = spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id));
+            if let Some(e) = entity
+                && let Ok(ec) = world.get_entity_mut(e)
+            {
+                ec.despawn();
+            }
+        }
+    });
+}
+
+pub(super) fn reset_scripts(
+    mut commands: Commands,
+    q: Query<Entity, Or<(With<ScriptInstance>, With<ScriptState>)>>,
+    mut host: ResMut<ScriptHost>,
+) {
+    for e in &q {
+        commands.entity(e).remove::<(ScriptInstance, ScriptState)>();
+    }
+    host.errors_logged.clear();
+    host.cost_ms.clear();
+    host.entity_errors.clear();
+    host.state_refreshed = f64::NEG_INFINITY;
+    host.inbox.clear();
+    host.play_start = None;
+}
+
+/// `name = value` lines for the Inspector (sorted by name).
+pub(super) fn format_vars(vars: &Map, entities: &HashMap<u64, EntityData>) -> String {
+    let mut lines: Vec<String> = vars.iter().map(|(k, v)| format!("{k} = {}", format_value(v, entities))).collect();
+    lines.sort();
+    lines.join("\n")
+}
+
+pub(super) fn format_value(v: &Dynamic, entities: &HashMap<u64, EntityData>) -> String {
+    if let Some(v) = v.clone().try_cast::<Vec3>() {
+        return format!("vec3({:.2}, {:.2}, {:.2})", v.x, v.y, v.z);
+    }
+    if let Some(e) = v.clone().try_cast::<ScriptEntity>() {
+        return match entities.get(&e.id) {
+            Some(d) => format!("entity \"{}\"", d.name),
+            None => "entity (gone)".into(),
+        };
+    }
+    if let Ok(f) = v.as_float() {
+        return format!("{f:.3}");
+    }
+    let mut s = v.to_string();
+    if s.chars().count() > 80 {
+        s = s.chars().take(77).collect::<String>() + "...";
+    }
+    s
+}

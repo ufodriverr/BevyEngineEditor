@@ -1,0 +1,63 @@
+//! Jump-to-source links used by the Inspector, Systems and Resources panels.
+
+use super::*;
+
+pub(super) fn current_index(world: &World) -> Option<std::sync::Arc<SourceIndex>> {
+    world.get_resource::<SourceIndexer>()?.index()
+}
+
+/// The current source index (None while the first build is running).
+pub fn index(world: &World) -> Option<std::sync::Arc<SourceIndex>> {
+    current_index(world)
+}
+
+/// The type definition for a type path; for `Outer<Inner>` types defined outside
+/// the indexed code (e.g. `State<Screen>`), the generic arguments are tried.
+pub fn lookup_type<'a>(index: &'a SourceIndex, type_path: &str) -> Option<&'a Symbol> {
+    if let Some(s) = index.find_type(type_path) {
+        return Some(s);
+    }
+    let (a, z) = (type_path.find('<')?, type_path.rfind('>')?);
+    if z <= a {
+        return None;
+    }
+    type_path[a + 1..z].split(',').find_map(|part| lookup_type(index, part.trim()))
+}
+
+pub(super) fn link_button(ui: &mut egui::Ui, icon: &str, index: &SourceIndex, sym: &Symbol, what: &str) -> bool {
+    ui.small_button(icon)
+        .on_hover_ui(|ui| {
+            ui.weak(what);
+            symbol_tooltip(ui, index, sym);
+        })
+        .clicked()
+}
+
+/// "📄" button opening the definition of a component / resource / state type (nothing if not indexed).
+pub fn type_link(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
+    let Some(index) = current_index(world) else { return };
+    let Some(sym) = lookup_type(&index, type_path) else { return };
+    if link_button(ui, "📄", &index, sym, "Definition — click to open in the Code tab") {
+        request_open(world, index.file(sym).path.clone(), sym.line as usize);
+    }
+}
+
+/// "📄" (fn definition) and "⚙" (the `add_systems` line registering it) buttons for a system name.
+pub fn system_links(ui: &mut egui::Ui, world: &mut World, system_name: &str) {
+    let Some(index) = current_index(world) else { return };
+    let mut target = None;
+    if let Some(f) = index.find_fn(system_name)
+        && link_button(ui, "📄", &index, f, "System fn — click to open in the Code tab")
+    {
+        target = Some((index.file(f).path.clone(), f.line as usize));
+    }
+    for r in index.find_system_registrations(system_name).into_iter().take(3) {
+        let what = format!("Registered in {} — click to open the add_systems line", r.container);
+        if link_button(ui, "⚙", &index, r, &what) {
+            target = Some((index.file(r).path.clone(), r.line as usize));
+        }
+    }
+    if let Some((p, l)) = target {
+        request_open(world, p, l);
+    }
+}

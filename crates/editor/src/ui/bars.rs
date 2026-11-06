@@ -1,0 +1,223 @@
+//! The menu bar, toolbar (tools, Play / Pause / Step, Scene / Game view) and
+//! status bar.
+
+use super::*;
+
+pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    use commands::{Cmd, menu_item};
+    let standalone = world.resource::<EditorState>().mode.is_standalone();
+
+    egui::MenuBar::new().ui(ui, |ui| {
+        ui.menu_button("File", |ui| {
+            if standalone {
+                for cmd in [Cmd::NewScene, Cmd::OpenScene, Cmd::Save, Cmd::SaveAs] {
+                    menu_item(ui, world, s, cmd);
+                }
+                ui.separator();
+                for cmd in [Cmd::SetStartupScene, Cmd::BuildGame, Cmd::OpenProjectFolder] {
+                    menu_item(ui, world, s, cmd);
+                }
+                ui.separator();
+            }
+            menu_item(ui, world, s, Cmd::Exit);
+        });
+        ui.menu_button("Edit", |ui| {
+            menu_item(ui, world, s, Cmd::Undo);
+            menu_item(ui, world, s, Cmd::Redo);
+            ui.separator();
+            for cmd in [Cmd::Duplicate, Cmd::Delete, Cmd::Rename, Cmd::Frame, Cmd::SelectAll] {
+                menu_item(ui, world, s, cmd);
+            }
+            ui.separator();
+            menu_item(ui, world, s, Cmd::Search);
+        });
+        if standalone {
+            ui.menu_button("GameObject", |ui| {
+                create_menu(ui, s, None);
+            });
+        }
+        ui.menu_button("Window", |ui| {
+            for tab in [
+                EditorTab::Scene,
+                EditorTab::Hierarchy,
+                EditorTab::Inspector,
+                EditorTab::Assets,
+                EditorTab::Console,
+                EditorTab::Systems,
+                EditorTab::Resources,
+                EditorTab::Profiler,
+                EditorTab::Code,
+                EditorTab::CodeMap,
+            ] {
+                // (The panel's own title and icon, not the command's.)
+                if ui.button(tab.title()).clicked() {
+                    commands::run(world, s, Cmd::Panel(tab));
+                }
+            }
+            ui.separator();
+            menu_item(ui, world, s, Cmd::ResetLayout);
+            if !standalone {
+                menu_item(ui, world, s, Cmd::ToggleEditor);
+            }
+            let mut st = world.resource_mut::<EditorState>();
+            ui.checkbox(&mut st.show_grid, "Show Grid");
+            ui.checkbox(&mut st.show_helpers, "Show Helpers (lights, cameras, selection)");
+            physics_colliders_checkbox(ui, world);
+        });
+        ui.menu_button("Help", |ui| {
+            if ui.button("Controls & Shortcuts").clicked() {
+                s.dialog = Dialog::Help;
+            }
+            if ui.button("About / LLM Control").clicked() {
+                s.dialog = Dialog::About;
+            }
+        });
+    });
+}
+
+/// "Show Physics Colliders": toggles `editor_physics::PhysicsDebugSettings::show_colliders`
+/// through reflection, so the editor doesn't depend on the physics crate (hidden when absent).
+pub(super) fn physics_colliders_checkbox(ui: &mut egui::Ui, world: &mut World) {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let Some(type_id) = registry.read().get_with_type_path("editor_physics::PhysicsDebugSettings").map(|r| r.type_id())
+    else {
+        return;
+    };
+    let Some(entity) = world.components().get_id(type_id).and_then(|id| world.resource_entities().get(id)) else {
+        return;
+    };
+    let Ok(mut value) = world.get_reflect_mut(entity, type_id) else { return };
+    if let Ok(show) = value.reflect_path_mut("show_colliders")
+        && let Some(show) = show.try_downcast_mut::<bool>()
+    {
+        ui.checkbox(show, "Show Physics Colliders");
+    }
+}
+
+/// "Create" menu entries (used by GameObject menu and hierarchy context menus).
+pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Entity>) {
+    let item = |ui: &mut egui::Ui, s: &mut EditorUiState, label: &str, kind: SpawnKind| {
+        if ui.button(label).clicked() {
+            s.queue(move |w| {
+                let e = ops::spawn_object(w, kind, None, None, parent);
+                w.resource_mut::<Selection>().set(e);
+                crate::history::commit(w, "Create");
+            });
+        }
+    };
+    item(ui, s, "Create Empty", SpawnKind::Empty);
+    ui.menu_button("3D Object", |ui| {
+        for name in ["Cube", "Sphere", "Plane", "Cylinder", "Capsule", "Cone", "Torus"] {
+            let kind = SpawnKind::from_name(name).unwrap();
+            item(ui, s, name, kind);
+        }
+    });
+    ui.menu_button("Light", |ui| {
+        item(ui, s, "Directional Light", SpawnKind::DirectionalLight);
+        item(ui, s, "Point Light", SpawnKind::PointLight);
+        item(ui, s, "Spot Light", SpawnKind::SpotLight);
+    });
+    item(ui, s, "Camera", SpawnKind::Camera);
+    item(ui, s, "Environment", SpawnKind::Environment);
+}
+
+pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    let standalone = world.resource::<EditorState>().mode.is_standalone();
+    ui.horizontal(|ui| {
+        {
+            let mut st = world.resource_mut::<EditorState>();
+            use commands::Cmd;
+            let ctx = ui.ctx().clone();
+            for (tool, label, tip) in [
+                (GizmoTool::Select, "🖱", commands::tip(&ctx, Cmd::ToolSelect)),
+                (GizmoTool::Translate, "↔", commands::tip(&ctx, Cmd::ToolMove)),
+                (GizmoTool::Rotate, "⟲", commands::tip(&ctx, Cmd::ToolRotate)),
+                (GizmoTool::Scale, "⛶", commands::tip(&ctx, Cmd::ToolScale)),
+            ] {
+                if ui.selectable_label(st.tool == tool, label).on_hover_text(tip).clicked() {
+                    st.tool = tool;
+                }
+            }
+            ui.separator();
+            let space = if st.local_space { "Local" } else { "Global" };
+            if ui.button(space).on_hover_text("Gizmo orientation (X)").clicked() {
+                st.local_space = !st.local_space;
+            }
+            ui.toggle_value(&mut st.snapping, "⊞ Snap").on_hover_text("Snap (hold Ctrl to toggle temporarily)");
+        }
+
+        // Play controls in the middle.
+        let running = playmode::is_running(world);
+        let sim = playmode::sim_state(world);
+        ui.add_space((ui.available_width() / 2.0 - 160.0).max(8.0));
+        let playing_color = egui::Color32::from_rgb(70, 130, 200);
+        if standalone {
+            let play_active = sim != SimulationState::Editing;
+            let play = egui::Button::new(if play_active { "⏹ Stop" } else { "▶ Play" })
+                .fill(if play_active { playing_color } else { ui.visuals().widgets.inactive.bg_fill });
+            let ctx = ui.ctx().clone();
+            if ui.add(play).on_hover_text(commands::tip(&ctx, commands::Cmd::PlayStop)).clicked() {
+                commands::run(world, s, commands::Cmd::PlayStop);
+            }
+            let paused = sim == SimulationState::Paused;
+            let pause = egui::Button::new("⏸ Pause").selected(paused);
+            if ui.add_enabled(commands::enabled(world, commands::Cmd::Pause), pause).on_hover_text(commands::tip(&ctx, commands::Cmd::Pause)).clicked() {
+                commands::run(world, s, commands::Cmd::Pause);
+            }
+            if ui.add_enabled(commands::enabled(world, commands::Cmd::Step), egui::Button::new("⏭ Step")).on_hover_text("Advance one frame").clicked() {
+                commands::run(world, s, commands::Cmd::Step);
+            }
+        } else {
+            let label = if running { "⏸ Pause Game" } else { "▶ Resume Game" };
+            if ui.add(egui::Button::new(label).selected(!running)).on_hover_text("Pause / resume virtual time").clicked() {
+                commands::run(world, s, commands::Cmd::Pause);
+            }
+            if ui.add_enabled(commands::enabled(world, commands::Cmd::Step), egui::Button::new("⏭ Step")).clicked() {
+                commands::run(world, s, commands::Cmd::Step);
+            }
+        }
+
+        ui.separator();
+        let mut st = world.resource_mut::<EditorState>();
+        let mut view = st.view;
+        ui.selectable_value(&mut view, ViewMode::Scene, "Scene view").on_hover_text("Free editor camera");
+        ui.selectable_value(&mut view, ViewMode::Game, "Game view").on_hover_text("The game's own camera");
+        st.view = view;
+    });
+}
+
+pub(super) fn status_bar(ui: &mut egui::Ui, world: &mut World, _s: &EditorUiState) {
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let fps = world
+        .get_resource::<bevy::diagnostic::DiagnosticsStore>()
+        .and_then(|d| d.get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FPS))
+        .and_then(|d| d.smoothed())
+        .unwrap_or(0.0);
+    let entity_count = world.entities().count_spawned();
+    let port = world.get_resource::<crate::remote::RemoteInfo>().map(|r| r.port);
+    let st = world.resource::<EditorState>();
+    let msg = st.status.as_ref().filter(|(_, t)| now - t < 8.0).map(|(m, _)| m.clone());
+    let scene = st.scene_name();
+    let dirty = world.resource::<History>().is_dirty();
+    ui.horizontal(|ui| {
+        if let Some(m) = msg {
+            ui.label(m);
+        } else {
+            ui.weak("Ready");
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.weak(format!("{fps:.0} FPS"));
+            ui.separator();
+            ui.weak(format!("{entity_count} entities"));
+            ui.separator();
+            if let Some(port) = port {
+                ui.label(egui::RichText::new(format!("● LLM API :{port}")).color(egui::Color32::from_rgb(120, 200, 140)))
+                    .on_hover_text(format!("Bevy Remote Protocol at http://127.0.0.1:{port} — see Help ▸ About / LLM Control"));
+                ui.separator();
+            }
+            if world.resource::<EditorState>().mode.is_standalone() {
+                ui.weak(format!("{scene}{}", if dirty { " *" } else { "" }));
+            }
+        });
+    });
+}

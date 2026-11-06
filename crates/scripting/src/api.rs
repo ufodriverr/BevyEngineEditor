@@ -1,0 +1,460 @@
+//! Everything a script can call: the Rhai engine with the entity API (`this.*`),
+//! math, input, spawning, messages, components and physics registered.
+
+use super::*;
+
+impl ScriptHost {
+    /// An engine with every script function registered (they share `ctx`).
+    pub(super) fn build_engine(ctx: &Shared) -> Engine {
+        let mut engine = Engine::new();
+        engine.set_max_operations(2_000_000);
+        engine.set_max_call_levels(64);
+        // Rhai's debug-build defaults (32 / 16) reject ordinary code such as a string
+        // interpolation inside two nested `if`s in a function.
+        engine.set_max_expr_depths(128, 128);
+        {
+            let c = ctx.clone();
+            engine.on_print(move |s| {
+                let script = lock(&c).current_script.clone();
+                info!(target: "script", "[{script}] {s}");
+            });
+            let c = ctx.clone();
+            engine.on_debug(move |s, _src, pos| {
+                let script = lock(&c).current_script.clone();
+                debug!(target: "script", "[{script}:{pos}] {s}");
+            });
+        }
+
+        // ---- Vec3 ---------------------------------------------------------
+        engine
+            .register_type_with_name::<Vec3>("Vec3")
+            .register_fn("vec3", |x: f64, y: f64, z: f64| Vec3::new(x as f32, y as f32, z as f32))
+            .register_fn("vec3", |x: i64, y: i64, z: i64| Vec3::new(x as f32, y as f32, z as f32))
+            .register_fn("vec3", |v: f64| Vec3::splat(v as f32))
+            .register_get_set("x", |v: &mut Vec3| v.x as f64, |v: &mut Vec3, x: f64| v.x = x as f32)
+            .register_get_set("y", |v: &mut Vec3| v.y as f64, |v: &mut Vec3, y: f64| v.y = y as f32)
+            .register_get_set("z", |v: &mut Vec3| v.z as f64, |v: &mut Vec3, z: f64| v.z = z as f32)
+            .register_fn("+", |a: Vec3, b: Vec3| a + b)
+            .register_fn("-", |a: Vec3, b: Vec3| a - b)
+            .register_fn("-", |a: Vec3| -a)
+            .register_fn("*", |a: Vec3, s: f64| a * s as f32)
+            .register_fn("*", |s: f64, a: Vec3| a * s as f32)
+            .register_fn("*", |a: Vec3, b: Vec3| a * b)
+            .register_fn("/", |a: Vec3, s: f64| a / s as f32)
+            .register_fn("==", |a: Vec3, b: Vec3| a == b)
+            .register_fn("length", |v: &mut Vec3| v.length() as f64)
+            .register_fn("normalized", |v: &mut Vec3| v.normalize_or_zero())
+            .register_fn("dot", |a: Vec3, b: Vec3| a.dot(b) as f64)
+            .register_fn("cross", |a: Vec3, b: Vec3| a.cross(b))
+            .register_fn("lerp", |a: Vec3, b: Vec3, t: f64| a.lerp(b, t as f32))
+            .register_fn("distance", |a: Vec3, b: Vec3| a.distance(b) as f64)
+            .register_fn("to_string", |v: &mut Vec3| format!("({:.3}, {:.3}, {:.3})", v.x, v.y, v.z))
+            .register_fn("to_debug", |v: &mut Vec3| format!("vec3({:.3}, {:.3}, {:.3})", v.x, v.y, v.z));
+
+        // ---- math helpers --------------------------------------------------
+        engine
+            .register_fn("lerp", |a: f64, b: f64, t: f64| a + (b - a) * t)
+            .register_fn("clamp", |v: f64, lo: f64, hi: f64| v.clamp(lo, hi))
+            .register_fn("max", |a: f64, b: f64| a.max(b))
+            .register_fn("min", |a: f64, b: f64| a.min(b))
+            .register_fn("deg", |rad: f64| rad.to_degrees())
+            .register_fn("rad", |deg: f64| deg.to_radians());
+        {
+            let c = ctx.clone();
+            engine.register_fn("random", move || {
+                let mut g = lock(&c);
+                g.rng ^= g.rng << 13;
+                g.rng ^= g.rng >> 7;
+                g.rng ^= g.rng << 17;
+                (g.rng >> 11) as f64 / (1u64 << 53) as f64
+            });
+            let c = ctx.clone();
+            engine.register_fn("random_range", move |lo: f64, hi: f64| {
+                let mut g = lock(&c);
+                g.rng ^= g.rng << 13;
+                g.rng ^= g.rng >> 7;
+                g.rng ^= g.rng << 17;
+                lo + (hi - lo) * ((g.rng >> 11) as f64 / (1u64 << 53) as f64)
+            });
+        }
+
+        // ---- time & input --------------------------------------------------
+        {
+            let c = ctx.clone();
+            engine.register_fn("time", move || lock(&c).time);
+            let c = ctx.clone();
+            engine.register_fn("delta_time", move || lock(&c).dt);
+            let c = ctx.clone();
+            engine.register_fn("play_time", move || lock(&c).play_time);
+            // Inspector-editable parameters: `let speed = param("speed", 3.0);`.
+            let c = ctx.clone();
+            engine.register_fn("param", move |name: &str, default: Dynamic| -> Dynamic {
+                let g = lock(&c);
+                match g.params.get(&g.current_entity).and_then(|p| p.get(name)) {
+                    Some(v) => params::to_dynamic(v, &default),
+                    None => default,
+                }
+            });
+            let c = ctx.clone();
+            engine.register_fn("key_pressed", move |k: &str| lock(&c).keys_down.contains(&normalize_key(k)));
+            let c = ctx.clone();
+            engine.register_fn("key_just_pressed", move |k: &str| lock(&c).keys_just.contains(&normalize_key(k)));
+            let c = ctx.clone();
+            engine.register_fn("mouse_pressed", move |b: &str| lock(&c).mouse_down.iter().any(|m| m.eq_ignore_ascii_case(b)));
+            let c = ctx.clone();
+            engine.register_fn("mouse_just_pressed", move |b: &str| {
+                lock(&c).mouse_just.iter().any(|m| m.eq_ignore_ascii_case(b))
+            });
+            let c = ctx.clone();
+            engine.register_fn("axis", move |neg: &str, pos: &str| {
+                let g = lock(&c);
+                let n = g.keys_down.contains(&normalize_key(neg)) as i32;
+                let p = g.keys_down.contains(&normalize_key(pos)) as i32;
+                (p - n) as f64
+            });
+        }
+
+        // ---- entities ------------------------------------------------------
+        engine.register_type_with_name::<ScriptEntity>("Entity");
+        macro_rules! with_entity {
+            ($c:expr, $e:expr, |$d:ident| $body:expr) => {{
+                let mut g = lock(&$c);
+                match g.entities.get_mut(&$e.id) {
+                    Some($d) => Ok($body),
+                    None => Err(err(format!("entity {} no longer exists", $e.id))),
+                }
+            }};
+        }
+        {
+            let c = ctx.clone();
+            engine.register_get("id", |e: &mut ScriptEntity| e.id as i64);
+            engine.register_fn("==", |a: ScriptEntity, b: ScriptEntity| a.id == b.id);
+            engine.register_fn("to_string", |e: &mut ScriptEntity| format!("Entity({})", e.id));
+            let c2 = c.clone();
+            engine.register_get("name", move |e: &mut ScriptEntity| -> Result<ImmutableString, Box<EvalAltResult>> {
+                with_entity!(c2, e, |d| d.name.clone().into())
+            });
+            let c2 = c.clone();
+            engine.register_get("exists", move |e: &mut ScriptEntity| {
+                let g = lock(&c2);
+                g.entities.contains_key(&e.id) && !g.destroy.contains(&e.id)
+            });
+            let c2 = c.clone();
+            engine.register_get_set(
+                "position",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                        with_entity!(c3, e, |d| d.transform.translation)
+                    }
+                },
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.transform.translation = v;
+                        d.dirty_transform = true;
+                    })
+                },
+            );
+            let c2 = c.clone();
+            engine.register_get("world_position", move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                with_entity!(c2, e, |d| d.world_position)
+            });
+            let c2 = c.clone();
+            engine.register_get_set(
+                "scale",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                        with_entity!(c3, e, |d| d.transform.scale)
+                    }
+                },
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.transform.scale = v;
+                        d.dirty_transform = true;
+                    })
+                },
+            );
+            // Rotation as Euler degrees (x = pitch, y = yaw, z = roll).
+            let c2 = c.clone();
+            engine.register_get_set(
+                "rotation",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                        with_entity!(c3, e, |d| {
+                            let (y, x, z) = d.transform.rotation.to_euler(EulerRot::YXZ);
+                            Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
+                        })
+                    }
+                },
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.transform.rotation =
+                            Quat::from_euler(EulerRot::YXZ, v.y.to_radians(), v.x.to_radians(), v.z.to_radians());
+                        d.dirty_transform = true;
+                    })
+                },
+            );
+            for (prop, dir) in [("forward", Vec3::NEG_Z), ("right", Vec3::X), ("up", Vec3::Y)] {
+                let c2 = c.clone();
+                engine.register_get(prop, move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| d.transform.rotation * dir)
+                });
+            }
+            let c2 = c.clone();
+            engine.register_get_set(
+                "color",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                        with_entity!(c3, e, |d| {
+                            let s = d.color.unwrap_or(Color::WHITE).to_srgba();
+                            Vec3::new(s.red, s.green, s.blue)
+                        })
+                    }
+                },
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.color = Some(Color::srgb(v.x, v.y, v.z));
+                        d.dirty_color = true;
+                    })
+                },
+            );
+            let c2 = c.clone();
+            engine.register_get_set(
+                "visible",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<bool, Box<EvalAltResult>> { with_entity!(c3, e, |d| d.visible) }
+                },
+                move |e: &mut ScriptEntity, v: bool| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.visible = v;
+                        d.dirty_visible = true;
+                    })
+                },
+            );
+            let c2 = c.clone();
+            engine.register_fn("translate", move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                with_entity!(c2, e, |d| {
+                    d.transform.translation += v;
+                    d.dirty_transform = true;
+                })
+            });
+            let c2 = c.clone();
+            engine.register_fn(
+                "translate_local",
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        let r = d.transform.rotation;
+                        d.transform.translation += r * v;
+                        d.dirty_transform = true;
+                    })
+                },
+            );
+            for (name, axis) in [("rotate_x", Vec3::X), ("rotate_y", Vec3::Y), ("rotate_z", Vec3::Z)] {
+                let c2 = c.clone();
+                engine.register_fn(name, move |e: &mut ScriptEntity, deg: f64| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.transform.rotate(Quat::from_axis_angle(axis, (deg as f32).to_radians()));
+                        d.dirty_transform = true;
+                    })
+                });
+            }
+            let c2 = c.clone();
+            engine.register_fn("look_at", move |e: &mut ScriptEntity, target: Vec3| -> Result<(), Box<EvalAltResult>> {
+                with_entity!(c2, e, |d| {
+                    if (target - d.transform.translation).length_squared() > 1e-8 {
+                        d.transform.look_at(target, Vec3::Y);
+                        d.dirty_transform = true;
+                    }
+                })
+            });
+            let c2 = c.clone();
+            engine.register_fn("distance_to", move |e: &mut ScriptEntity, o: ScriptEntity| -> Result<f64, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let a = g.entities.get(&e.id).ok_or_else(|| err("entity no longer exists"))?;
+                let b = g.entities.get(&o.id).ok_or_else(|| err("other entity no longer exists"))?;
+                Ok(a.world_position.distance(b.world_position) as f64)
+            });
+            let c2 = c.clone();
+            engine.register_fn("destroy", move |e: &mut ScriptEntity| {
+                let mut g = lock(&c2);
+                if !g.destroy.contains(&e.id) {
+                    g.destroy.push(e.id);
+                }
+            });
+            // Custom variables: `this.speed = 3` / `this.speed`.
+            let c2 = c.clone();
+            engine.register_indexer_get(move |e: &mut ScriptEntity, key: &str| -> Dynamic {
+                lock(&c2).vars.get(&e.id).and_then(|m| m.get(key).cloned()).unwrap_or(Dynamic::UNIT)
+            });
+            let c2 = c.clone();
+            engine.register_indexer_set(move |e: &mut ScriptEntity, key: &str, value: Dynamic| {
+                lock(&c2).vars.entry(e.id).or_default().insert(key.into(), value);
+            });
+            let c2 = c.clone();
+            engine.register_fn("has", move |e: &mut ScriptEntity, key: &str| {
+                lock(&c2).vars.get(&e.id).is_some_and(|m| m.contains_key(key))
+            });
+
+            // Any reflected component: get / set / add / remove / has_component.
+            let c2 = c.clone();
+            engine.register_fn("get", move |e: &mut ScriptEntity, name: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("get() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let world = unsafe { &*world.0 };
+                let entity = Entity::try_from_bits(e.id).ok_or_else(|| err("get(): entity spawned this frame; try next frame"))?;
+                let Some((type_path, mut value)) = components::read_component(world, entity, name).map_err(err)? else {
+                    return Ok(Dynamic::UNIT);
+                };
+                for (id, op) in &g.component_ops {
+                    if let (true, components::ComponentOp::Set { type_path: t, patch }) = (*id == e.id, op)
+                        && *t == type_path
+                    {
+                        components::merge(&mut value, patch);
+                    }
+                }
+                Ok(components::json_to_dynamic(&value))
+            });
+            let c2 = c.clone();
+            engine.register_fn("set", move |e: &mut ScriptEntity, name: &str, value: Dynamic| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("set() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
+                let patch = components::dynamic_to_json(&value).map_err(err)?;
+                g.component_ops.push((e.id, components::ComponentOp::Set { type_path, patch }));
+                Ok(())
+            });
+            let c2 = c.clone();
+            engine.register_fn("add", move |e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("add() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
+                g.component_ops.push((e.id, components::ComponentOp::Add { type_path }));
+                Ok(())
+            });
+            let c2 = c.clone();
+            engine.register_fn("remove", move |e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("remove() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
+                g.component_ops.push((e.id, components::ComponentOp::Remove { type_path }));
+                Ok(())
+            });
+            let c2 = c.clone();
+            engine.register_fn("has_component", move |e: &mut ScriptEntity, name: &str| -> Result<bool, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("has_component() only works while scripts run"))?;
+                let Some(entity) = Entity::try_from_bits(e.id) else { return Ok(false) };
+                // SAFETY: see components::WorldPtr.
+                Ok(components::read_component(unsafe { &*world.0 }, entity, name).map_err(err)?.is_some())
+            });
+
+            // Messages between scripts: delivered next frame to `fn on_message(name, data, sender)`.
+            let c2 = c.clone();
+            engine.register_fn("send", move |target: ScriptEntity, name: &str, data: Dynamic| {
+                let mut g = lock(&c2);
+                let sender = g.current_entity;
+                g.messages.push((target.id, name.to_string(), data, sender));
+            });
+            let c2 = c.clone();
+            engine.register_fn("send", move |target: &str, name: &str, data: Dynamic| {
+                let mut g = lock(&c2);
+                let sender = g.current_entity;
+                let ids: Vec<u64> = g.entities.iter().filter(|(_, d)| d.name == target).map(|(id, _)| *id).collect();
+                for id in ids {
+                    g.messages.push((id, name.to_string(), data.clone(), sender));
+                }
+            });
+            let c2 = c.clone();
+            engine.register_fn("broadcast", move |name: &str, data: Dynamic| {
+                let mut g = lock(&c2);
+                let sender = g.current_entity;
+                // u64::MAX = every scripted entity.
+                g.messages.push((u64::MAX, name.to_string(), data, sender));
+            });
+
+            // Globals: find / spawn / destroy.
+            let c2 = c.clone();
+            engine.register_fn("find", move |name: &str| -> Dynamic {
+                let g = lock(&c2);
+                match g.entities.iter().filter(|(_, d)| d.name == name).map(|(id, _)| *id).min() {
+                    Some(id) => Dynamic::from(ScriptEntity { id }),
+                    None => Dynamic::UNIT,
+                }
+            });
+            let c2 = c.clone();
+            engine.register_fn("find_all", move |prefix: &str| -> rhai::Array {
+                let g = lock(&c2);
+                let mut ids: Vec<u64> = g.entities.iter().filter(|(_, d)| d.name.starts_with(prefix)).map(|(id, _)| *id).collect();
+                ids.sort();
+                ids.into_iter().map(|id| Dynamic::from(ScriptEntity { id })).collect()
+            });
+            let c2 = c.clone();
+            let spawn = move |kind: &str, pos: Vec3| -> ScriptEntity {
+                let mut g = lock(&c2);
+                let id = g.next_pending;
+                g.next_pending += 1;
+                g.entities.insert(
+                    id,
+                    EntityData {
+                        name: kind.to_string(),
+                        transform: Transform::from_translation(pos),
+                        world_position: pos,
+                        color: None,
+                        visible: true,
+                        dirty_transform: true,
+                        ..default()
+                    },
+                );
+                g.spawns.push(SpawnRequest { pending_id: id, kind: kind.to_string() });
+                ScriptEntity { id }
+            };
+            let s2 = spawn.clone();
+            engine.register_fn("spawn", move |kind: &str, pos: Vec3| s2(kind, pos));
+            engine.register_fn("spawn", move |kind: &str| spawn(kind, Vec3::ZERO));
+            let c2 = c.clone();
+            engine.register_fn("destroy", move |e: ScriptEntity| {
+                let mut g = lock(&c2);
+                if !g.destroy.contains(&e.id) {
+                    g.destroy.push(e.id);
+                }
+            });
+        }
+
+        // ---- events for other plugins ------------------------------------
+        {
+            let c = ctx.clone();
+            let emit = move |name: &str, data: Dynamic| {
+                let value = rhai::serde::from_dynamic::<serde_json::Value>(&data).unwrap_or(serde_json::Value::Null);
+                let mut g = lock(&c);
+                let sender = g.current_entity;
+                g.events.push((sender, name.to_string(), value));
+            };
+            let e2 = emit.clone();
+            engine.register_fn("emit", move |name: &str| e2(name, Dynamic::UNIT));
+            let e2 = emit.clone();
+            engine.register_fn("emit", move |name: &str, data: Dynamic| e2(name, data));
+            let e2 = emit.clone();
+            engine.register_fn("play_sound", move |path: &str| e2("play_sound", Dynamic::from(path.to_string())));
+            let e2 = emit.clone();
+            engine.register_fn("set_text", move |target: &str, text: Dynamic| {
+                let mut m = Map::new();
+                m.insert("target".into(), Dynamic::from(target.to_string()));
+                m.insert("text".into(), Dynamic::from(text.to_string()));
+                e2("set_text", Dynamic::from_map(m))
+            });
+        }
+
+        #[cfg(feature = "physics")]
+        physics::register(&mut engine, ctx);
+
+        engine
+    }
+}

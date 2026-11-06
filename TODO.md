@@ -6,8 +6,9 @@ What is being worked on and what comes next. Finished items move to
 ## In progress
 
 ## Next
-- [ ] Split the largest files by concern (`ui/mod.rs`, `ui/code.rs`,
-      `scripting/src/lib.rs` are 1000+ lines each).
+- [ ] Split the two remaining big files: `source_index.rs` (1900 lines: the
+      parsers per language, the index, the watcher) and `remote_world.rs`
+      (1370 lines of API handlers, by topic).
 - [ ] Rhai completion, next step: the fields of a component after
       `this.get("Name").` and a signature hint while typing a call's arguments.
 - [ ] Script debugging, next step: conditional breakpoints (stop only when an

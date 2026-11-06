@@ -1,0 +1,117 @@
+//! The Inspector for an asset file picked in the Assets panel: material fields,
+//! image preview, script / shader info.
+
+use super::*;
+
+/// The fields of a material file. Edits apply to every object using it at once
+/// and are written to the file when the user pauses.
+pub(super) fn material_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
+    let Some(mut spec) = crate::material_ops::current(world, rel) else {
+        match crate::material_ops::load_error(world, rel) {
+            Some(err) => {
+                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), err);
+            }
+            None => {
+                ui.weak("Loading…");
+            }
+        }
+        return;
+    };
+    let users = crate::material_ops::users(world, rel);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("🎨 {rel}")).strong())
+            .on_hover_text("A shared material file: these values change every object that uses it");
+        if !users.is_empty()
+            && ui
+                .small_button(format!("{} user{}", users.len(), if users.len() == 1 { "" } else { "s" }))
+                .on_hover_text("Select every object in the scene that uses this material")
+                .clicked()
+        {
+            world.resource_mut::<Selection>().entities = users.clone();
+        }
+    });
+    let registry = world.resource::<AppTypeRegistry>().0.clone();
+    let changed = {
+        let registry = registry.read();
+        ui.push_id(("material_file", rel), |ui| bevy_inspector_egui::reflect_inspector::ui_for_value(&mut spec, ui, &registry))
+            .inner
+    };
+    if changed {
+        crate::material_ops::edit(world, rel, spec);
+    }
+}
+
+/// Inspector for an asset file clicked in the Assets panel.
+pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str) {
+    let Some(root) = world.resource::<EditorState>().mode.assets_dir() else { return };
+    let path = root.join(rel);
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if !path.exists() {
+        world.resource_mut::<InspectedAsset>().0 = None;
+        return;
+    }
+    egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("asset_inspector_scroll").show(ui, |ui| {
+        ui.label(egui::RichText::new(format!("{} {name}", crate::ui::assets::file_icon(&name, false))).strong().size(15.0));
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        ui.weak(format!("{rel} · {} KB", size / 1024 + 1));
+        ui.separator();
+        let text_file = editor_runtime::material_asset::is_material_file(&name)
+            || crate::ui::assets::is_script(&name)
+            || editor_shaders::is_shader_file(&name)
+            || name.ends_with(".ron")
+            || name.ends_with(".json")
+            || name.ends_with(".toml");
+        if editor_runtime::material_asset::is_material_file(&name) {
+            crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Material(rel.to_string()));
+            ui.separator();
+            material_editor(ui, world, rel);
+            ui.add_space(6.0);
+            if ui.button("Assign to selection").on_hover_text("Or drag the file onto an object").clicked() {
+                let r = rel.to_string();
+                s.queue(move |w| crate::material_ops::assign_to_selection(w, &r));
+            }
+        } else if crate::ui::assets::is_image(&name) {
+            image_preview(ui, world, s, rel);
+        } else if crate::ui::assets::is_script(&name) {
+            ui.weak("A Rhai script. Drag it onto an object to attach it.");
+        } else if editor_shaders::is_shader_file(&name) {
+            crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Shader(rel.to_string()));
+            ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
+        }
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if text_file && ui.button("Open in Code tab").clicked() {
+                let p = path.clone();
+                s.queue(move |w| crate::ui::code::request_open(w, p, 1));
+            }
+            if ui.button("Copy path").clicked() {
+                ui.ctx().copy_text(rel.to_string());
+            }
+            if ui.button("Show in file manager").clicked() {
+                crate::project_ops::open_in_file_manager(path.parent().unwrap_or(&path));
+            }
+        });
+    });
+}
+
+pub(super) fn image_preview(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str) {
+    if s.inspector.preview.as_ref().is_none_or(|(p, _, _)| p != rel) {
+        if let Some((_, old, _)) = s.inspector.preview.take() {
+            world.resource_mut::<bevy_egui::EguiUserTextures>().remove_image(old.id());
+        }
+        let handle: Handle<Image> = world.resource::<AssetServer>().load(rel.to_string());
+        let tex = world
+            .resource_mut::<bevy_egui::EguiUserTextures>()
+            .add_image(bevy_egui::EguiTextureHandle::Weak(handle.id()));
+        s.inspector.preview = Some((rel.to_string(), handle, tex));
+    }
+    let Some((_, handle, tex)) = &s.inspector.preview else { return };
+    let Some(size) = world.resource::<Assets<Image>>().get(handle).map(|i| i.size()) else {
+        ui.weak("Loading…");
+        return;
+    };
+    ui.weak(format!("{} × {} px", size.x, size.y));
+    let w = ui.available_width().min(320.0);
+    let h = w * size.y as f32 / size.x.max(1) as f32;
+    ui.image((*tex, egui::vec2(w, h)));
+}

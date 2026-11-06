@@ -254,6 +254,17 @@ closures that run after the UI pass with full world access; scene operations
 live in `ops.rs` / `project_ops.rs` / `prefab_ops.rs` and are shared by the UI
 and the remote API.
 
+Files: `ui/mod.rs` holds the UI state, dock layout and the UI system;
+`bars.rs` (menu bar, toolbar, status bar), `dialogs.rs`, `actions.rs` (shared
+selection / scene actions) and `commands.rs` sit next to one module per panel.
+`ui/code/` splits the Code tab into `browser.rs` (symbol search, file tree),
+`text_view.rs` (read-only and editable views), `debugger_view.rs` and
+`links.rs` (jump-to-source buttons for other panels); `ui/inspector/` into the
+cards (`mod.rs`), `fields.rs`, `add_component.rs` and `asset_view.rs`. In the
+scripting crate, `lib.rs` has the components, the plugin and the script host,
+`api.rs` everything a script can call, `runner.rs` the per-frame loop and
+`debug.rs` the breakpoint hook.
+
 **Commands** (`ui/commands.rs`): every editor command (Save, Undo, Play,
 tools, panels, debugger steps …) is one row of `COMMANDS`: a `Cmd`, a title,
 its keys and when the keys act (`Always` — also while typing, `Editing`, or
