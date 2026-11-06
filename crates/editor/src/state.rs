@@ -190,6 +190,12 @@ pub struct EditorState {
     pub pixels_per_point: f32,
     /// Pointer is over the viewport and not over another egui widget.
     pub viewport_hovered: bool,
+    /// Pointer is over the game image of the Game view.
+    pub game_hovered: bool,
+    /// The game has the keyboard and mouse (Unity's Game view focus): from
+    /// Play, or a click on the game, until Esc or a click elsewhere. Without
+    /// it the game gets no input and can't grab the cursor.
+    pub game_focus: bool,
     /// The transform gizmo is hovered or being dragged.
     pub gizmo_active: bool,
     pub show_grid: bool,
@@ -223,6 +229,8 @@ impl EditorState {
             maximize_on_play: false,
             pixels_per_point: 1.0,
             viewport_hovered: false,
+            game_hovered: false,
+            game_focus: false,
             gizmo_active: false,
             show_grid: true,
             show_helpers: true,

@@ -386,6 +386,12 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "ui_input_pending": world.get_resource::<crate::synthetic_input::SyntheticInput>().map_or(0, |s| s.pending()),
         // A text field has keyboard focus: keys (also Ctrl+Z) go to it; Escape leaves it.
         "ui_text_focus": world.resource::<crate::ui::EguiFocus>().wants_keyboard,
+        // Playing: the game has the keyboard and mouse (Game view focus: Play or a
+        // click on the game gives it; Escape or a click elsewhere takes it back).
+        "game_focus": st.game_focus,
+        // Playing: the game has the keyboard and mouse (Game view focus: Play or a
+        // click on the game gives it; Escape or a click elsewhere takes it back).
+        "game_focus": st.game_focus,
         // Where the 3D view is, in pixels of a window screenshot (for editor.ui_*).
         "scene_view_rect": st.viewport_rect.map(|r| {
             let p = st.pixels_per_point;

@@ -536,8 +536,9 @@ pub static METHODS: &[MethodSpec] = &[
         help: "Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, \
                F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12. While a text field has keyboard \
                focus (editor.info ui_text_focus) keys go to it, Ctrl+Z included; press Escape first to leave it. \
-               While playing, game scripts see the key too (key_pressed / key_just_pressed); hold_frames keeps it \
-               down that many frames, e.g. W with hold_frames 60 walks for about a second (with modifiers \
+               While playing, the game sees the key too when it has the Game view focus (editor.info game_focus: \
+               Play gives it, Escape or a click outside the game takes it back, a click on the game returns it); \
+               hold_frames keeps it down that many frames, e.g. W with hold_frames 60 walks for about a second (with modifiers \
                ['shift'] it sprints).",
         params_schema: schema!({
             "key": string!("Key name: Enter, Escape, Tab, Backspace, Delete, Space, Up/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, or one letter or digit."),

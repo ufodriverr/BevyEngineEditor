@@ -68,6 +68,7 @@ pub fn run_scripts(world: &mut World) {
             ctx.params = script_params;
             ctx.current_scene = world.get_resource::<SceneSwitch>().map(|s| s.current.clone()).unwrap_or_default();
             ctx.scene_request = None;
+            ctx.quit = false;
             let mut q = world.query_filtered::<
                 (Entity, Option<&Name>, &Transform, Option<&GlobalTransform>, Option<&MaterialSpec>, Option<&Visibility>),
                 Without<EditorOnly>,
@@ -299,7 +300,12 @@ pub fn run_scripts(world: &mut World) {
         let destroy = std::mem::take(&mut ctx.destroy);
         let events = std::mem::take(&mut ctx.events);
         let scene_request = ctx.scene_request.take();
+        let quit = std::mem::take(&mut ctx.quit);
         drop(ctx);
+        if quit {
+            // The player exits; the editor turns it into Stop.
+            world.write_message(AppExit::Success);
+        }
         components::apply_ops(world, ops);
         if let Some(trace) = hit {
             let at = trace.steps.first().map_or(0, |s| s.line);

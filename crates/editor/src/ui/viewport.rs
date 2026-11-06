@@ -94,8 +94,10 @@ fn game_view_chrome(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState,
             ui.toggle_value(&mut stats, "Stats").on_hover_text("FPS, visible meshes, triangles and lights");
         },
     );
+    let hovered = ui.rect_contains_pointer(game);
     {
         let mut st = world.resource_mut::<EditorState>();
+        st.game_hovered = hovered;
         st.game_rect = Some(fitted);
         st.game_aspect = new_aspect;
         st.game_stats = stats;
@@ -175,6 +177,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         st.viewport_rect = Some(Rect::new(rect.min.x, rect.min.y, rect.max.x, rect.max.y));
         st.viewport_hovered = pointer_in;
         st.game_rect = None;
+        st.game_hovered = false;
     }
     // Reserve the area so egui knows it's used.
     let response = ui.interact(rect, ui.id().with("scene_view"), egui::Sense::click_and_drag());
@@ -222,6 +225,17 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 label,
                 egui::FontId::proportional(14.0),
                 egui::Color32::from_white_alpha(200),
+            );
+        }
+        if sim == SimulationState::Playing {
+            let focus = world.resource::<EditorState>().game_focus;
+            let hint = if focus { "Esc gives the mouse back to the editor" } else { "Click the game to control it" };
+            painter.text(
+                game.left_top() + egui::vec2(10.0, 28.0),
+                egui::Align2::LEFT_TOP,
+                hint,
+                egui::FontId::proportional(12.0),
+                egui::Color32::from_white_alpha(if focus { 120 } else { 200 }),
             );
         }
         let has_cam = world

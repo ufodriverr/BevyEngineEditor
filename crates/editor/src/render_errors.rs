@@ -102,6 +102,7 @@ pub fn handler() -> RenderErrorHandler {
             }
             Decision::Quit => {
                 error!("Quitting the application due to {:?} RenderError", error.ty);
+                main_world.insert_resource(crate::playmode::EditorExiting);
                 main_world.write_message(AppExit::error());
                 RenderErrorPolicy::StopRendering
             }

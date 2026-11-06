@@ -123,12 +123,18 @@ pub fn capture_editor_input(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
     mut scroll: ResMut<AccumulatedMouseScroll>,
-    state: Res<EditorState>,
+    mut state: ResMut<EditorState>,
+    sim: Option<Res<State<editor_runtime::SimulationState>>>,
     editor_window: Res<crate::EditorWindow>,
     overlay: Res<crate::EditorOverlay>,
     focus: Res<crate::ui::EguiFocus>,
     windows: Query<&Window>,
+    mut moved: MessageReader<bevy::window::CursorMoved>,
+    mut pointer: Local<Option<Vec2>>,
 ) {
+    if let Some(m) = moved.read().last() {
+        *pointer = Some(m.position);
+    }
     let editor_focused = match editor_window.0 {
         None => true,
         Some(w) => windows.get(w).is_ok_and(|w| w.focused),
@@ -140,6 +146,29 @@ pub fn capture_editor_input(
         input.scroll = AccumulatedMouseScroll::default();
         return;
     }
+    // Game view focus (standalone Play): a click on the game gives it the
+    // input, a click elsewhere or Esc takes it back.
+    let playing = state.mode.is_standalone() && sim.is_some_and(|s| *s.get() == editor_runtime::SimulationState::Playing);
+    // (Play / Pause / Stop set it too: the state changes after PreUpdate.)
+    let mut game_focus = state.game_focus;
+    if playing && mouse.get_just_pressed().next().is_some() {
+        // Where the press is now (the pointer may have moved this frame), in egui points.
+        let window = editor_window.0.and_then(|w| windows.get(w).ok()).or_else(|| windows.iter().next());
+        let factor = window.map_or(1.0, |w| w.scale_factor());
+        let at = pointer.map(|p| p * factor / state.pixels_per_point.max(0.01));
+        let on_game = match (state.game_rect, at) {
+            (Some(r), Some(p)) => r.contains(p),
+            _ => state.game_hovered,
+        };
+        game_focus = state.view == crate::state::ViewMode::Game && on_game;
+    }
+    let released = game_focus && keys.just_pressed(KeyCode::Escape);
+    if released {
+        game_focus = false;
+    }
+    if state.game_focus != game_focus {
+        state.game_focus = game_focus;
+    }
     input.keys = keys.clone();
     input.mouse = mouse.clone();
     input.motion = AccumulatedMouseMotion { delta: motion.delta };
@@ -148,12 +177,28 @@ pub fn capture_editor_input(
     // (and no editor text field has the keyboard).
     let game_has_input =
         overlay.0 && state.view == crate::state::ViewMode::Game && state.viewport_hovered && !focus.wants_keyboard;
-    if !state.mode.is_standalone() && !state.hidden && !game_has_input {
+    let attached_without_input = !state.mode.is_standalone() && !state.hidden && !game_has_input;
+    // (The Esc that took the focus back still reaches the game: its pause menu.)
+    if attached_without_input || (playing && !game_focus && !released) {
         // Keep the game from reacting to what the user does in the editor window.
         keys.reset_all();
         mouse.reset_all();
         motion.delta = Vec2::ZERO;
         scroll.delta = Vec2::ZERO;
+    }
+}
+
+/// PostUpdate (after the game's systems, before winit applies the cursor): a
+/// game may lock or hide the cursor only while it has the Game view focus.
+pub fn free_cursor_without_game_focus(state: Res<EditorState>, mut cursors: Query<&mut bevy::window::CursorOptions>) {
+    if !state.mode.is_standalone() || state.game_focus {
+        return;
+    }
+    for mut c in &mut cursors {
+        if c.grab_mode != bevy::window::CursorGrabMode::None || !c.visible {
+            c.grab_mode = bevy::window::CursorGrabMode::None;
+            c.visible = true;
+        }
     }
 }
 

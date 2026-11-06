@@ -107,6 +107,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     // Scenes
     ("load_scene", "Switch to another scene file at the start of the next frame, e.g. load_scene(\"scenes/level2.scn.ron\"). In the editor, Stop returns to the scene you were editing."),
     ("reload_scene", "Start the current scene over (e.g. after game over), as it was when it was loaded."),
+    ("quit", "Quit the game at the end of this frame. In the editor it stops Play instead (like Unity's Application.Quit)."),
     ("current_scene", "The running scene's path relative to assets, e.g. \"scenes/level1.scn.ron\" (empty for an editor scene that was never saved)."),
     // this.
     ("position", "Local position (relative to the parent); get / set."),
@@ -597,6 +598,8 @@ impl ScriptHost {
             });
             let c = ctx.clone();
             engine.register_fn("current_scene", move || lock(&c).current_scene.clone());
+            let c = ctx.clone();
+            engine.register_fn("quit", move || lock(&c).quit = true);
         }
 
         #[cfg(feature = "physics")]

@@ -106,6 +106,14 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Game view focus like Unity's (EditorState::game_focus, editor.info
+  game_focus): Play / Resume / a click on the game give it the input; Escape
+  or a click elsewhere takes it back (the click is hit-tested where it
+  happens). Without focus the game's input is cleared, single-key shortcuts
+  work and a cursor lock is undone before winit applies it. A game quitting
+  while playing (AppExit, Capture Kit's "Quit Game", the new Rhai quit())
+  stops Play; the editor's own exits go through playmode::exit_editor.
+  Smoke step game_quit.
 - Play / Stop for a game's own Rust state (editor game_state.rs): at Play
   every object the game built and every game resource is copied into a
   disabled backup with Bevy's EntityCloner (each type's Clone or Reflect;
