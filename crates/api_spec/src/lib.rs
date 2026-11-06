@@ -676,7 +676,7 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.profiler",
-        help: "Frame profiler: FPS, average / worst-1% / max frame time, main-world CPU time per schedule phase (First, PreUpdate, Update, PostUpdate, Last...) and the time spent waiting between frames (render world, GPU, vsync), GPU/CPU time per render pass, the 25 most expensive systems (systems: [{system, avg_ms, peak_ms, runs}], see systems_note; the first call switches per-system timing on for 10 s, so call twice), the editor UI's own cost, world/asset counts and the undo history's size (undo_history: {steps, bytes}). Use it to find what makes a game or the editor slow.",
+        help: "Frame profiler: FPS, average / worst-1% / max frame time, main-world CPU time per schedule phase (First, PreUpdate, Update, PostUpdate, Last...) and the time spent waiting between frames (render world, GPU, vsync), GPU/CPU time per render pass, the 25 most expensive systems (systems: [{system, avg_ms, peak_ms, runs}], see systems_note; the first call switches per-system timing on for 10 s, so call twice), the editor UI's own cost, window_focused (an unfocused editor normally runs at ~20 FPS; while timing is on it runs at full speed, so wait ~3 s after the first call before trusting fps), world/asset counts and the undo history's size (undo_history: {steps, bytes}). Use it to find what makes a game or the editor slow.",
         params_schema: schema!(),
         mutates: false,
     },

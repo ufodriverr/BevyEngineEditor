@@ -8,6 +8,9 @@
 //!
 //! Timing is off unless the Profiler tab is open or the `editor.profiler` API
 //! asked for it in the last seconds, so it costs nothing the rest of the time.
+//! While it is on, an unfocused editor also runs at full speed
+//! ([`full_speed_while_profiling`]): its ~20 FPS background cap would
+//! otherwise be what the numbers measure.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -167,6 +170,22 @@ impl SystemTimes {
 pub fn keep_alive(world: &mut World, seconds: f64) {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     world.get_resource_or_insert_with(SystemTimes::default).keep_alive(now, seconds);
+}
+
+/// Last: while timing is on, the unfocused window updates as fast as the
+/// focused one; the background mode comes back when timing stops.
+pub fn full_speed_while_profiling(
+    settings: Option<ResMut<bevy::winit::WinitSettings>>,
+    mut background: Local<Option<bevy::winit::UpdateMode>>,
+) {
+    let Some(mut settings) = settings else { return };
+    let on = ENABLED.load(Ordering::Relaxed);
+    if on && background.is_none() {
+        *background = Some(settings.unfocused_mode);
+        settings.unfocused_mode = settings.focused_mode;
+    } else if !on && let Some(mode) = background.take() {
+        settings.unfocused_mode = mode;
+    }
 }
 
 /// Last: turn the totals of this frame into smoothed per-frame numbers.

@@ -190,7 +190,8 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((PhysicsPlugins::default(), PhysicsDebugPlugin));
+        // No PhysicsDebugPlugin: the editor draws colliders itself (gizmos.rs).
+        app.add_plugins(PhysicsPlugins::default());
 
         app.register_scene_component::<RigidBody3d>("Physics")
             .register_scene_component::<Collider3d>("Physics")
@@ -205,7 +206,7 @@ impl Plugin for PhysicsPlugin {
                 .chain()
                 .run_if(in_state(SimulationState::Playing)),
         );
-        app.add_systems(Startup, (configure_physics_gizmos, gizmos::configure, sync_physics_clock))
+        app.add_systems(Startup, (gizmos::configure, sync_physics_clock))
             .add_systems(OnEnter(SimulationState::Playing), sync_physics_clock)
             .add_systems(OnEnter(SimulationState::Paused), sync_physics_clock)
             .add_systems(OnEnter(SimulationState::Editing), sync_physics_clock)
@@ -217,7 +218,7 @@ impl Plugin for PhysicsPlugin {
                 Update,
                 character::run_character_controllers.in_set(PhysicsSetupSystems::Characters),
             )
-            .add_systems(PostUpdate, (update_debug_gizmo_config, gizmos::draw_authoring_colliders).chain());
+            .add_systems(PostUpdate, (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders));
     }
 }
 
@@ -228,34 +229,6 @@ fn sync_physics_clock(state: Option<Res<State<SimulationState>>>, mut time: ResM
         time.unpause();
     } else {
         time.pause();
-    }
-}
-
-fn configure_physics_gizmos(mut store: ResMut<GizmoConfigStore>) {
-    let (config, physics) = store.config_mut::<PhysicsGizmos>();
-    config.render_layers = bevy::camera::visibility::RenderLayers::layer(EDITOR_GIZMO_LAYER);
-    config.enabled = false;
-    *physics = PhysicsGizmos {
-        collider_color: Some(gizmos::COLLIDER_COLOR),
-        sleeping_color_multiplier: Some([1.0, 1.0, 0.6, 1.0]),
-        ..PhysicsGizmos::none()
-    };
-}
-
-/// avian's own debug renderer draws the real colliders while playing; edit mode
-/// uses [`gizmos::draw_authoring_colliders`]. Both only when an editor camera exists.
-fn update_debug_gizmo_config(
-    settings: Res<PhysicsDebugSettings>,
-    state: Res<State<SimulationState>>,
-    cameras: Query<&bevy::camera::visibility::RenderLayers, With<Camera>>,
-    mut store: ResMut<GizmoConfigStore>,
-) {
-    let want = settings.show_colliders
-        && *state.get() != SimulationState::Editing
-        && gizmos::editor_camera_present(&cameras);
-    let (config, _) = store.config_mut::<PhysicsGizmos>();
-    if config.enabled != want {
-        config.enabled = want;
     }
 }
 

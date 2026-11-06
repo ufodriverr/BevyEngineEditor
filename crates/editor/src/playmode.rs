@@ -226,7 +226,10 @@ pub fn exit_editor(world: &mut World, exit: AppExit) {
 
 /// Last: a game that quits while playing ("Quit Game", `AppExit`) stops Play
 /// instead of closing the editor, like Unity ignores `Application.Quit` in
-/// the editor.
+/// the editor. It must run before `bevy::window::ExitSystems`: bevy_winit's
+/// `despawn_windows` takes every window away when it sees an `AppExit`, and
+/// the editor then stops updating (it hung when another `Last` system moved
+/// this one to the end of the schedule).
 pub fn stop_on_game_exit(world: &mut World) {
     if world.contains_resource::<EditorExiting>()
         || !world.resource::<EditorState>().mode.is_standalone()

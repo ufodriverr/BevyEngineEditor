@@ -23,6 +23,14 @@ tests (`cargo test --workspace`) and the API smoke test
 ## Play mode
 - Play / Pause / Step / Stop; Stop restores the scene exactly and does not mark
   it modified.
+- Colliders while playing are drawn by the editor (only near the Scene
+  camera; heightfields and big meshes only their nearby cells; a line
+  budget) instead of avian's PhysicsDebugPlugin, which spent 36 ms a frame
+  on Capture Kit's terrain (Play in the Scene view: ~30 FPS, now 75) and
+  reset hidden rigid-body meshes to visible when a gizmo setting changed.
+- A game's quit (AppExit) while playing stops Play; the system is ordered
+  before bevy's ExitSystems (bevy_winit drops every window on an AppExit, and
+  the editor stopped updating when the schedule happened to run it later).
 - Game view: shows the game camera while editing too, aspect / resolution menu
   (letterboxed), Maximize, Maximize On Play, Stats box.
 
@@ -226,7 +234,11 @@ tests (`cargo test --workspace`) and the API smoke test
 - Console: level filters with counts, search, Collapse, detail pane, Clear on
   Play, Error Pause, links to file and line.
 - Profiler: per-phase frame times, per-system timings, render passes, editor
-  UI cost, world and asset counts.
+  UI cost, world and asset counts. While it measures (Profiler tab shown, or
+  10 s after editor.profiler) an unfocused editor runs at full speed instead
+  of its ~20 FPS background cap, so the numbers are the real ones
+  (window_focused in the result). Capture Kit, release: 75 FPS (the monitor's
+  refresh rate) and ~7 ms main-world CPU while editing and playing.
 
 ## LLM control
 - 57 `editor.*` methods over BRP (port 15702), MCP server and CLI
