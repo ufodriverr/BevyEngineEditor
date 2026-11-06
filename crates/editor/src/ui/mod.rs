@@ -1,6 +1,7 @@
 //! The editor UI (egui + egui_dock): menu bar, toolbar, dockable panels, dialogs.
 
 mod assets;
+mod commands;
 mod completion;
 pub mod code;
 pub mod code_map;
@@ -42,7 +43,7 @@ pub struct EguiFocus {
     pub wants_keyboard: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorTab {
     Scene,
     Hierarchy,
@@ -253,7 +254,8 @@ pub fn editor_ui_system(world: &mut World) {
         if hidden {
             world.resource_mut::<EditorState>().viewport_rect = None;
             egui::Area::new("show_editor".into()).fixed_pos(egui::pos2(8.0, 8.0)).show(&ctx, |ui| {
-                if ui.button("Show Editor (Ctrl+Shift+E)").clicked() {
+                let label = format!("Show Editor ({})", commands::key_text(&ctx, commands::Cmd::ToggleEditor).unwrap_or_default());
+                if ui.button(label).clicked() {
                     ui_state.queue(|w| w.resource_mut::<EditorState>().hidden = false);
                 }
             });
@@ -314,7 +316,7 @@ pub fn editor_ui_system(world: &mut World) {
 
         dialogs(&ctx, world, &mut ui_state);
         quick_search::show(&ctx, world, &mut ui_state);
-        shortcuts(&ctx, world, &mut ui_state);
+        commands::handle_keys(&ctx, world, &mut ui_state);
 
         let mut focus = world.resource_mut::<EguiFocus>();
         focus.pointer_over_ui = ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer();
@@ -393,71 +395,32 @@ impl TabViewer for EditorTabViewer<'_> {
 // ---------------------------------------------------------------------------
 
 fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    use commands::{Cmd, menu_item};
     let standalone = world.resource::<EditorState>().mode.is_standalone();
-    let editing = playmode::sim_state(world) == SimulationState::Editing || !standalone;
-    let history = world.resource::<History>();
-    let (can_undo, can_redo) = (history.can_undo(), history.can_redo());
-    let undo_label = history.undo_label().map(|s| format!("Undo {s}")).unwrap_or_else(|| "Undo".into());
-    let redo_label = history.redo_label().map(|s| format!("Redo {s}")).unwrap_or_else(|| "Redo".into());
-    let has_selection = !world.resource::<Selection>().entities.is_empty();
 
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
             if standalone {
-                if ui.add(egui::Button::new("New Scene").shortcut_text("Ctrl+N")).clicked() {
-                    s.queue(|w| request_new_scene(w));
-                }
-                if ui.add(egui::Button::new("Open Scene…").shortcut_text("Ctrl+O")).clicked() {
-                    s.dialog = Dialog::OpenScene;
-                }
-                if ui.add(egui::Button::new("Save Scene").shortcut_text("Ctrl+S")).clicked() {
-                    s.queue(|w| save_scene_or_ask(w));
-                }
-                if ui.add(egui::Button::new("Save Scene As…").shortcut_text("Ctrl+Shift+S")).clicked() {
-                    s.dialog = Dialog::SaveSceneAs { name: suggested_scene_name(world) };
+                for cmd in [Cmd::NewScene, Cmd::OpenScene, Cmd::Save, Cmd::SaveAs] {
+                    menu_item(ui, world, s, cmd);
                 }
                 ui.separator();
-                if ui.button("Set as Startup Scene").clicked() {
-                    s.queue(|w| crate::project_ops::set_startup_scene(w));
-                }
-                if ui.button("Build Game…").clicked() {
-                    s.dialog = Dialog::Build { status: String::new() };
-                }
-                if ui.button("Open Project Folder").clicked()
-                    && let Some(dir) = world.resource::<EditorState>().mode.project_dir().cloned()
-                {
-                    crate::project_ops::open_in_file_manager(&dir);
+                for cmd in [Cmd::SetStartupScene, Cmd::BuildGame, Cmd::OpenProjectFolder] {
+                    menu_item(ui, world, s, cmd);
                 }
                 ui.separator();
             }
-            if ui.button("Exit").clicked() {
-                s.queue(|w| request_exit(w));
-            }
+            menu_item(ui, world, s, Cmd::Exit);
         });
         ui.menu_button("Edit", |ui| {
-            if ui.add_enabled(can_undo && editing, egui::Button::new(undo_label).shortcut_text("Ctrl+Z")).clicked() {
-                s.queue(|w| run_and_report(w, crate::history::undo));
-            }
-            if ui.add_enabled(can_redo && editing, egui::Button::new(redo_label).shortcut_text("Ctrl+Y")).clicked() {
-                s.queue(|w| run_and_report(w, crate::history::redo));
+            menu_item(ui, world, s, Cmd::Undo);
+            menu_item(ui, world, s, Cmd::Redo);
+            ui.separator();
+            for cmd in [Cmd::Duplicate, Cmd::Delete, Cmd::Rename, Cmd::Frame, Cmd::SelectAll] {
+                menu_item(ui, world, s, cmd);
             }
             ui.separator();
-            if ui.add_enabled(has_selection, egui::Button::new("Duplicate").shortcut_text("Ctrl+D")).clicked() {
-                s.queue(duplicate_selection);
-            }
-            if ui.add_enabled(has_selection, egui::Button::new("Delete").shortcut_text("Del")).clicked() {
-                s.queue(delete_selection);
-            }
-            if ui.add_enabled(has_selection, egui::Button::new("Frame Selected").shortcut_text("F")).clicked() {
-                s.queue(frame_selection);
-            }
-            if ui.add(egui::Button::new("Select All").shortcut_text("Ctrl+A")).clicked() {
-                s.queue(select_all);
-            }
-            ui.separator();
-            if ui.add(egui::Button::new("Search…").shortcut_text("Ctrl+K")).on_hover_text("Objects, assets, code and commands").clicked() {
-                s.search.toggle();
-            }
+            menu_item(ui, world, s, Cmd::Search);
         });
         if standalone {
             ui.menu_button("GameObject", |ui| {
@@ -477,21 +440,19 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 EditorTab::Code,
                 EditorTab::CodeMap,
             ] {
+                // (The panel's own title and icon, not the command's.)
                 if ui.button(tab.title()).clicked() {
-                    s.open_tab(tab);
+                    commands::run(world, s, Cmd::Panel(tab));
                 }
             }
             ui.separator();
-            if ui.button("Reset Layout").clicked() {
-                s.dock = default_layout(standalone);
-                s.maximized = None;
+            menu_item(ui, world, s, Cmd::ResetLayout);
+            if !standalone {
+                menu_item(ui, world, s, Cmd::ToggleEditor);
             }
             let mut st = world.resource_mut::<EditorState>();
             ui.checkbox(&mut st.show_grid, "Show Grid");
             ui.checkbox(&mut st.show_helpers, "Show Helpers (lights, cameras, selection)");
-            if !standalone && ui.button("Hide Editor (Ctrl+Shift+E)").clicked() {
-                st.hidden = true;
-            }
             physics_colliders_checkbox(ui, world);
         });
         ui.menu_button("Help", |ui| {
@@ -556,11 +517,13 @@ fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     ui.horizontal(|ui| {
         {
             let mut st = world.resource_mut::<EditorState>();
+            use commands::Cmd;
+            let ctx = ui.ctx().clone();
             for (tool, label, tip) in [
-                (GizmoTool::Select, "🖱", "Select (Q)"),
-                (GizmoTool::Translate, "↔", "Move (W)"),
-                (GizmoTool::Rotate, "⟲", "Rotate (E)"),
-                (GizmoTool::Scale, "⛶", "Scale (R)"),
+                (GizmoTool::Select, "🖱", commands::tip(&ctx, Cmd::ToolSelect)),
+                (GizmoTool::Translate, "↔", commands::tip(&ctx, Cmd::ToolMove)),
+                (GizmoTool::Rotate, "⟲", commands::tip(&ctx, Cmd::ToolRotate)),
+                (GizmoTool::Scale, "⛶", commands::tip(&ctx, Cmd::ToolScale)),
             ] {
                 if ui.selectable_label(st.tool == tool, label).on_hover_text(tip).clicked() {
                     st.tool = tool;
@@ -583,40 +546,25 @@ fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             let play_active = sim != SimulationState::Editing;
             let play = egui::Button::new(if play_active { "⏹ Stop" } else { "▶ Play" })
                 .fill(if play_active { playing_color } else { ui.visuals().widgets.inactive.bg_fill });
-            if ui.add(play).on_hover_text("Play / Stop (Ctrl+P)").clicked() {
-                s.queue(move |w| {
-                    let r = if play_active { playmode::stop(w) } else { playmode::play(w) };
-                    if let Err(e) = r {
-                        crate::state::set_status(w, e);
-                    }
-                });
+            let ctx = ui.ctx().clone();
+            if ui.add(play).on_hover_text(commands::tip(&ctx, commands::Cmd::PlayStop)).clicked() {
+                commands::run(world, s, commands::Cmd::PlayStop);
             }
             let paused = sim == SimulationState::Paused;
-            if ui
-                .add_enabled(play_active, egui::Button::new("⏸ Pause").selected(paused))
-                .on_hover_text("Pause (Ctrl+Shift+P)")
-                .clicked()
-            {
-                s.queue(|w| {
-                    let _ = playmode::pause(w);
-                });
+            let pause = egui::Button::new("⏸ Pause").selected(paused);
+            if ui.add_enabled(commands::enabled(world, commands::Cmd::Pause), pause).on_hover_text(commands::tip(&ctx, commands::Cmd::Pause)).clicked() {
+                commands::run(world, s, commands::Cmd::Pause);
             }
-            if ui.add_enabled(paused, egui::Button::new("⏭ Step")).on_hover_text("Advance one frame").clicked() {
-                s.queue(|w| {
-                    let _ = playmode::step(w);
-                });
+            if ui.add_enabled(commands::enabled(world, commands::Cmd::Step), egui::Button::new("⏭ Step")).on_hover_text("Advance one frame").clicked() {
+                commands::run(world, s, commands::Cmd::Step);
             }
         } else {
             let label = if running { "⏸ Pause Game" } else { "▶ Resume Game" };
             if ui.add(egui::Button::new(label).selected(!running)).on_hover_text("Pause / resume virtual time").clicked() {
-                s.queue(|w| {
-                    let _ = playmode::pause(w);
-                });
+                commands::run(world, s, commands::Cmd::Pause);
             }
-            if ui.add_enabled(!running, egui::Button::new("⏭ Step")).clicked() {
-                s.queue(|w| {
-                    let _ = playmode::step(w);
-                });
+            if ui.add_enabled(commands::enabled(world, commands::Cmd::Step), egui::Button::new("⏭ Step")).clicked() {
+                commands::run(world, s, commands::Cmd::Step);
             }
         }
 
@@ -853,6 +801,11 @@ fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
                         ui.label(*v);
                         ui.end_row();
                     }
+                    for (k, v) in commands::help_lines(ui.ctx()) {
+                        ui.strong(k);
+                        ui.label(v);
+                        ui.end_row();
+                    }
                 });
                 if ui.button("Close").clicked() {
                     ui.close();
@@ -886,166 +839,22 @@ fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
     }
 }
 
+/// Mouse controls and panel-local keys (the editor's commands come from `commands::COMMANDS`).
 const HELP_LINES: &[(&str, &str)] = &[
     ("Right mouse + drag", "Look around (hold and use WASD/QE to fly, Shift = fast, wheel = speed)"),
     ("Alt + left drag", "Orbit around the pivot"),
     ("Middle drag", "Pan"),
     ("Mouse wheel", "Zoom"),
-    ("F", "Frame selection"),
-    ("Q / W / E / R", "Select / Move / Rotate / Scale tool"),
-    ("X", "Toggle local / global gizmo"),
     ("Ctrl (while dragging)", "Snap"),
     ("Click / Ctrl+click", "Select / add to selection"),
-    ("Del", "Delete selection"),
-    ("Ctrl+D", "Duplicate"),
-    ("F2", "Rename"),
-    ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
-    ("Ctrl+S / Ctrl+Shift+S", "Save / Save As"),
-    ("Ctrl+N / Ctrl+O", "New / Open scene"),
-    ("Ctrl+P", "Play / Stop"),
-    ("Ctrl+Shift+P", "Pause"),
-    ("Ctrl+K", "Search objects, assets, code and commands (> commands, o: a: c:)"),
+    ("Ctrl+K: > o: a: c:", "Search only commands / objects / assets / code"),
     ("Code tab: click a line number / F9", "Script breakpoint on / off (stops while playing)"),
-    ("F10 / F11 / Shift+F11 / F5", "At a breakpoint: step over / into / out, continue"),
-    ("Ctrl+Shift+E", "Hide / show the editor (attached mode)"),
     ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),
 ];
 
 // ---------------------------------------------------------------------------
 // Shortcuts
 // ---------------------------------------------------------------------------
-
-fn shortcuts(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
-    use egui::{Key, Modifiers};
-    let typing = ctx.egui_wants_keyboard_input();
-    let standalone = world.resource::<EditorState>().mode.is_standalone();
-    let flying = world
-        .query::<&crate::camera::EditorCamera>()
-        .iter(world)
-        .any(|c| c.drag.is_some());
-
-    let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-    let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
-
-    if pressed(ctrl_shift, Key::E) {
-        s.queue(|w| {
-            let mut st = w.resource_mut::<EditorState>();
-            st.hidden = !st.hidden;
-        });
-    }
-    if world.resource::<EditorState>().hidden {
-        return;
-    }
-    // Search everything, also from inside a text field (Unity's Ctrl+K).
-    if pressed(Modifiers::CTRL, Key::K) {
-        s.search.toggle();
-    }
-    // Script debugger keys (also while typing in the Code tab), only while stopped at a breakpoint.
-    if crate::script_debugger::is_debugging(world) {
-        use crate::script_debugger::DebugAction;
-        use editor_runtime::script_debug::StepAction;
-        let action = if pressed(Modifiers::NONE, Key::F5) {
-            Some(DebugAction::Continue)
-        } else if pressed(Modifiers::NONE, Key::F10) {
-            Some(DebugAction::Step(StepAction::Over))
-        } else if pressed(Modifiers::SHIFT, Key::F11) {
-            Some(DebugAction::Step(StepAction::Out))
-        } else if pressed(Modifiers::NONE, Key::F11) {
-            Some(DebugAction::Step(StepAction::Into))
-        } else {
-            None
-        };
-        if let Some(a) = action {
-            s.queue(move |w| {
-                let msg = crate::script_debugger::act(w, a).unwrap_or_else(|e| e);
-                crate::state::set_status(w, msg);
-            });
-        }
-    }
-    if typing {
-        return;
-    }
-    if standalone {
-        if pressed(ctrl_shift, Key::S) {
-            s.dialog = Dialog::SaveSceneAs { name: suggested_scene_name(world) };
-        }
-        if pressed(Modifiers::CTRL, Key::S) {
-            s.queue(save_scene_or_ask);
-        }
-        if pressed(Modifiers::CTRL, Key::N) {
-            s.queue(request_new_scene);
-        }
-        if pressed(Modifiers::CTRL, Key::O) {
-            s.dialog = Dialog::OpenScene;
-        }
-        if pressed(ctrl_shift, Key::P) {
-            s.queue(|w| {
-                let _ = playmode::pause(w);
-            });
-        }
-        if pressed(Modifiers::CTRL, Key::P) {
-            s.queue(|w| {
-                let r = if playmode::sim_state(w) == SimulationState::Editing {
-                    playmode::play(w)
-                } else {
-                    playmode::stop(w)
-                };
-                if let Err(e) = r {
-                    crate::state::set_status(w, e);
-                }
-            });
-        }
-    }
-    if pressed(ctrl_shift, Key::Z) || pressed(Modifiers::CTRL, Key::Y) {
-        s.queue(|w| run_and_report(w, crate::history::redo));
-    }
-    if pressed(Modifiers::CTRL, Key::Z) {
-        s.queue(|w| run_and_report(w, crate::history::undo));
-    }
-    if pressed(Modifiers::CTRL, Key::D) {
-        s.queue(duplicate_selection);
-    }
-    if pressed(Modifiers::CTRL, Key::A) {
-        s.queue(select_all);
-    }
-    // While the game runs in the Game view, plain keys belong to the game.
-    let playing_game = standalone
-        && playmode::sim_state(world) == SimulationState::Playing
-        && world.resource::<EditorState>().view == ViewMode::Game;
-    if flying || playing_game {
-        return;
-    }
-    if pressed(Modifiers::NONE, Key::Delete) {
-        s.queue(delete_selection);
-    }
-    if pressed(Modifiers::NONE, Key::F) {
-        s.queue(frame_selection);
-    }
-    if pressed(Modifiers::NONE, Key::F2) {
-        if let Some(e) = world.resource::<Selection>().primary() {
-            s.hierarchy.start_rename(world, e);
-        }
-    }
-    if pressed(Modifiers::NONE, Key::Escape) {
-        world.resource_mut::<Selection>().clear();
-    }
-    let mut st = world.resource_mut::<EditorState>();
-    if pressed(Modifiers::NONE, Key::Q) {
-        st.tool = GizmoTool::Select;
-    }
-    if pressed(Modifiers::NONE, Key::W) {
-        st.tool = GizmoTool::Translate;
-    }
-    if pressed(Modifiers::NONE, Key::E) {
-        st.tool = GizmoTool::Rotate;
-    }
-    if pressed(Modifiers::NONE, Key::R) {
-        st.tool = GizmoTool::Scale;
-    }
-    if pressed(Modifiers::NONE, Key::X) {
-        st.local_space = !st.local_space;
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Common actions

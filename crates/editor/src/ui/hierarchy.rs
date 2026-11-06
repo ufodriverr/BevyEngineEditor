@@ -432,17 +432,25 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
         ui.menu_button("Create Child", |ui| super::create_menu(ui, s, Some(e)));
         ui.separator();
     }
-    if ui.button("Rename (F2)").clicked() {
+    use super::commands::{Cmd, key_text};
+    let keyed = |ui: &egui::Ui, title: &str, cmd: Cmd| {
+        let b = egui::Button::new(title.to_string());
+        match key_text(ui.ctx(), cmd) {
+            Some(k) => b.shortcut_text(k),
+            None => b,
+        }
+    };
+    if ui.add(keyed(ui, "Rename", Cmd::Rename)).clicked() {
         s.hierarchy.start_rename(world, e);
         ui.close();
     }
-    if ui.button("Frame (F)").clicked() {
+    if ui.add(keyed(ui, "Frame", Cmd::Frame)).clicked() {
         s.queue(move |w| {
             ops::frame_entities(w, &[e]);
         });
         ui.close();
     }
-    if standalone && ui.button("Duplicate (Ctrl+D)").clicked() {
+    if standalone && ui.add(keyed(ui, "Duplicate", Cmd::Duplicate)).clicked() {
         s.queue(move |w| {
             if !w.resource::<Selection>().contains(e) {
                 w.resource_mut::<Selection>().set(e);
