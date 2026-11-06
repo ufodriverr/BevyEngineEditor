@@ -231,9 +231,24 @@ pub fn reparent(world: &mut World, e: Entity, new_parent: Option<Entity>, index:
         None => {
             world.entity_mut(e).remove::<ChildOf>();
             world.entity_mut(e).insert(global.compute_transform());
+            if let Some(i) = index {
+                editor_runtime::scene::place_root(world, e, i);
+            }
         }
     }
     Ok(())
+}
+
+/// Where `e` sits among its siblings (children of its parent, or the roots),
+/// not counting `skip` (the entity being moved).
+pub fn sibling_index(world: &World, e: Entity, skip: Entity) -> Option<usize> {
+    match world.get::<ChildOf>(e).map(|c| c.parent()) {
+        Some(p) => world.get::<Children>(p)?.iter().filter(|c| *c != skip).position(|c| c == e),
+        None => {
+            let order = world.get_resource::<editor_runtime::scene::RootOrder>()?;
+            order.0.iter().filter(|c| **c != skip).position(|c| *c == e)
+        }
+    }
 }
 
 /// Reorder `child` to position `index` in `parent`'s children.

@@ -69,6 +69,9 @@ Runtime-only components are derived by sync systems, so scene files stay small
 and readable (Bevy's `.scn.ron` dynamic-world format).
 
 `Children` is not saved; `ChildOf` is, and children are rebuilt in file order.
+Root objects keep their order in the `scene::RootOrder` resource (file order on
+load, snapshot order on undo/Stop; the Hierarchy reorders by dragging onto the
+top or bottom edge of a row).
 Children of a `GltfModel` or `Prefab` entity are generated from their file and
 never saved with the containing scene (`runtime::is_instance_root`).
 

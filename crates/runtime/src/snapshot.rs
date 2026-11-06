@@ -226,6 +226,10 @@ pub fn restore_changed(
             map.entry(e).or_insert(e);
         }
     }
+    // Roots in the target order (re-created ones get their old place back).
+    let ordered: Vec<Entity> =
+        want.iter().filter_map(|(id, _)| Entity::try_from_bits(*id).and_then(|e| map.get(&e).copied())).collect();
+    scene::set_root_order(world, &ordered);
     // Re-created entities: put them (and their siblings) back in the target order.
     if !missing.is_empty() {
         let recreated: EntityHashSet = missing

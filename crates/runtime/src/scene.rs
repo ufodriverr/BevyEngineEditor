@@ -129,7 +129,15 @@ pub fn collect_scene_entities(world: &mut World) -> Vec<Entity> {
         .filter(|(_, parent)| parent.is_none_or(|p| !candidates.contains_key(&p)))
         .map(|(e, _)| *e)
         .collect();
-    roots.sort_by_key(|e| e.index());
+    // Roots keep their order (RootOrder); new ones go to the end.
+    {
+        let order = world.get_resource_or_insert_with(RootOrder::default);
+        let pos: EntityHashMap<usize> = order.0.iter().enumerate().map(|(i, e)| (*e, i)).collect();
+        roots.sort_by_key(|e| (pos.get(e).copied().unwrap_or(usize::MAX), e.index()));
+        if order.0 != roots {
+            world.resource_mut::<RootOrder>().0 = roots.clone();
+        }
+    }
     let mut out = Vec::with_capacity(candidates.len());
     let mut stack: Vec<Entity> = roots.into_iter().rev().collect();
     while let Some(e) = stack.pop() {
@@ -146,6 +154,36 @@ pub fn collect_scene_entities(world: &mut World) -> Vec<Entity> {
         }
     }
     out
+}
+
+/// The order of the scene's root objects, like the sibling order of children:
+/// the Hierarchy shows roots in this order and scene files store them in it.
+/// [`collect_scene_entities`] keeps it up to date (new roots go to the end).
+#[derive(Resource, Default, Clone, Debug, PartialEq)]
+pub struct RootOrder(pub Vec<Entity>);
+
+/// Take the root order from a list of entities in scene order (a loaded file
+/// or a restored snapshot).
+pub fn set_root_order(world: &mut World, ordered: &[Entity]) {
+    let roots: Vec<Entity> = ordered
+        .iter()
+        .copied()
+        .filter(|e| world.get_entity(*e).is_ok() && world.get::<ChildOf>(*e).is_none())
+        .collect();
+    world.insert_resource(RootOrder(roots));
+}
+
+/// Move a root object to `index` among the roots.
+pub fn place_root(world: &mut World, e: Entity, index: usize) {
+    let mut order = world.get_resource_or_insert_with(RootOrder::default);
+    order.0.retain(|x| *x != e);
+    let i = index.min(order.0.len());
+    order.0.insert(i, e);
+}
+
+/// Position of a root object among the roots.
+pub fn root_index(world: &World, e: Entity) -> Option<usize> {
+    world.get_resource::<RootOrder>()?.0.iter().position(|x| *x == e)
 }
 
 /// Collect `root` and all its scene descendants (depth-first).
@@ -287,7 +325,9 @@ pub fn load_scene_from_str(world: &mut World, text: &str) -> Result<Vec<Entity>,
     let scene = parse_scene(world, text)?;
     clear_scene(world);
     let pairs = spawn_dynamic_world(world, &scene, &EntityHashMap::default())?;
-    Ok(pairs.into_iter().map(|(_, w)| w).collect())
+    let entities: Vec<Entity> = pairs.into_iter().map(|(_, w)| w).collect();
+    set_root_order(world, &entities);
+    Ok(entities)
 }
 
 pub fn load_scene_file(world: &mut World, path: &Path) -> Result<Vec<Entity>, String> {
@@ -332,6 +372,7 @@ pub fn restore_snapshot(world: &mut World, text: &str) -> Result<EntityHashMap<E
         .map_err(|e| format!("failed to restore snapshot: {e}"))?;
     let ordered: Vec<Entity> = scene.entities.iter().filter_map(|de| map.get(&de.entity).copied()).collect();
     rebuild_children(world, &ordered);
+    set_root_order(world, &ordered);
     Ok(map)
 }
 
@@ -440,5 +481,13 @@ pub fn duplicate_entities(world: &mut World, roots: &[Entity]) -> Result<Vec<Ent
     }
     let pairs = spawn_dynamic_world(world, &scene, &external)?;
     let map: EntityHashMap<Entity> = pairs.into_iter().collect();
+    // Root copies go right after their originals.
+    for r in &top_roots {
+        if let (Some(&copy), Some(i)) = (map.get(r), root_index(world, *r))
+            && world.get::<ChildOf>(copy).is_none()
+        {
+            place_root(world, copy, i + 1);
+        }
+    }
     Ok(top_roots.iter().filter_map(|r| map.get(r).copied()).collect())
 }

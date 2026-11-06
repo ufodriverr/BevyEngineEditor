@@ -4,7 +4,7 @@
 //! building and batching. Registered in `remote::IMPLS`.
 
 use std::any::TypeId;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bevy::ecs::observer::Observer;
 use bevy::ecs::resource::IsResource;
@@ -432,9 +432,19 @@ pub fn m_scene_tree(world: &mut World, params: Option<Value>) -> Result<Value, S
     let set: HashSet<Entity> = rows.iter().map(|r| r.0).collect();
     let mut roots: Vec<Entity> =
         rows.iter().filter(|(_, parent)| parent.is_none_or(|p| !set.contains(&p))).map(|(e, _)| *e).collect();
-    roots.sort_by_key(|e| e.index());
     // Without all=true, model contents (generated, not saved) are not part of the scene.
-    let total = if all { rows.len() } else { editor_runtime::scene::collect_scene_entities(world).len() };
+    // (This also refreshes the root order.)
+    let scene_count = editor_runtime::scene::collect_scene_entities(world).len();
+    let total = if all { rows.len() } else { scene_count };
+    // Roots in the scene's order (as the Hierarchy shows them), the rest by id.
+    let order: HashMap<Entity, usize> = world
+        .resource::<editor_runtime::scene::RootOrder>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (*e, i))
+        .collect();
+    roots.sort_by_key(|e| (order.get(e).copied().unwrap_or(usize::MAX), e.index()));
     let scene_types = world.resource::<SceneComponentRegistry>().type_ids();
     let mut ctx = TreeCtx { all, components, max, count: 0, truncated: false, scene_types };
     let mut tree = Vec::new();
