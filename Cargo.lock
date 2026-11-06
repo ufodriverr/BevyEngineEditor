@@ -386,6 +386,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "attach_demo"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "editor",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2869,6 +2877,7 @@ dependencies = [
  "bevy_egui",
  "editor_api_spec",
  "editor_runtime",
+ "editor_shaders",
  "egui_dock",
  "ron",
  "serde",
@@ -2891,6 +2900,16 @@ dependencies = [
  "editor",
  "editor_runtime",
  "game_plugins",
+]
+
+[[package]]
+name = "editor_gameplay"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "editor_runtime",
+ "editor_scripting",
+ "serde_json",
 ]
 
 [[package]]
@@ -2930,6 +2949,14 @@ dependencies = [
  "editor_runtime",
  "rhai",
  "serde_json",
+]
+
+[[package]]
+name = "editor_shaders"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "editor_runtime",
 ]
 
 [[package]]
@@ -3368,9 +3395,11 @@ name = "game_plugins"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "editor_gameplay",
  "editor_physics",
  "editor_runtime",
  "editor_scripting",
+ "editor_shaders",
 ]
 
 [[package]]

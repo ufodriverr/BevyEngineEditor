@@ -594,6 +594,38 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("open_scene", "not found" in call_err("open_scene", {"path": "scenes/_smoke/missing"}), "missing scene error")
     step("save_scene", save_open)
 
+    # --- panels, profiler, code navigation ------------------------------------------------
+    def show_tab():
+        for tab in ["profiler", "code", "console", "assets"]:
+            ok("show_tab", call("show_tab", {"tab": tab}).get("tab") == tab, f"open {tab}")
+        ok("show_tab", "unknown tab" in call_err("show_tab", {"tab": "nope"}), "bad tab error")
+    step("show_tab", show_tab)
+
+    def profiler():
+        time.sleep(0.5)
+        r = call("profiler")
+        ok("profiler", r["fps"] > 0 and r["frame_ms"]["avg"] > 0, f"fps {r['fps']}")
+        names = [p["phase"] for p in r["phases"]]
+        ok("profiler", "Update" in names and "PostUpdate" in names, f"phases {names}")
+        ok("profiler", r["world"]["entities"] > 0, "world stats")
+    step("profiler", profiler)
+
+    def code_navigation():
+        # The index is built in the background; scripts are always in the project.
+        hits = []
+        def found():
+            hits[:] = call("find_symbol", {"query": "update", "limit": 20})
+            return any(h["file"].endswith(".rhai") for h in hits)
+        ok("find_symbol", wait_for(found, 15), f"script fn found ({len(hits)} hits)")
+        rhai = next((h for h in hits if h["file"].endswith(".rhai")), None)
+        if rhai:
+            src = call("read_source", {"path": rhai["file"], "line": rhai["line"], "context": 2})
+            ok("read_source", ">" in src["text"] and src["total_lines"] > 0, "marked line in text")
+            ok("read_source", src["start_line"] <= rhai["line"] <= src["end_line"], "window around line")
+        ok("read_source", "not found" in call_err("read_source", {"path": "definitely_missing_file.rs"}), "missing file error")
+        ok("find_symbol", isinstance(call("find_symbol", {"query": "zzzz_no_such_symbol"}), list), "empty result is a list")
+    step("find_symbol", code_navigation)
+
     def build():
         if args.skip_build:
             print("  (editor.build skipped: --skip-build)")
