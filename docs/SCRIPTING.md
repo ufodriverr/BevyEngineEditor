@@ -43,6 +43,16 @@ fn update(dt) {
 | `distance_to(other)` | World distance |
 | `destroy()` | Despawn at the end of the frame |
 | `this.anything = value` | Custom per-entity variables (`has("anything")` checks) |
+| `get("Component")` | Any reflected component as a map (or `()` if missing), e.g. `this.get("PointLight").intensity` |
+| `set("Component", #{ field: value })` | Merge fields into the component (inserted from its default if missing) |
+| `add("Component")`, `remove("Component")`, `has_component("Component")` | Add with default values / remove / check |
+
+Component names can be short (`MaterialSpec`, `PointLight`, `HudText`) or full
+type paths. Reads see the world as it was when the frame's scripts started
+(plus this frame's own `set` calls); writes are applied after all scripts ran.
+Colors use Bevy's reflected form, e.g. `#{ Srgba: #{ red: 1.0, green: 0.2, blue: 0.2, alpha: 1.0 } }`
+(`this.color = vec3(..)` is the shortcut for a MaterialSpec base color). See
+`scripts/material_pulse.rhai`.
 
 ## Globals
 
@@ -50,6 +60,8 @@ fn update(dt) {
 |----------|--|
 | `vec3(x, y, z)`, `vec3(s)` | Vectors: `+ - * /`, `.x .y .z`, `length()`, `normalized()`, `dot`, `cross`, `lerp`, `distance` |
 | `time()`, `delta_time()` | Seconds since start / this frame |
+| `play_time()` | Seconds since Play started |
+| `send(entity_or_name, "msg", data)`, `broadcast("msg", data)` | Message other scripts; they receive it next frame in `fn on_message(name, data, sender)` |
 | `key_pressed("W")`, `key_just_pressed("Space")` | Keys: letters, digits, `Space`, `Enter`, `Escape`, `Up/Down/Left/Right`, `Shift`, `Ctrl`, `Alt`, or Bevy `KeyCode` names (`ArrowUp`, `F1`…) |
 | `axis("A", "D")` | -1 / 0 / +1 from two keys |
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |
