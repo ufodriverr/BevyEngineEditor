@@ -743,13 +743,13 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
-        name: "editor.shader_errors",
-        help: "WGSL shaders in the assets folder that don't compile (read from the render log): the file, line, \
-               column and error, plus the full message with the source excerpt. Bevy compiles a shader when something \
-               using it is drawn (an object in view, or its preview in the Inspector), so that is when an error shows \
-               up. An error stays until its file is saved again (Bevy logs nothing when a shader compiles), so after \
-               fixing a shader wait a moment and check again. Returns {count, errors: [{path, line, column, message, \
-               details}]}.",
+        name: "editor.code_errors",
+        help: "Shaders and Rhai scripts in the assets folder that have an error, read from the log: the file, kind \
+               (shader / script), line, column and error, plus the full message (with the source excerpt for shaders). \
+               Bevy compiles a shader when something using it is drawn (an object in view, or its preview in the \
+               Inspector); script errors come while playing (compile errors included). An error stays until its file is \
+               saved again (the next compile / run reports it again if it is still wrong); script errors also go when \
+               Play starts. Returns {count, errors: [{path, kind, line, column, message, details}]}.",
         params_schema: schema!(),
         mutates: false,
     },

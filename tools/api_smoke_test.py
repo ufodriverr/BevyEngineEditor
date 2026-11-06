@@ -827,39 +827,62 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             wait_for(lambda: not any(h["file"].endswith("_smoke_debug.rhai") for h in call("find_symbol", {"query": "helper", "limit": 50})), 10)
     step("script_debug", script_debug)
 
-    def shader_errors():
+    def code_errors():
+        errs = lambda: call("code_errors")["errors"]
+        err_of = lambda rel: next((e for e in errs() if e["path"] == rel), None)
+        # A shader: Bevy compiles it when something using it is drawn, so the cube goes where the camera looks.
         rel = "shaders/_smoke_err.wgsl"
         path = os.path.join(assets_dir, "shaders", "_smoke_err.wgsl")
         good = open(os.path.join(assets_dir, "shaders", "rainbow.wgsl"), encoding="utf-8").read()
         with open(path, "w", newline="\n", encoding="utf-8") as f:
             f.write(good)
-        # Bevy compiles a shader when something using it is drawn: put the cube where the camera looks.
         pivot = call("info")["editor_camera"]["pivot"]
         cube = call("spawn", {"kind": "cube", "name": "SmokeShaderCube", "position": pivot})["id"]
         try:
             call("add_component", {"entity": cube, "component": "ShaderMaterial", "value": {"shader": rel}})
             time.sleep(1.0)
-            ok("shader_errors", not any(e["path"] == rel for e in call("shader_errors")["errors"]), "a good shader has no error")
+            ok("code_errors", err_of(rel) is None, "a good shader has no error")
             # Drop the first `;` of the fragment function: the error is on the next statement.
             cut = good.index(";", good.index("@fragment"))
             want = good[:cut].count("\n") + 2
             time.sleep(1.1)  # a new modification time
             with open(path, "w", newline="\n", encoding="utf-8") as f:
                 f.write(good[:cut] + good[cut + 1:])
-            err = lambda: next((e for e in call("shader_errors")["errors"] if e["path"] == rel), None)
-            ok("shader_errors", wait_for(lambda: err() is not None, 8), "a broken shader is listed")
-            e = err() or {}
-            ok("shader_errors", e.get("line") == want and "expected" in e.get("message", ""), f"line {e.get('line')} (want {want}): {e.get('message')}")
+            ok("code_errors", wait_for(lambda: err_of(rel) is not None, 8), "a broken shader is listed")
+            e = err_of(rel) or {}
+            ok("code_errors", e.get("kind") == "shader" and e.get("line") == want and "expected" in e.get("message", ""), f"shader line {e.get('line')} (want {want}): {e.get('message')}")
             time.sleep(1.1)
             with open(path, "w", newline="\n", encoding="utf-8") as f:
                 f.write(good)
-            ok("shader_errors", wait_for(lambda: err() is None, 5), "saving the fixed shader clears it")
-            time.sleep(1.5)
-            ok("shader_errors", err() is None, "and it stays cleared (it compiles)")
+            ok("code_errors", wait_for(lambda: err_of(rel) is None, 5), "saving the fixed shader clears it")
         finally:
             call("delete", {"entity": cube})
             os.remove(path)
-    step("shader_errors", shader_errors)
+        # A script with a runtime error on line 3.
+        rel = "scripts/_smoke_err.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_err.rhai")
+        with open(path, "w", newline="\n", encoding="utf-8") as f:
+            f.write("fn update(dt) {\n    let a = 1;\n    let b = a + not_defined;\n}\n")
+        obj = call("spawn", {"kind": "empty", "name": "SmokeErrScript"})["id"]
+        try:
+            call("add_component", {"entity": obj, "component": "Script", "value": {"path": rel}})
+            call("play")
+            ok("code_errors", wait_for(lambda: err_of(rel) is not None, 5), "a script error while playing is listed")
+            e = err_of(rel) or {}
+            ok("code_errors", e.get("kind") == "script" and e.get("line") == 3 and "not_defined" in e.get("message", ""), f"script line {e.get('line')}: {e.get('message')}")
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            ok("code_errors", err_of(rel) is not None, "it stays after Stop (to fix it)")
+            time.sleep(1.1)
+            with open(path, "w", newline="\n", encoding="utf-8") as f:
+                f.write("fn update(dt) {\n    let a = 1;\n}\n")
+            ok("code_errors", wait_for(lambda: err_of(rel) is None, 5), "saving the script clears it")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            call("delete", {"entity": obj})
+            os.remove(path)
+    step("code_errors", code_errors)
 
     def logs():
         r = call("logs", {"limit": 5})

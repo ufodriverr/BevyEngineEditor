@@ -234,13 +234,16 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         });
         // Part of a prefab instance / imported model: spawned from the asset,
         // so edits here are not saved (Unity would record overrides).
-        if let Some(sm) = world.get::<editor_shaders::ShaderMaterial>(e)
-            && let Some(err) = world.get_resource::<crate::shader_errors::ShaderErrors>().and_then(|x| x.by_file.get(&sm.shader)).cloned()
-            && let Some(assets) = world.resource::<EditorState>().mode.assets_dir()
-        {
-            let file = assets.join(&sm.shader);
-            ui.label(egui::RichText::new(format!("{} (not drawn until it compiles):", sm.shader)).small());
-            shader_error_line(ui, s, &file, &err);
+        // The object's shader or script has an error.
+        if let Some(assets) = world.resource::<EditorState>().mode.assets_dir() {
+            let shader = world.get::<editor_shaders::ShaderMaterial>(e).map(|m| m.shader.clone()).filter(|p| !p.is_empty());
+            let script = crate::project_ops::script_path(world, e);
+            for (path, note) in [(shader, "not drawn until it compiles"), (script, "the script")] {
+                let Some(path) = path else { continue };
+                let Some(err) = world.get_resource::<crate::code_errors::CodeErrors>().and_then(|x| x.by_file.get(&path)).cloned() else { continue };
+                ui.label(egui::RichText::new(format!("{path} ({note}):")).small());
+                code_error_line(ui, s, &assets.join(&path), &err);
+            }
         }
         if standalone
             && others.is_empty()

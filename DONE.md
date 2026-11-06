@@ -95,10 +95,10 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
-- Shader compile errors where you work: a banner and a red line in the Code
-  tab, the error on the shader file and on objects using it in the Inspector,
-  `editor.shader_errors` for the LLM (read from Bevy's render log; saving
-  clears it until the next compile).
+- Shader and script errors where you work: a banner and a red line in the
+  Code tab, the error on the file and on objects using it in the Inspector,
+  `editor.code_errors` for the LLM (read from the log; saving clears it until
+  the next compile / run, Play clears script errors).
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,

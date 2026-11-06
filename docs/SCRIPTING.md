@@ -23,6 +23,11 @@ Console (once per error).
 * **Attach:** drag a `.rhai` file from the Assets panel onto an object in the
   Hierarchy or in the Scene view, or right-click the file ▸ Attach to selection.
   An object has one Script component; attaching another file replaces its path.
+* **Errors** show where you work: the Code tab puts a banner over the script
+  (`⛔ Script error, line 12: update(): Variable not found: spead`, *Go to
+  line*) and marks the line red, and the Inspector shows it on the object and
+  on the script file. Saving the script or the next Play clears it (the run
+  reports it again if it is still wrong); `editor.code_errors` lists them.
 * **Edit:** double-click a script (or a shader) to open it in the Code tab;
   right-click ▸ Open in external editor uses the program your OS associates.
 * **Completion:** the Code tab completes what scripts can call (`this.` methods

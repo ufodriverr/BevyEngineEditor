@@ -163,7 +163,7 @@ it expects and what every param does.
   the shader (`⛔ Doesn't compile, line 25: expected ;` with *Go to line*)
   and marks the line red; the Inspector shows it on the shader file and on
   every object whose ShaderMaterial uses it (*Open* jumps to the line). The
-  full message is in the Console and in `editor.shader_errors`. Nothing
+  full message is in the Console and in `editor.code_errors`. Nothing
   crashes; the objects using that shader are drawn black until it compiles.
   Saving clears the error until the next compile, so a fix shows at once.
   Bevy compiles a shader when something using it is drawn (an object in view
