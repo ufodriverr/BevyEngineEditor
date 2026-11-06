@@ -111,8 +111,9 @@ spawned children (it only looks at `Added<ChildOf>`).
   refers to a re-created one. `BEVY_EDITOR_VERIFY_SNAPSHOTS=1` checks every
   cached snapshot against a full serialization. Measured with 20 000 objects
   (debug build): an edit 360 → ~40 ms, undo 877 → ~95 ms, undoing a delete
-  941 → ~100 ms, Stop ~100 ms; the "unsaved changes" flag is cached, which took
-  ~6 ms per frame off the idle editor.
+  941 → ~100 ms, Stop ~100 ms; the idle editor then runs at 75 FPS (vsync) with
+  ~10 ms of main-thread CPU, mostly Bevy's own PostUpdate. The "unsaved changes"
+  flag is cached instead of comparing two whole-scene strings every frame.
 * **Play** snapshots the scene and switches `SimulationState` to `Playing`;
   **Stop** restores the snapshot, removes components that were added while
   playing, and respawns glTF models and prefab instances from their files
