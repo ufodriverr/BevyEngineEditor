@@ -1,0 +1,499 @@
+(
+  resources: {},
+  entities: {
+    8589933786: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Wild Fluffin",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::character::CharacterController3d": (
+          radius: 0.399,
+          height: 0.966,
+          speed: 1.3,
+          jump_speed: 4.0,
+          gravity: 20.0,
+          max_slope_degrees: 50.0,
+          keyboard: false,
+          face_movement: true,
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/creature.rhai",
+          params: ([
+            (
+              name: "species",
+              value: Text("fluffin"),
+            ),
+            (
+              name: "species_name",
+              value: Text("Fluffin"),
+            ),
+            (
+              name: "element",
+              value: Text("Neutral"),
+            ),
+            (
+              name: "hp",
+              value: Number(75.0),
+            ),
+            (
+              name: "melee",
+              value: Number(65.0),
+            ),
+            (
+              name: "defense",
+              value: Number(70.0),
+            ),
+            (
+              name: "catch_rate",
+              value: Number(1.2),
+            ),
+            (
+              name: "exp_rate",
+              value: Number(0.9),
+            ),
+            (
+              name: "walk_speed",
+              value: Number(1.3),
+            ),
+            (
+              name: "run_speed",
+              value: Number(4.6),
+            ),
+            (
+              name: "sight",
+              value: Number(15.0),
+            ),
+            (
+              name: "sight_angle",
+              value: Number(140.0),
+            ),
+            (
+              name: "temper",
+              value: Text("timid"),
+            ),
+            (
+              name: "min_level",
+              value: Number(1.0),
+            ),
+            (
+              name: "max_level",
+              value: Number(3.0),
+            ),
+            (
+              name: "body_name",
+              value: Text("FluffinBody"),
+            ),
+            (
+              name: "cry",
+              value: Text("sfx/cry_fluffin.ogg"),
+            ),
+            (
+              name: "drop_item",
+              value: Text("fluff"),
+            ),
+          ]),
+        ),
+      },
+    ),
+    8589933779: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "FluffinBody",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.4116, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.42, 0.4032, 0.42),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9529412,
+            green: 0.92156863,
+            blue: 0.8666667,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933767: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.126, 0.819, -0.084),
+          rotation: (0.0, 0.0, -0.104528464, 0.9945219),
+          scale: (0.0714, 0.2604, 0.0504),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9529412,
+            green: 0.92156863,
+            blue: 0.8666667,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933771: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (1)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.126, 0.819, -0.084),
+          rotation: (0.0, -0.0, 0.104528464, 0.9945219),
+          scale: (0.0714, 0.2604, 0.0504),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9529412,
+            green: 0.92156863,
+            blue: 0.8666667,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933772: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (2)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.126, 0.819, -0.1302),
+          rotation: (0.0, 0.0, -0.104528464, 0.9945219),
+          scale: (0.042, 0.1848, 0.0252),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9490196,
+            green: 0.72156864,
+            blue: 0.7529412,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933773: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (3)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.126, 0.819, -0.1302),
+          rotation: (0.0, -0.0, 0.104528464, 0.9945219),
+          scale: (0.042, 0.1848, 0.0252),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9490196,
+            green: 0.72156864,
+            blue: 0.7529412,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933774: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (4)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.1008, 0.4788, -0.3906),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.0294, 0.0378, 0.021),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.11764706,
+            green: 0.101960786,
+            blue: 0.08627451,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933775: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (5)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.1008, 0.4788, -0.3906),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.0294, 0.0378, 0.021),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.11764706,
+            green: 0.101960786,
+            blue: 0.08627451,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933776: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (6)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.42, -0.4158),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.0336, 0.0252, 0.021),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.8980392,
+            green: 0.5411765,
+            blue: 0.59607846,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    17179868499: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (7)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.378, 0.4032),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.1176, 0.1092, 0.1176),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933777: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (8)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.168, 0.042, -0.126),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.084, 0.0588, 0.126),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9098039,
+            green: 0.8627451,
+            blue: 0.78431374,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933766: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933786),
+        "bevy_ecs::name::Name": "Part (9)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.168, 0.042, -0.126),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.084, 0.0588, 0.126),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.9098039,
+            green: 0.8627451,
+            blue: 0.78431374,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.85,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+  },
+)

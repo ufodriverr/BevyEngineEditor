@@ -1,0 +1,146 @@
+(
+  resources: {},
+  entities: {
+    8589933902: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crystal",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_physics::Collider3d": (
+          shape: Cylinder(
+            radius: 0.6,
+            height: 1.0,
+          ),
+          offset: (0.0, 0.0, 0.0),
+          sensor: false,
+          friction: 0.5,
+          restitution: 0.0,
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.43529412,
+            green: 0.8156863,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          metallic: 0.2,
+          roughness: 0.15,
+          emissive: Srgba((
+            red: 0.24705882,
+            green: 0.65882355,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 3.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cone(
+          radius: 0.5,
+          height: 1.0,
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/node.rhai",
+          params: ([
+            (
+              name: "kind",
+              value: Text("crystal"),
+            ),
+            (
+              name: "hp",
+              value: Number(240.0),
+            ),
+            (
+              name: "defense",
+              value: Number(2.0),
+            ),
+            (
+              name: "respawn",
+              value: Number(45.0),
+            ),
+          ]),
+        ),
+      },
+    ),
+    8589933898: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933902),
+        "bevy_ecs::name::Name": "Shard (1)",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.5, -0.25, -0.2),
+          rotation: (0.085554436, -0.016630098, 0.19008291, 0.9778918),
+          scale: (0.5, 0.55, 0.5),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.56078434,
+            green: 0.8784314,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cone(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+    8589933896: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (8589933902),
+        "bevy_ecs::name::Name": "Shard",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.55, -0.2, 0.1),
+          rotation: (0.0, 0.0, -0.21643962, 0.976296),
+          scale: (0.6, 0.6, 0.6),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.56078434,
+            green: 0.8784314,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.15,
+          emissive: Srgba((
+            red: 0.24705882,
+            green: 0.65882355,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 3.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cone(
+          radius: 0.5,
+          height: 1.0,
+        ),
+      },
+    ),
+  },
+)

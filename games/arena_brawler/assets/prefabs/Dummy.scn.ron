@@ -1,0 +1,45 @@
+(
+  resources: {},
+  entities: {
+    4294966621: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Dummy",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 1.0,
+            green: 0.647,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Capsule(
+          radius: 0.5,
+          length: 1.0,
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/_test/dummy.rhai",
+          params: ([]),
+        ),
+      },
+    ),
+  },
+)

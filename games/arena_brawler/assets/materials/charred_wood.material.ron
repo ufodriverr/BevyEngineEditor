@@ -1,0 +1,5 @@
+(
+    base_color: Srgba((red: 0.28, green: 0.17, blue: 0.10, alpha: 1.0)),
+    metallic: 0.0,
+    roughness: 0.85,
+)

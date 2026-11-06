@@ -1,0 +1,6 @@
+(
+    base_color: Srgba((red: 0.2, green: 0.03, blue: 0.0, alpha: 1.0)),
+    emissive: LinearRgba((red: 1.0, green: 0.25, blue: 0.03, alpha: 1.0)),
+    emissive_strength: 6.0,
+    unlit: true,
+)

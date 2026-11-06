@@ -1,0 +1,7 @@
+[
+ ["spawn", {"kind":"capsule","name":"Dummy","position":[0,1,0],"color":"orange"}],
+ ["add_component", {"entity":"Dummy","component":"Script","value":{"path":"scripts/_test/dummy.rhai"}}],
+ ["create_prefab", {"entity":"Dummy"}],
+ ["spawn", {"kind":"empty","name":"Tester"}],
+ ["add_component", {"entity":"Tester","component":"Script","value":{"path":"scripts/_test/tester.rhai"}}]
+]
