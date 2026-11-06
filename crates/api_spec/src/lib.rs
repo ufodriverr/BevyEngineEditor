@@ -341,9 +341,11 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.set_material",
         help: "Edit the StandardMaterial of a mesh entity. Only the given properties change. If the material is shared \
-               with other entities it is copied first, so only this entity changes.",
+               with other entities (including a .material.ron file) it is copied first, so only this entity changes. \
+               Pass asset to use a shared material file instead: every object using that file changes when the file does.",
         params_schema: schema!({
             "entity": entity!("Mesh entity whose material to edit."),
+            "asset": string!("Shared material file relative to assets/, e.g. 'materials/gold.material.ron' (other properties are ignored)."),
             "color": color!("Base color."),
             "metallic": number!("0 (dielectric) .. 1 (metal)."),
             "roughness": number!("Perceptual roughness 0 (mirror) .. 1 (matte)."),

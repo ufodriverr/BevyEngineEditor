@@ -15,6 +15,7 @@ pub mod camera_preview;
 pub mod helpers;
 pub mod history;
 pub mod log_capture;
+pub mod material_ops;
 pub mod multi_edit;
 pub mod ops;
 pub mod picking;
@@ -177,6 +178,9 @@ impl Plugin for EditorPlugin {
             .init_resource::<ui::code::CodeNavRequest>()
             .init_resource::<system_profiler::SystemTimes>()
             .init_resource::<session::TrackedWindow>()
+            .init_resource::<material_ops::MaterialEdits>()
+            .init_resource::<ui::inspector::InspectedAsset>()
+            .add_systems(Last, material_ops::flush_material_edits)
             .add_systems(Update, session::track_window);
 
         app.insert_resource(EditorOverlay(self.overlay && !standalone));

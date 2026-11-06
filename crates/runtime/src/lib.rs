@@ -13,6 +13,7 @@
 //! ```
 
 pub mod components;
+pub mod material_asset;
 pub mod named_fields;
 pub mod play;
 pub mod project;
@@ -24,6 +25,7 @@ pub mod sync;
 use bevy::prelude::*;
 
 pub use components::*;
+pub use material_asset::{MaterialAsset, SharedMaterial};
 pub use named_fields::{NamedField, NamedFields, ReflectNamedFields};
 pub use script_params::{ParamValue, ScriptParam, ScriptParams};
 pub use play::SimulationState;
@@ -62,6 +64,9 @@ impl Plugin for RuntimePlugin {
             .init_resource::<SceneComponentRegistry>()
             .init_resource::<scene::RootOrder>()
             .init_resource::<PrimitiveMeshCache>()
+            .init_asset::<material_asset::MaterialAsset>()
+            .init_asset_loader::<material_asset::MaterialAssetLoader>()
+            .init_resource::<material_asset::SharedMaterialCache>()
             .init_resource::<GameCamerasActive>();
 
         // Bevy built-ins that are saved in scenes.
@@ -78,6 +83,7 @@ impl Plugin for RuntimePlugin {
             .register_type::<UsesCustomMaterial>()
             .register_scene_component::<MeshPrimitive>("Rendering")
             .register_scene_component::<MaterialSpec>("Rendering")
+            .register_scene_component::<SharedMaterial>("Rendering")
             .register_scene_component::<GltfModel>("Rendering")
             .register_scene_component::<Prefab>("Scene")
             .register_scene_component::<GameCamera>("Rendering")
@@ -99,6 +105,7 @@ impl Plugin for RuntimePlugin {
             (
                 sync_primitives,
                 sync_materials,
+                material_asset::sync_shared_materials,
                 sync_models,
                 sync_prefabs,
                 sync_game_cameras,

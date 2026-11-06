@@ -7,6 +7,7 @@
 //! easy for both humans and LLMs to edit.
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// Marks entities that belong to the editor itself (editor camera, helpers…).
 /// They never show up in the hierarchy and are never saved.
@@ -83,8 +84,10 @@ impl MeshPrimitive {
 }
 
 /// Surface material for a [`MeshPrimitive`]. Turned into a `StandardMaterial`.
-#[derive(Component, Reflect, Clone, Debug, PartialEq)]
+/// The same fields make up a material file (see [`crate::material_asset`]).
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[reflect(Component, Default, Debug, Clone)]
+#[serde(default)]
 pub struct MaterialSpec {
     pub base_color: Color,
     /// 0 = dielectric, 1 = metal.

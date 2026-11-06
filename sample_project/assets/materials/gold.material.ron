@@ -1,0 +1,8 @@
+// A shared material: drag it onto objects (Hierarchy or Scene view). Every
+// object using it changes when this file changes. Missing fields take their
+// defaults; the fields are those of MaterialSpec (docs/COMPONENTS.md).
+(
+    base_color: Srgba((red: 1.0, green: 0.78, blue: 0.34, alpha: 1.0)),
+    metallic: 1.0,
+    roughness: 0.25,
+)

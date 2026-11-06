@@ -126,4 +126,36 @@ pub fn register(app: &mut App) {
         }
         None => warn!("String is not in the type registry; custom text widget not installed"),
     }
+    number_ranges(&mut registry);
+}
+
+/// Slider-like ranges for runtime components whose fields have a valid range
+/// (the runtime crate does not depend on the inspector, so they are added here).
+fn number_ranges(registry: &mut bevy::reflect::TypeRegistry) {
+    use bevy::reflect::TypeInfo;
+    use bevy_inspector_egui::inspector_options::std_options::NumberOptions;
+    use bevy_inspector_egui::inspector_options::{InspectorOptions, ReflectInspectorOptions, Target};
+
+    type Ranges = &'static [(&'static str, f32, Option<f32>, f32)];
+    // (field, min, max, drag speed)
+    const MATERIAL: Ranges = &[
+        ("metallic", 0.0, Some(1.0), 0.01),
+        ("roughness", 0.0, Some(1.0), 0.01),
+        ("emissive_strength", 0.0, None, 0.05),
+    ];
+    let types: [(TypeId, Ranges); 1] = [(TypeId::of::<editor_runtime::MaterialSpec>(), MATERIAL)];
+    for (type_id, ranges) in types {
+        let Some(reg) = registry.get_mut(type_id) else { continue };
+        let TypeInfo::Struct(info) = reg.type_info() else { continue };
+        let mut options = InspectorOptions::default();
+        for &(field, min, max, speed) in ranges {
+            let Some(index) = info.index_of(field) else { continue };
+            let number = match max {
+                Some(max) => NumberOptions::<f32>::between(min, max),
+                None => NumberOptions::<f32>::at_least(min),
+            };
+            options.insert(Target::Field(index), number.with_speed(speed));
+        }
+        reg.insert(ReflectInspectorOptions(options));
+    }
 }

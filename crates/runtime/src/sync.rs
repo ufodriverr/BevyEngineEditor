@@ -19,11 +19,15 @@ pub fn sync_primitives(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut cache: ResMut<PrimitiveMeshCache>,
-    changed: Query<(Entity, &MeshPrimitive, Has<MaterialSpec>, Has<UsesCustomMaterial>), Changed<MeshPrimitive>>,
+    changed: Query<
+        (Entity, &MeshPrimitive, Has<MaterialSpec>, Has<UsesCustomMaterial>, Has<crate::SharedMaterial>),
+        Changed<MeshPrimitive>,
+    >,
     mut removed: RemovedComponents<MeshPrimitive>,
     still_has: Query<(), With<MeshPrimitive>>,
 ) {
-    for (entity, primitive, has_material, custom_material) in &changed {
+    for (entity, primitive, has_material, custom_material, shared) in &changed {
+        let has_material = has_material || shared;
         let key = format!("{primitive:?}");
         let handle = cache
             .0
@@ -72,10 +76,10 @@ pub fn sync_materials(
     mut materials: ResMut<Assets<StandardMaterial>>,
     changed: Query<
         (Entity, &MaterialSpec, Option<&MeshMaterial3d<StandardMaterial>>),
-        (Changed<MaterialSpec>, Without<UsesCustomMaterial>),
+        (Changed<MaterialSpec>, Without<UsesCustomMaterial>, Without<crate::SharedMaterial>),
     >,
     mut removed: RemovedComponents<MaterialSpec>,
-    still_has: Query<(), With<MaterialSpec>>,
+    still_has: Query<(), Or<(With<MaterialSpec>, With<crate::SharedMaterial>)>>,
 ) {
     for (entity, spec, existing) in &changed {
         let material = material_from_spec(spec, &asset_server);

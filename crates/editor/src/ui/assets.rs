@@ -28,6 +28,7 @@ pub struct AssetBrowserState {
     pub new_folder_name: Option<String>,
     pub new_shader_name: Option<String>,
     pub new_script_name: Option<String>,
+    pub new_material_name: Option<String>,
     pub confirm_delete: Option<PathBuf>,
 }
 
@@ -44,7 +45,9 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         return "🗀";
     }
     let n = name.to_ascii_lowercase();
-    if n.ends_with(".scn.ron") || n.ends_with(".scn") {
+    if n.ends_with(".material.ron") {
+        "🎨"
+    } else if n.ends_with(".scn.ron") || n.ends_with(".scn") {
         "🎬"
     } else if n.ends_with(".glb") || n.ends_with(".gltf") {
         "📦"
@@ -120,6 +123,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             if ui.button("➕ Script").on_hover_text("New script… (commented .rhai template)").clicked() {
                 s.assets.new_script_name = Some("new_script".into());
             }
+            if ui.button("➕ Material").on_hover_text("New material file (shared by every object you drop it on)").clicked() {
+                s.assets.new_material_name = Some("new_material".into());
+            }
             ui.add(egui::TextEdit::singleline(&mut s.assets.search).hint_text("🔍").desired_width(120.0));
         });
     });
@@ -182,6 +188,36 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             s.assets.new_script_name = None;
         }
     }
+    let mut create_material = None;
+    if let Some(name) = &mut s.assets.new_material_name {
+        let mut done = false;
+        ui.horizontal(|ui| {
+            ui.label("New material:");
+            let r = ui.text_edit_singleline(name);
+            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                create_material = Some(name.clone());
+                done = true;
+            }
+            if ui.button("Cancel").clicked() {
+                done = true;
+            }
+        });
+        if done {
+            s.assets.new_material_name = None;
+        }
+    }
+    if let Some(name) = create_material {
+        let dir2 = dir.clone();
+        s.queue(move |w| {
+            if let Some(path) = crate::material_ops::new_material_file(w, &dir2, &name, &editor_runtime::MaterialSpec::default())
+                && let Some(rel) = crate::project_ops::assets_relative(w, &path)
+            {
+                w.resource_mut::<crate::state::Selection>().clear();
+                w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel);
+            }
+        });
+        s.assets.cache_time = -10.0;
+    }
     if let Some(name) = create_script {
         let dir2 = dir.clone();
         s.queue(move |w| {
@@ -213,7 +249,13 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| entry.name.clone());
             let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), entry.name);
-            let resp = ui.add(egui::Button::selectable(false, label).sense(egui::Sense::click_and_drag()));
+            let inspected = !entry.is_dir && world.resource::<super::inspector::InspectedAsset>().0.as_deref() == Some(rel.as_str());
+            let resp = ui.add(egui::Button::selectable(inspected, label).sense(egui::Sense::click_and_drag()));
+            // Click a file: show it in the Inspector (like Unity's Project window).
+            if resp.clicked() && !entry.is_dir {
+                world.resource_mut::<crate::state::Selection>().clear();
+                world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.clone());
+            }
             let resp = if entry.is_dir { resp } else { resp.on_hover_text(format!("{rel}\n{} KB", entry.size / 1024 + 1)) };
             if !entry.is_dir {
                 resp.dnd_set_drag_payload(AssetPayload { relative: rel.clone() });
@@ -246,6 +288,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     if is_scene(&entry.name) && ui.button("Open scene").clicked() {
                         let p = entry.path.clone();
                         s.queue(move |w| super::request_open_scene(w, p));
+                        ui.close();
+                    }
+                    if editor_runtime::material_asset::is_material_file(&entry.name) && ui.button("Assign to selection").clicked() {
+                        let rel2 = rel.clone();
+                        s.queue(move |w| crate::material_ops::assign_to_selection(w, &rel2));
                         ui.close();
                     }
                     if is_script(&entry.name) && ui.button("Attach to selection").clicked() {
@@ -314,7 +361,7 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
         crate::project_ops::spawn_asset(world, rel, None);
     } else if is_image(&name) {
         crate::project_ops::apply_texture_to_selection(world, rel);
-    } else if editor_shaders::is_shader_file(&name) || is_script(&name) {
+    } else if editor_shaders::is_shader_file(&name) || is_script(&name) || editor_runtime::material_asset::is_material_file(&name) {
         super::code::request_open(world, path.to_path_buf(), 1);
     } else {
         crate::project_ops::open_in_file_manager(path);
