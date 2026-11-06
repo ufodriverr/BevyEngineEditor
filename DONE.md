@@ -73,6 +73,11 @@ tests (`cargo test --workspace`) and the API smoke test
   shortcuts, the Ctrl+K command list and the Help window read the same rows
   (title, keys, when they act, enabled-when, action); ~280 lines of repeated
   handlers removed.
+- Split the four 1000+ line files by concern: `ui/mod.rs` → bars / dialogs /
+  actions; `ui/code.rs` → `ui/code/` (browser, text view, debugger view,
+  links); `ui/inspector.rs` → `ui/inspector/` (fields, add component, asset
+  view); scripting `lib.rs` → `api.rs` + `runner.rs`. The largest UI file is
+  now 567 lines.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,

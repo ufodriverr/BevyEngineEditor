@@ -1,0 +1,238 @@
+//! Modal dialogs: open / save scene, unsaved changes, build, help, about.
+
+use super::*;
+
+pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
+    let dialog = s.dialog.clone();
+    let mut close = false;
+    match dialog {
+        Dialog::None => {}
+        Dialog::OpenScene => {
+            let scenes = crate::project_ops::list_scenes(world);
+            let m = egui::Modal::new(egui::Id::new("open_scene")).show(ctx, |ui| {
+                ui.heading("Open Scene");
+                ui.add_space(4.0);
+                if scenes.is_empty() {
+                    ui.label("No .scn.ron files in the assets folder yet.");
+                }
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for (rel, abs) in &scenes {
+                        if ui.button(rel).clicked() {
+                            let abs = abs.clone();
+                            s.queue(move |w| request_open_scene(w, abs));
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button("Cancel").clicked() {
+                    ui.close();
+                }
+            });
+            close |= m.should_close();
+        }
+        Dialog::SaveSceneAs { mut name } => {
+            let mut confirmed = false;
+            let m = egui::Modal::new(egui::Id::new("save_as")).show(ctx, |ui| {
+                ui.heading("Save Scene As");
+                ui.label("Path inside the assets folder:");
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(320.0));
+                r.request_focus();
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    confirmed = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        confirmed = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            if confirmed {
+                let mut rel = name.trim().replace('\\', "/");
+                if !rel.ends_with(".scn.ron") {
+                    rel = format!("{}.scn.ron", rel.trim_end_matches(".ron").trim_end_matches(".scn"));
+                }
+                s.queue(move |w| {
+                    if let Some(assets) = w.resource::<EditorState>().mode.assets_dir() {
+                        let path = assets.join(&rel);
+                        if let Err(e) = crate::project_ops::save_scene_as(w, path) {
+                            crate::state::set_status(w, format!("Save failed: {e}"));
+                        }
+                    }
+                });
+                close = true;
+            } else if m.should_close() {
+                close = true;
+            } else {
+                s.dialog = Dialog::SaveSceneAs { name };
+            }
+        }
+        Dialog::ConfirmDiscard { then } => {
+            let mut choice: Option<bool> = None; // Some(true) = save first, Some(false) = discard
+            let m = egui::Modal::new(egui::Id::new("confirm_discard")).show(ctx, |ui| {
+                ui.heading("Unsaved changes");
+                ui.label("The current scene has unsaved changes.");
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Don't Save").clicked() {
+                        choice = Some(false);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            if let Some(save) = choice {
+                s.queue(move |w| {
+                    if save {
+                        save_scene_or_ask(w);
+                    }
+                    match then {
+                        PendingAfterConfirm::NewScene => crate::project_ops::new_scene(w),
+                        PendingAfterConfirm::OpenScene(p) => {
+                            if let Err(e) = crate::project_ops::open_scene(w, &p) {
+                                crate::state::set_status(w, format!("Open failed: {e}"));
+                            }
+                        }
+                        PendingAfterConfirm::Exit => {
+                            w.write_message(AppExit::Success);
+                        }
+                    }
+                });
+                close = true;
+            } else if m.should_close() {
+                close = true;
+            }
+        }
+        Dialog::SceneChangedOnDisk { path } => {
+            let mut reload = false;
+            let m = egui::Modal::new(egui::Id::new("scene_changed")).show(ctx, |ui| {
+                ui.heading("Scene changed on disk");
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                ui.label(format!("{name} was changed outside the editor, and you have unsaved edits."));
+                ui.label("Reload applies the file (Ctrl+Z brings your version back).");
+                ui.horizontal(|ui| {
+                    if ui.button("Reload").clicked() {
+                        reload = true;
+                    }
+                    if ui.button("Keep mine").clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            if reload {
+                s.queue(move |w| {
+                    if let Err(e) = crate::scene_watch::reload_from_disk(w, &path) {
+                        crate::state::set_status(w, format!("Reload failed: {e}"));
+                    }
+                });
+                close = true;
+            } else if m.should_close() {
+                close = true;
+            }
+        }
+        Dialog::Build { status } => {
+            let mut status = status;
+            let m = egui::Modal::new(egui::Id::new("build")).show(ctx, |ui| {
+                ui.heading("Build Game");
+                let dir = crate::project_ops::default_build_dir(world);
+                ui.label(format!("Output folder: {}", dir.display()));
+                ui.label("Copies the player executable, project.ron and the assets folder.");
+                ui.horizontal(|ui| {
+                    if ui.button("Build").clicked() {
+                        status = match crate::project_ops::build_game(world, &dir) {
+                            Ok(exe) => format!("✔ Built: {}", exe.display()),
+                            Err(e) => format!("✖ {e}"),
+                        };
+                    }
+                    if ui.button("Build and Run").clicked() {
+                        status = match crate::project_ops::build_game(world, &dir) {
+                            Ok(exe) => match std::process::Command::new(&exe).current_dir(&dir).spawn() {
+                                Ok(_) => format!("✔ Running {}", exe.display()),
+                                Err(e) => format!("✖ built, but could not start: {e}"),
+                            },
+                            Err(e) => format!("✖ {e}"),
+                        };
+                    }
+                    if ui.button("Open Folder").clicked() {
+                        crate::project_ops::open_in_file_manager(&dir);
+                    }
+                    if ui.button("Close").clicked() {
+                        ui.close();
+                    }
+                });
+                if !status.is_empty() {
+                    ui.separator();
+                    ui.label(&status);
+                }
+            });
+            if m.should_close() {
+                close = true;
+            } else {
+                s.dialog = Dialog::Build { status };
+            }
+        }
+        Dialog::Help => {
+            let m = egui::Modal::new(egui::Id::new("help")).show(ctx, |ui| {
+                ui.heading("Controls");
+                egui::Grid::new("help_grid").num_columns(2).striped(true).show(ui, |ui| {
+                    for (k, v) in HELP_LINES {
+                        ui.strong(*k);
+                        ui.label(*v);
+                        ui.end_row();
+                    }
+                    for (k, v) in commands::help_lines(ui.ctx()) {
+                        ui.strong(k);
+                        ui.label(v);
+                        ui.end_row();
+                    }
+                });
+                if ui.button("Close").clicked() {
+                    ui.close();
+                }
+            });
+            close |= m.should_close();
+        }
+        Dialog::About => {
+            let port = world.get_resource::<crate::remote::RemoteInfo>().map(|r| r.port).unwrap_or(0);
+            let m = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
+                ui.heading("Bevy Engine Editor");
+                ui.label("A Unity-like editor for Bevy 0.19 that LLMs (like Claude) can drive.");
+                ui.add_space(6.0);
+                ui.strong("LLM control");
+                ui.label(format!(
+                    "The editor serves the Bevy Remote Protocol (JSON-RPC over HTTP) at http://127.0.0.1:{port}.\n\
+                     Besides Bevy's built-in world.* methods it adds editor.* methods: scene tree, spawn, \n\
+                     set components, play/stop, undo, save, screenshots, logs, systems…\n\
+                     Use the MCP server (bevy-editor-mcp) to give Claude these as tools.\n\
+                     See docs/LLM_CONTROL.md in the editor repository."
+                ));
+                if ui.button("Close").clicked() {
+                    ui.close();
+                }
+            });
+            close |= m.should_close();
+        }
+    }
+    if close {
+        s.dialog = Dialog::None;
+    }
+}
+
+/// Mouse controls and panel-local keys (the editor's commands come from `commands::COMMANDS`).
+pub(super) const HELP_LINES: &[(&str, &str)] = &[
+    ("Right mouse + drag", "Look around (hold and use WASD/QE to fly, Shift = fast, wheel = speed)"),
+    ("Alt + left drag", "Orbit around the pivot"),
+    ("Middle drag", "Pan"),
+    ("Mouse wheel", "Zoom"),
+    ("Ctrl (while dragging)", "Snap"),
+    ("Click / Ctrl+click", "Select / add to selection"),
+    ("Ctrl+K: > o: a: c:", "Search only commands / objects / assets / code"),
+    ("Code tab: click a line number / F9", "Script breakpoint on / off (stops while playing)"),
+    ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),
+];
