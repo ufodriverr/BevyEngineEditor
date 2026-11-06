@@ -46,7 +46,11 @@ impl MeshPrimitive {
         match *self {
             MeshPrimitive::Cube { size } => Cuboid::new(size.x, size.y, size.z).into(),
             MeshPrimitive::Sphere { radius } => Sphere::new(radius).mesh().uv(48, 24),
-            MeshPrimitive::Plane { size } => Plane3d::default().mesh().size(size.x, size.y).into(),
+            // About 4 quads per unit (at most 128 per side), so vertex shaders have vertices to move.
+            MeshPrimitive::Plane { size } => {
+                let subdivisions = (size.x.max(size.y) * 4.0).round().clamp(1.0, 128.0) as u32 - 1;
+                Plane3d::default().mesh().size(size.x, size.y).subdivisions(subdivisions).into()
+            }
             MeshPrimitive::Cylinder { radius, height } => Cylinder::new(radius, height).into(),
             MeshPrimitive::Capsule { radius, length } => Capsule3d::new(radius, length).into(),
             MeshPrimitive::Cone { radius, height } => Cone { radius, height }.into(),

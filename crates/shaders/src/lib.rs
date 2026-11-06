@@ -146,6 +146,8 @@ pub struct CustomShaderMaterial {
     pub texture: Option<Handle<Image>>,
     /// The fragment shader. Part of the pipeline key, so each file gets its own pipeline.
     pub shader: Handle<Shader>,
+    /// The file's `@vertex` entry point, if it moves vertices (main pass only).
+    pub vertex_entry: Option<String>,
     pub alpha_mode: AlphaMode,
     pub double_sided: bool,
 }
@@ -154,12 +156,13 @@ pub struct CustomShaderMaterial {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ShaderMaterialKey {
     pub shader: Handle<Shader>,
+    pub vertex_entry: Option<String>,
     pub double_sided: bool,
 }
 
 impl From<&CustomShaderMaterial> for ShaderMaterialKey {
     fn from(m: &CustomShaderMaterial) -> Self {
-        Self { shader: m.shader.clone(), double_sided: m.double_sided }
+        Self { shader: m.shader.clone(), vertex_entry: m.vertex_entry.clone(), double_sided: m.double_sided }
     }
 }
 
@@ -187,6 +190,12 @@ impl Material for CustomShaderMaterial {
         let is_prepass = descriptor.vertex.shader_defs.contains(&prepass);
         if !is_prepass && let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.bind_group_data.shader.clone();
+        }
+        // A file with a `@vertex` entry point moves its vertices in the main
+        // pass; shadows keep the mesh's own shape (the prepass has its own I/O).
+        if !is_prepass && let Some(entry) = &key.bind_group_data.vertex_entry {
+            descriptor.vertex.shader = key.bind_group_data.shader.clone();
+            descriptor.vertex.entry_point = Some(entry.clone().into());
         }
         Ok(())
     }
@@ -245,7 +254,13 @@ impl Plugin for ShadersPlugin {
             .configure_sets(PostUpdate, ShaderSystems.after(RuntimeSystems::Sync))
             .add_systems(
                 PostUpdate,
-                (sync_shader_materials, restore_removed_shader_materials, apply_to_model_meshes, check_pending_assets)
+                (
+                    sync_shader_materials,
+                    restore_removed_shader_materials,
+                    apply_to_model_meshes,
+                    check_pending_assets,
+                    refresh_vertex_stages.run_if(resource_changed::<docs::ShaderDocs>),
+                )
                     .chain()
                     .in_set(ShaderSystems),
             );
@@ -257,8 +272,10 @@ fn shader_handle(path: &str, asset_server: &AssetServer, builtin: &BuiltinShader
     if path.is_empty() { builtin.default.clone() } else { asset_server.load(path) }
 }
 
-/// Build the runtime material for a component.
-pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: &BuiltinShaders) -> CustomShaderMaterial {
+/// Build the runtime material for a component. `docs` tells whether its shader
+/// has a vertex stage (not known yet while the file loads; see
+/// `refresh_vertex_stages`).
+pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: &BuiltinShaders, docs: &docs::ShaderDocs) -> CustomShaderMaterial {
     let texture_path = sm.texture.trim().replace('\\', "/");
     let texture = (!texture_path.is_empty()).then(|| asset_server.load(texture_path));
     let mut flags = 0;
@@ -285,7 +302,12 @@ pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: 
             flags,
         },
         texture,
-        shader: shader_handle(&sm.shader, asset_server, builtin),
+        // A loaded file without a fragment stage can't be drawn with (see refresh_vertex_stages).
+        shader: match docs.get(&sm.shader) {
+            Some(info) if !info.has_fragment => builtin.missing.clone(),
+            _ => shader_handle(&sm.shader, asset_server, builtin),
+        },
+        vertex_entry: docs.get(&sm.shader).filter(|i| i.has_fragment).and_then(|i| i.vertex_entry.clone()),
         alpha_mode: if sm.transparent { AlphaMode::Blend } else { AlphaMode::Opaque },
         double_sided: sm.double_sided,
     }
@@ -297,6 +319,7 @@ fn sync_shader_materials(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     builtin: Res<BuiltinShaders>,
+    docs: Res<docs::ShaderDocs>,
     mut materials: ResMut<Assets<CustomShaderMaterial>>,
     changed: Query<
         (
@@ -310,7 +333,7 @@ fn sync_shader_materials(
     >,
 ) {
     for (entity, sm, existing, has_standard, disabled_shadows) in &changed {
-        let material = build_material(sm, &asset_server, &builtin);
+        let material = build_material(sm, &asset_server, &builtin, &docs);
         let mut ec = commands.entity(entity);
         if let Some(existing) = existing
             && let Some(mut target) = materials.get_mut(&existing.0)
@@ -329,6 +352,40 @@ fn sync_shader_materials(
             ec.remove::<(NotShadowCaster, ShaderDisabledShadows)>();
         }
         ec.insert(PendingShaderAssets);
+    }
+}
+
+/// A shader file loaded or changed: materials using it follow its entry points.
+/// A vertex stage added, renamed or removed is used or dropped; a file without
+/// a `@fragment` entry point can't be drawn with, so its objects show the
+/// missing-shader checkerboard until it has one again. Runs only when the
+/// parsed shader info changed.
+fn refresh_vertex_stages(
+    docs: Res<docs::ShaderDocs>,
+    asset_server: Res<AssetServer>,
+    builtin: Res<BuiltinShaders>,
+    objects: Query<(&ShaderMaterial, &MeshMaterial3d<CustomShaderMaterial>, Option<&Name>)>,
+    mut materials: ResMut<Assets<CustomShaderMaterial>>,
+) {
+    for (sm, handle, name) in &objects {
+        let Some(info) = docs.get(&sm.shader) else { continue };
+        let (shader, vertex) = if info.has_fragment {
+            (shader_handle(&sm.shader, &asset_server, &builtin), info.vertex_entry.clone())
+        } else {
+            (builtin.missing.clone(), None)
+        };
+        let Some(current) = materials.get(&handle.0) else { continue };
+        if current.shader == shader && current.vertex_entry == vertex {
+            continue;
+        }
+        if !info.has_fragment && current.shader != builtin.missing {
+            let who = name.map_or_else(|| "an object".to_string(), |n| format!("'{n}'"));
+            warn!("Shader '{}' on {who} has no @fragment entry point; showing the missing-shader material", sm.shader);
+        }
+        if let Some(mut m) = materials.get_mut(&handle.0) {
+            m.shader = shader;
+            m.vertex_entry = vertex;
+        }
     }
 }
 
@@ -447,6 +504,7 @@ fn check_pending_assets(
             if let Some(mut m) = materials.get_mut(&handle.0) {
                 if fix_shader {
                     m.shader = builtin.missing.clone();
+                    m.vertex_entry = None;
                 }
                 if fix_texture {
                     m.texture = None;

@@ -860,6 +860,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         finally:
             call("delete", {"entity": cube})
             os.remove(path)
+        # A shader with a vertex stage (the prelude's displaced_world) compiles on a plane.
+        plane = call("spawn", {"kind": "plane", "name": "SmokeWaves", "position": pivot})["id"]
+        try:
+            call("add_component", {"entity": plane, "component": "ShaderMaterial", "value": {"shader": "shaders/waves.wgsl"}})
+            time.sleep(2.0)
+            ok("code_errors", err_of("shaders/waves.wgsl") is None, "a vertex-stage shader compiles")
+        finally:
+            call("delete", {"entity": plane})
         # A script with a runtime error on line 3.
         rel = "scripts/_smoke_err.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_err.rhai")

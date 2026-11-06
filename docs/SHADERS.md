@@ -154,6 +154,47 @@ it expects and what every param does.
 | `gradient.wgsl` | `color` at the bottom → `secondary_color` at the top, in object space | |
 | `rainbow.wgsl` | scrolling hue bands | `unlit` for neon |
 | `water.wgsl` | scrolling ripples, foam, sun glints (for a Plane) | roughness 0.1, `transparent` + color alpha 0.85 |
+| `waves.wgsl` | the surface really moves (a **vertex** stage), lit along the slopes, light crests | a Plane; `cast_shadows` off, roughness 0.15 |
+
+## Moving vertices (vertex stage)
+
+A shader file can also have a vertex entry point: a function marked `@vertex`
+(any name). The editor notices it when the file loads or is saved and uses it
+for the object's main pass; remove it and the object goes back to the mesh's
+own shape. Most vertex functions only move each vertex, so the prelude does the
+rest of Bevy's mesh transform (normals, UVs, tangents, skinning):
+
+```wgsl
+#import bevy_pbr::forward_io::{Vertex, VertexOutput}
+#import editor::shader_material::{material, time, vertex_world_position, displaced_world}
+
+@vertex
+fn vertex(v: Vertex) -> VertexOutput {
+    let p = vertex_world_position(v);
+    let wave = sin(p.x * 2.0 + time() * 3.0) * 0.1 * material.params.x;
+    return displaced_world(v, vec3(0.0, wave, 0.0));
+}
+```
+
+| Helper | Meaning |
+|---|---|
+| `displaced(v, offset)` | the standard transform, `offset` added in the object's own space (scales and rotates with it) |
+| `displaced_world(v, offset)` | the same with `offset` in world space (wind, waves that line up across objects) |
+| `vertex_world_position(v)` | where the vertex is before moving it (to make the offset depend on the place) |
+| `vertex_world_from_local(v)` | the object-to-world matrix (skinned meshes: their skin) |
+
+Things to know:
+* **Vertices:** an effect can only move the vertices a mesh has. Planes get
+  about 4 per unit (at most 128 per side), spheres 48 x 24; a cube only has its
+  corners.
+* **Lighting:** normals are not bent. Compute the real slope in the fragment
+  stage from the same function when it matters (`waves.wgsl` does this with
+  finite differences and sets `world_normal` before `shade()`).
+* **Shadows and selection** use the mesh's own shape (the shadow pass has its
+  own vertex inputs). For big offsets turn `cast_shadows` off, or the moved
+  surface is shaded by its unmoved self. Clicking in the Scene view also hits
+  the unmoved mesh.
+* Morph targets are ignored by the helpers; skinned (animated) models work.
 
 ## Hot reload and errors
 
@@ -170,6 +211,15 @@ it expects and what every param does.
   or the Inspector's preview), so that is when an error appears.
 * A **missing file** (wrong path) shows the object with a magenta/black
   checkerboard and logs a warning. Fixing the path in the component retries.
+  A file without a `@fragment` function shows the same checkerboard until it
+  has one again.
+* Saving a shader never closes the editor. Bevy rebuilds a changed shader's
+  pipelines at once, so for one frame a pipeline can be built from the new file
+  with the old settings (a vertex stage just removed or renamed). That makes
+  wgpu report a validation error, and Bevy normally quits on any of them; the
+  editor's render error handler (`editor/src/render_errors.rs`) logs such
+  pipeline-creation errors as a warning and carries on. Other GPU errors still
+  quit, as they would repeat every frame.
 * Identifiers in *your* shader can be anything, but note that Bevy's shader
   composer rejects names ending in a digit (`color2`) inside importable
   modules (files with `#define_import_path`).
@@ -191,8 +241,12 @@ it expects and what every param does.
 `CustomShaderMaterial` is a normal Bevy `Material` (`AsBindGroup` with the
 uniform at binding 100 and an optional texture at 101/102). Its
 `#[bind_group_data(ShaderMaterialKey)]` key holds the entity's
-`Handle<Shader>` and `double_sided`, and `Material::specialize` puts that handle
-into the main-pass fragment stage (`descriptor.fragment.shader`). Because the
+`Handle<Shader>`, its `@vertex` entry point (if any) and `double_sided`, and
+`Material::specialize` puts that handle into the main-pass fragment stage
+(`descriptor.fragment.shader`) and, with an entry point, the vertex stage too.
+The entry points come from the file's source (`docs.rs` parses it on load and
+hot reload, next to the named properties); `refresh_vertex_stages` updates the
+materials when they change. Because the
 handle is part of the pipeline key, Bevy's pipeline cache builds one pipeline
 per shader file and mesh layout, shares it between objects using the same file,
 and re-queues it when the shader asset changes. Prepass/shadow pipelines keep
@@ -218,7 +272,9 @@ bevy-editor-mcp call world.insert_components '{"entity":<id>,"components":{"edit
   "roughness":0.5,"metallic":0.0,"unlit":false,"transparent":true,"double_sided":false,"cast_shadows":false}}}'
 ```
 
-All fields must be given with `world.insert_components` (no partial structs);
-use `world.mutate_components` with a `path` (e.g. `.params.x`) to change one.
+`editor.add_component` / `editor.set_component` take partial values (missing
+fields keep their defaults / current values), e.g.
+`{"entity": "Water", "component": "ShaderMaterial", "value": {"shader": "shaders/waves.wgsl"}}`.
+With `world.insert_components` all fields must be given.
 To write a new shader, an LLM can create the `.wgsl` file in `assets/shaders/`
 and point the component at it; `editor.logs` shows compile errors.

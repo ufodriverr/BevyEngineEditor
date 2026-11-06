@@ -72,9 +72,49 @@ fn label_of(description: &str, slot: &str) -> String {
     if label.is_empty() { slot.to_string() } else { label }
 }
 
-/// Parsed properties per shader asset path (kept up to date on load / hot reload).
+/// What the editor reads from a shader file's source.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShaderInfo {
+    /// The documented properties (named rows in the Inspector).
+    pub fields: Vec<NamedField>,
+    /// The name of its `@vertex` entry point, if it moves vertices itself.
+    pub vertex_entry: Option<String>,
+    /// It has a `@fragment` entry point (without one no pipeline can use it).
+    pub has_fragment: bool,
+}
+
+/// Per shader asset path (kept up to date on load / hot reload).
 #[derive(Resource, Default)]
-pub struct ShaderDocs(pub HashMap<String, Vec<NamedField>>);
+pub struct ShaderDocs(pub HashMap<String, ShaderInfo>);
+
+impl ShaderDocs {
+    /// The info for a `ShaderMaterial::shader` path.
+    pub fn get(&self, path: &str) -> Option<&ShaderInfo> {
+        self.0.get(&path.trim().replace('\\', "/"))
+    }
+}
+
+/// The name of the `@vertex` entry point of a WGSL source (outside `//` comments).
+pub fn vertex_entry(source: &str) -> Option<String> {
+    entry(source, "@vertex")
+}
+
+/// The name of the `@fragment` entry point of a WGSL source (outside `//` comments).
+pub fn fragment_entry(source: &str) -> Option<String> {
+    entry(source, "@fragment")
+}
+
+fn entry(source: &str, attribute: &str) -> Option<String> {
+    let code: Vec<&str> = source.lines().map(|l| l.split("//").next().unwrap_or("")).collect();
+    let code = code.join("\n");
+    let rest = &code[code.find(attribute)? + attribute.len()..];
+    let rest = rest.trim_start().strip_prefix("fn")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let name: String = rest.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    (!name.is_empty()).then_some(name)
+}
 
 pub fn update_shader_docs(
     mut events: MessageReader<AssetEvent<Shader>>,
@@ -89,11 +129,19 @@ pub fn update_shader_docs(
         let Some(shader) = shaders.get(*id) else { continue };
         let Some(path) = asset_server.get_path(*id) else { continue };
         let key = path.path().to_string_lossy().replace('\\', "/");
-        let fields = match &shader.source {
-            bevy::shader::Source::Wgsl(src) => parse(src),
-            _ => Vec::new(),
+        let info = match &shader.source {
+            bevy::shader::Source::Wgsl(src) => ShaderInfo {
+                fields: parse(src),
+                vertex_entry: vertex_entry(src),
+                // An importable module (the prelude) is not drawn with.
+                has_fragment: fragment_entry(src).is_some() || src.contains("#define_import_path"),
+            },
+            _ => ShaderInfo { has_fragment: true, ..default() },
         };
-        docs.0.insert(key, fields);
+        // Only a real change marks the resource changed (materials follow it).
+        if docs.0.get(&key) != Some(&info) {
+            docs.0.insert(key, info);
+        }
     }
 }
 
@@ -102,7 +150,7 @@ impl NamedFields for ShaderMaterial {
         let (Some(sm), Some(docs)) = (world.get::<ShaderMaterial>(entity), world.get_resource::<ShaderDocs>()) else {
             return Vec::new();
         };
-        docs.0.get(&sm.shader.trim().replace('\\', "/")).cloned().unwrap_or_default()
+        docs.get(&sm.shader).map(|i| i.fields.clone()).unwrap_or_default()
     }
 }
 
@@ -141,6 +189,16 @@ let params.x = 3; // not a comment line
             ]
         );
         assert!(f[2].hint.contains("default 1") && f[2].hint.ends_with("(params.x)"));
+    }
+
+    #[test]
+    fn finds_the_vertex_entry_point() {
+        assert_eq!(vertex_entry("@vertex\nfn wave(v: Vertex) -> VertexOutput {}"), Some("wave".into()));
+        assert_eq!(vertex_entry("@vertex fn vertex(v: Vertex) {}\n@fragment fn fragment() {}"), Some("vertex".into()));
+        assert_eq!(vertex_entry("//   @vertex fn vertex(v: Vertex)\n@fragment fn fragment() {}"), None, "in a comment");
+        assert_eq!(vertex_entry("@fragment fn fragment() {}"), None);
+        assert_eq!(fragment_entry("@fragment\nfn frag(in: VertexOutput) {}"), Some("frag".into()));
+        assert_eq!(fragment_entry("// @fragment fn fragment()\nfn helper() {}"), None);
     }
 
     #[test]

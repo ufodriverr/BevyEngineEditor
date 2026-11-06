@@ -95,6 +95,15 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Vertex shaders: a ShaderMaterial file with a `@vertex` function moves its
+  vertices (main pass); the prelude has `displaced` / `displaced_world` /
+  `vertex_world_position` (Bevy's mesh transform incl. skinning); entry points
+  parsed on load and hot reload, materials follow. New sample `waves.wgsl`
+  (slope lighting from the same height function); planes get ~4 vertices per
+  unit. Saving a shader can no longer quit the editor: a render error handler
+  ignores stale pipeline-creation errors (others still quit); a file without
+  `@fragment` shows the missing-shader checkerboard. Checked live: add / remove
+  `@vertex`, remove / restore `@fragment`; smoke compiles waves.wgsl.
 - Scene -> code: the Inspector's 🔗 "Used by" list has "Find all references"
   (opens the Code tab's list for the component type); `editor.find_references`
   takes `show`. The Code tab's requests are one `CodeNav` enum (open a file /
