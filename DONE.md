@@ -64,7 +64,8 @@ tests (`cargo test --workspace`) and the API smoke test
 - Script breakpoints and stepping (gutter / F9, F10 / F11 / Shift+F11 / F5):
   the hit call is recorded statement by statement (locals, this., call stack,
   return values), the game pauses, Over / Into / Out / Back walk the recording;
-  `editor.script_breakpoints` / `editor.script_debug`.
+  `editor.script_breakpoints` / `editor.script_debug`. Breakpoints are kept in
+  the session file and move with their lines while the script is edited.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,

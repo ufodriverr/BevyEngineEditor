@@ -51,7 +51,9 @@ API: `editor.entity` lists `ScriptState` among the components.
 
 * **Set one:** open the script in the Code tab and click a line number (a red
   dot appears), or put the cursor on the line and press **F9**. Breakpoints
-  only act while playing.
+  only act while playing. They are kept with the editor session (reopening
+  the project restores them) and move with their lines when you add or
+  remove lines above them.
 * **When one is hit**, the script runs to the end of that call (`update`,
   `start`, `on_message` …) while the editor records every statement it runs:
   the line, the local variables, the object's `this.` variables and the call

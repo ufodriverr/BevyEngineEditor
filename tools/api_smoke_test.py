@@ -439,15 +439,24 @@ def run_checks(args, project_dir, assets_dir, original_scene):
     def prefab_overrides():
         # A throwaway prefab made from a copy of SmokeGroup, removed below.
         copy_id = call("duplicate", {"entity": "SmokeGroup"})["ids"][0]
+        since = call("logs", {"limit": 1})["next_seq"]
         r = call("create_prefab", {"entity": copy_id})
         path, inst = r["path"], r["instance"]["id"]
         file = os.path.join(assets_dir, *path.split("/"))
+        # The file watcher hot-reloads the new prefab (respawning the instance's children)
+        # a moment after it is written: take entity ids after that.
+        stem = path.split("/")[-1]
+        if wait_for(lambda: any(stem in e["message"] for e in call("logs", {"since": since, "filter": "Reloaded"})["entries"]), 3):
+            time.sleep(0.5)  # the scene spawner respawns the children a frame or two after the reload
         try:
             def cylinder():
-                kids = entity(inst)["children"]
-                if len(kids) != 1:
-                    return None
-                return next((c for c in entity(kids[0]["id"])["children"] if c["name"].startswith("SmokeCylinder")), None)
+                try:
+                    kids = entity(inst)["children"]
+                    if len(kids) != 1:
+                        return None
+                    return next((c for c in entity(kids[0]["id"])["children"] if c["name"].startswith("SmokeCylinder")), None)
+                except RpcError:
+                    return None  # respawning right now
             ok("prefab_overrides", wait_for(lambda: cylinder() is not None), "instance spawned")
             time.sleep(0.3)  # let the baseline settle
             r = call("prefab_overrides", {"entity": inst})
@@ -777,6 +786,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             except Exception:
                 pass
             os.remove(path)
+            # The source index polls the folders: let it drop the file before code_navigation.
+            wait_for(lambda: not any(h["file"].endswith("_smoke_debug.rhai") for h in call("find_symbol", {"query": "helper", "limit": 50})), 10)
     step("script_debug", script_debug)
 
     def logs():
@@ -842,7 +853,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             hits[:] = call("find_symbol", {"query": "update", "limit": 20})
             return any(h["file"].endswith(".rhai") for h in hits)
         ok("find_symbol", wait_for(found, 15), f"script fn found ({len(hits)} hits)")
-        rhai = next((h for h in hits if h["file"].endswith(".rhai")), None)
+        rhai = next((h for h in hits if h["file"].endswith(".rhai") and os.path.isfile(h["file"])), None)
         if rhai:
             src = call("read_source", {"path": rhai["file"], "line": rhai["line"], "context": 2})
             ok("read_source", ">" in src["text"] and src["total_lines"] > 0, "marked line in text")
