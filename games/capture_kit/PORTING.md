@@ -15,6 +15,9 @@ or `cargo run --bin capture-kit` (the game alone).
 2. Two small binaries: `src/bin/editor.rs` and `src/bin/player.rs`.
 3. `Cargo.toml` files for the editor's workspace (same Bevy 0.19.1 and avian
    0.7.0, so no second Bevy build).
+4. `Clone` added to the derive of the 21 state types Stop listed (rosters,
+   missions, menus, HUD frames, the sound mixer…) and of two field types:
+   one word each.
 
 Everything else (about 14,000 lines, 40 modules, its content RON files,
 sounds and icons) is unchanged and its unit tests pass in the editor's
@@ -29,15 +32,17 @@ workspace.
 | The Game view rendered the default scene's camera, not the game's | a 3D camera spawned by game code becomes a game camera |
 | The game's HUD covered the whole editor window, also while editing | the game's UI goes to its camera: it lives in the Game view and hides in the Scene view |
 | A new project starts with a camera, sun and ground that clash with the game's own | the project's `scenes/main.scn.ron` is empty |
-| Stop could not reset the game's resources | reflected game resources are restored on Stop; the Console lists the ones that aren't reflected |
+| Stop could not reset the game's state: none of its 52 resources and 106 components is reflected, so the second Play had no creatures (the roster still listed the first Play's) and the player started where the last Play ended | at Play every game object and resource is copied with its `Clone` (Bevy's `EntityCloner`, into disabled backups); Stop puts back what changed and names the types it couldn't copy |
+| Copying everything also copied avian's bookkeeping: the backups shared collider-tree slots with the originals and avian panicked on the next Play | only a body's motion is copied; avian's own components stay with the original |
+| The first Play counted as an edit (the scene showed as modified) | adopting the game's camera is derived data, not an undo step |
 
 ## Still to do
 
-- Derive `Reflect` on Capture Kit's resources (`Progress`, `GameLog`,
-  `PlayerInput`, `Settings`, …) and on its gameplay components (`Player`,
-  creatures, inventory), so Stop puts all of them back and the Inspector can
-  edit them. Right now Stop restores positions and despawns what Play
-  spawned, but HP, inventory and progress keep their play-time values.
+- Its gameplay components aren't reflected, so the Inspector shows them by
+  name only; derive `Reflect` with `#[reflect(Component)]` on the ones worth
+  editing (creature stats, resource nodes).
+- An object the game despawns while playing (a harvested node) comes back on
+  Stop without its avian body and collider.
 - `content/` (creatures, items, recipes as RON) sits next to `assets/`; moving
   it into `assets/content` would show it in the editor's Assets tab.
 - The game locks the cursor for mouse-look; in the editor that grabs the

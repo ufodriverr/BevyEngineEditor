@@ -18,7 +18,7 @@ pub struct Interactable {
 #[derive(Message, Debug, Clone, Copy)]
 pub struct Interact(pub Entity);
 
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Focus(pub Option<(Entity, String)>);
 
 pub struct InteractPlugin;

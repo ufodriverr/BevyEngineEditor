@@ -39,7 +39,7 @@ const HEAR_M: f32 = 40.0;
 #[derive(Resource, Default)]
 struct Clips(HashMap<&'static str, Handle<AudioSource>>);
 
-#[derive(Resource, Default)]
+#[derive(Clone, Resource, Default)]
 struct Mixer {
     /// Log lines already turned into sounds (`GameLog::total`).
     seen: usize,

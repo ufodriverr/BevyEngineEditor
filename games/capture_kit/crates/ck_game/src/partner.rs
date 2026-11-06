@@ -33,7 +33,7 @@ impl ShieldGuard {
 #[derive(Component, Debug)]
 pub struct Shielding;
 
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct PartnerState {
     pub remaining: f32,
     pub cooldown: f32,

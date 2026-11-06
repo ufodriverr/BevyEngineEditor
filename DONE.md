@@ -106,6 +106,18 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Play / Stop for a game's own Rust state (editor game_state.rs): at Play
+  every object the game built and every game resource is copied into a
+  disabled backup with Bevy's EntityCloner (each type's Clone or Reflect;
+  resources via a placeholder IsResource, since Bevy keeps one entity per
+  resource). Stop copies back only what changed, re-creates despawned
+  objects, despawns what play spawned (objects, UI, sounds), removes
+  inserted resources and lists the game types it couldn't copy. Engine
+  bookkeeping is never copied (only a body's motion of avian's components:
+  copying its collider-tree keys corrupted the tree). Camera adoption is
+  derived data (no undo step). BEVY_EDITOR_DEBUG_HISTORY=1 logs what an undo
+  step changed. Capture Kit: Clone on 23 types; Play/Stop/Play gives the
+  same world every time.
 - Capture Kit ported with its real code (games/capture_kit, PORTING.md):
   main() became CaptureKitPlugin, two small bins; 14k lines and its tests
   unchanged. Plays in the Game view with its HUD, Stop puts the player back.

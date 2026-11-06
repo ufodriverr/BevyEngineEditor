@@ -86,7 +86,7 @@ const DAMAGE_NUMBER_S: f32 = 0.9;
 const GET_S: f32 = 5.0;
 
 /// Recently gained items (merged per item while shown).
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 struct ItemGets {
     last: std::collections::HashMap<String, u32>,
     tiles: Vec<(String, u32, f32)>,
@@ -94,6 +94,7 @@ struct ItemGets {
 }
 
 /// What a plate shows this frame.
+#[derive(Clone)]
 struct PlateInfo {
     hp: f32,
     name: String,
@@ -247,7 +248,7 @@ fn nameplates(
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Clone, Resource, Default)]
 struct PlateFrame(std::collections::HashMap<Entity, PlateInfo>);
 
 #[allow(clippy::type_complexity)]

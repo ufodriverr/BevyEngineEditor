@@ -38,12 +38,18 @@ shares the editor's compiled Bevy (no second Bevy build). Run the editor with
   part in undo, is put back on Stop, and is kept when another scene opens, but
   it is not written into scene files (the game's code makes it again on every
   run). What you add in the editor is saved in the scene as usual.
-- **Play / Stop like Unity.** Stop puts back every scene value (transforms,
-  lights, reflected components), despawns what the game spawned while
-  playing, and restores the game's **reflected resources** to their values at
-  Play. Resources and components that are not reflected keep their play-time
-  values; the Console lists the resources once (derive `Reflect` and
-  `register_type` to fix).
+- **Play / Stop like Unity.** At Play the editor copies the game's start-up
+  objects and all its resources, using each type's `Clone` (or its
+  reflection) through Bevy's `EntityCloner`. Stop puts back whatever changed,
+  re-creates objects the game despawned, despawns what it spawned (objects,
+  UI, sounds) and removes resources it inserted, so every Play starts from
+  the same state. A type with neither `Clone` nor `Reflect` can't be copied:
+  if it changed while playing, Stop names it in the Console ("derive Clone to
+  fix"), and that one word is the fix. Unchanged objects aren't touched, so
+  Stop stays fast. Physics: a body's motion (position, rotation, velocities)
+  is put back; avian's own bookkeeping (collider-tree keys, island links) is
+  never copied. An object the game despawned while playing comes back
+  without its avian body and collider.
 - **The game's reflected components** become scene components (category
   "Game"): Inspector, Add Component, saved with scenes.
 - **Its camera and UI.** A 3D camera the game spawns becomes a game camera:
@@ -61,7 +67,8 @@ shares the editor's compiled Bevy (no second Bevy build). Run the editor with
    the game too; parse the game's flags only in the player binary, or use
    defaults.
 3. Paths: the game's `assets/` is the project's `assets/`.
-4. Derive `Reflect` (+ `#[reflect(Component)]` / `#[reflect(Resource)]` and
-   `register_type`) on the components and resources that hold game state, so
-   the Inspector can edit them and Stop can put them back.
+4. Press Play, play a little, press Stop: the Console lists the game types
+   that changed but can't be copied. Add `Clone` to their derive (and to the
+   types of their fields). For editing them in the Inspector, derive
+   `Reflect` with `#[reflect(Component)]`.
 5. Cursor grabbing on the primary window grabs the editor's window in Play.

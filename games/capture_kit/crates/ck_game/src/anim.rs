@@ -22,7 +22,7 @@ use crate::skills::{Phase, SkillSlots};
 use crate::tuning::MoveTuning;
 
 /// The player's visual root (child of the player entity): lean, bob, squash and the roll spin.
-#[derive(Component, Debug, Default)]
+#[derive(Clone, Component, Debug, Default)]
 pub struct PlayerRig {
     /// Walk / climb / swim cycle (radians).
     phase: f32,

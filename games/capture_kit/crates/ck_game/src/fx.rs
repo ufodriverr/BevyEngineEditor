@@ -11,7 +11,7 @@ use crate::player::Player;
 use crate::resources::{NodeKind, ResourceNode};
 
 /// Camera shake strength (0..1), read by `camera::follow`.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Shake(pub f32);
 
 #[derive(Component, Debug)]
@@ -54,7 +54,7 @@ struct FxAssets {
 }
 
 /// Seconds left on the crosshair hit marker, and whether it was a knock-out.
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 struct Marker {
     t: f32,
     kill: bool,

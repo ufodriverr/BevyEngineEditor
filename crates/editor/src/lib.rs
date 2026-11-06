@@ -13,6 +13,7 @@
 pub mod camera;
 pub mod camera_preview;
 pub mod helpers;
+pub mod game_state;
 pub mod history;
 pub mod import;
 pub mod log_capture;

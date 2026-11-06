@@ -12,8 +12,9 @@
 //! - registers the game's reflected component types as scene components
 //!   (category "Game"): Inspector, Add Component, saved with scenes, and put
 //!   back on Stop like every scene value;
-//! - remembers which resources the game inserted ([`GameResources`]); the
-//!   editor snapshots the reflected ones on Play and restores them on Stop.
+//! - marks the objects the game builds at start-up ([`GameSpawned`]); the
+//!   editor copies them and the game's resources at Play and puts them back
+//!   on Stop (`editor::game_state`, with each type's `Clone` or `Reflect`).
 //!
 //! In the standalone player the game simply runs (the player is always playing).
 
@@ -55,10 +56,20 @@ pub fn game_is_running(state: Option<Res<State<SimulationState>>>) -> bool {
 pub struct GameSpawned;
 
 /// After the game's Startup systems: mark what they spawned (the editor opens
-/// its scene after this, so everything with a Transform here is the game's).
-pub fn mark_game_spawned(mut commands: Commands, q: Query<Entity, (With<Transform>, Without<EditorOnly>, Without<GameSpawned>)>) {
-    for e in &q {
-        commands.entity(e).insert(GameSpawned);
+/// its scene after this, so every object and UI node here is the game's),
+/// with everything under it (text spans…).
+pub fn mark_game_spawned(
+    mut commands: Commands,
+    roots: Query<Entity, (Or<(With<Transform>, With<Node>)>, Without<EditorOnly>, Without<GameSpawned>)>,
+    children: Query<&Children>,
+) {
+    let mut marked = HashSet::new();
+    for root in &roots {
+        for e in std::iter::once(root).chain(children.iter_descendants(root)) {
+            if marked.insert(e) {
+                commands.entity(e).insert(GameSpawned);
+            }
+        }
     }
 }
 
@@ -68,11 +79,14 @@ pub struct GameOwnedCamera;
 
 /// The game's own 3D cameras become game cameras: they render into the Game
 /// view (full window in the player) and are switched on and off with it.
+/// (Derived data, not an edit: no undo step, the scene stays unmodified.)
 pub fn adopt_game_cameras(
     mut commands: Commands,
     new: Query<(Entity, &Camera, Option<&Projection>), (With<Camera3d>, Without<GameCamera>, Without<EditorOnly>)>,
+    mut derived: ResMut<crate::DerivedDataChanges>,
 ) {
     for (entity, cam, projection) in &new {
+        derived.0 += 1;
         let mut gc = GameCamera { primary: true, order: cam.order, ..default() };
         match projection {
             Some(Projection::Perspective(p)) => {
@@ -140,12 +154,16 @@ fn resource_ids(app: &mut App) -> HashSet<ComponentId> {
 /// the game's types are told apart by crate, not by when they appear.
 pub fn is_engine_or_editor_type(type_path: &str) -> bool {
     let krate = type_path.split("::").next().unwrap_or(type_path);
-    krate.starts_with("bevy")
+    is_editor_type(type_path)
+        || krate.starts_with("bevy")
         || krate.starts_with("avian")
-        || krate == "editor"
-        || krate.starts_with("editor_")
-        || krate == "game_plugins"
         || ["core", "std", "alloc", "glam", "smallvec", "egui", "transform_gizmo_egui", "uuid"].contains(&krate)
+}
+
+/// A type of the editor's own crates (not the engine's, not a game's).
+pub fn is_editor_type(type_path: &str) -> bool {
+    let krate = type_path.split("::").next().unwrap_or(type_path);
+    krate == "editor" || krate.starts_with("editor_") || krate == "game_plugins"
 }
 
 pub trait GameAppExt {

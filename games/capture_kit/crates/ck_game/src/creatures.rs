@@ -18,7 +18,7 @@ use crate::log::{GameLog, Say};
 use crate::player::{Health, Locomotion, Player};
 use crate::world::{Layer, SEA_LEVEL, Terrain};
 
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Creatures(pub Roster);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -195,7 +195,7 @@ pub struct Spawner {
     pub next_at: f32,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Clone, Resource, Debug)]
 pub struct Spawners {
     pub list: Vec<Spawner>,
     pub rng: GameRng,

@@ -168,9 +168,25 @@ pub fn commit(world: &mut World, label: &str) {
     if snap == h.current {
         return;
     }
+    if std::env::var_os("BEVY_EDITOR_DEBUG_HISTORY").is_some() {
+        log_first_change(label, &h.current.text(), &snap.text());
+    }
     let prev = std::mem::replace(&mut h.current, snap);
     h.push(Step::Scene { label: label.to_string(), snapshot: prev });
     h.update_dirty();
+}
+
+/// `BEVY_EDITOR_DEBUG_HISTORY=1`: log where the scene text of a new undo
+/// step first differs (for "why is the scene modified?").
+fn log_first_change(label: &str, before: &str, after: &str) {
+    let (a, b): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    let at = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    let from = at.saturating_sub(4);
+    info!(
+        "undo step '{label}': first change at line {at}\n--- before\n{}\n--- after\n{}",
+        a[from..(at + 4).min(a.len())].join("\n"),
+        b[from..(at + 4).min(b.len())].join("\n")
+    );
 }
 
 impl History {

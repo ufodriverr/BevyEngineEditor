@@ -1,0 +1,460 @@
+//! Play / Stop for a ported game's own state (see `editor_runtime::game_code`).
+//!
+//! The scene snapshot ([`crate::history`]) puts back scene components. A Rust
+//! game keeps its state in its own components and resources, which usually
+//! aren't reflected. So at Play every object the game built at start-up
+//! ([`GameSpawned`]) and every game resource is copied into a backup entity
+//! with Bevy's [`EntityCloner`], which copies each type with its `Clone` (or
+//! its reflection). Stop copies back only what changed while playing, fills
+//! in the objects the scene restore re-created, despawns the UI, sounds and
+//! other game objects spawned while playing, and removes the resources the
+//! game inserted. Types with neither `Clone` nor `Reflect` keep their
+//! play-time values; the ones that changed are returned (and listed in the
+//! Console) so the game can derive `Clone` on them.
+//!
+//! What is copied: every component of the game's own types, and the engine's
+//! components that are plain values: those registered as reflected
+//! components (`Transform`, `Visibility`, `Mesh3d`, `Text`, `Node`…) and, of
+//! the physics, only a body's motion (`Position`, `Rotation`, velocities).
+//! The rest is the engine's bookkeeping: avian's collider-tree keys, island
+//! links and body/collider relationships, render links, other relationships.
+//! A copy of those would share engine-side storage with the original (avian
+//! frees the original's collider slot when the copy goes), so they stay out.
+//! Objects the game despawned while playing come back with their game
+//! components and plain values, but without their physics body and collider
+//! (avian's `Collider` is not reflected and its body hooks can't be copied).
+//!
+//! Backups carry Bevy's [`Disabled`], so no query (game, editor or engine)
+//! sees them. Bevy keeps one entity per resource, so a resource's copy can't
+//! sit on another entity as the same resource: its backup carries an
+//! [`IsResource`] for a placeholder component of its own, which keeps Bevy's
+//! one-resource check out of the way.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use bevy::ecs::change_detection::Tick;
+use bevy::ecs::component::{ComponentDescriptor, ComponentId};
+use bevy::ecs::entity::{EntityCloner, EntityHashMap, EntityHashSet};
+use bevy::ecs::entity_disabling::Disabled;
+use bevy::ecs::resource::IsResource;
+use bevy::prelude::*;
+use editor_runtime::EditorOnly;
+use editor_runtime::game_code::{GameResources, GameSpawned, is_editor_type, is_engine_or_editor_type};
+
+/// A backup copy made at Play (disabled, so nothing sees it).
+#[derive(Component)]
+struct PlayBackup;
+
+/// The placeholder resource of a resource's backup (one id per resource).
+#[derive(Component)]
+struct BackupSlot;
+
+#[derive(Resource, Default)]
+struct BackupSlots(HashMap<ComponentId, ComponentId>);
+
+struct ObjectCopy {
+    original: Entity,
+    backup: Entity,
+    /// The components it had at Play (what else it has at Stop was added while playing).
+    had: Vec<ComponentId>,
+    /// Components that have neither Clone nor Reflect.
+    uncopied: Vec<ComponentId>,
+    parent: Option<Entity>,
+}
+
+struct ResourceCopy {
+    id: ComponentId,
+    /// `None`: the type has neither Clone nor Reflect.
+    backup: Option<Entity>,
+}
+
+/// The game's state at Play.
+pub struct GameBackup {
+    tick: Tick,
+    /// Components that aren't copied (see the module docs).
+    deny: HashSet<ComponentId>,
+    objects: Vec<ObjectCopy>,
+    resources: Vec<ResourceCopy>,
+    /// Every entity at Play (the others at Stop were spawned while playing).
+    existing: EntityHashSet,
+}
+
+/// Game types Stop could not put back: they changed while playing but have
+/// neither `Clone` nor `Reflect`. (Short type name, how many objects.)
+pub type NotReset = Vec<(String, usize)>;
+
+fn is_game_type(type_path: &str) -> bool {
+    !is_engine_or_editor_type(type_path)
+}
+
+/// Copy the game's state (`None` without game code).
+pub fn save(world: &mut World) -> Option<GameBackup> {
+    world.get_resource::<GameResources>()?;
+    Some(save_with(world, is_game_type))
+}
+
+/// Put the game's state back after the scene restore, which re-created
+/// despawned scene objects as `scene_map` says (old id -> live entity).
+pub fn restore(world: &mut World, backup: GameBackup, scene_map: &EntityHashMap<Entity>) -> NotReset {
+    restore_with(world, backup, scene_map, is_game_type)
+}
+
+fn save_with(world: &mut World, is_game: fn(&str) -> bool) -> GameBackup {
+    let tick = world.change_tick();
+    // Everything from here on is newer than `tick`.
+    world.increment_change_tick();
+    let deny = not_copied(world, is_game);
+    let existing: EntityHashSet = world.query::<Entity>().iter(world).collect();
+    let originals: Vec<Entity> = world.query_filtered::<Entity, With<GameSpawned>>().iter(world).collect();
+    let mut cloner = {
+        let mut builder = EntityCloner::build_opt_out(world);
+        builder.without_required_by_components(|b| {
+            b.deny_by_ids(deny.iter().copied());
+        });
+        builder.finish()
+    };
+    let mut objects = Vec::with_capacity(originals.len());
+    for original in originals {
+        let backup = world.spawn((Disabled, PlayBackup)).id();
+        cloner.clone_entity(world, original, backup);
+        let had = component_ids(world, original);
+        let copied: HashSet<ComponentId> = component_ids(world, backup).into_iter().collect();
+        let uncopied = had.iter().copied().filter(|c| !copied.contains(c) && !deny.contains(c)).collect();
+        let parent = world.get::<ChildOf>(original).map(ChildOf::parent);
+        objects.push(ObjectCopy { original, backup, had, uncopied, parent });
+    }
+    let mut resources = Vec::new();
+    for (id, entity) in game_resources(world, is_game) {
+        let slot = backup_slot(world, id);
+        let backup = world.spawn((Disabled, PlayBackup, IsResource::new(slot))).id();
+        copy_resource(world, entity, backup, id);
+        let copied = world.entity(backup).contains_id(id);
+        if !copied {
+            drop_resource_backup(world, backup);
+        }
+        resources.push(ResourceCopy { id, backup: copied.then_some(backup) });
+    }
+    GameBackup { tick, deny, objects, resources, existing }
+}
+
+fn restore_with(
+    world: &mut World,
+    backup: GameBackup,
+    scene_map: &EntityHashMap<Entity>,
+    is_game: fn(&str) -> bool,
+) -> NotReset {
+    let GameBackup { tick, deny, objects, resources, existing } = backup;
+    let now = world.change_tick();
+    let skip = never_copied(world);
+    let changed = |world: &World, e: Entity, c: ComponentId| {
+        world.get_entity(e).ok().and_then(|e| e.get_change_ticks_by_id(c)).is_some_and(|t| t.is_changed(tick, now))
+    };
+    let mut names = TypeNames::default();
+    let mut not_reset: BTreeMap<String, usize> = BTreeMap::new();
+
+    // Where each object lives now: the same entity, the one the scene restore
+    // re-created, or (UI and other non-scene objects the game despawned) a new one.
+    let mut live: EntityHashMap<Entity> = EntityHashMap::default();
+    for o in &objects {
+        let e = scene_map
+            .get(&o.original)
+            .copied()
+            .filter(|e| world.get_entity(*e).is_ok())
+            .or_else(|| world.get_entity(o.original).is_ok().then_some(o.original))
+            .unwrap_or_else(|| world.spawn_empty().id());
+        live.insert(o.original, e);
+    }
+    // The scene restore puts scene objects under their parents; the others go back under theirs.
+    for o in objects.iter().filter(|o| !scene_map.contains_key(&o.original)) {
+        let e = live[&o.original];
+        let want = o.parent.map(|p| live.get(&p).copied().unwrap_or(p)).filter(|p| world.get_entity(*p).is_ok());
+        if world.get::<ChildOf>(e).map(ChildOf::parent) != want {
+            match want {
+                Some(p) => world.entity_mut(e).insert(ChildOf(p)),
+                None => world.entity_mut(e).remove::<ChildOf>(),
+            };
+        }
+    }
+    // The copies refer to the originals: map those to where they live now.
+    let mut mapper: EntityHashMap<Entity> = live.iter().filter(|(a, b)| a != b).map(|(a, b)| (*a, *b)).collect();
+    for o in &objects {
+        mapper.insert(o.backup, live[&o.original]);
+    }
+    for o in &objects {
+        let e = live[&o.original];
+        let had: HashSet<ComponentId> = o.had.iter().copied().collect();
+        let added: Vec<ComponentId> =
+            component_ids(world, e).into_iter().filter(|c| !had.contains(c) && !skip.contains(c)).collect();
+        if !added.is_empty() {
+            let mut entity = world.entity_mut(e);
+            for c in added {
+                entity.remove_by_id(c);
+            }
+        }
+        // Only what was copied (a backup also holds the defaults its components
+        // require, such as avian's placeholder tree key).
+        let back: Vec<ComponentId> = component_ids(world, o.backup)
+            .into_iter()
+            .filter(|c| !deny.contains(c) && (!world.entity(e).contains_id(*c) || changed(world, e, *c)))
+            .collect();
+        if !back.is_empty() {
+            let mut builder = EntityCloner::build_opt_in(world);
+            builder.without_required_components(|b| {
+                b.allow_by_ids(back);
+            });
+            builder.finish().clone_entity_mapped(world, o.backup, &mut mapper);
+        }
+        for c in &o.uncopied {
+            if changed(world, e, *c) && is_game(names.path(world, *c)) {
+                *not_reset.entry(names.short(world, *c)).or_default() += 1;
+            }
+        }
+    }
+    for o in &objects {
+        if let Ok(b) = world.get_entity_mut(o.backup) {
+            b.despawn();
+        }
+    }
+
+    // Resources: put back what changed, re-insert what was removed, remove what was inserted.
+    let live_resources: HashMap<ComponentId, Entity> = world.resource_entities().iter().collect();
+    for r in &resources {
+        match (r.backup, live_resources.get(&r.id).copied()) {
+            (Some(b), Some(e)) if changed(world, e, r.id) => copy_resource(world, b, e, r.id),
+            (Some(b), None) => {
+                let e = world.spawn_empty().id();
+                copy_resource(world, b, e, r.id);
+            }
+            (None, Some(e)) if changed(world, e, r.id) => {
+                *not_reset.entry(names.short(world, r.id)).or_default() += 1;
+            }
+            _ => {}
+        }
+        if let Some(b) = r.backup {
+            drop_resource_backup(world, b);
+        }
+    }
+    let saved: HashSet<ComponentId> = resources.iter().map(|r| r.id).collect();
+    for (id, _) in game_resources(world, is_game) {
+        if !saved.contains(&id) {
+            world.remove_resource_by_id(id);
+        }
+    }
+
+    // What the game spawned while playing outside the scene (UI, sounds,
+    // markers): the scene restore already removed the scene objects.
+    let node = world.components().component_id::<Node>();
+    let audio = world.components().component_id::<AudioPlayer>();
+    let keep: HashSet<ComponentId> = [
+        world.components().component_id::<EditorOnly>(),
+        world.components().component_id::<IsResource>(),
+        world.components().component_id::<PlayBackup>(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // (Not the objects put back above: re-created ones have new ids too.)
+    let restored: EntityHashSet = live.values().copied().collect();
+    let spawned: Vec<Entity> =
+        world.query::<Entity>().iter(world).filter(|e| !existing.contains(e) && !restored.contains(e)).collect();
+    for e in spawned {
+        let ids = component_ids(world, e);
+        if ids.is_empty() || ids.iter().any(|c| keep.contains(c)) {
+            continue;
+        }
+        let ui_or_sound = ids.iter().any(|c| Some(*c) == node || Some(*c) == audio);
+        let game = ids.iter().any(|c| is_game(names.path(world, *c)));
+        let editor = ids.iter().any(|c| {
+            let path = names.path(world, *c);
+            is_editor_type(path) && !is_game(path)
+        });
+        if (game || ui_or_sound)
+            && !editor
+            && let Ok(entity) = world.get_entity_mut(e)
+        {
+            entity.despawn();
+        }
+    }
+    not_reset.into_iter().collect()
+}
+
+/// The physics components that are a body's state rather than avian's
+/// bookkeeping (see the module docs).
+const PHYSICS_STATE: [&str; 4] = ["Position", "Rotation", "LinearVelocity", "AngularVelocity"];
+
+/// Components that aren't copied: [`never_copied`], the physics engine's
+/// components other than [`PHYSICS_STATE`], and the other engine components
+/// that aren't registered as reflected components (see the module docs).
+fn not_copied(world: &mut World, is_game: fn(&str) -> bool) -> HashSet<ComponentId> {
+    let mut deny = never_copied(world);
+    let registry = world.get_resource::<AppTypeRegistry>().cloned();
+    let registry = registry.as_ref().map(|r| r.read());
+    for info in world.components().iter_registered() {
+        let path = info.name().to_string();
+        if deny.contains(&info.id()) || is_game(&path) {
+            continue;
+        }
+        let copied = if path.starts_with("avian") {
+            PHYSICS_STATE.contains(&info.name().shortname().to_string().as_str())
+        } else {
+            info.type_id().zip(registry.as_ref()).is_some_and(|(t, r)| r.get_type_data::<ReflectComponent>(t).is_some())
+        };
+        if !copied {
+            deny.insert(info.id());
+        }
+    }
+    deny
+}
+
+/// Components never copied: relationships (the scene restore and the parent
+/// list above own the hierarchy; a copied `ChildOf` would add the backup to
+/// its parent's children) and the backups' own markers.
+fn never_copied(world: &mut World) -> HashSet<ComponentId> {
+    let mut ids: HashSet<ComponentId> = world
+        .components()
+        .iter_registered()
+        .filter(|info| info.relationship_accessor().is_some())
+        .map(|info| info.id())
+        .collect();
+    ids.insert(world.register_component::<Disabled>());
+    ids.insert(world.register_component::<PlayBackup>());
+    ids.insert(world.register_component::<IsResource>());
+    ids
+}
+
+fn component_ids(world: &World, e: Entity) -> Vec<ComponentId> {
+    world.get_entity(e).map(|e| e.archetype().components().iter().copied().collect()).unwrap_or_default()
+}
+
+fn game_resources(world: &World, is_game: fn(&str) -> bool) -> Vec<(ComponentId, Entity)> {
+    world
+        .resource_entities()
+        .iter()
+        .filter(|(id, _)| world.components().get_info(*id).is_some_and(|info| is_game(&info.name().to_string())))
+        .collect()
+}
+
+fn backup_slot(world: &mut World, resource: ComponentId) -> ComponentId {
+    if let Some(id) = world.get_resource::<BackupSlots>().and_then(|s| s.0.get(&resource).copied()) {
+        return id;
+    }
+    let id = world.register_component_with_descriptor(ComponentDescriptor::new::<BackupSlot>());
+    world.get_resource_or_init::<BackupSlots>().0.insert(resource, id);
+    id
+}
+
+/// Copy a resource's value between its entity and its backup. The target
+/// keeps (or, when new, gets from the resource type) its own `IsResource`.
+fn copy_resource(world: &mut World, from: Entity, to: Entity, id: ComponentId) {
+    let mut builder = EntityCloner::build_opt_in(world);
+    builder.without_required_components(|b| {
+        b.allow_by_ids(id);
+    });
+    builder.finish().clone_entity(world, from, to);
+}
+
+fn drop_resource_backup(world: &mut World, backup: Entity) {
+    // Without its `IsResource` first: Bevy warns when a resource entity is despawned.
+    if let Ok(mut entity) = world.get_entity_mut(backup) {
+        entity.remove::<IsResource>();
+    }
+    world.flush();
+    if let Ok(entity) = world.get_entity_mut(backup) {
+        entity.despawn();
+    }
+}
+
+/// Type names by component id, looked up once.
+#[derive(Default)]
+struct TypeNames(HashMap<ComponentId, String>);
+
+impl TypeNames {
+    fn path(&mut self, world: &World, id: ComponentId) -> &str {
+        self.0
+            .entry(id)
+            .or_insert_with(|| world.components().get_info(id).map(|i| i.name().to_string()).unwrap_or_default())
+    }
+
+    fn short(&mut self, world: &World, id: ComponentId) -> String {
+        world.components().get_info(id).map(|i| i.name().shortname().to_string()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::query::Allow;
+
+    #[derive(Component, Clone, PartialEq, Debug)]
+    struct Hp(i32);
+
+    /// Neither Clone nor Reflect.
+    #[derive(Component, Debug)]
+    struct Rig(i32);
+
+    #[derive(Resource, Clone)]
+    struct Score(u32);
+
+    #[derive(Resource)]
+    struct Log(u32);
+
+    #[derive(Resource, Clone)]
+    struct Battle;
+
+    fn is_test_type(type_path: &str) -> bool {
+        type_path.contains("game_state::tests::")
+    }
+
+    #[test]
+    fn stop_puts_back_the_game_state() {
+        let mut world = World::new();
+        world.insert_resource(Score(1));
+        world.insert_resource(Log(1));
+        let player = world.spawn((GameSpawned, Hp(10), Rig(1))).id();
+        let tree = world.spawn((GameSpawned, Hp(5))).id();
+        world.spawn((GameSpawned, Hp(1), ChildOf(tree)));
+        let backup = save_with(&mut world, is_test_type);
+        assert_eq!(world.resource::<Score>().0, 1, "the resource stays where it was");
+
+        // Playing.
+        world.increment_change_tick();
+        world.get_mut::<Hp>(player).unwrap().0 = 3;
+        world.get_mut::<Rig>(player).unwrap().0 = 2;
+        world.entity_mut(player).insert(Name::new("added while playing"));
+        world.resource_mut::<Score>().0 = 50;
+        world.resource_mut::<Log>().0 = 9;
+        world.insert_resource(Battle);
+        world.despawn(tree);
+        let popup = world.spawn(Hp(0)).id();
+        world.increment_change_tick();
+
+        let not_reset = restore_with(&mut world, backup, &EntityHashMap::default(), is_test_type);
+        assert_eq!(world.get::<Hp>(player), Some(&Hp(10)));
+        assert!(world.get::<Name>(player).is_none(), "components added while playing go");
+        assert_eq!(world.resource::<Score>().0, 1);
+        assert!(world.get_resource::<Battle>().is_none(), "resources inserted while playing go");
+        assert!(world.get_entity(popup).is_err(), "game objects spawned while playing go");
+        let mut q = world.query::<(Entity, &Hp, Option<&ChildOf>)>();
+        let hps: Vec<(Entity, i32, Option<Entity>)> = q.iter(&world).map(|(e, hp, c)| (e, hp.0, c.map(ChildOf::parent))).collect();
+        let new_tree = hps.iter().find(|h| h.1 == 5).expect("the despawned tree is back").0;
+        assert!(hps.iter().any(|h| h.1 == 1 && h.2 == Some(new_tree)), "with its child under it: {hps:?}");
+        assert_eq!(not_reset, vec![("Log".to_string(), 1), ("Rig".to_string(), 1)]);
+        let mut backups = world.query_filtered::<(), (With<PlayBackup>, Allow<Disabled>)>();
+        assert_eq!(backups.iter(&world).count(), 0, "no backups left");
+        // The resource registry is intact: placeholders are gone, resources work.
+        assert_eq!(world.resource::<Log>().0, 9);
+        world.insert_resource(Score(7));
+        assert_eq!(world.resource::<Score>().0, 7);
+    }
+
+    #[test]
+    fn unchanged_objects_are_not_touched() {
+        let mut world = World::new();
+        let tree = world.spawn((GameSpawned, Hp(5))).id();
+        let backup = save_with(&mut world, is_test_type);
+        world.increment_change_tick();
+        let before = world.entity(tree).get_change_ticks::<Hp>().unwrap().changed;
+        restore_with(&mut world, backup, &EntityHashMap::default(), is_test_type);
+        assert_eq!(world.entity(tree).get_change_ticks::<Hp>().unwrap().changed, before);
+    }
+}

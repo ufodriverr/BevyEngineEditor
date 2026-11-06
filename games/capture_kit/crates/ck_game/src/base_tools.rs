@@ -91,7 +91,7 @@ pub fn check_fixed(db: &Db, species: &str, b: &Building, blueprint: bool, ranch:
 
 /// The camp creature being carried, and a short pause after putting one down (the F release that follows must
 /// not open the station's menu).
-#[derive(Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default)]
 pub struct Carry {
     pub creature: Option<Entity>,
     pub cooldown: f32,
