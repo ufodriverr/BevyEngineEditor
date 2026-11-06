@@ -322,40 +322,68 @@ pub fn restore_snapshot(world: &mut World, text: &str) -> Result<EntityHashMap<E
         }
     }
     // 3. Remove scene components the snapshot doesn't have.
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let allowed: Vec<TypeId> = world.resource::<SceneComponentRegistry>().entries.iter().map(|e| e.type_id).collect();
-    {
-        let registry = registry.read();
-        for de in &scene.entities {
-            if !survivors.contains(&de.entity) {
-                continue;
-            }
-            let present: HashSet<TypeId> = de
-                .components
-                .iter()
-                .filter_map(|c| c.get_represented_type_info().map(|i| i.type_id()))
-                .collect();
-            for &type_id in &allowed {
-                if present.contains(&type_id) || type_id == TypeId::of::<ChildOf>() {
-                    continue;
-                }
-                let Some(rc) = registry.get(type_id).and_then(|r| r.data::<ReflectComponent>()) else {
-                    continue;
-                };
-                let mut ec = world.entity_mut(de.entity);
-                if rc.contains(ec.as_readonly()) {
-                    rc.remove(&mut ec);
-                }
-            }
-        }
-    }
+    let survivor_set: EntityHashSet = survivors.iter().copied().collect();
+    remove_missing_components(world, &scene, |e| survivor_set.contains(&e));
     // 4. Write the snapshot onto survivors / new entities.
+    let registry = world.resource::<AppTypeRegistry>().clone();
     let mut map: EntityHashMap<Entity> = survivors.iter().map(|e| (*e, *e)).collect();
     scene
         .write_to_world_with(world, &mut map, &registry.read())
         .map_err(|e| format!("failed to restore snapshot: {e}"))?;
     let ordered: Vec<Entity> = scene.entities.iter().filter_map(|de| map.get(&de.entity).copied()).collect();
     rebuild_children(world, &ordered);
+    Ok(map)
+}
+
+/// Remove the scene components that `scene` doesn't list from its entities
+/// (those `which` accepts); `ChildOf` is left alone.
+fn remove_missing_components(world: &mut World, scene: &DynamicWorld, which: impl Fn(Entity) -> bool) {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let allowed: Vec<TypeId> = world.resource::<SceneComponentRegistry>().entries.iter().map(|e| e.type_id).collect();
+    for de in &scene.entities {
+        if !which(de.entity) {
+            continue;
+        }
+        let present: HashSet<TypeId> =
+            de.components.iter().filter_map(|c| c.get_represented_type_info().map(|i| i.type_id())).collect();
+        for &type_id in &allowed {
+            if present.contains(&type_id) || type_id == TypeId::of::<ChildOf>() {
+                continue;
+            }
+            let Some(rc) = registry.get(type_id).and_then(|r| r.data::<ReflectComponent>()) else {
+                continue;
+            };
+            let mut ec = world.entity_mut(de.entity);
+            if rc.contains(ec.as_readonly()) {
+                rc.remove(&mut ec);
+            }
+        }
+    }
+}
+
+/// Write the entities of a scene text onto the live entities with the same ids:
+/// their scene components become exactly the text's. Entities that don't exist
+/// are spawned (with new ids; references between the text's entities are mapped).
+/// `known` are other live entities the text may refer to (parents, targets);
+/// they keep their ids. Returns text ids -> live entities. Parents are written
+/// without fixing the parents' `Children` lists; see
+/// [`crate::snapshot::restore_changed`].
+pub fn apply_entities(world: &mut World, text: &str, known: &[Entity]) -> Result<EntityHashMap<Entity>, String> {
+    let scene = parse_scene(world, text)?;
+    let existing: EntityHashSet =
+        scene.entities.iter().map(|de| de.entity).filter(|e| world.get_entity(*e).is_ok()).collect();
+    remove_missing_components(world, &scene, |e| existing.contains(&e));
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let mut map: EntityHashMap<Entity> = existing.iter().map(|e| (*e, *e)).collect();
+    for &e in known {
+        if world.get_entity(e).is_ok() {
+            map.insert(e, e);
+        }
+    }
+    scene
+        .write_to_world_with(world, &mut map, &registry.read())
+        .map_err(|e| format!("failed to apply entities: {e}"))?;
     Ok(map)
 }
 

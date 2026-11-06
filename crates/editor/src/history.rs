@@ -1,12 +1,17 @@
 //! Snapshot-based undo / redo.
 //!
-//! Every committed edit stores a full RON snapshot of the scene. Scenes are
-//! small, so this is simple and robust: any change made by any tool (UI,
-//! gizmo, remote API) is undoable without per-operation code.
+//! Every committed edit stores a RON snapshot of the scene, so any change made
+//! by any tool (UI, gizmo, remote API) is undoable without per-operation code.
+//! Snapshots stay cheap on big scenes: [`SnapshotCache`] re-serializes only the
+//! entities that changed since the last one, and undo / redo re-apply only the
+//! entities that differ (see `editor_runtime::snapshot`).
+//! Set `BEVY_EDITOR_VERIFY_SNAPSHOTS=1` to check every snapshot against a full
+//! serialization (slow; for debugging).
 
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
 use editor_runtime::scene::{restore_snapshot, save_scene_to_string};
+use editor_runtime::snapshot::{self as snap, SnapshotCache};
 
 use crate::state::{EditorState, Selection};
 
@@ -22,6 +27,9 @@ pub struct History {
     saved: String,
     /// A commit was requested; done once no mouse button is held.
     pending: Option<String>,
+    /// `current != saved`, kept up to date (comparing whole scenes every frame is slow).
+    dirty: bool,
+    cache: SnapshotCache,
 }
 
 impl History {
@@ -30,7 +38,11 @@ impl History {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.current != self.saved
+        self.dirty
+    }
+
+    fn update_dirty(&mut self) {
+        self.dirty = self.current != self.saved;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -63,22 +75,47 @@ fn editing(world: &World) -> bool {
         && *world.resource::<State<SimulationState>>().get() == SimulationState::Editing
 }
 
+/// The scene as RON text, re-serializing only what changed since the last snapshot.
+pub fn snapshot(world: &mut World) -> Result<String, String> {
+    let mut cache = std::mem::take(&mut world.resource_mut::<History>().cache);
+    let result = snap::snapshot(world, &mut cache);
+    world.resource_mut::<History>().cache = cache;
+    let text = result?;
+    if std::env::var_os("BEVY_EDITOR_VERIFY_SNAPSHOTS").is_some() {
+        let full = save_scene_to_string(world)?;
+        if full != text {
+            error!("snapshot cache mismatch ({} vs {} bytes); using the full snapshot", text.len(), full.len());
+            world.resource_mut::<History>().cache.clear();
+            return Ok(full);
+        }
+    }
+    Ok(text)
+}
+
 /// Forget history and mark the current scene as saved.
 pub fn reset(world: &mut World) {
-    let snap = save_scene_to_string(world).unwrap_or_default();
+    world.resource_mut::<History>().cache.clear();
+    let snap = snapshot(world).unwrap_or_default();
     let mut h = world.resource_mut::<History>();
     h.undo.clear();
     h.redo.clear();
     h.current = snap.clone();
     h.saved = snap;
     h.pending = None;
+    h.update_dirty();
 }
 
 pub fn mark_saved(world: &mut World) {
-    let snap = save_scene_to_string(world).unwrap_or_default();
+    let snap = snapshot(world).unwrap_or_default();
+    mark_saved_as(world, snap);
+}
+
+/// Mark `text` (the scene as just written to its file) as the saved state.
+pub fn mark_saved_as(world: &mut World, text: String) {
     let mut h = world.resource_mut::<History>();
-    h.current = snap.clone();
-    h.saved = snap;
+    h.current = text.clone();
+    h.saved = text;
+    h.update_dirty();
 }
 
 /// Take a snapshot now; pushes an undo step if the scene changed.
@@ -87,7 +124,7 @@ pub fn commit(world: &mut World, label: &str) {
     if !editing(world) {
         return;
     }
-    let snap = match save_scene_to_string(world) {
+    let snap = match snapshot(world) {
         Ok(s) => s,
         Err(e) => {
             warn!("undo snapshot failed: {e}");
@@ -104,6 +141,7 @@ pub fn commit(world: &mut World, label: &str) {
         h.undo.remove(0);
     }
     h.redo.clear();
+    h.update_dirty();
 }
 
 /// Exclusive system: perform a requested commit once the user let go of the mouse.
@@ -116,12 +154,26 @@ pub fn commit_pending(world: &mut World) {
     commit(world, &label);
 }
 
-fn apply_snapshot(world: &mut World, snapshot: &str) -> Result<(), String> {
-    let map = restore_snapshot(world, snapshot)?;
+/// Make the scene equal to a snapshot: only the entities that differ when that
+/// is enough, else the whole scene. Returns snapshot ids -> live entities.
+pub fn restore(world: &mut World, snapshot: &str) -> Result<bevy::ecs::entity::EntityHashMap<Entity>, String> {
+    let mut cache = std::mem::take(&mut world.resource_mut::<History>().cache);
+    let partial = snap::restore_changed(world, snapshot, &mut cache);
+    world.resource_mut::<History>().cache = cache;
+    match partial? {
+        Some(map) => Ok(map),
+        None => restore_snapshot(world, snapshot),
+    }
+}
+
+/// Restore `text`; returns the scene's text afterwards (the same text, unless
+/// re-created entities got new ids).
+fn apply_snapshot(world: &mut World, text: &str) -> Result<String, String> {
+    let map = restore(world, text)?;
     let mut sel = world.resource::<Selection>().clone();
     sel.entities = sel.entities.iter().filter_map(|e| map.get(e).copied()).collect();
     *world.resource_mut::<Selection>() = sel;
-    Ok(())
+    if map.iter().any(|(a, b)| a != b) { snapshot(world) } else { Ok(text.to_string()) }
 }
 
 /// Replace the scene with `text` (a scene file changed outside the editor) as
@@ -151,10 +203,11 @@ pub fn undo(world: &mut World) -> Result<String, String> {
         return Err("nothing to undo".into());
     };
     let current = world.resource::<History>().current.clone();
-    apply_snapshot(world, &snap)?;
+    let now = apply_snapshot(world, &snap)?;
     let mut h = world.resource_mut::<History>();
     h.redo.push((label.clone(), current));
-    h.current = snap;
+    h.current = now;
+    h.update_dirty();
     Ok(label)
 }
 
@@ -166,9 +219,10 @@ pub fn redo(world: &mut World) -> Result<String, String> {
         return Err("nothing to redo".into());
     };
     let current = world.resource::<History>().current.clone();
-    apply_snapshot(world, &snap)?;
+    let now = apply_snapshot(world, &snap)?;
     let mut h = world.resource_mut::<History>();
     h.undo.push((label.clone(), current));
-    h.current = snap;
+    h.current = now;
+    h.update_dirty();
     Ok(label)
 }

@@ -98,10 +98,21 @@ spawned children (it only looks at `Added<ChildOf>`).
 
 ## Undo, Play mode
 
-* **Undo/redo** stores a full RON snapshot of the scene after every committed
-  edit (`editor/src/history.rs`). Restoring keeps the ids of entities that still
-  exist (`runtime/src/scene.rs::restore_snapshot`), so selections and the LLM's
-  entity ids survive undo.
+* **Undo/redo** stores a RON snapshot of the scene after every committed edit
+  (`editor/src/history.rs`). Restoring keeps the ids of entities that still
+  exist, so selections and the LLM's entity ids survive undo.
+* **Snapshots scale with the edit, not the scene** (`runtime/src/snapshot.rs`):
+  a cache keeps each entity's text and re-serializes only entities whose saved
+  components changed (Bevy change ticks; the archetype catches added/removed
+  components). Undo, redo and Stop re-apply only the entities whose text
+  differs, re-create deleted ones and put them back in sibling order; they
+  fall back to the full `scene.rs::restore_snapshot` when an entity that stays
+  changes parent, the order of the others changed, or an untouched entity
+  refers to a re-created one. `BEVY_EDITOR_VERIFY_SNAPSHOTS=1` checks every
+  cached snapshot against a full serialization. Measured with 20 000 objects
+  (debug build): an edit 360 → ~40 ms, undo 877 → ~95 ms, undoing a delete
+  941 → ~100 ms, Stop ~100 ms; the "unsaved changes" flag is cached, which took
+  ~6 ms per frame off the idle editor.
 * **Play** snapshots the scene and switches `SimulationState` to `Playing`;
   **Stop** restores the snapshot, removes components that were added while
   playing, and respawns glTF models and prefab instances from their files
