@@ -244,6 +244,54 @@ pub fn m_redo(world: &mut World, _params: Option<Value>) -> Result<Value, String
     Ok(json!({ "redone": label }))
 }
 
+pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    let entities = world.entities().count_spawned();
+    let archetypes = world.archetypes().len();
+    let meshes = world.get_resource::<Assets<Mesh>>().map_or(0, |a| a.len());
+    let materials = world.get_resource::<Assets<StandardMaterial>>().map_or(0, |a| a.len());
+    let images = world.get_resource::<Assets<Image>>().map_or(0, |a| a.len());
+    let p = world.get_resource::<crate::profiler::FrameProfiler>().ok_or("profiler not installed")?;
+    let (avg, max, low) = p.frame_stats();
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    let phases: Vec<Value> = p
+        .phases
+        .iter()
+        .map(|ph| json!({ "phase": ph.name, "avg_ms": round(ph.avg_ms), "peak_ms": round(ph.peak_ms) }))
+        .collect();
+    let ui = if p.editor_ui_ms.is_empty() { 0.0 } else { p.editor_ui_ms.iter().sum::<f32>() / p.editor_ui_ms.len() as f32 };
+    let cpu = if p.cpu_ms.is_empty() { 0.0 } else { p.cpu_ms.iter().sum::<f32>() / p.cpu_ms.len() as f32 };
+    Ok(json!({
+        "fps": if avg > 0.0 { round(1000.0 / avg) } else { 0.0 },
+        "frame_ms": { "avg": round(avg), "worst_1_percent": round(low), "max": round(max) },
+        "main_world_cpu_ms": round(cpu),
+        "phases": phases,
+        "waiting_ms": { "avg": round(p.waiting.avg_ms), "peak": round(p.waiting.peak_ms),
+                        "meaning": "time outside the main schedule: render world / GPU back-pressure, vsync, window events" },
+        "editor_ui_ms": round(ui),
+        "debug_build": cfg!(debug_assertions),
+        "world": { "entities": entities, "archetypes": archetypes, "meshes": meshes, "standard_materials": materials, "images": images },
+    }))
+}
+
+pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use crate::ui::EditorTab;
+    let name = p_str(&params, "tab").ok_or("missing 'tab'")?;
+    let tab = match name.to_ascii_lowercase().as_str() {
+        "scene" => EditorTab::Scene,
+        "hierarchy" => EditorTab::Hierarchy,
+        "inspector" => EditorTab::Inspector,
+        "assets" => EditorTab::Assets,
+        "console" => EditorTab::Console,
+        "systems" => EditorTab::Systems,
+        "resources" => EditorTab::Resources,
+        "profiler" => EditorTab::Profiler,
+        "code" => EditorTab::Code,
+        other => return Err(format!("unknown tab '{other}'")),
+    };
+    world.resource_mut::<crate::ui::EditorUiState>().open_tab(tab);
+    Ok(json!({ "tab": name }))
+}
+
 pub fn m_set_view(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let view = p_str(&params, "view").ok_or("missing 'view' (scene|game)")?;
     let v = match view.to_ascii_lowercase().as_str() {

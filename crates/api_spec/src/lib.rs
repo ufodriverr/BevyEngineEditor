@@ -507,6 +507,18 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.profiler",
+        help: "Frame profiler: FPS, average / worst-1% / max frame time, main-world CPU time per schedule phase (First, PreUpdate, Update, PostUpdate, Last...) and the time spent waiting between frames (render world, GPU, vsync), the editor UI's own cost, and world/asset counts. Use it to find what makes a game or the editor slow.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.show_tab",
+        help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
+        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code"]) }, required: ["tab"]),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.build",
         help: "Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player \
                executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. Standalone \
