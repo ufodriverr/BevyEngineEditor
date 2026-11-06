@@ -50,6 +50,192 @@ pub fn material_from_ron(text: &str) -> Result<MaterialSpec, String> {
     ron::from_str::<MaterialSpec>(text).map_err(|e| e.to_string())
 }
 
+/// The text to save for `new` when the file currently holds `old`: only the
+/// values that changed are replaced (a field the file did not list is added),
+/// so comments, field order and formatting stay as the user wrote them. Falls
+/// back to a full rewrite when the old text cannot be patched safely (the
+/// result is always checked to read back as `new`).
+pub fn update_material_text(old: &str, new: &MaterialSpec) -> String {
+    patch_material_text(old, new)
+        .filter(|patched| material_from_ron(patched).as_ref() == Ok(new))
+        .unwrap_or_else(|| material_to_ron(new))
+}
+
+fn patch_material_text(old: &str, new: &MaterialSpec) -> Option<String> {
+    let old_spec = material_from_ron(old).ok()?;
+    let old_values = ron_fields(&ron::to_string(&old_spec).ok()?)?.0;
+    let new_text = ron::to_string(new).ok()?;
+    let (new_values, _) = ron_fields(&new_text)?;
+    let (in_file, close) = ron_fields(old)?;
+    let value_of = |fields: &[(String, std::ops::Range<usize>)], text: &str, name: &str| {
+        fields.iter().find(|(n, _)| n == name).map(|(_, r)| text[r.clone()].to_string())
+    };
+    let old_compact = ron::to_string(&old_spec).ok()?;
+    // (range in `old` to replace, replacement), applied back to front.
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
+    for (name, range) in &new_values {
+        let value = &new_text[range.clone()];
+        if value_of(&old_values, &old_compact, name).as_deref() == Some(value) {
+            continue;
+        }
+        let value = spaced(value);
+        match in_file.iter().find(|(n, _)| n == name) {
+            Some((_, r)) => edits.push((r.clone(), value)),
+            None => added.push(format!("{name}: {value},")),
+        }
+    }
+    if !added.is_empty() {
+        let (last_name, last) = in_file.last().cloned().unwrap_or_default();
+        // The last field needs a comma before new ones follow it.
+        if !last_name.is_empty() && !old[last.end..].trim_start().starts_with(',') {
+            edits.push((last.end..last.end, ",".into()));
+        }
+        // Indented like the fields already there.
+        let indent = in_file
+            .first()
+            .and_then(|(n, r)| {
+                let field_start = old[..r.start].rfind(n.as_str())?;
+                let line_start = old[..field_start].rfind('\n').map_or(0, |i| i + 1);
+                Some(old[line_start..field_start].to_string())
+            })
+            .filter(|s| s.chars().all(char::is_whitespace))
+            .unwrap_or_else(|| "    ".into());
+        let line_start = old[..close].rfind('\n').map_or(0, |i| i + 1);
+        if old[line_start..close].chars().all(char::is_whitespace) && line_start > 0 {
+            // `)` on its own line: a line per new field above it.
+            let lines: String = added.iter().map(|l| format!("{indent}{l}\n")).collect();
+            edits.push((line_start..line_start, lines));
+        } else {
+            let inline: String = added.iter().map(|l| format!(" {l}")).collect();
+            edits.push((close..close, inline));
+        }
+    }
+    let mut out = old.to_string();
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    for (range, text) in edits {
+        out.replace_range(range, &text);
+    }
+    Some(out)
+}
+
+/// `a:1,b:(x:2)` -> `a: 1, b: (x: 2)` (outside strings).
+fn spaced(compact: &str) -> String {
+    let mut out = String::with_capacity(compact.len() + 16);
+    let mut in_str = false;
+    let mut escaped = false;
+    for c in compact.chars() {
+        out.push(c);
+        if in_str {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_str = false,
+                _ => {}
+            }
+        } else if c == '"' {
+            in_str = true;
+        } else if c == ',' || c == ':' {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// The top-level fields of a RON struct `(name: value, ...)`: each field's
+/// name and the byte range of its value, plus the index of the closing paren.
+/// Skips comments and strings. `None` if the text is not a plain struct.
+fn ron_fields(text: &str) -> Option<(Vec<(String, std::ops::Range<usize>)>, usize)> {
+    let b = text.as_bytes();
+    let mut i = 0;
+    let skip = |mut i: usize| -> usize {
+        loop {
+            while i < b.len() && (b[i] as char).is_whitespace() {
+                i += 1;
+            }
+            if b[i..].starts_with(b"//") {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            } else if b[i..].starts_with(b"/*") {
+                i = text[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+            } else {
+                return i;
+            }
+        }
+    };
+    i = skip(i);
+    // An optional struct name before the paren.
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+        i += 1;
+    }
+    i = skip(i);
+    if b.get(i) != Some(&b'(') {
+        return None;
+    }
+    i += 1;
+    let mut fields = Vec::new();
+    loop {
+        i = skip(i);
+        match b.get(i)? {
+            b')' => return Some((fields, i)),
+            c if c.is_ascii_alphabetic() || *c == b'_' => {}
+            _ => return None,
+        }
+        let name_start = i;
+        while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+            i += 1;
+        }
+        let name = text[name_start..i].to_string();
+        i = skip(i);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        i = skip(i + 1);
+        let start = i;
+        let mut depth = 0i32;
+        // End of the value's last byte that is not a space or a comment.
+        let mut last = start;
+        while i < b.len() {
+            match b[i] {
+                b'"' => {
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        if b[i] == b'\\' {
+                            i += 1;
+                        }
+                        i += 1;
+                    }
+                    last = i + 1;
+                }
+                b'/' if matches!(b.get(i + 1), Some(b'/') | Some(b'*')) => {
+                    i = skip(i);
+                    continue;
+                }
+                b'(' | b'[' | b'{' => {
+                    depth += 1;
+                    last = i + 1;
+                }
+                b')' | b']' | b'}' if depth > 0 => {
+                    depth -= 1;
+                    last = i + 1;
+                }
+                b',' | b')' if depth == 0 => break,
+                c if !(c as char).is_whitespace() => last = i + 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        if i >= b.len() || last == start {
+            return None;
+        }
+        fields.push((name, start..last));
+        if b.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+}
+
 #[derive(Default, TypePath)]
 pub struct MaterialAssetLoader;
 
@@ -168,6 +354,29 @@ mod tests {
         assert_eq!(spec.base_color, Color::srgb(1.0, 0.0, 0.0));
         assert_eq!(spec.roughness, MaterialSpec::default().roughness);
         assert!(material_from_ron("(metallic: \"shiny\")").is_err());
+    }
+
+    #[test]
+    fn saving_keeps_comments_and_unlisted_fields() {
+        let old = "// A shared material.\n// Keep this comment.\n(\n    base_color: Srgba((red: 1.0, green: 0.78, blue: 0.34, alpha: 1.0)),\n    metallic: 1.0, // shiny\n    roughness: 0.25\n)\n";
+        let mut spec = material_from_ron(old).unwrap();
+        spec.metallic = 0.2;
+        let text = update_material_text(old, &spec);
+        assert!(text.contains("// Keep this comment.") && text.contains("// shiny"), "{text}");
+        assert!(text.contains("metallic: 0.2, // shiny"), "only the value changed: {text}");
+        assert!(!text.contains("emissive"), "unchanged defaults are not added: {text}");
+        assert_eq!(material_from_ron(&text).unwrap(), spec);
+        // A field the file did not list is added before the paren.
+        spec.unlit = true;
+        spec.base_color = Color::srgb(0.0, 0.5, 1.0);
+        let text = update_material_text(&text, &spec);
+        assert!(text.contains("roughness: 0.25,\n    unlit: true,\n)"), "{text}");
+        assert!(text.contains("base_color: Srgba((red: 0.0, green: 0.5, blue: 1.0, alpha: 1.0))"), "{text}");
+        assert_eq!(material_from_ron(&text).unwrap(), spec);
+        // Unpatchable text: full rewrite, still correct.
+        assert_eq!(material_from_ron(&update_material_text("garbage", &spec)).unwrap(), spec);
+        // Nothing changed: the text stays byte for byte.
+        assert_eq!(update_material_text(old, &material_from_ron(old).unwrap()), old);
     }
 
     #[test]

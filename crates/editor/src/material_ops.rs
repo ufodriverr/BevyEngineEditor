@@ -201,7 +201,11 @@ fn write_pending(world: &mut World, all: bool) {
     for rel in due {
         let Some((spec, _, before)) = world.resource_mut::<MaterialEdits>().pending.remove(&rel) else { continue };
         let path = assets.join(&rel);
-        let after = material_asset::material_to_ron(&spec);
+        // Patch the file's own text (comments and layout stay).
+        let after = match std::fs::read_to_string(&path) {
+            Ok(old) => material_asset::update_material_text(&old, &spec),
+            Err(_) => material_asset::material_to_ron(&spec),
+        };
         match std::fs::write(&path, &after) {
             Ok(()) => {
                 if let Some(before) = before.filter(|b| *b != after) {
