@@ -16,11 +16,13 @@ pub mod components;
 pub mod play;
 pub mod project;
 pub mod scene;
+pub mod script_params;
 pub mod sync;
 
 use bevy::prelude::*;
 
 pub use components::*;
+pub use script_params::{ParamValue, ScriptParam, ScriptParams};
 pub use play::SimulationState;
 pub use scene::{SceneAppExt, SceneComponentRegistry};
 pub use sync::GameCamerasActive;

@@ -27,6 +27,7 @@ use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, SimulationState};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope, AST};
 
 mod components;
+pub mod params;
 #[cfg(feature = "physics")]
 mod physics;
 
@@ -36,6 +37,10 @@ mod physics;
 pub struct Script {
     /// Path relative to the assets folder, e.g. "scripts/spinner.rhai".
     pub path: String,
+    /// Values for the script's `param("name", default)` calls (filled from the
+    /// script source; edit them in the Inspector).
+    #[reflect(default)]
+    pub params: editor_runtime::ScriptParams,
 }
 
 /// Runtime state of a running script (not saved).
@@ -73,6 +78,8 @@ impl Plugin for ScriptingPlugin {
             .insert_resource(ScriptRoot(self.assets_dir.clone()))
             .insert_resource(ScriptHost::new())
             .add_message::<ScriptEvent>()
+            .init_resource::<params::ParamCache>()
+            .add_systems(Update, params::sync_script_params)
             .add_systems(OnEnter(SimulationState::Editing), reset_scripts);
         // Scripts see physics bodies the frame play starts (and drive characters before they move).
         #[cfg(feature = "physics")]
@@ -135,6 +142,8 @@ struct Ctx {
     world: Option<components::WorldPtr>,
     /// Queued component changes: (entity id, op).
     component_ops: Vec<(u64, components::ComponentOp)>,
+    /// `Script.params` of the scripted entities that have any.
+    params: HashMap<u64, editor_runtime::ScriptParams>,
     /// Messages sent this frame: (target id, name, data, sender id).
     messages: Vec<(u64, String, Dynamic, u64)>,
     #[cfg(feature = "physics")]
@@ -282,6 +291,15 @@ impl ScriptHost {
             engine.register_fn("delta_time", move || lock(&c).dt);
             let c = ctx.clone();
             engine.register_fn("play_time", move || lock(&c).play_time);
+            // Inspector-editable parameters: `let speed = param("speed", 3.0);`.
+            let c = ctx.clone();
+            engine.register_fn("param", move |name: &str, default: Dynamic| -> Dynamic {
+                let g = lock(&c);
+                match g.params.get(&g.current_entity).and_then(|p| p.get(name)) {
+                    Some(v) => params::to_dynamic(v, &default),
+                    None => default,
+                }
+            });
             let c = ctx.clone();
             engine.register_fn("key_pressed", move |k: &str| lock(&c).keys_down.contains(&normalize_key(k)));
             let c = ctx.clone();
@@ -708,6 +726,11 @@ pub fn run_scripts(world: &mut World) {
     let mut q = world.query_filtered::<(Entity, &Script, Option<&ScriptInstance>), Without<EditorOnly>>();
     let scripted: Vec<(Entity, String, bool)> =
         q.iter(world).map(|(e, s, i)| (e, s.path.trim().to_string(), i.is_some())).collect();
+    let script_params: HashMap<u64, editor_runtime::ScriptParams> = q
+        .iter(world)
+        .filter(|(_, s, _)| !s.params.0.is_empty())
+        .map(|(e, s, _)| (e.to_bits(), s.params.clone()))
+        .collect();
     if scripted.is_empty() {
         return;
     }
@@ -738,6 +761,7 @@ pub fn run_scripts(world: &mut World) {
             ctx.component_ops.clear();
             ctx.messages.clear();
             ctx.play_time = play_time;
+            ctx.params = script_params;
             let mut q = world.query_filtered::<
                 (Entity, Option<&Name>, &Transform, Option<&GlobalTransform>, Option<&MaterialSpec>, Option<&Visibility>),
                 Without<EditorOnly>,

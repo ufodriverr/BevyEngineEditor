@@ -139,6 +139,7 @@ Type paths: `editor_runtime::components::<Name>`.
 | Field | Meaning |
 |-------|---------|
 | `path` | Rhai file in the assets folder, e.g. `scripts/spinner.rhai`. |
+| `params` | Values for the script's `param("name", default)` calls, filled from the script source; edit them per object (see [Parameters](SCRIPTING.md#parameters-inspector-fields)). |
 
 `start()` runs once when Play starts, `update(dt)` every frame. See
 [SCRIPTING.md](SCRIPTING.md). Scripts talk to the components below through events
