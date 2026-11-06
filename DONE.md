@@ -95,6 +95,20 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- A game's own Rust code in the editor (docs/GAME_CODE.md), like Unity
+  compiling scripts: a project can hold its game crates (workspace member
+  games/*/crates/*, sharing the editor's Bevy build) with its own editor and
+  player binaries (editor_app::run / player::run are libraries now).
+  add_game_plugins gates every per-frame system the game adds to Play mode
+  (a run condition attached after the plugins build, the game's ordering
+  untouched), registers its reflected components as scene components,
+  restores its reflected resources on Stop (lists the unreflected ones),
+  marks its start-up world GameSpawned (kept by scene opening, never saved
+  into scene files, put back on Stop), adopts its 3D cameras as game cameras
+  and routes its Bevy UI into the Game view.
+- Capture Kit ported with its real code (games/capture_kit, PORTING.md):
+  main() became CaptureKitPlugin, two small bins; 14k lines and its tests
+  unchanged. Plays in the Game view with its HUD, Stop puts the player back.
 - Importer for Bevy games made outside the editor: attach the editor and
   call editor.import_project; the live world becomes an editor project (names,
   transforms, hierarchy, lights, cameras, environment; code-built meshes

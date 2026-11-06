@@ -1,20 +1,20 @@
 (
     version: 1,
     camera: Some((
-        pivot: (-3.0, 0.4, 6.0),
-        distance: 4.945705,
-        yaw: 2.819842,
-        pitch: -0.2869976,
+        pivot: (0.0, 4.835, 0.0),
+        distance: 4.813054,
+        yaw: 0.67474097,
+        pitch: -0.43814903,
         fly_speed: 6.0,
     )),
-    scene: Some("scenes/island.scn.ron"),
+    scene: Some("scenes/main.scn.ron"),
     window: None,
     console: Some((
         clear_on_play: false,
         error_pause: false,
     )),
     game_view: Some((
-        aspect: "16:9",
+        aspect: "Free Aspect",
         maximize_on_play: false,
         stats: false,
     )),

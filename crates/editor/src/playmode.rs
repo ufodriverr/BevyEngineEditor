@@ -21,8 +21,58 @@ use crate::state::{EditorState, Selection, ViewMode, set_status};
 pub struct PlaySession {
     snapshot: Option<editor_runtime::snapshot::Snapshot>,
     components: EntityHashMap<HashSet<ComponentId>>,
+    /// A ported game's reflected resources as they were at Play (put back on Stop).
+    resources: Vec<(ComponentId, std::any::TypeId, Box<dyn PartialReflect>)>,
+    /// Game resources that can't be put back (not reflected), reported once.
+    unreflected_reported: bool,
     /// Attached mode: unpause for this many frames, then pause again.
     pub step_frames: u32,
+}
+
+/// Copies of a ported game's reflected resources (see `editor_runtime::game_code`).
+fn save_game_resources(world: &mut World) -> Vec<(ComponentId, std::any::TypeId, Box<dyn PartialReflect>)> {
+    let Some(game) = world.get_resource::<editor_runtime::game_code::GameResources>().cloned() else { return Vec::new() };
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let mut saved = Vec::new();
+    let mut unreflected = Vec::new();
+    for (cid, type_id, name) in &game.resources {
+        let from_ptr = type_id.and_then(|t| registry.get_type_data::<bevy::reflect::ReflectFromPtr>(t));
+        match (from_ptr, world.get_resource_by_id(*cid)) {
+            (Some(from_ptr), Some(ptr)) => {
+                // SAFETY: the pointer is the resource of this type.
+                let value = unsafe { from_ptr.as_reflect(ptr) };
+                saved.push((*cid, type_id.unwrap(), value.to_dynamic()));
+            }
+            (None, Some(_)) => unreflected.push(name.rsplit("::").next().unwrap_or(name).to_string()),
+            _ => {}
+        }
+    }
+    let mut session = world.resource_mut::<PlaySession>();
+    if !unreflected.is_empty() && !session.unreflected_reported {
+        session.unreflected_reported = true;
+        warn!(
+            "These game resources are not reflected, so Stop can't put them back (derive Reflect and \
+             register_type to fix): {}",
+            unreflected.join(", ")
+        );
+    }
+    saved
+}
+
+fn restore_game_resources(world: &mut World) {
+    let saved = std::mem::take(&mut world.resource_mut::<PlaySession>().resources);
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    for (cid, type_id, value) in saved {
+        let Some(from_ptr) = registry.get_type_data::<bevy::reflect::ReflectFromPtr>(type_id) else { continue };
+        let Some(mut ptr) = world.get_resource_mut_by_id(cid) else { continue };
+        // SAFETY: the pointer is the resource of this type.
+        let target = unsafe { from_ptr.as_reflect_mut(ptr.as_mut()) };
+        if let Err(e) = target.try_apply(value.as_ref()) {
+            warn!("could not restore a game resource after Stop: {e}");
+        }
+    }
 }
 
 pub fn sim_state(world: &World) -> SimulationState {
@@ -68,10 +118,12 @@ pub fn play(world: &mut World) -> Result<(), String> {
         switch.inline.insert(path.clone(), snapshot.clone());
         switch.current = path;
     }
+    let resources = save_game_resources(world);
     {
         let mut session = world.resource_mut::<PlaySession>();
         session.snapshot = Some(snapshot);
         session.components = components;
+        session.resources = resources;
     }
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
     world.resource_mut::<EditorState>().view = ViewMode::Game;
@@ -179,6 +231,7 @@ pub fn stop(world: &mut World) -> Result<(), String> {
         // Models and prefab instances respawn from their files (animated or
         // moved parts snap back; they are not part of the snapshot).
         editor_runtime::sync::respawn_instances(world);
+        restore_game_resources(world);
         let mut sel = world.resource::<Selection>().clone();
         sel.entities = sel.entities.iter().filter_map(|e| map.get(e).copied()).collect();
         *world.resource_mut::<Selection>() = sel;

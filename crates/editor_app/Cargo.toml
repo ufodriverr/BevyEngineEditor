@@ -3,6 +3,9 @@ name = "editor_app"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "bevy-editor"
 path = "src/main.rs"

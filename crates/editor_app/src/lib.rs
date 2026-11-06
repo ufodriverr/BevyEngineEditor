@@ -1,0 +1,104 @@
+//! The standalone Bevy Engine Editor as a library: `bevy-editor` calls
+//! [`run`] with no game code; a project with its own Rust code builds its own
+//! editor binary that passes its plugins (see `editor_runtime::game_code`).
+//!
+//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background]`
+//!
+//! `--background`: open without taking focus and stay behind other windows
+//! (automated runs: the LLM drives it through `editor.*`, including the
+//! synthetic `editor.ui_*` input).
+//! `--source` adds a folder (e.g. another Bevy game) to the Code tab's index.
+//! Without `--project` it opens the bundled `sample_project`.
+
+use std::path::PathBuf;
+
+use bevy::log::LogPlugin;
+use bevy::prelude::*;
+use bevy::window::{WindowLevel, WindowResolution};
+use bevy::winit::{UpdateMode, WinitSettings};
+use editor::EditorPlugin;
+
+/// Run the editor. `default_project` opens without `--project` (a game's own
+/// editor binary passes its project folder); `game` adds the project's Rust
+/// code, normally `app.add_game_plugins(MyGamePlugin)`.
+pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
+    let args: Vec<String> = std::env::args().collect();
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+
+    let project_dir = value("--project").map(PathBuf::from).or(default_project).unwrap_or_else(default_project_dir);
+    let project_dir = editor_runtime::project::absolute(&project_dir);
+    if !project_dir.join(editor_runtime::project::PROJECT_FILE).exists() {
+        let name = project_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "New Project".into());
+        if let Err(e) = editor_runtime::project::create_project(&project_dir, &name) {
+            eprintln!("could not create project at {}: {e}", project_dir.display());
+        }
+    }
+    let port = if args.iter().any(|a| a == "--no-remote") {
+        None
+    } else {
+        Some(value("--port").and_then(|p| p.parse().ok()).unwrap_or(editor::DEFAULT_PORT))
+    };
+    let assets = editor_runtime::project::assets_dir(&project_dir);
+    // Automated runs: don't take focus, stay behind the user's windows.
+    let background = args.iter().any(|a| a == "--background");
+
+    let mut app = App::new();
+    if background {
+        app.insert_resource(editor::BackgroundWindow);
+    }
+    app.add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: assets.to_string_lossy().to_string(),
+                    watch_for_changes_override: Some(true),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Bevy Editor".into(),
+                        resolution: WindowResolution::new(1600, 900),
+                        focused: !background,
+                        window_level: if background { WindowLevel::AlwaysOnBottom } else { WindowLevel::Normal },
+                        ..default()
+                    }),
+                    close_when_requested: false,
+                    ..default()
+                })
+                .set(LogPlugin {
+                    custom_layer: editor::log_capture::capture_layer,
+                    // egui::context warns when a selection change moves a widget id between its two passes (harmless).
+                    filter: "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn,egui::context=error".into(),
+                    ..default()
+                }),
+        )
+        // Full speed while focused; ~20 FPS in the background (still serves the LLM API).
+        .insert_resource(WinitSettings {
+            focused_mode: UpdateMode::Continuous,
+            unfocused_mode: UpdateMode::reactive(std::time::Duration::from_millis(50)),
+        })
+        .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() });
+    // The project's own Rust code (a game's editor binary).
+    game(&mut app);
+    app.add_plugins({
+            let mut plugin = EditorPlugin::standalone(project_dir).with_port(port);
+            // `--source <dir>` (repeatable): browse other code in the Code tab.
+            for (i, a) in args.iter().enumerate() {
+                if a == "--source"
+                    && let Some(dir) = args.get(i + 1)
+                {
+                    plugin = plugin.with_source_dir(editor_runtime::project::absolute(&PathBuf::from(dir)));
+                }
+            }
+            plugin
+        });
+    app.run();
+}
+
+/// `sample_project` next to the current directory, else the one in the editor repository.
+fn default_project_dir() -> PathBuf {
+    let cwd = PathBuf::from("sample_project");
+    if cwd.join(editor_runtime::project::PROJECT_FILE).exists() {
+        return cwd;
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sample_project")
+}

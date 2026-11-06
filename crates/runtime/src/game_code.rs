@@ -1,0 +1,270 @@
+//! A game's own Rust code inside the editor, like Unity's compiled scripts.
+//!
+//! A project with Rust code builds its own editor binary that adds the game's
+//! plugins with [`GameAppExt::add_game_plugins`] (and its own player binary).
+//! The game's code stays as written; the editor only:
+//!
+//! - runs the per-frame systems those plugins add (First … Last, the fixed
+//!   schedules) **only while playing**, keeping the game's own ordering and
+//!   sets: a run condition is attached to each new system after the plugins
+//!   are built. Startup systems still run once, so the world the game builds
+//!   shows up in the Scene view, ready to edit;
+//! - registers the game's reflected component types as scene components
+//!   (category "Game"): Inspector, Add Component, saved with scenes, and put
+//!   back on Stop like every scene value;
+//! - remembers which resources the game inserted ([`GameResources`]); the
+//!   editor snapshots the reflected ones on Play and restores them on Stop.
+//!
+//! In the standalone player the game simply runs (the player is always playing).
+
+use std::any::TypeId;
+use std::collections::{HashMap, HashSet};
+
+use bevy::app::{MainScheduleOrder, Plugins};
+use bevy::ecs::component::ComponentId;
+use bevy::ecs::schedule::{ConditionWithAccess, InternedScheduleLabel, SystemKey};
+use bevy::prelude::*;
+
+use bevy::camera::{Projection, ScalingMode};
+use bevy::ui::IsDefaultUiCamera;
+
+use crate::scene::{SceneComponentInfo, SceneComponentRegistry};
+use crate::{EditorOnly, GameCamera, SimulationState};
+
+/// Resources the game's plugins inserted, and its component types.
+#[derive(Resource, Default, Clone, Debug)]
+pub struct GameResources {
+    /// Resource component ids, with their type when known.
+    pub resources: Vec<(ComponentId, Option<TypeId>, String)>,
+    /// The game's component types that became scene components.
+    pub components: Vec<String>,
+    /// Per-frame systems that only run while playing.
+    pub gated_systems: usize,
+}
+
+/// True while the game runs (also when there is no editor state at all).
+pub fn game_is_running(state: Option<Res<State<SimulationState>>>) -> bool {
+    state.is_none_or(|s| *s.get() == SimulationState::Playing)
+}
+
+/// An object the game's code built at start-up (its world, camera, player…).
+/// It is part of the editor's world like any other (Hierarchy, Inspector,
+/// undo, put back on Stop), but it isn't saved into scene files and opening
+/// another scene keeps it: the game's code makes it again on every run.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct GameSpawned;
+
+/// After the game's Startup systems: mark what they spawned (the editor opens
+/// its scene after this, so everything with a Transform here is the game's).
+pub fn mark_game_spawned(mut commands: Commands, q: Query<Entity, (With<Transform>, Without<EditorOnly>, Without<GameSpawned>)>) {
+    for e in &q {
+        commands.entity(e).insert(GameSpawned);
+    }
+}
+
+/// A 3D camera the game's code spawned (adopted as a [`GameCamera`]).
+#[derive(Component, Debug, Default)]
+pub struct GameOwnedCamera;
+
+/// The game's own 3D cameras become game cameras: they render into the Game
+/// view (full window in the player) and are switched on and off with it.
+pub fn adopt_game_cameras(
+    mut commands: Commands,
+    new: Query<(Entity, &Camera, Option<&Projection>), (With<Camera3d>, Without<GameCamera>, Without<EditorOnly>)>,
+) {
+    for (entity, cam, projection) in &new {
+        let mut gc = GameCamera { primary: true, order: cam.order, ..default() };
+        match projection {
+            Some(Projection::Perspective(p)) => {
+                gc.fov_degrees = p.fov.to_degrees();
+                gc.near = p.near;
+                gc.far = p.far;
+            }
+            Some(Projection::Orthographic(o)) => {
+                gc.orthographic = true;
+                gc.near = o.near;
+                gc.far = o.far;
+                if let ScalingMode::FixedVertical { viewport_height } = o.scaling_mode {
+                    gc.ortho_height = viewport_height * o.scale;
+                }
+            }
+            _ => {}
+        }
+        commands.entity(entity).insert((gc, GameOwnedCamera));
+    }
+}
+
+/// The game's UI goes to the primary game camera (the game's own one first),
+/// so it lives inside the Game view and is hidden with it.
+pub fn route_game_ui(mut commands: Commands, cams: Query<(Entity, &GameCamera, Has<GameOwnedCamera>, Has<IsDefaultUiCamera>)>) {
+    let target = cams
+        .iter()
+        .filter(|(_, gc, ..)| gc.primary)
+        .max_by_key(|(e, _, owned, _)| (*owned, std::cmp::Reverse(e.index())))
+        .map(|(e, ..)| e);
+    for (e, _, _, is_default) in &cams {
+        if Some(e) == target && !is_default {
+            commands.entity(e).insert(IsDefaultUiCamera);
+        } else if Some(e) != target && is_default {
+            commands.entity(e).remove::<IsDefaultUiCamera>();
+        }
+    }
+}
+
+/// The main-loop schedules whose game systems wait for Play.
+fn frame_schedules(app: &App) -> Vec<InternedScheduleLabel> {
+    let mut labels: Vec<InternedScheduleLabel> = Vec::new();
+    if let Some(order) = app.world().get_resource::<MainScheduleOrder>() {
+        labels.extend(order.labels.iter().copied());
+    }
+    if let Some(order) = app.world().get_resource::<bevy::app::FixedMainScheduleOrder>() {
+        labels.extend(order.labels.iter().copied());
+    }
+    labels
+}
+
+fn system_keys(app: &App, label: InternedScheduleLabel) -> HashSet<SystemKey> {
+    app.world()
+        .get_resource::<Schedules>()
+        .and_then(|s| s.get(label))
+        .map(|s| s.graph().systems.iter().map(|(k, _, _)| k).collect())
+        .unwrap_or_default()
+}
+
+fn resource_ids(app: &mut App) -> HashSet<ComponentId> {
+    app.world_mut().iter_resources().map(|(info, _)| info.id()).collect()
+}
+
+/// A type of the engine, the editor or the standard library (by its crate),
+/// rather than of a game. Bevy registers every reflected type at start-up, so
+/// the game's types are told apart by crate, not by when they appear.
+pub fn is_engine_or_editor_type(type_path: &str) -> bool {
+    let krate = type_path.split("::").next().unwrap_or(type_path);
+    krate.starts_with("bevy")
+        || krate.starts_with("avian")
+        || krate == "editor"
+        || krate.starts_with("editor_")
+        || krate == "game_plugins"
+        || ["core", "std", "alloc", "glam", "smallvec", "egui", "transform_gizmo_egui", "uuid"].contains(&krate)
+}
+
+pub trait GameAppExt {
+    /// Add a game's plugins the editor way: their per-frame systems run only
+    /// while playing, their reflected components become scene components and
+    /// their resources are restored on Stop (see the module docs).
+    fn add_game_plugins<M>(&mut self, plugins: impl Plugins<M>) -> &mut Self;
+}
+
+impl GameAppExt for App {
+    fn add_game_plugins<M>(&mut self, plugins: impl Plugins<M>) -> &mut Self {
+        let labels = frame_schedules(self);
+        let before: HashMap<InternedScheduleLabel, HashSet<SystemKey>> =
+            labels.iter().map(|l| (*l, system_keys(self, *l))).collect();
+        let resources_before = resource_ids(self);
+
+        self.add_plugins(plugins);
+
+        // Per-frame systems: run only while playing.
+        let mut gated = 0;
+        let mut schedules = self.world_mut().resource_mut::<Schedules>();
+        for label in &labels {
+            let Some(schedule) = schedules.get_mut(*label) else { continue };
+            let old = before.get(label);
+            let new: Vec<SystemKey> =
+                schedule.graph().systems.iter().map(|(k, _, _)| k).filter(|k| old.is_none_or(|o| !o.contains(k))).collect();
+            for key in new {
+                if let Some(conditions) = schedule.graph_mut().systems.get_conditions_mut(key) {
+                    conditions.push(ConditionWithAccess::new(Box::new(IntoSystem::into_system(game_is_running))));
+                    gated += 1;
+                }
+            }
+        }
+
+        // The game's resources.
+        let mut game = self.world().get_resource::<GameResources>().cloned().unwrap_or_default();
+        game.gated_systems += gated;
+        let new_resources: Vec<(ComponentId, Option<TypeId>, String)> = self
+            .world_mut()
+            .iter_resources()
+            .filter(|(info, _)| !resources_before.contains(&info.id()))
+            .map(|(info, _)| (info.id(), info.type_id(), info.name().to_string()))
+            .collect();
+        game.resources.extend(new_resources);
+
+        // The game's reflected components: scene components ("Game").
+        let new_components: Vec<(TypeId, String, String)> = {
+            let registry = self.world().resource::<AppTypeRegistry>().read();
+            registry
+                .iter()
+                .filter(|r| r.data::<ReflectComponent>().is_some() && !is_engine_or_editor_type(r.type_info().type_path()))
+                .map(|r| (r.type_id(), r.type_info().type_path().to_string(), r.type_info().type_path_table().short_path().to_string()))
+                .collect()
+        };
+        self.init_resource::<SceneComponentRegistry>();
+        let mut reg = self.world_mut().resource_mut::<SceneComponentRegistry>();
+        for (type_id, type_path, name) in new_components {
+            if !reg.contains(type_id) {
+                game.components.push(type_path.clone());
+                reg.entries.push(SceneComponentInfo { type_id, type_path, name, category: "Game".into(), addable: true });
+            }
+        }
+        self.add_systems(PostStartup, mark_game_spawned);
+        if gated > 0 {
+            info!("game code: {gated} per-frame systems run only while playing; {} resources, {} components", game.resources.len(), game.components.len());
+        }
+        self.insert_resource(game);
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Counter(u32);
+
+    #[derive(Component, Reflect, Default)]
+    #[reflect(Component, Default)]
+    struct Hp(i32);
+
+    struct MyGame;
+    impl Plugin for MyGame {
+        fn build(&self, app: &mut App) {
+            app.init_resource::<Counter>()
+                .register_type::<Hp>()
+                .add_systems(Update, |mut c: ResMut<Counter>| c.0 += 1)
+                .add_systems(Startup, |mut c: ResMut<Counter>| c.0 += 100);
+        }
+    }
+
+    #[test]
+    fn game_systems_wait_for_play() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(SimulationState::Editing)
+            .init_resource::<SceneComponentRegistry>()
+            .add_game_plugins(MyGame);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Counter>().0, 100, "Startup ran, Update waited while editing");
+        app.world_mut().resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
+        app.update();
+        app.update();
+        assert!(app.world().resource::<Counter>().0 >= 101, "Update runs while playing");
+        let game = app.world().resource::<GameResources>();
+        assert!(game.resources.iter().any(|(_, _, n)| n.ends_with("Counter")));
+        assert!(game.gated_systems >= 1);
+    }
+
+    #[test]
+    fn game_types_are_told_apart_by_crate() {
+        assert!(is_engine_or_editor_type("bevy_transform::components::transform::Transform"));
+        assert!(is_engine_or_editor_type("avian3d::dynamics::rigid_body::RigidBody"));
+        assert!(is_engine_or_editor_type("editor_runtime::components::MaterialSpec"));
+        assert!(is_engine_or_editor_type("editor::state::EditorState"));
+        assert!(!is_engine_or_editor_type("ck_game::creatures::Creature"));
+        assert!(!is_engine_or_editor_type("attach_demo::Enemy"));
+        assert!(!is_engine_or_editor_type("editorial_game::Page"), "only the editor's own crates");
+    }
+}

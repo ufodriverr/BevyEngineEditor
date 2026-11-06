@@ -1,0 +1,23 @@
+(
+    version: 1,
+    camera: Some((
+        pivot: (-3.0, 0.4, 6.0),
+        distance: 4.945705,
+        yaw: 2.819842,
+        pitch: -0.2869976,
+        fly_speed: 6.0,
+    )),
+    scene: Some("scenes/island.scn.ron"),
+    window: None,
+    console: Some((
+        clear_on_play: false,
+        error_pause: false,
+    )),
+    game_view: Some((
+        aspect: "16:9",
+        maximize_on_play: false,
+        stats: false,
+    )),
+    breakpoints: [],
+    breakpoint_options: [],
+)

@@ -37,7 +37,8 @@ pub fn save_scene_as(world: &mut World, path: PathBuf) -> Result<PathBuf, String
         return Err("stop Play mode before saving".into());
     }
     let snap = crate::history::snapshot(world)?;
-    let text = snap.text();
+    // Without what a ported game's code builds itself (it makes that again every run).
+    let text = editor_runtime::scene::file_text(world, &snap)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }

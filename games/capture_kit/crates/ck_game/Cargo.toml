@@ -1,0 +1,36 @@
+[package]
+name = "ck_game"
+description = "Capture Kit game on Bevy: world, player, creatures, combat, capture, camp, UI."
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The editor with this game's code built in (like Unity compiling its scripts).
+[[bin]]
+name = "capture-kit-editor"
+path = "src/bin/editor.rs"
+
+# The game on its own.
+[[bin]]
+name = "capture-kit"
+path = "src/bin/player.rs"
+
+[dependencies]
+bevy = { workspace = true, features = ["default"] }
+avian3d = { workspace = true }
+ck_core = { path = "../ck_core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rand_core = "0.10"
+rand_chacha = "0.10.0"
+anyhow = "1"
+editor_runtime = { workspace = true }
+editor_app = { path = "../../../../crates/editor_app" }
+player = { path = "../../../../crates/player" }
+
+[lints.rust]
+unsafe_code = "forbid"
