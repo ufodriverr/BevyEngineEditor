@@ -49,7 +49,8 @@ fn main() {
                 })
                 .set(LogPlugin {
                     custom_layer: editor::log_capture::capture_layer,
-                    filter: "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn".into(),
+                    // egui::context warns when a selection change moves a widget id between its two passes (harmless).
+                    filter: "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn,egui::context=error".into(),
                     ..default()
                 }),
         )
