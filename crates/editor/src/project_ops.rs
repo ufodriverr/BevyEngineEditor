@@ -302,10 +302,13 @@ pub fn spawn_asset(world: &mut World, rel: &str, position: Option<Vec3>) -> Opti
         set_status(world, format!("Added {rel}"));
         Some(e)
     } else if lower.ends_with(".scn.ron") {
-        if let Ok(root) = assets_dir(world) {
-            crate::ui::request_open_scene(world, root.join(rel));
-        }
-        None
+        // Dropping a scene file into the scene adds it as a prefab instance.
+        let transform = position.map(Transform::from_translation);
+        let e = crate::prefab_ops::instantiate(world, rel, transform, None);
+        world.resource_mut::<Selection>().set(e);
+        crate::history::commit(world, "Add Prefab");
+        set_status(world, format!("Added prefab {rel}"));
+        Some(e)
     } else if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
         apply_texture_to_selection(world, rel);
         None

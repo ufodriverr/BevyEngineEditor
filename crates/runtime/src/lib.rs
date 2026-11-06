@@ -72,6 +72,7 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<MeshPrimitive>("Rendering")
             .register_scene_component::<MaterialSpec>("Rendering")
             .register_scene_component::<GltfModel>("Rendering")
+            .register_scene_component::<Prefab>("Scene")
             .register_scene_component::<GameCamera>("Rendering")
             .register_scene_component::<Environment>("Scene")
             .register_scene_component::<Rotator>("Behaviour")
@@ -92,12 +93,14 @@ impl Plugin for RuntimePlugin {
                 sync_primitives,
                 sync_materials,
                 sync_models,
+                sync_prefabs,
                 sync_game_cameras,
                 sync_environment,
             )
                 .chain()
                 .in_set(RuntimeSystems::Sync),
         )
+        .add_systems(PostUpdate, repair_child_links.before(bevy::transform::TransformSystems::Propagate))
         // Camera activity must change before PostUpdate (see update_game_camera_activity).
         .add_systems(Update, update_game_camera_activity.in_set(RuntimeSystems::Sync))
         .add_systems(

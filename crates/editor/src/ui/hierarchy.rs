@@ -237,6 +237,9 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 if dim {
                     text = text.italics();
                 }
+                if world.get::<editor_runtime::Prefab>(e).is_some() {
+                    text = text.color(egui::Color32::from_rgb(120, 175, 255));
+                }
                 if hidden {
                     text = text.weak();
                 }
@@ -323,6 +326,8 @@ fn entity_icon(world: &World, e: Entity) -> &'static str {
         "🎥"
     } else if er.contains::<DirectionalLight>() || er.contains::<PointLight>() || er.contains::<SpotLight>() {
         "💡"
+    } else if er.contains::<editor_runtime::Prefab>() {
+        "🔷"
     } else if er.contains::<editor_runtime::GltfModel>() {
         "📦"
     } else if er.contains::<Mesh3d>() || er.contains::<editor_runtime::MeshPrimitive>() {
@@ -364,6 +369,33 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             super::duplicate_selection(w);
         });
         ui.close();
+    }
+    if standalone {
+        if world.get::<editor_runtime::Prefab>(e).is_some() {
+            if ui.button("🔷 Open Prefab").on_hover_text("Edit the prefab file; all instances update").clicked() {
+                s.queue(move |w| {
+                    if let Some(path) = crate::prefab_ops::prefab_file(w, e) {
+                        super::request_open_scene(w, path);
+                    }
+                });
+                ui.close();
+            }
+            if ui.button("Unpack Prefab").on_hover_text("Make the children part of this scene").clicked() {
+                s.queue(move |w| {
+                    if let Err(err) = crate::prefab_ops::unpack(w, e) {
+                        crate::state::set_status(w, err);
+                    }
+                });
+                ui.close();
+            }
+        } else if ui.button("🔷 Save as Prefab").on_hover_text("Save to assets/prefabs and replace with an instance").clicked() {
+            s.queue(move |w| {
+                if let Err(err) = crate::prefab_ops::create_prefab(w, e) {
+                    crate::state::set_status(w, err);
+                }
+            });
+            ui.close();
+        }
     }
     if world.get::<ChildOf>(e).is_some() && ui.button("Unparent").clicked() {
         s.queue(move |w| {

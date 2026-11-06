@@ -16,7 +16,7 @@ use bevy::world_serialization::serde::WorldDeserializer;
 use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder, WorldFilter};
 use serde::de::DeserializeSeed;
 
-use crate::components::{EditorOnly, GltfModel};
+use crate::components::{EditorOnly, is_instance_root};
 
 /// One component type that can live in (and be saved with) a scene.
 #[derive(Clone, Debug)]
@@ -134,7 +134,7 @@ pub fn collect_scene_entities(world: &mut World) -> Vec<Entity> {
     let mut stack: Vec<Entity> = roots.into_iter().rev().collect();
     while let Some(e) = stack.pop() {
         out.push(e);
-        if world.get::<GltfModel>(e).is_some() {
+        if is_instance_root(world, e) {
             continue;
         }
         if let Some(children) = world.get::<Children>(e) {
@@ -157,7 +157,7 @@ pub fn collect_subtree(world: &World, root: Entity) -> Vec<Entity> {
             continue;
         }
         out.push(e);
-        if world.get::<GltfModel>(e).is_some() {
+        if is_instance_root(world, e) {
             continue;
         }
         if let Some(children) = world.get::<Children>(e) {
@@ -198,6 +198,28 @@ pub fn serialize_entities(world: &World, entities: &[Entity]) -> Result<String, 
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     dyn_world.serialize(&registry).map_err(|e| format!("failed to serialize scene: {e}"))
+}
+
+/// Serialize `root` and its scene descendants as a prefab file: the root is
+/// detached from its parent and gets an identity transform (an instance's own
+/// Transform places, rotates and scales it).
+pub fn serialize_prefab(world: &World, root: Entity) -> Result<String, String> {
+    let entities = collect_subtree(world, root);
+    let mut dyn_world = build_dynamic_world(world, &entities);
+    let child_of = TypeId::of::<ChildOf>();
+    let transform = TypeId::of::<Transform>();
+    if let Some(de) = dyn_world.entities.iter_mut().find(|de| de.entity == root) {
+        let type_of = |c: &Box<dyn PartialReflect>| c.get_represented_type_info().map(|t| t.type_id());
+        de.components.retain(|c| type_of(c) != Some(child_of));
+        for c in de.components.iter_mut() {
+            if type_of(c) == Some(transform) {
+                *c = Box::new(Transform::IDENTITY);
+            }
+        }
+    }
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    dyn_world.serialize(&registry).map_err(|e| format!("failed to serialize prefab: {e}"))
 }
 
 pub fn save_scene_to_file(world: &mut World, path: &Path) -> Result<(), String> {

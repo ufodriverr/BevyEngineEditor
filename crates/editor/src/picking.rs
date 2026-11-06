@@ -2,7 +2,10 @@
 
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::prelude::*;
-use editor_runtime::{EditorOnly, GltfModel};
+use editor_runtime::{EditorOnly, GltfModel, Prefab};
+
+/// Entities whose parts select the whole thing (imported models, prefab instances).
+pub type InstanceRoots = (Or<(With<GltfModel>, With<Prefab>)>,);
 
 use crate::camera::EditorCamera;
 use crate::state::{EditorState, Selection, ViewMode};
@@ -25,7 +28,7 @@ pub fn pick_at(
     ray_cast: &mut MeshRayCast,
     editor_only: &Query<(), With<EditorOnly>>,
     parents: &Query<&ChildOf>,
-    models: &Query<(), With<GltfModel>>,
+    models: &Query<(), InstanceRoots>,
     state: &EditorState,
 ) -> Option<(Entity, Vec3)> {
     let (camera, cam_t) = cams.iter().next()?;
@@ -42,7 +45,7 @@ pub fn pick_at(
 fn selectable_owner(
     e: Entity,
     parents: &Query<&ChildOf>,
-    models: &Query<(), With<GltfModel>>,
+    models: &Query<(), InstanceRoots>,
     state: &EditorState,
 ) -> Entity {
     if !state.mode.is_standalone() {
@@ -71,7 +74,7 @@ pub fn process_pick(
     mut ray_cast: MeshRayCast,
     editor_only: Query<(), With<EditorOnly>>,
     parents: Query<&ChildOf>,
-    models: Query<(), With<GltfModel>>,
+    models: Query<(), InstanceRoots>,
     windows: Query<(Entity, &Window)>,
     primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
     editor_window: Res<crate::EditorWindow>,

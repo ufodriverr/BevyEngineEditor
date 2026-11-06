@@ -28,6 +28,29 @@ fn euler_to_quat(deg: Vec3) -> Quat {
 
 pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let kind_name = p_str(&params, "kind").ok_or("missing 'kind'")?;
+    if kind_name.eq_ignore_ascii_case("prefab") {
+        let path = p_str(&params, "path").ok_or("kind=prefab needs 'path' (a scene file, e.g. prefabs/lamp.scn.ron)")?;
+        let parent = match p(&params, "parent") {
+            Some(v) => Some(resolve_entity(world, &v.clone())?),
+            None => None,
+        };
+        let mut t = Transform::default();
+        if let Some(v) = p(&params, "position") {
+            t.translation = json_vec3(v)?;
+        }
+        if let Some(v) = p(&params, "rotation") {
+            t.rotation = euler_to_quat(json_vec3(v)?);
+        }
+        if let Some(v) = p(&params, "scale") {
+            t.scale = json_vec3(v)?;
+        }
+        let e = crate::prefab_ops::instantiate(world, &path, Some(t), parent);
+        if let Some(name) = p_str(&params, "name") {
+            world.entity_mut(e).insert(Name::new(name));
+        }
+        world.resource_mut::<Selection>().set(e);
+        return Ok(entity_ref_json(world, e));
+    }
     let kind = if kind_name.eq_ignore_ascii_case("model") {
         SpawnKind::Model(p_str(&params, "path").ok_or("kind=model needs 'path' (e.g. models/tree.glb)")?)
     } else {

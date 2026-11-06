@@ -6,7 +6,7 @@ use bevy::camera::ScalingMode;
 use bevy::gltf::GltfAssetLabel;
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
-use bevy::world_serialization::WorldAssetRoot;
+use bevy::world_serialization::{DynamicWorldRoot, WorldAssetRoot};
 
 use crate::components::*;
 use crate::play::SimulationState;
@@ -93,6 +93,90 @@ pub fn sync_materials(
         }
         if let Ok(mut ec) = commands.get_entity(entity) {
             ec.remove::<MeshMaterial3d<StandardMaterial>>();
+        }
+    }
+}
+
+/// `Prefab` → `DynamicWorldRoot` (Bevy spawns the file's entities as children
+/// and respawns them when the file changes on disk).
+pub fn sync_prefabs(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    changed: Query<(Entity, &Prefab, Option<&DynamicWorldRoot>), Changed<Prefab>>,
+    prefabs: Query<&Prefab>,
+    parents: Query<&ChildOf>,
+    mut removed: RemovedComponents<Prefab>,
+    still_has: Query<(), With<Prefab>>,
+) {
+    for (entity, prefab, existing) in &changed {
+        let path = prefab.path.trim();
+        // A prefab that (indirectly) contains itself would spawn forever.
+        let recursive = parents
+            .iter_ancestors(entity)
+            .any(|a| prefabs.get(a).is_ok_and(|p| p.path.trim() == path));
+        if path.is_empty() || recursive {
+            if recursive {
+                warn!("prefab {path} contains itself; not spawning the nested copy");
+            }
+            if existing.is_some() {
+                commands.entity(entity).remove::<DynamicWorldRoot>();
+            }
+            continue;
+        }
+        let handle = asset_server.load(path.to_string());
+        if existing.is_some_and(|e| e.0 == handle) {
+            continue;
+        }
+        commands.entity(entity).insert(DynamicWorldRoot(handle));
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<DynamicWorldRoot>();
+        }
+    }
+}
+
+/// Bevy's scene spawner writes `ChildOf` with relationship hooks off (Bevy
+/// scene files store `Children` too; ours store only `ChildOf`), so entities
+/// spawned from a prefab file are missing from their parent's `Children` and
+/// never get a GlobalTransform. Re-insert `ChildOf` for those (only newly
+/// added ones are checked, so this costs nothing in steady state).
+pub fn repair_child_links(
+    mut commands: Commands,
+    added: Query<(Entity, &ChildOf), Added<ChildOf>>,
+    children: Query<&Children>,
+) {
+    let mut broken: Vec<(Entity, Entity)> = added
+        .iter()
+        .filter(|(e, c)| children.get(c.parent()).map_or(true, |ch| !ch.contains(e)))
+        .map(|(e, c)| (e, c.parent()))
+        .collect();
+    if broken.is_empty() {
+        return;
+    }
+    // Spawn order approximates the file order of siblings.
+    broken.sort_by_key(|(e, _)| e.index());
+    for (e, parent) in broken {
+        if let Ok(mut ec) = commands.get_entity(e) {
+            ec.insert(ChildOf(parent));
+        }
+    }
+}
+
+/// Respawn every glTF model and prefab instance from its asset (used when
+/// leaving Play mode, so animated or moved parts snap back).
+pub fn respawn_instances(world: &mut World) {
+    let mut q = world.query_filtered::<Entity, Or<(With<WorldAssetRoot>, With<DynamicWorldRoot>)>>();
+    let roots: Vec<Entity> = q.iter(world).collect();
+    for e in roots {
+        if let Some(mut r) = world.get_mut::<WorldAssetRoot>(e) {
+            r.set_changed();
+        }
+        if let Some(mut r) = world.get_mut::<DynamicWorldRoot>(e) {
+            r.set_changed();
         }
     }
 }

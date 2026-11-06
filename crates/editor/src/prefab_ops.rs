@@ -1,0 +1,113 @@
+//! Prefabs: save a subtree as a reusable scene file, instantiate it, unpack it.
+//!
+//! A prefab is an ordinary scene file (`.scn.ron`), usually under
+//! `assets/prefabs/`. An instance is an entity with
+//! [`Prefab`](editor_runtime::Prefab); its children are spawned from the file
+//! and never saved with the containing scene, so editing the prefab file
+//! (open it like any scene) updates every instance.
+
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+use bevy::world_serialization::{DynamicWorldRoot, WorldInstance};
+use editor_runtime::Prefab;
+
+use crate::history;
+use crate::ops;
+use crate::project_ops::assets_dir;
+use crate::state::{Selection, set_status};
+
+/// File-name-safe version of an entity name.
+fn file_stem(name: &str) -> String {
+    let s: String = name
+        .trim()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if s.is_empty() { "Prefab".into() } else { s }
+}
+
+/// Save `root` (and its children) to `assets/prefabs/<name>.scn.ron` and
+/// replace it in the scene with an instance of that prefab (like dragging an
+/// object into Unity's Project window). Returns the instance and the path
+/// relative to the assets folder.
+pub fn create_prefab(world: &mut World, root: Entity) -> Result<(Entity, String), String> {
+    if world.get_entity(root).is_err() {
+        return Err(format!("entity {root} does not exist"));
+    }
+    if world.get::<Prefab>(root).is_some() {
+        return Err("this is already a prefab instance (unpack it first to make a new prefab)".into());
+    }
+    let assets = assets_dir(world)?;
+    let stem = file_stem(&ops::entity_label(world, root));
+    let dir = assets.join("prefabs");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut file = dir.join(format!("{stem}.scn.ron"));
+    let mut n = 1;
+    while file.exists() {
+        file = dir.join(format!("{stem} {n}.scn.ron"));
+        n += 1;
+    }
+    let text = editor_runtime::scene::serialize_prefab(world, root)?;
+    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let rel = relative_path(&assets, &file);
+
+    // Replace the original with an instance in the same place.
+    let name = world.get::<Name>(root).cloned();
+    let transform = world.get::<Transform>(root).copied().unwrap_or_default();
+    let parent = world.get::<ChildOf>(root).map(|c| c.parent());
+    let index = parent.and_then(|p| world.get::<Children>(p).and_then(|c| c.iter().position(|x| x == root)));
+    let instance = world.spawn((Prefab { path: rel.clone() }, transform)).id();
+    if let Some(name) = name {
+        world.entity_mut(instance).insert(name);
+    }
+    if let Some(p) = parent {
+        world.entity_mut(instance).insert(ChildOf(p));
+        if let Some(i) = index {
+            ops::place_child(world, p, instance, i);
+        }
+    }
+    ops::delete_entities(world, &[root]);
+    world.resource_mut::<Selection>().set(instance);
+    history::commit(world, "Create Prefab");
+    set_status(world, format!("Saved prefab {rel}"));
+    Ok((instance, rel))
+}
+
+/// Add an instance of a prefab (any scene file) to the scene.
+pub fn instantiate(world: &mut World, rel: &str, transform: Option<Transform>, parent: Option<Entity>) -> Entity {
+    let name = std::path::Path::new(rel)
+        .file_name()
+        .map(|n| n.to_string_lossy().trim_end_matches(".scn.ron").to_string())
+        .unwrap_or_else(|| "Prefab".into());
+    let e = world.spawn((Name::new(name), Prefab { path: rel.to_string() }, transform.unwrap_or_default())).id();
+    if let Some(p) = parent {
+        world.entity_mut(e).insert(ChildOf(p));
+    }
+    e
+}
+
+/// Turn a prefab instance into ordinary scene objects: its children become
+/// part of this scene (and are saved with it); the link to the file is cut.
+pub fn unpack(world: &mut World, e: Entity) -> Result<(), String> {
+    if world.get::<Prefab>(e).is_none() {
+        return Err("not a prefab instance".into());
+    }
+    let mut ec = world.entity_mut(e);
+    ec.remove::<Prefab>();
+    ec.remove::<DynamicWorldRoot>();
+    ec.remove::<WorldInstance>();
+    history::commit(world, "Unpack Prefab");
+    set_status(world, "Unpacked prefab");
+    Ok(())
+}
+
+/// Absolute path of a prefab instance's file.
+pub fn prefab_file(world: &World, e: Entity) -> Option<PathBuf> {
+    let p = world.get::<Prefab>(e)?;
+    Some(assets_dir(world).ok()?.join(&p.path))
+}
+
+fn relative_path(root: &std::path::Path, file: &std::path::Path) -> String {
+    file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/")
+}
