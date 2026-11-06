@@ -84,7 +84,7 @@ editor depending on the scripting crate. Script parameters work the same way:
 the data types (`ScriptParams`) live in `editor_runtime`, the scripting crate
 fills them from the script source, and the editor registers a widget for the type.
 
-## Prefabs
+### Prefabs
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸
 right-click ▸ *Save as Prefab* writes the subtree (root at identity transform)
