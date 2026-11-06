@@ -104,7 +104,8 @@ impl<S: Subscriber> Layer<S> for CaptureLayer {
     }
 }
 
-/// Use as `LogPlugin::custom_layer`.
+/// Use as `LogPlugin::custom_layer`: the Console's log capture plus the
+/// Profiler's per-system timing (see `system_profiler`).
 pub fn capture_layer(_app: &mut App) -> Option<BoxedLayer> {
-    Some(Box::new(CaptureLayer))
+    Some(Box::new(CaptureLayer.and_then(crate::system_profiler::SystemTimingLayer)))
 }

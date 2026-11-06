@@ -5,7 +5,8 @@ edition.workspace = true
 description = "Unity-like editor for Bevy 0.19: standalone scene editor, or attach to any Bevy game for live inspection. Controllable by LLMs through the Bevy Remote Protocol."
 
 [dependencies]
-bevy = { workspace = true, features = ["2d", "3d", "bevy_remote"] }
+# `trace`: per-system spans for the Profiler's system table (system_profiler.rs).
+bevy = { workspace = true, features = ["2d", "3d", "bevy_remote", "trace"] }
 bevy_egui = { workspace = true }
 bevy-inspector-egui = { workspace = true }
 egui_dock = { workspace = true }
