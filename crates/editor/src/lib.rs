@@ -25,6 +25,7 @@ pub mod remote;
 pub mod remote_code;
 pub mod remote_core;
 pub mod remote_world;
+pub mod scene_watch;
 pub mod session;
 pub mod source_index;
 pub mod state;
@@ -216,6 +217,7 @@ impl Plugin for EditorPlugin {
                 remote_core::cleanup_screenshot_jobs,
                 project_ops::apply_pending_frame_scene,
                 session::save_session,
+                scene_watch::watch_scene_file.run_if(|s: Res<EditorState>| s.mode.is_standalone()),
             ),
         )
         .add_systems(First, ui::world_panels::capture_schedules)

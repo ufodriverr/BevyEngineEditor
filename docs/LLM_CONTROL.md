@@ -112,6 +112,11 @@ curl -s http://127.0.0.1:15702 -H "Content-Type: application/json" \
 
 ## 4. Conventions and value formats
 
+Editing files directly works too: when the open `.scn.ron` changes on disk the
+editor reloads it within half a second as one undoable step ("Reload from disk";
+entities keep their ids, so the selection survives). With unsaved edits in the
+editor it asks first. Scripts (`.rhai`) and shaders (`.wgsl`) hot-reload the same way.
+
 Parameters of `editor.*` methods:
 
 | What | Format |
