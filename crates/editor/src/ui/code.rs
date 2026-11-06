@@ -140,6 +140,9 @@ pub struct CodeState {
     find_current: usize,
     find_key: (String, u64),
     last_disk_check: f64,
+    /// Rhai completion: what can be completed (built on first use) and the popup.
+    completion_source: Option<super::completion::Source>,
+    completion: super::completion::CompletionState,
 }
 
 #[derive(Clone, Debug)]
@@ -402,6 +405,9 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         .exact_size(side)
         .show_inside(ui, |ui| side_panel(ui, st, indexer.as_ref(), index.as_deref()));
     egui::CentralPanel::no_frame().show_inside(ui, |ui| {
+        if st.completion_source.is_none() && st.open.as_ref().is_some_and(|o| o.editable && o.lang == Lang::Rhai) {
+            st.completion_source = Some(super::completion::Source::build(world));
+        }
         if let Some(msg) = viewer(ui, st, index.as_deref()) {
             status = Some(msg);
         }
@@ -755,7 +761,12 @@ fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&SourceIndex>) ->
     let matches = if st.find_open { std::mem::take(&mut st.find_matches) } else { Vec::new() };
     let current = st.find_current;
     if let Some(o) = &mut st.open {
-        let clicked_line = if o.editable { editable_body(ui, o, &matches, current) } else { readonly_body(ui, o, &matches, current) };
+        let comp = if o.editable && o.lang == Lang::Rhai {
+            st.completion_source.as_ref().map(|source| (source, &mut st.completion))
+        } else {
+            None
+        };
+        let clicked_line = if o.editable { editable_body(ui, o, &matches, current, comp) } else { readonly_body(ui, o, &matches, current) };
         if let Some(l) = clicked_line {
             o.highlight = Some(l);
         }
@@ -843,7 +854,23 @@ fn readonly_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usize, usize, 
 }
 
 /// Editable view for scripts / shaders / RON: a code TextEdit with highlighting and a line-number gutter.
-fn editable_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usize, usize, usize)], current: usize) -> Option<usize> {
+fn editable_body(
+    ui: &mut egui::Ui,
+    o: &mut OpenFile,
+    matches: &[(usize, usize, usize)],
+    current: usize,
+    mut comp: Option<(&super::completion::Source, &mut super::completion::CompletionState)>,
+) -> Option<usize> {
+    use super::completion;
+    let edit_id = egui::Id::new(EDITOR_ID);
+    let mut inserted = false;
+    // The completion popup owns ↑ ↓ Enter Tab Esc while it is open (before the TextEdit reads them).
+    if let Some((_, st)) = comp.as_mut()
+        && let Some(item) = completion::handle_keys(ui, edit_id, st)
+    {
+        completion::insert(ui.ctx(), edit_id, &mut o.text, st, &item);
+        inserted = true;
+    }
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let row_h = ui.ctx().fonts_mut(|f| f.row_height(&font));
     let n = o.line_count();
@@ -876,18 +903,43 @@ fn editable_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usize, usize, 
                     let job = highlight::layout_job(text, &tokens, &font_l, &marks);
                     ui.ctx().fonts_mut(|f| f.layout_job(job))
                 };
-                let resp = ui.add(
-                    egui::TextEdit::multiline(&mut o.text)
-                        .id(egui::Id::new(EDITOR_ID))
+                let out = egui::TextEdit::multiline(&mut o.text)
+                        .id(edit_id)
                         .code_editor()
                         .frame(egui::Frame::NONE)
                         .margin(egui::Margin::ZERO)
                         .desired_width(f32::INFINITY)
                         .desired_rows(n.max(1))
                         .lock_focus(true)
-                        .layouter(&mut layouter),
-                );
+                        .layouter(&mut layouter)
+                        .show(ui);
+                let resp = &out.response.response;
                 changed = resp.changed();
+                if let Some((source, st)) = comp.as_mut() {
+                    let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary);
+                    // (The outer response of the TextEdit doesn't carry its focus.)
+                    let focused = ui.memory(|m| m.has_focus(edit_id));
+                    match cursor {
+                        Some(c) if focused && changed => match completion::suggest(source, &o.text, c.index) {
+                            Some((start, items)) => {
+                                if st.items.first().map(|i| &i.label) != items.first().map(|i| &i.label) {
+                                    st.selected = 0;
+                                }
+                                st.selected = st.selected.min(items.len() - 1);
+                                st.items = items;
+                                st.start = start;
+                                st.cursor = c.index;
+                                let at = out.galley.pos_from_cursor(c).translate(out.galley_pos.to_vec2());
+                                st.anchor = at.left_bottom() + egui::vec2(0.0, 2.0);
+                                st.line_top = at.top();
+                            }
+                            None => st.close(),
+                        },
+                        // Moving the cursor or leaving the editor closes it.
+                        Some(c) if focused && c.index == st.cursor => {}
+                        _ => st.close(),
+                    }
+                }
                 if let Some(l) = o.highlight {
                     let top = resp.rect.top() + l as f32 * row_h;
                     let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));
@@ -896,7 +948,14 @@ fn editable_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usize, usize, 
             });
         });
     });
-    if changed {
+    if let Some((_, st)) = comp.as_mut()
+        && let Some(item) = completion::popup(ui.ctx(), st)
+    {
+        completion::insert(ui.ctx(), edit_id, &mut o.text, st, &item);
+        ui.ctx().memory_mut(|m| m.request_focus(edit_id));
+        inserted = true;
+    }
+    if changed || inserted {
         o.dirty = true;
         o.rev += 1_000_000; // distinct from load revisions
         o.refresh_lines();

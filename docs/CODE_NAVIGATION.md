@@ -69,6 +69,12 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   writes them, and the asset watcher hot-reloads scripts and shaders in the running scene.
   Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it
   reloads; with edits, a warning offers to reload. Rust files are read-only (use VS Code).
+- **Completion (Rhai):** while typing a name (2+ letters, or right after `.`) a list pops up
+  with the script API (functions, then `this.` methods and properties after a dot, each with
+  its signatures), keywords and callbacks, words already in the file, and component names
+  inside `get("`, `set("`, `add("`, `remove("`, `has("`. ↑ / ↓ pick, Enter or Tab insert, Esc
+  closes. The API list comes from the script engine itself (`editor_runtime::script_api`,
+  filled by the scripting plugin), so it never drifts from what scripts can really call.
 
 ## The Code Map tab
 

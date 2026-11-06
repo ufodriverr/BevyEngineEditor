@@ -87,9 +87,13 @@ pub struct ScriptingPlugin {
 
 impl Plugin for ScriptingPlugin {
     fn build(&self, app: &mut App) {
+        let host = ScriptHost::new();
+        // What scripts can call, for the editor's completion.
+        let api = host.api();
         app.register_scene_component::<Script>("Scripting")
             .insert_resource(ScriptRoot(self.assets_dir.clone()))
-            .insert_resource(ScriptHost::new())
+            .insert_resource(host)
+            .insert_resource(api)
             .add_message::<ScriptEvent>()
             .register_type::<ScriptState>()
             .init_resource::<params::ParamCache>()
@@ -227,6 +231,11 @@ fn err(msg: impl Into<String>) -> Box<EvalAltResult> {
 }
 
 impl ScriptHost {
+    /// The functions, methods and properties scripts can use.
+    pub fn api(&self) -> editor_runtime::script_api::ScriptApi {
+        editor_runtime::script_api::ScriptApi::from_signatures(&self.engine.gen_fn_signatures(false), &["Entity", "Vec3"])
+    }
+
     fn new() -> Self {
         let ctx: Shared = Arc::new(Mutex::new(Ctx { rng: 0x9E37_79B9_7F4A_7C15, next_pending: PENDING_BASE, ..default() }));
         let mut engine = Engine::new();
@@ -1089,5 +1098,22 @@ mod tests {
                 panic!("{}: {e}", file.display());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod api_tests {
+    use super::*;
+    use editor_runtime::script_api::ApiKind;
+
+    #[test]
+    fn the_api_lists_what_scripts_call() {
+        let api = ScriptHost::new().api();
+        let find = |n: &str, k: ApiKind| api.entries.iter().find(|e| e.name == n && e.kind == k);
+        assert!(find("vec3", ApiKind::Function).is_some(), "{:#?}", api.entries.iter().take(20).collect::<Vec<_>>());
+        assert!(find("position", ApiKind::Property).is_some_and(|e| e.receiver == "Entity"));
+        assert!(find("rotate_y", ApiKind::Method).is_some_and(|e| e.receiver == "Entity"));
+        assert!(find("x", ApiKind::Property).is_some_and(|e| e.receiver == "Vec3"));
+        assert!(api.entries.len() > 40, "{} entries", api.entries.len());
     }
 }

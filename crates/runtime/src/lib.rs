@@ -19,6 +19,7 @@ pub mod play;
 pub mod prefab_overrides;
 pub mod project;
 pub mod scene;
+pub mod script_api;
 pub mod script_params;
 pub mod snapshot;
 pub mod sync;
