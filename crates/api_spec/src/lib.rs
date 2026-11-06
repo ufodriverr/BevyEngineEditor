@@ -178,12 +178,13 @@ pub static METHODS: &[MethodSpec] = &[
     // --- Inspecting the scene ---------------------------------------------------
     MethodSpec {
         name: "editor.scene_tree",
-        help: "The scene hierarchy as a nested tree: [{id, name, components?, children: [...]}]. By default only \
-               scene entities (what gets saved) are listed; all=true adds engine/editor entities.",
+        help: "The scene hierarchy as a nested tree: {entities: [{id, name, components?, children: [...]}], count, \
+               total, truncated}. By default only scene entities (what gets saved) are listed; all=true adds \
+               engine/editor entities (and the contents of loaded models).",
         params_schema: schema!({
             "all": boolean!("Also include non-scene entities (engine, editor UI, cameras the editor owns). Default false."),
             "max_entities": integer!("Stop after this many entities (default 1000); the result says if it was truncated."),
-            "components": boolean!("Include each entity's component short names. Default false."),
+            "components": boolean!("Include each entity's component short names (only saved scene components unless all=true). Default false."),
         }),
         mutates: false,
     },
@@ -507,8 +508,9 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.build",
-        help: "Build the game (cargo build of the project's player) and report the output path; run=true also starts \
-               it. Building runs in the background: follow progress with editor.logs.",
+        help: "Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player \
+               executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. Standalone \
+               editor only.",
         params_schema: schema!({ "run": boolean!("Start the built game when the build succeeds. Default false.") }),
         mutates: false,
     },

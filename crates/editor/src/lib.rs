@@ -20,6 +20,7 @@ pub mod playmode;
 pub mod project_ops;
 pub mod remote;
 pub mod remote_core;
+pub mod remote_world;
 pub mod state;
 pub mod ui;
 
@@ -94,8 +95,20 @@ impl Plugin for EditorPlugin {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
         }
         if let Some(port) = self.remote_port {
+            // Bevy's HTTP server only logs (or silently fails) when the port is taken,
+            // and requests would then reach whatever else listens there.
+            let port_in_use = !remote::port_available(port);
+            if port_in_use {
+                let msg = format!(
+                    "remote API port {port} is already in use (another editor or game?). LLM/remote control of THIS \
+                     editor will not work; requests to http://127.0.0.1:{port} reach the other process. Start with \
+                     --port <n> to pick a free port."
+                );
+                warn!("{msg}");
+                eprintln!("bevy-editor: {msg}");
+            }
             app.add_plugins((remote::remote_plugin(), bevy::remote::http::RemoteHttpPlugin::default().with_port(port)));
-            app.insert_resource(remote::RemoteInfo { port });
+            app.insert_resource(remote::RemoteInfo { port, port_in_use });
         }
 
         app.insert_resource(EditorState::new(self.mode.clone()))

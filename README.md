@@ -17,7 +17,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   schedule in run order, with a free camera and pause/step.
 * **LLM control** – a JSON-RPC API (Bevy Remote Protocol plus `editor.*` methods)
   and an MCP server, so Claude can build scenes, take screenshots, play, read
-  logs and inspect systems. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md).
+  logs and inspect systems. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
+  `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
 * **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
   into `<project>/build/<name>/`.
 
