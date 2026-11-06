@@ -13,6 +13,7 @@
 pub mod camera;
 pub mod camera_preview;
 pub mod helpers;
+pub mod game_build;
 pub mod game_state;
 pub mod history;
 pub mod import;
@@ -174,7 +175,17 @@ impl Plugin for EditorPlugin {
         if let Some(port) = self.remote_port {
             // Bevy's HTTP server only logs (or silently fails) when the port is taken,
             // and requests would then reach whatever else listens there.
-            let port_in_use = !remote::port_available(port);
+            let mut port_in_use = !remote::port_available(port);
+            if port_in_use && std::env::var_os(game_build::RESTARTED_ENV).is_some() {
+                // Restarted by Recompile Game Code: the old editor is still closing.
+                for _ in 0..50 {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    if remote::port_available(port) {
+                        port_in_use = false;
+                        break;
+                    }
+                }
+            }
             if port_in_use {
                 let msg = format!(
                     "remote API port {port} is already in use (another editor or game?). LLM/remote control of THIS \
@@ -235,6 +246,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<Selection>()
             .init_resource::<history::History>()
             .init_resource::<playmode::PlaySession>()
+            .init_resource::<game_build::Recompile>()
             .init_resource::<picking::PickRequest>()
             .init_resource::<ui::EguiFocus>()
             .init_resource::<ui::world_panels::ScheduleInfo>()
@@ -249,8 +261,11 @@ impl Plugin for EditorPlugin {
             // After a ported game's Startup world is marked (game_code::mark_game_spawned).
             app.add_systems(
                 PostStartup,
-                (load_startup_scene, session::restore_session).chain().after(editor_runtime::game_code::mark_game_spawned),
+                (load_startup_scene, session::restore_session, game_build::restore_after_recompile)
+                    .chain()
+                    .after(editor_runtime::game_code::mark_game_spawned),
             );
+            app.add_systems(Update, game_build::poll_recompile);
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }

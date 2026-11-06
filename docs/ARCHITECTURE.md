@@ -229,6 +229,15 @@ stay around 50 ms).
   while playing (`AppExit`, a script's `quit()`) stops Play instead
   (`playmode::stop_on_game_exit`; the editor's own exits go through
   `exit_editor`). Attached mode only pauses virtual time.
+* **Recompile Game Code** (`editor/src/game_build.rs`): for an editor
+  binary with a game's code (`GameCrate`, `game_crate!`), cargo builds the
+  binary on a thread (`--message-format json`: progress, rustc diagnostics,
+  the executable); success writes the scene's unsaved changes
+  (`.editor/recompile_scene.json`) and the session, starts the new binary
+  with the same arguments (`BEVY_EDITOR_RESTARTED`: it waits for the port)
+  and quits; the new one reloads the changes as an undo step. On Windows the
+  running binary is renamed aside so cargo can write it. Build Game builds
+  the game's player the same way, blocking.
 * **Game view focus** (`EditorState::game_focus`, Unity's): Play, Resume and
   a click on the game give the game the keyboard and mouse; Escape (which
   the game still sees) or a click elsewhere takes them back. Without it

@@ -43,6 +43,35 @@ pub struct GameResources {
     pub gated_systems: usize,
 }
 
+/// Where a game's Rust code lives, so the editor can rebuild it: Recompile
+/// Game Code rebuilds the editor binary, Build Game the game's own player.
+/// The game's editor binary inserts it with [`game_crate!`](crate::game_crate).
+#[derive(Resource, Clone, Debug)]
+pub struct GameCrate {
+    /// The crate with the binaries (cargo runs here).
+    pub manifest_dir: std::path::PathBuf,
+    /// The binary of the editor with the game built in (this program).
+    pub editor_bin: String,
+    /// The game's own player binary (what Build Game packages).
+    pub player_bin: Option<String>,
+    /// Built with `--release` (rebuild with the same profile).
+    pub release: bool,
+}
+
+/// `editor_runtime::game_crate!("my-game")` in a game's editor binary: this
+/// crate, this binary, the game's player binary and this build's profile.
+#[macro_export]
+macro_rules! game_crate {
+    ($player_bin:expr) => {
+        $crate::game_code::GameCrate {
+            manifest_dir: ::std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            editor_bin: env!("CARGO_BIN_NAME").to_string(),
+            player_bin: Some($player_bin.to_string()),
+            release: !cfg!(debug_assertions),
+        }
+    };
+}
+
 /// True while the game runs (also when there is no editor state at all).
 pub fn game_is_running(state: Option<Res<State<SimulationState>>>) -> bool {
     state.is_none_or(|s| *s.get() == SimulationState::Playing)

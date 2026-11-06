@@ -292,6 +292,11 @@ fn snapshot(world: &mut World) -> Option<String> {
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 
+/// Write the session now (before a restart).
+pub fn save_now(world: &mut World) {
+    write(world, true);
+}
+
 fn write(world: &mut World, force: bool) {
     let Some(text) = snapshot(world) else { return };
     let Some(path) = session_path(world.resource::<EditorState>()) else { return };

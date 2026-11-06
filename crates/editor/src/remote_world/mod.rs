@@ -182,6 +182,12 @@ fn color_value(c: Color) -> Value {
 // Build / batch
 // ---------------------------------------------------------------------------
 
+pub fn m_recompile(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    crate::game_build::start_recompile(world)?;
+    Ok(json!({ "started": true, "game_code": crate::game_build::info(world) }))
+}
+
 pub fn m_build(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     require_project(world)?;
     let run = p_bool(&params, "run").unwrap_or(false);
