@@ -6,7 +6,7 @@ pub mod source_links;
 mod console;
 mod highlight;
 mod hierarchy;
-mod inspector;
+pub mod inspector;
 mod profiler;
 pub mod widgets;
 mod viewport;

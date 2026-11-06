@@ -60,6 +60,41 @@ PBR surface for a `MeshPrimitive` (becomes a `StandardMaterial`).
 | `double_sided` | false | Render back faces. |
 | `transparent` | false | Alpha blending. |
 
+### SharedMaterial — `editor_runtime::material_asset::SharedMaterial`
+Use a material **file** instead of a per-object `MaterialSpec`, like a Unity
+`.mat` asset: every object that points at the same file shares one
+`StandardMaterial`, so changing the file changes all of them.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `path` | "" | Material file relative to `assets/`, e.g. `materials/gold.material.ron`. |
+
+A material file (`*.material.ron`) holds the `MaterialSpec` fields above as
+RON; missing fields take their defaults:
+
+```ron
+(
+    base_color: Srgba((red: 1.0, green: 0.78, blue: 0.34, alpha: 1.0)),
+    metallic: 1.0,
+    roughness: 0.25,
+)
+```
+
+* **Create:** Assets ▸ ➕ Material, or a `MaterialSpec`'s ⚙ menu ▸ *Save as
+  material asset* (writes `assets/materials/<object>.material.ron` and makes the
+  selected objects use it).
+* **Assign:** drag the file onto an object in the Hierarchy or the Scene view,
+  right-click it ▸ *Assign to selection*, or `editor.set_material` with
+  `asset`. Assigning replaces the object's own `MaterialSpec`; objects with a
+  custom shader (`ShaderMaterial`) keep it.
+* **Edit:** click the file in the Assets panel, or select an object that uses
+  it: the Inspector shows the material's fields ("N users" selects them). Edits
+  apply to every user at once and are written to the file when you pause
+  (comments in the file are not kept). Editing the file in any text editor
+  hot-reloads it too. File edits are not part of the scene's undo history.
+* `editor.set_material` with individual properties on an object that uses a
+  file gives it its own copy first (a warning says so), so only that object changes.
+
 ### GltfModel — `editor_runtime::components::GltfModel`
 A glTF / GLB model from the assets folder.
 

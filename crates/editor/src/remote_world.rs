@@ -728,6 +728,23 @@ fn material_spec_json(m: &MaterialSpec) -> Value {
 
 pub fn m_set_material(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let e = entity_param(world, &params)?;
+    // Use a shared material file (every object using it changes when the file does).
+    if let Some(asset) = p_str(&params, "asset").map(|a| a.trim().replace('\\', "/")).filter(|a| !a.is_empty()) {
+        if !editor_runtime::material_asset::is_material_file(&asset) {
+            return Err(format!("'{asset}' is not a material file (*.material.ron)"));
+        }
+        if let Ok(root) = crate::project_ops::assets_dir(world)
+            && !root.join(&asset).exists()
+        {
+            return Err(format!("'{asset}' was not found under assets/ (see editor.list_assets)"));
+        }
+        if crate::material_ops::assign_material(world, &[e], &asset) == 0 {
+            return Err(format!("{} uses a custom shader (ShaderMaterial); remove it first", ops::entity_label(world, e)));
+        }
+        let users = crate::material_ops::users(world, &asset).len();
+        return Ok(json!({ "entity": entity_ref_json(world, e), "material_asset": asset, "objects_using_it": users,
+                          "hint": "edit the .material.ron file to change every object that uses it" }));
+    }
     let color = p(&params, "color").map(json_color).transpose()?;
     let emissive = p(&params, "emissive").map(json_color).transpose()?;
     let metallic = p_f32(&params, "metallic");
@@ -767,6 +784,15 @@ pub fn m_set_material(world: &mut World, params: Option<Value>) -> Result<Value,
         && !assets.join(tex).exists()
     {
         warnings.push(format!("texture '{tex}' was not found under assets/ (see editor.list_assets)"));
+    }
+
+    // Uses a shared material file: give it its own copy first, so only this object changes.
+    if let Some(shared) = world.get::<editor_runtime::SharedMaterial>(e).map(|m| m.path.clone()) {
+        let spec = crate::material_ops::current(world, &shared).unwrap_or_default();
+        world.entity_mut(e).remove::<editor_runtime::SharedMaterial>().insert(spec);
+        warnings.push(format!(
+            "detached from the shared material '{shared}' (this object now has its own copy); to change every object using it, edit that file"
+        ));
     }
 
     // Scene objects: edit the saved MaterialSpec (the runtime rebuilds the StandardMaterial).

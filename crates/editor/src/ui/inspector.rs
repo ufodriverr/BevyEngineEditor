@@ -15,8 +15,15 @@ use crate::history::History;
 use crate::ops;
 use crate::state::{EditorState, Selection};
 
+/// The asset file shown in the Inspector when no object is selected (clicked
+/// in the Assets panel), relative to the assets folder.
+#[derive(Resource, Default)]
+pub struct InspectedAsset(pub Option<String>);
+
 #[derive(Default)]
 pub struct InspectorState {
+    /// Image shown in the asset Inspector: (path, handle, egui texture).
+    preview: Option<(String, Handle<Image>, egui::TextureId)>,
     pub add_search: String,
     pub show_runtime: bool,
     /// Copy Component / Paste Component Values.
@@ -143,9 +150,16 @@ fn components_of(world: &World, e: Entity) -> Vec<ComponentRow> {
 pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let selection = world.resource::<Selection>().clone();
     let Some(e) = selection.primary() else {
+        if let Some(rel) = world.resource::<InspectedAsset>().0.clone() {
+            asset_inspector(ui, world, s, &rel);
+            return;
+        }
         ui.centered_and_justified(|ui| ui.weak("Nothing selected"));
         return;
     };
+    if world.resource::<InspectedAsset>().0.is_some() {
+        world.resource_mut::<InspectedAsset>().0 = None;
+    }
     if world.get_entity(e).is_err() {
         let mut sel = selection.clone();
         sel.retain_alive(world);
@@ -363,7 +377,124 @@ fn component_card(
             }
             world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
         }
+        // A shared material: edit the file right here (like Unity's material
+        // section at the bottom of a GameObject's Inspector).
+        if t == TypeId::of::<editor_runtime::SharedMaterial>()
+            && let Some(path) = world.get::<editor_runtime::SharedMaterial>(e).map(|m| m.path.trim().to_string())
+            && !path.is_empty()
+        {
+            ui.separator();
+            material_editor(ui, world, &path);
+        }
     });
+}
+
+/// The fields of a material file. Edits apply to every object using it at once
+/// and are written to the file when the user pauses.
+fn material_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
+    let Some(mut spec) = crate::material_ops::current(world, rel) else {
+        match crate::material_ops::load_error(world, rel) {
+            Some(err) => {
+                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), err);
+            }
+            None => {
+                ui.weak("Loading…");
+            }
+        }
+        return;
+    };
+    let users = crate::material_ops::users(world, rel);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("🎨 {rel}")).strong())
+            .on_hover_text("A shared material file: these values change every object that uses it");
+        if !users.is_empty()
+            && ui
+                .small_button(format!("{} user{}", users.len(), if users.len() == 1 { "" } else { "s" }))
+                .on_hover_text("Select every object in the scene that uses this material")
+                .clicked()
+        {
+            world.resource_mut::<Selection>().entities = users.clone();
+        }
+    });
+    let registry = world.resource::<AppTypeRegistry>().0.clone();
+    let changed = {
+        let registry = registry.read();
+        ui.push_id(("material_file", rel), |ui| bevy_inspector_egui::reflect_inspector::ui_for_value(&mut spec, ui, &registry))
+            .inner
+    };
+    if changed {
+        crate::material_ops::edit(world, rel, spec);
+    }
+}
+
+/// Inspector for an asset file clicked in the Assets panel.
+fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str) {
+    let Some(root) = world.resource::<EditorState>().mode.assets_dir() else { return };
+    let path = root.join(rel);
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if !path.exists() {
+        world.resource_mut::<InspectedAsset>().0 = None;
+        return;
+    }
+    egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("asset_inspector_scroll").show(ui, |ui| {
+        ui.label(egui::RichText::new(format!("{} {name}", super::assets::file_icon(&name, false))).strong().size(15.0));
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        ui.weak(format!("{rel} · {} KB", size / 1024 + 1));
+        ui.separator();
+        let text_file = editor_runtime::material_asset::is_material_file(&name)
+            || super::assets::is_script(&name)
+            || editor_shaders::is_shader_file(&name)
+            || name.ends_with(".ron")
+            || name.ends_with(".json")
+            || name.ends_with(".toml");
+        if editor_runtime::material_asset::is_material_file(&name) {
+            material_editor(ui, world, rel);
+            ui.add_space(6.0);
+            if ui.button("Assign to selection").on_hover_text("Or drag the file onto an object").clicked() {
+                let r = rel.to_string();
+                s.queue(move |w| crate::material_ops::assign_to_selection(w, &r));
+            }
+        } else if super::assets::is_image(&name) {
+            image_preview(ui, world, s, rel);
+        } else if super::assets::is_script(&name) {
+            ui.weak("A Rhai script. Drag it onto an object to attach it.");
+        }
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if text_file && ui.button("Open in Code tab").clicked() {
+                let p = path.clone();
+                s.queue(move |w| super::code::request_open(w, p, 1));
+            }
+            if ui.button("Copy path").clicked() {
+                ui.ctx().copy_text(rel.to_string());
+            }
+            if ui.button("Show in file manager").clicked() {
+                crate::project_ops::open_in_file_manager(path.parent().unwrap_or(&path));
+            }
+        });
+    });
+}
+
+fn image_preview(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str) {
+    if s.inspector.preview.as_ref().is_none_or(|(p, _, _)| p != rel) {
+        if let Some((_, old, _)) = s.inspector.preview.take() {
+            world.resource_mut::<bevy_egui::EguiUserTextures>().remove_image(old.id());
+        }
+        let handle: Handle<Image> = world.resource::<AssetServer>().load(rel.to_string());
+        let tex = world
+            .resource_mut::<bevy_egui::EguiUserTextures>()
+            .add_image(bevy_egui::EguiTextureHandle::Weak(handle.id()));
+        s.inspector.preview = Some((rel.to_string(), handle, tex));
+    }
+    let Some((_, handle, tex)) = &s.inspector.preview else { return };
+    let Some(size) = world.resource::<Assets<Image>>().get(handle).map(|i| i.size()) else {
+        ui.weak("Loading…");
+        return;
+    };
+    ui.weak(format!("{} × {} px", size.x, size.y));
+    let w = ui.available_width().min(320.0);
+    let h = w * size.y as f32 / size.x.max(1) as f32;
+    ui.image((*tex, egui::vec2(w, h)));
 }
 
 /// The ⋮ / right-click menu of a component card (Unity's component context menu).
@@ -452,6 +583,20 @@ fn component_menu(
         s.queue(move |w| {
             if multi_edit::reset(w, &targets, t) > 0 {
                 crate::history::commit(w, &label);
+            }
+        });
+        ui.close();
+    }
+    if t == TypeId::of::<editor_runtime::MaterialSpec>()
+        && ui
+            .add_enabled(writable, egui::Button::new("Save as material asset"))
+            .on_hover_text("Write assets/materials/<name>.material.ron and use it on the selected objects, so they share it")
+            .clicked()
+    {
+        let targets = targets.clone();
+        s.queue(move |w| {
+            if let Some(rel) = crate::material_ops::extract_material(w, e, &targets) {
+                crate::state::set_status(w, format!("Saved {rel}; the selected objects now share it"));
             }
         });
         ui.close();

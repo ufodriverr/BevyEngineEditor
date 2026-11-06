@@ -1,0 +1,6 @@
+(
+    base_color: Srgba((red: 0.1, green: 0.35, blue: 1.0, alpha: 1.0)),
+    emissive: Srgba((red: 0.2, green: 0.5, blue: 1.0, alpha: 1.0)),
+    emissive_strength: 4.0,
+    roughness: 0.6,
+)

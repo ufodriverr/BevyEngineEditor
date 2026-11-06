@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use editor_runtime::material_asset;
 use editor_runtime::scene::{clear_scene, load_scene_file};
 use editor_runtime::*;
 
@@ -324,6 +325,9 @@ pub fn spawn_asset(world: &mut World, rel: &str, position: Option<Vec3>) -> Opti
     } else if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
         apply_texture_to_selection(world, rel);
         None
+    } else if material_asset::is_material_file(&lower) {
+        crate::material_ops::assign_to_selection(world, rel);
+        None
     } else {
         set_status(world, format!("Don't know how to add {rel} to the scene"));
         None
@@ -334,10 +338,15 @@ pub fn spawn_asset(world: &mut World, rel: &str, position: Option<Vec3>) -> Opti
 /// cursor; models and prefabs spawn where the cursor ray hits the ground (y = 0).
 pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
     let lower = rel.to_ascii_lowercase();
-    if lower.ends_with(".rhai") || editor_shaders::is_shader_file(&lower) || is_image_path(&lower) {
+    let onto_object = lower.ends_with(".rhai")
+        || editor_shaders::is_shader_file(&lower)
+        || is_image_path(&lower)
+        || material_asset::is_material_file(&lower);
+    if onto_object {
         match crate::picking::pick_under_cursor(world) {
             Some(target) => drop_asset_on(world, target, rel),
             None if lower.ends_with(".rhai") => set_status(world, "Drop the script onto an object"),
+            None if material_asset::is_material_file(&lower) => crate::material_ops::assign_to_selection(world, rel),
             None if is_image_path(&lower) => apply_texture_to_selection(world, rel),
             None => apply_shader_to_selection(world, rel),
         }
@@ -498,7 +507,9 @@ fn is_image_path(lower: &str) -> bool {
 pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
     let lower = rel.to_ascii_lowercase();
     let label = ops::entity_label(world, target);
-    if lower.ends_with(".rhai") {
+    if material_asset::is_material_file(&lower) {
+        crate::material_ops::assign_material(world, &[target], rel);
+    } else if lower.ends_with(".rhai") {
         attach_script(world, &[target], rel);
     } else if editor_shaders::is_shader_file(&lower) {
         if editor_shaders::apply_shader(world, target, rel) {

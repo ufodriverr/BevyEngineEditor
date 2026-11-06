@@ -18,6 +18,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   KeyboardController, FollowTarget) and **Rhai scripts** (➕ Script creates one
   from a commented template; drag it onto an object to attach it). Any reflected
   Bevy component can also be added from the inspector.
+* **Material assets** – `.material.ron` files shared by every object that uses
+  them, like Unity's `.mat`: ➕ Material in Assets, drag one onto an object,
+  click it to edit it in the Inspector (all users update live). See
+  [docs/COMPONENTS.md](docs/COMPONENTS.md#sharedmaterial--editor_runtimematerial_assetsharedmaterial).
 * **Custom shaders** – a ShaderMaterial component gives any object its own WGSL
   file, hot reloaded on save, with a small prelude and sample shaders
   (hologram, toon, dissolve, gradient, rainbow, water). See [docs/SHADERS.md](docs/SHADERS.md).

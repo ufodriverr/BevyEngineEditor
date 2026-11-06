@@ -105,6 +105,30 @@ Remove Component and Copy type path. Copy keeps a reflected clone in
 `InspectorState::clipboard` and also puts the values on the system clipboard as
 RON; pastes and resets apply to every selected object.
 
+### Material assets
+
+`runtime::material_asset` adds a `MaterialAsset` asset with a loader for
+`*.material.ron` (serde RON of `MaterialSpec`, whose fields default) and the
+`SharedMaterial { path }` scene component. `sync_shared_materials` keeps one
+`StandardMaterial` per file in `SharedMaterialCache` and gives every user the
+same handle; on `AssetEvent::{Added, Modified, LoadedWithDependencies}` it
+rebuilds that one material, so a file change (hot reload) or an in-memory edit
+updates every user in the same frame. `sync_materials` skips entities with a
+`SharedMaterial` (and does not strip their material when a `MaterialSpec` is
+removed); removing the `SharedMaterial` puts the object's own material back.
+
+In the editor, `material_ops` creates, assigns and extracts material files.
+Inspector edits go through `material_ops::edit`, which writes the loaded asset
+(so users update at once) and queues the file write; `flush_material_edits`
+(Last) writes it 0.4 s after the last change once no mouse button is held, so
+a drag writes once. The Inspector shows an asset when no object is selected
+and a file was clicked in the Assets panel (`ui::inspector::InspectedAsset`):
+material files get the editor, images a preview (a weak `EguiUserTextures`
+entry), other files their path and actions. Value ranges for runtime types
+(e.g. metallic 0..1) are registered from the editor as bevy-inspector-egui
+`InspectorOptions` (`ui::widgets::number_ranges`), so the runtime crate does
+not depend on the inspector.
+
 ### Prefabs
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸
