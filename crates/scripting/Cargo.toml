@@ -9,6 +9,7 @@ bevy = { workspace = true, features = ["3d"] }
 editor_runtime = { workspace = true }
 rhai = { version = "1.27", features = ["sync", "serde"] }
 serde_json = { workspace = true }
+serde = { workspace = true }
 editor_physics = { workspace = true, optional = true }
 avian3d = { workspace = true, optional = true }
 

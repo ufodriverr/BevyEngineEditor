@@ -26,6 +26,7 @@ use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, SimulationState};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope, AST};
 
+mod components;
 #[cfg(feature = "physics")]
 mod physics;
 
@@ -128,6 +129,14 @@ struct Ctx {
     dt: f64,
     rng: u64,
     current_script: String,
+    /// Seconds since Play started (or since the first scripted frame).
+    play_time: f64,
+    /// Read-only world while a script runs (see `components`).
+    world: Option<components::WorldPtr>,
+    /// Queued component changes: (entity id, op).
+    component_ops: Vec<(u64, components::ComponentOp)>,
+    /// Messages sent this frame: (target id, name, data, sender id).
+    messages: Vec<(u64, String, Dynamic, u64)>,
     #[cfg(feature = "physics")]
     phys: physics::PhysCtx,
 }
@@ -152,6 +161,10 @@ pub struct ScriptHost {
     ctx: Shared,
     asts: HashMap<String, (AST, Option<SystemTime>, f64)>,
     errors_logged: HashMap<String, String>,
+    /// Messages to deliver at the start of the next frame, per target entity.
+    inbox: HashMap<u64, Vec<(String, Dynamic, u64)>>,
+    /// `time()` when Play started; reset when leaving Play.
+    play_start: Option<f64>,
     /// Scripts that call `raycast` (they need a collider snapshot each frame).
     #[cfg(feature = "physics")]
     raycast_paths: std::collections::HashSet<String>,
@@ -267,6 +280,8 @@ impl ScriptHost {
             engine.register_fn("time", move || lock(&c).time);
             let c = ctx.clone();
             engine.register_fn("delta_time", move || lock(&c).dt);
+            let c = ctx.clone();
+            engine.register_fn("play_time", move || lock(&c).play_time);
             let c = ctx.clone();
             engine.register_fn("key_pressed", move |k: &str| lock(&c).keys_down.contains(&normalize_key(k)));
             let c = ctx.clone();
@@ -471,6 +486,87 @@ impl ScriptHost {
                 lock(&c2).vars.get(&e.id).is_some_and(|m| m.contains_key(key))
             });
 
+            // Any reflected component: get / set / add / remove / has_component.
+            let c2 = c.clone();
+            engine.register_fn("get", move |e: &mut ScriptEntity, name: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("get() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let world = unsafe { &*world.0 };
+                let entity = Entity::try_from_bits(e.id).ok_or_else(|| err("get(): entity spawned this frame; try next frame"))?;
+                let Some((type_path, mut value)) = components::read_component(world, entity, name).map_err(err)? else {
+                    return Ok(Dynamic::UNIT);
+                };
+                for (id, op) in &g.component_ops {
+                    if let (true, components::ComponentOp::Set { type_path: t, patch }) = (*id == e.id, op)
+                        && *t == type_path
+                    {
+                        components::merge(&mut value, patch);
+                    }
+                }
+                Ok(components::json_to_dynamic(&value))
+            });
+            let c2 = c.clone();
+            engine.register_fn("set", move |e: &mut ScriptEntity, name: &str, value: Dynamic| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("set() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
+                let patch = components::dynamic_to_json(&value).map_err(err)?;
+                g.component_ops.push((e.id, components::ComponentOp::Set { type_path, patch }));
+                Ok(())
+            });
+            let c2 = c.clone();
+            engine.register_fn("add", move |e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("add() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
+                g.component_ops.push((e.id, components::ComponentOp::Add { type_path }));
+                Ok(())
+            });
+            let c2 = c.clone();
+            engine.register_fn("remove", move |e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("remove() only works while scripts run"))?;
+                // SAFETY: see components::WorldPtr.
+                let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
+                g.component_ops.push((e.id, components::ComponentOp::Remove { type_path }));
+                Ok(())
+            });
+            let c2 = c.clone();
+            engine.register_fn("has_component", move |e: &mut ScriptEntity, name: &str| -> Result<bool, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let world = g.world.ok_or_else(|| err("has_component() only works while scripts run"))?;
+                let Some(entity) = Entity::try_from_bits(e.id) else { return Ok(false) };
+                // SAFETY: see components::WorldPtr.
+                Ok(components::read_component(unsafe { &*world.0 }, entity, name).map_err(err)?.is_some())
+            });
+
+            // Messages between scripts: delivered next frame to `fn on_message(name, data, sender)`.
+            let c2 = c.clone();
+            engine.register_fn("send", move |target: ScriptEntity, name: &str, data: Dynamic| {
+                let mut g = lock(&c2);
+                let sender = g.current_entity;
+                g.messages.push((target.id, name.to_string(), data, sender));
+            });
+            let c2 = c.clone();
+            engine.register_fn("send", move |target: &str, name: &str, data: Dynamic| {
+                let mut g = lock(&c2);
+                let sender = g.current_entity;
+                let ids: Vec<u64> = g.entities.iter().filter(|(_, d)| d.name == target).map(|(id, _)| *id).collect();
+                for id in ids {
+                    g.messages.push((id, name.to_string(), data.clone(), sender));
+                }
+            });
+            let c2 = c.clone();
+            engine.register_fn("broadcast", move |name: &str, data: Dynamic| {
+                let mut g = lock(&c2);
+                let sender = g.current_entity;
+                // u64::MAX = every scripted entity.
+                g.messages.push((u64::MAX, name.to_string(), data, sender));
+            });
+
             // Globals: find / spawn / destroy.
             let c2 = c.clone();
             engine.register_fn("find", move |name: &str| -> Dynamic {
@@ -551,6 +647,8 @@ impl ScriptHost {
             ctx,
             asts: HashMap::new(),
             errors_logged: HashMap::new(),
+            inbox: HashMap::new(),
+            play_start: None,
             #[cfg(feature = "physics")]
             raycast_paths: Default::default(),
         }
@@ -628,6 +726,7 @@ pub fn run_scripts(world: &mut World) {
         });
         #[cfg(feature = "physics")]
         let collisions = physics::collect_collisions(world);
+        let play_time = now - *host.play_start.get_or_insert(now);
         {
             let mut ctx = lock(&host.ctx);
             ctx.entities.clear();
@@ -636,6 +735,9 @@ pub fn run_scripts(world: &mut World) {
             ctx.next_pending = PENDING_BASE;
             ctx.time = now;
             ctx.dt = dt;
+            ctx.component_ops.clear();
+            ctx.messages.clear();
+            ctx.play_time = play_time;
             let mut q = world.query_filtered::<
                 (Entity, Option<&Name>, &Transform, Option<&GlobalTransform>, Option<&MaterialSpec>, Option<&Visibility>),
                 Without<EditorOnly>,
@@ -695,6 +797,22 @@ pub fn run_scripts(world: &mut World) {
             }
             let mut this = Dynamic::from(ScriptEntity { id: e.to_bits() });
             let mut scope = Scope::new();
+            // Scripts may read components through this while they run.
+            lock(&host.ctx).world = Some(components::WorldPtr(&*world as *const World));
+            // Messages sent to this entity last frame.
+            if let Some(inbox) = host.inbox.remove(&e.to_bits())
+                && has_fn(&ast, "on_message")
+            {
+                for (name, data, sender) in inbox {
+                    let sender = Dynamic::from(ScriptEntity { id: sender });
+                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
+                    let args = (Dynamic::from(ImmutableString::from(name)), data, sender);
+                    if let Err(er) = host.engine.call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "on_message", args) {
+                        let msg = format!("{path}: on_message(): {er}");
+                        host.log_error_once(&format!("{path}#on_message"), msg);
+                    }
+                }
+            }
             if !started {
                 started_now.push(*e);
                 if has_fn(&ast, "start") {
@@ -732,6 +850,18 @@ pub fn run_scripts(world: &mut World) {
         // Apply results.
         let ctx_arc = host.ctx.clone();
         let mut ctx = lock(&ctx_arc);
+        ctx.world = None;
+        // Messages are delivered next frame (u64::MAX = every scripted entity).
+        host.inbox.clear();
+        for (target, name, data, sender) in std::mem::take(&mut ctx.messages) {
+            if target == u64::MAX {
+                for (e, _, _) in &scripted {
+                    host.inbox.entry(e.to_bits()).or_default().push((name.clone(), data.clone(), sender));
+                }
+            } else {
+                host.inbox.entry(target).or_default().push((name, data, sender));
+            }
+        }
         for (e, path, _) in &scripted {
             if let Some(mut inst) = world.get_mut::<ScriptInstance>(*e) {
                 if let Some(vars) = ctx.vars.remove(&e.to_bits()) {
@@ -783,9 +913,14 @@ pub fn run_scripts(world: &mut World) {
         }
         #[cfg(feature = "physics")]
         physics::apply(world, &mut ctx, &spawned);
+        let ops: Vec<(Entity, components::ComponentOp)> = std::mem::take(&mut ctx.component_ops)
+            .into_iter()
+            .filter_map(|(id, op)| spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)).map(|e| (e, op)))
+            .collect();
         let destroy = std::mem::take(&mut ctx.destroy);
         let events = std::mem::take(&mut ctx.events);
         drop(ctx);
+        components::apply_ops(world, ops);
         for (sender, name, data) in events {
             if let Some(entity) = Entity::try_from_bits(sender) {
                 world.write_message(ScriptEvent { entity, name, data });
@@ -807,4 +942,6 @@ fn reset_scripts(mut commands: Commands, q: Query<Entity, With<ScriptInstance>>,
         commands.entity(e).remove::<ScriptInstance>();
     }
     host.errors_logged.clear();
+    host.inbox.clear();
+    host.play_start = None;
 }

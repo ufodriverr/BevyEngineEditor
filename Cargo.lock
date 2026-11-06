@@ -2948,6 +2948,7 @@ dependencies = [
  "editor_physics",
  "editor_runtime",
  "rhai",
+ "serde",
  "serde_json",
 ]
 
