@@ -186,11 +186,16 @@ pub fn sync_script_params(world: &mut World) {
             }
         }
     });
+    if updates.is_empty() {
+        return;
+    }
     for (e, params) in updates {
         if let Some(mut s) = world.get_mut::<Script>(e) {
             s.params = params;
         }
     }
+    // Derived from the script files, not a user edit (see DerivedDataChanges).
+    world.get_resource_or_insert_with(editor_runtime::DerivedDataChanges::default).0 += 1;
 }
 
 #[cfg(test)]

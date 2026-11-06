@@ -223,6 +223,7 @@ impl Plugin for EditorPlugin {
         .add_systems(
             Last,
             (
+                history::absorb_derived_changes.before(history::commit_pending),
                 history::commit_pending,
                 playmode::handle_step,
                 project_ops::update_window_title,

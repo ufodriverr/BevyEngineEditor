@@ -503,6 +503,10 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         call("set_view", {"view": "scene"})
         ok("set_view", call("info")["view"] == "Scene", "scene view")
         ok("set_view", "scene" in call_err("set_view", {"view": "top"}), "bad view error")
+        r = call("set_view", {"view": "game", "aspect": "16:9"})
+        ok("set_view", r["aspect"] == "16:9", f"aspect {r}")
+        ok("set_view", "aspect" in call_err("set_view", {"view": "game", "aspect": "banana"}), "bad aspect error")
+        ok("set_view", call("set_view", {"view": "scene", "aspect": "free"})["aspect"] == "Free Aspect", "aspect reset")
     step("set_view", set_view)
 
     def screenshot():

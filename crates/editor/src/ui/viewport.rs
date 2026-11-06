@@ -24,6 +24,146 @@ fn gizmo_to_bevy(g: &GTransform) -> Transform {
     }
 }
 
+/// Height of the Game view toolbar.
+const GAME_BAR_H: f32 = 24.0;
+
+fn to_bevy_rect(r: egui::Rect) -> Rect {
+    Rect::new(r.min.x, r.min.y, r.max.x, r.max.y)
+}
+
+fn to_egui_rect(r: Rect) -> egui::Rect {
+    egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y), egui::pos2(r.max.x, r.max.y))
+}
+
+/// Game view (standalone): the toolbar (aspect, Maximize, Maximize On Play,
+/// Stats), the letterbox bars and the Stats box. Sets and returns the rect the
+/// game camera renders into.
+fn game_view_chrome(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rect: egui::Rect) -> egui::Rect {
+    let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.min.y + GAME_BAR_H));
+    let area = egui::Rect::from_min_max(egui::pos2(rect.min.x, bar.max.y), rect.max);
+    let ppp = ui.ctx().pixels_per_point();
+    let (aspect, mut stats, mut maximize_on_play) = {
+        let st = world.resource::<EditorState>();
+        (st.game_aspect, st.game_stats, st.maximize_on_play)
+    };
+    let (fitted, scale) = aspect.fit(to_bevy_rect(area), ppp);
+    let game = to_egui_rect(fitted);
+
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(bar, 0.0, ui.visuals().panel_fill);
+    let bars = egui::Color32::from_gray(14);
+    for r in [
+        egui::Rect::from_min_max(area.min, egui::pos2(area.max.x, game.min.y)),
+        egui::Rect::from_min_max(egui::pos2(area.min.x, game.max.y), area.max),
+        egui::Rect::from_min_max(egui::pos2(area.min.x, game.min.y), egui::pos2(game.min.x, game.max.y)),
+        egui::Rect::from_min_max(egui::pos2(game.max.x, game.min.y), egui::pos2(area.max.x, game.max.y)),
+    ] {
+        if r.width() > 0.5 && r.height() > 0.5 {
+            painter.rect_filled(r, 0.0, bars);
+        }
+    }
+
+    let mut new_aspect = aspect;
+    let mut maximized = s.maximized.is_some();
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(6.0, 1.0))).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            egui::ComboBox::from_id_salt("game_aspect").selected_text(aspect.label()).width(110.0).show_ui(ui, |ui| {
+                for a in crate::state::GAME_ASPECTS {
+                    ui.selectable_value(&mut new_aspect, *a, a.label());
+                }
+            });
+            if let Some(scale) = scale {
+                let text = format!("Scale {:.0}%", scale * 100.0);
+                if scale < 0.999 {
+                    ui.weak(text).on_hover_text("The resolution is larger than the view: shown scaled down");
+                } else {
+                    ui.weak(text);
+                }
+            }
+            ui.separator();
+            if ui
+                .toggle_value(&mut maximized, "Maximize")
+                .on_hover_text("Fill the editor with this view; click again to bring the panels back")
+                .clicked()
+            {
+                s.pending_maximize = true;
+            }
+            ui.toggle_value(&mut maximize_on_play, "Maximize On Play")
+                .on_hover_text("Maximize this view when ▶ Play starts, restore the panels on Stop");
+            ui.toggle_value(&mut stats, "Stats").on_hover_text("FPS, visible meshes, triangles and lights");
+        },
+    );
+    {
+        let mut st = world.resource_mut::<EditorState>();
+        st.game_rect = Some(fitted);
+        st.game_aspect = new_aspect;
+        st.game_stats = stats;
+        st.maximize_on_play = maximize_on_play;
+    }
+    if stats {
+        let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+        if s.game_stats_text.as_ref().is_none_or(|(t, _)| now - t > 0.25) {
+            let px = ((game.width() * ppp) as u32, (game.height() * ppp) as u32);
+            s.game_stats_text = Some((now, game_stats_text(world, px)));
+        }
+        if let Some((_, text)) = &s.game_stats_text {
+            let galley = painter.layout_no_wrap(text.clone(), egui::FontId::monospace(11.0), egui::Color32::WHITE);
+            let size = galley.size() + egui::vec2(12.0, 10.0);
+            let pos = egui::pos2(game.max.x - size.x - 8.0, game.min.y + 8.0);
+            let frame = egui::Rect::from_min_size(pos, size);
+            painter.rect_filled(frame, 4.0, egui::Color32::from_black_alpha(170));
+            painter.galley(frame.min + egui::vec2(6.0, 5.0), galley, egui::Color32::WHITE);
+        }
+    }
+    game
+}
+
+/// Triangles of a triangle-list mesh; None when its data lives only in the render world.
+fn mesh_triangles(mesh: &Mesh) -> Option<u64> {
+    if mesh.primitive_topology() != bevy::mesh::PrimitiveTopology::TriangleList {
+        return Some(0);
+    }
+    match mesh.try_indices_option() {
+        Ok(Some(indices)) => Some(indices.len() as u64 / 3),
+        Ok(None) => mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok().map(|v| v.len() as u64 / 3),
+        Err(_) => None,
+    }
+}
+
+/// The Stats box (Unity's Game view Stats): frame rate, what the game camera draws.
+fn game_stats_text(world: &mut World, (w, h): (u32, u32)) -> String {
+    use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+    let diag = world.get_resource::<DiagnosticsStore>();
+    let value = |path| diag.and_then(|d| d.get(path)).and_then(|d| d.smoothed()).unwrap_or(0.0);
+    let (fps, ms) = (value(&FrameTimeDiagnosticsPlugin::FPS), value(&FrameTimeDiagnosticsPlugin::FRAME_TIME));
+    let mut visible = Vec::new();
+    let mut total = 0usize;
+    let mut q = world.query_filtered::<(&Mesh3d, &ViewVisibility), Without<EditorOnly>>();
+    for (mesh, vis) in q.iter(world) {
+        total += 1;
+        if vis.get() {
+            visible.push(mesh.id());
+        }
+    }
+    let meshes = world.resource::<Assets<Mesh>>();
+    let (mut tris, mut unreadable) = (0u64, 0usize);
+    for id in &visible {
+        match meshes.get(*id).and_then(mesh_triangles) {
+            Some(t) => tris += t,
+            None => unreadable += 1,
+        }
+    }
+    let lights = world.query_filtered::<(), (Or<(With<PointLight>, With<SpotLight>, With<DirectionalLight>)>, Without<EditorOnly>)>().iter(world).count();
+    let tris = if tris >= 10_000 { format!("{:.1}k", tris as f64 / 1000.0) } else { tris.to_string() };
+    let unreadable = if unreadable > 0 { format!(" (+{unreadable} GPU-only)") } else { String::new() };
+    format!(
+        "FPS        {fps:.0} ({ms:.1} ms)\nResolution {w}x{h}\nMeshes     {} visible / {total}\nTriangles  {tris}{unreadable}\nLights     {lights}\nEntities   {}",
+        visible.len(),
+        world.entities().count_spawned(),
+    )
+}
+
 pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let full = ui.max_rect();
     let rect = full;
@@ -34,6 +174,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         let mut st = world.resource_mut::<EditorState>();
         st.viewport_rect = Some(Rect::new(rect.min.x, rect.min.y, rect.max.x, rect.max.y));
         st.viewport_hovered = pointer_in;
+        st.game_rect = None;
     }
     // Reserve the area so egui knows it's used.
     let response = ui.interact(rect, ui.id().with("scene_view"), egui::Sense::click_and_drag());
@@ -54,9 +195,12 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         (ViewMode::Scene, _, SimulationState::Paused) => "Scene view ⏸ (paused)",
         (ViewMode::Scene, _, _) => "",
     };
-    if !label.is_empty() {
+    let game_view = state.view == ViewMode::Game && state.mode.is_standalone();
+    let label_top = if game_view { GAME_BAR_H + 8.0 } else { 8.0 };
+    // The Game view draws its label after its letterbox bars (game_view_chrome).
+    if !label.is_empty() && !game_view {
         painter.text(
-            rect.left_top() + egui::vec2(10.0, 8.0),
+            rect.left_top() + egui::vec2(10.0, label_top),
             egui::Align2::LEFT_TOP,
             label,
             egui::FontId::proportional(14.0),
@@ -69,14 +213,24 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if state.view == ViewMode::Game && !state.mode.is_standalone() {
         return;
     }
-    if state.view == ViewMode::Game && state.mode.is_standalone() {
+    if game_view {
+        let game = game_view_chrome(ui, world, s, rect);
+        if !label.is_empty() {
+            painter.text(
+                game.left_top() + egui::vec2(10.0, 8.0),
+                egui::Align2::LEFT_TOP,
+                label,
+                egui::FontId::proportional(14.0),
+                egui::Color32::from_white_alpha(200),
+            );
+        }
         let has_cam = world
             .query::<&GameCamera>()
             .iter(world)
             .any(|c| c.primary);
         if !has_cam {
             painter.text(
-                rect.center(),
+                game.center(),
                 egui::Align2::CENTER_CENTER,
                 "No primary GameCamera in the scene.\nGameObject ▸ Camera adds one.",
                 egui::FontId::proportional(16.0),

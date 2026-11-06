@@ -164,6 +164,20 @@ spawned children (it only looks at `Added<ChildOf>`).
   playing, and respawns glTF models and prefab instances from their files
   (`editor/src/playmode.rs`). Runtime state can therefore live in components.
   Attached mode only pauses virtual time.
+* **Game view** (`ui/viewport.rs::game_view_chrome`): a toolbar above the
+  image with the aspect menu (`state.rs::GameAspect`: free, ratios, fixed
+  resolutions shown 1:1 or scaled down), Maximize, Maximize On Play and Stats.
+  The fitted rect is `EditorState::game_rect`; `camera.rs::update_viewports`
+  renders the game camera into it (letterboxed) and `editor.screenshot`
+  crops to it. Maximize swaps the dock for one holding only the view
+  (`EditorUiState::toggle_maximize`, applied after the dock pass) and opening
+  any other panel restores the layout. While editing, the game camera renders
+  whenever the Game view is shown (`GameCamerasActive`), like Unity's.
+* **Derived data is not an edit**: systems that fill scene data from files
+  (a Script's parameter list from its `param(..)` calls) bump
+  `editor_runtime::DerivedDataChanges`; `history::absorb_derived_changes`
+  folds the result into the current state without an undo step, so opening a
+  scene or Play → Stop leaves it unmodified.
 * Camera `is_active` changes only in `Update` or earlier: changing it in
   `PostUpdate` (after Bevy built the directional-light cascades) crashes the
   renderer.

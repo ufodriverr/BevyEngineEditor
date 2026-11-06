@@ -5,6 +5,71 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use editor_runtime::project::ProjectConfig;
 
+/// Game view size, like the aspect menu of Unity's Game view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GameAspect {
+    /// Fill the view.
+    #[default]
+    Free,
+    /// Width : height; the largest rect of this shape that fits.
+    Ratio(u32, u32),
+    /// Exact pixel size: shown 1:1 when it fits, scaled down otherwise.
+    Fixed(u32, u32),
+}
+
+/// The entries of the Game view's aspect menu.
+pub const GAME_ASPECTS: &[GameAspect] = &[
+    GameAspect::Free,
+    GameAspect::Ratio(16, 9),
+    GameAspect::Ratio(16, 10),
+    GameAspect::Ratio(4, 3),
+    GameAspect::Ratio(21, 9),
+    GameAspect::Ratio(9, 16),
+    GameAspect::Fixed(1920, 1080),
+    GameAspect::Fixed(1280, 720),
+    GameAspect::Fixed(1080, 1920),
+];
+
+impl GameAspect {
+    pub fn label(self) -> String {
+        match self {
+            GameAspect::Free => "Free Aspect".into(),
+            GameAspect::Ratio(w, h) => format!("{w}:{h}"),
+            GameAspect::Fixed(w, h) => format!("{w}x{h}"),
+        }
+    }
+
+    /// `free`, `16:9`, `1920x1080` (also `1920×1080`).
+    pub fn parse(text: &str) -> Option<Self> {
+        let t = text.trim().to_ascii_lowercase();
+        if t == "free" || t == "free aspect" {
+            return Some(GameAspect::Free);
+        }
+        let pair = |a: &str, b: &str| -> Option<(u32, u32)> {
+            let (w, h) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+            (w > 0 && h > 0).then_some((w, h))
+        };
+        if let Some((a, b)) = t.split_once(':') {
+            return pair(a, b).map(|(w, h)| GameAspect::Ratio(w, h));
+        }
+        let (a, b) = t.split_once('x').or_else(|| t.split_once('×'))?;
+        pair(a, b).map(|(w, h)| GameAspect::Fixed(w, h))
+    }
+
+    /// The game image inside `area` (logical points), centred, and for fixed
+    /// sizes the scale it is shown at (1 = pixel-exact).
+    pub fn fit(self, area: Rect, pixels_per_point: f32) -> (Rect, Option<f32>) {
+        let (w, h, max_scale) = match self {
+            GameAspect::Free => return (area, None),
+            GameAspect::Ratio(w, h) => (w as f32, h as f32, f32::INFINITY),
+            GameAspect::Fixed(w, h) => (w as f32 / pixels_per_point, h as f32 / pixels_per_point, 1.0),
+        };
+        let scale = (area.width() / w).min(area.height() / h).min(max_scale).max(0.0);
+        let rect = Rect::from_center_size(area.center(), Vec2::new(w, h) * scale);
+        (rect, matches!(self, GameAspect::Fixed(..)).then_some(scale))
+    }
+}
+
 /// How the editor is running.
 #[derive(Clone, Debug)]
 pub enum EditorMode {
@@ -113,6 +178,14 @@ pub struct EditorState {
     pub view: ViewMode,
     /// Viewport area in logical window pixels (set by the Scene tab each frame).
     pub viewport_rect: Option<Rect>,
+    /// Game view: where the game camera renders inside the viewport (below the
+    /// Game view toolbar, letterboxed to `game_aspect`). None in Scene view.
+    pub game_rect: Option<Rect>,
+    pub game_aspect: GameAspect,
+    /// Game view Stats overlay (FPS, visible meshes, triangles, lights).
+    pub game_stats: bool,
+    /// Maximize the view (hide the other panels) while playing.
+    pub maximize_on_play: bool,
     /// egui points → physical pixels.
     pub pixels_per_point: f32,
     /// Pointer is over the viewport and not over another egui widget.
@@ -144,6 +217,10 @@ impl EditorState {
             snap_scale: 0.1,
             view: ViewMode::Scene,
             viewport_rect: None,
+            game_rect: None,
+            game_aspect: GameAspect::Free,
+            game_stats: false,
+            maximize_on_play: false,
             pixels_per_point: 1.0,
             viewport_hovered: false,
             gizmo_active: false,
@@ -178,4 +255,37 @@ pub fn set_status(world: &mut World, msg: impl Into<String>) {
     let msg = msg.into();
     info!("{msg}");
     world.resource_mut::<EditorState>().status = Some((msg, now));
+}
+
+#[cfg(test)]
+mod game_aspect_tests {
+    use super::*;
+
+    #[test]
+    fn fit_letterboxes_and_keeps_fixed_sizes_exact() {
+        let area = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+        assert_eq!(GameAspect::Free.fit(area, 1.0), (area, None));
+        let (r, _) = GameAspect::Ratio(16, 9).fit(area, 1.0);
+        assert_eq!((r.width(), r.height()), (1000.0, 562.5));
+        assert_eq!(r.center(), area.center());
+        let (r, _) = GameAspect::Ratio(9, 16).fit(area, 1.0);
+        assert_eq!((r.width(), r.height()), (562.5, 1000.0));
+        // Fits: 1:1 in physical pixels (ppp 2 -> 640x360 points).
+        let (r, s) = GameAspect::Fixed(1280, 720).fit(area, 2.0);
+        assert_eq!(((r.width(), r.height()), s), ((640.0, 360.0), Some(1.0)));
+        // Too big: scaled down to fit.
+        let (r, s) = GameAspect::Fixed(1920, 1080).fit(Rect::new(0.0, 0.0, 960.0, 960.0), 1.0);
+        assert_eq!(((r.width(), r.height()), s), ((960.0, 540.0), Some(0.5)));
+    }
+
+    #[test]
+    fn parse_and_label_round_trip() {
+        for a in GAME_ASPECTS {
+            assert_eq!(GameAspect::parse(&a.label()), Some(*a));
+        }
+        assert_eq!(GameAspect::parse("free"), Some(GameAspect::Free));
+        assert_eq!(GameAspect::parse("1920×1080"), Some(GameAspect::Fixed(1920, 1080)));
+        assert_eq!(GameAspect::parse("0:9"), None);
+        assert_eq!(GameAspect::parse("banana"), None);
+    }
 }

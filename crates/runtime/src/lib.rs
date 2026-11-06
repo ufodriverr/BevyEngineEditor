@@ -30,7 +30,7 @@ pub use named_fields::{NamedField, NamedFields, ReflectNamedFields};
 pub use script_params::{ParamValue, ScriptParam, ScriptParams};
 pub use play::SimulationState;
 pub use scene::{SceneAppExt, SceneComponentRegistry};
-pub use sync::GameCamerasActive;
+pub use sync::{DerivedDataChanges, GameCamerasActive};
 
 pub mod prelude {
     pub use crate::RuntimePlugin;
@@ -67,7 +67,8 @@ impl Plugin for RuntimePlugin {
             .init_asset::<material_asset::MaterialAsset>()
             .init_asset_loader::<material_asset::MaterialAssetLoader>()
             .init_resource::<material_asset::SharedMaterialCache>()
-            .init_resource::<GameCamerasActive>();
+            .init_resource::<GameCamerasActive>()
+            .init_resource::<DerivedDataChanges>();
 
         // Bevy built-ins that are saved in scenes.
         app.register_hidden_scene_component::<Name>("Core")

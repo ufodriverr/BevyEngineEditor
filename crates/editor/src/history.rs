@@ -154,6 +154,31 @@ pub fn commit_pending(world: &mut World) {
     commit(world, &label);
 }
 
+/// Last: fold data that systems derived from files (script parameter lists
+/// filled from `param(..)` declarations, see `DerivedDataChanges`) into the
+/// current state without an undo step. A clean scene stays clean, so opening a
+/// scene, or Play then Stop, does not mark it modified.
+pub fn absorb_derived_changes(world: &mut World, mut seen: Local<u64>) {
+    let Some(count) = world.get_resource::<editor_runtime::DerivedDataChanges>().map(|c| c.0) else { return };
+    if count == *seen {
+        return;
+    }
+    // A user edit in progress: its own commit will include the derived data.
+    if !editing(world) || world.resource::<History>().pending.is_some() {
+        *seen = count;
+        return;
+    }
+    *seen = count;
+    let Ok(snap) = snapshot(world) else { return };
+    let mut h = world.resource_mut::<History>();
+    let was_clean = !h.dirty;
+    h.current = snap.clone();
+    if was_clean {
+        h.saved = snap;
+    }
+    h.update_dirty();
+}
+
 /// Make the scene equal to a snapshot: only the entities that differ when that
 /// is enough, else the whole scene. Returns snapshot ids -> live entities.
 pub fn restore(world: &mut World, snapshot: &str) -> Result<bevy::ecs::entity::EntityHashMap<Entity>, String> {
