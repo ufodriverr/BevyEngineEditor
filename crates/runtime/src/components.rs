@@ -148,6 +148,18 @@ pub struct Prefab {
 
 /// True for entities whose children are spawned from an asset (glTF models,
 /// prefab instances): those children are runtime-only and never saved.
+/// Type data for components that hold live state: not saved with the scene,
+/// but shown next to the saved components in the Inspector (e.g. a running
+/// script's variables). Use `#[reflect(Component, LiveState)]`.
+#[derive(Clone)]
+pub struct ReflectLiveState;
+
+impl<T> bevy::reflect::FromType<T> for ReflectLiveState {
+    fn from_type() -> Self {
+        Self
+    }
+}
+
 pub fn is_instance_root(world: &World, e: Entity) -> bool {
     world.get::<GltfModel>(e).is_some() || world.get::<Prefab>(e).is_some()
 }

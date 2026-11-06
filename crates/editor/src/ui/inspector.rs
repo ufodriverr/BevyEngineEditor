@@ -94,6 +94,8 @@ struct ComponentRow {
     size: usize,
     reflected: bool,
     scene: bool,
+    /// Live state worth showing up front (see `editor_runtime::ReflectLiveState`).
+    live: bool,
     removable: bool,
 }
 
@@ -113,6 +115,9 @@ fn components_of(world: &World, e: Entity) -> Vec<ComponentRow> {
                 .and_then(|t| registry.get(t))
                 .is_some_and(|r| r.data::<ReflectComponent>().is_some());
             let scene = type_id.is_some_and(|t| scene_reg.contains(t));
+            let live = type_id
+                .and_then(|t| registry.get(t))
+                .is_some_and(|r| r.data::<editor_runtime::ReflectLiveState>().is_some());
             Some(ComponentRow {
                 id: cid,
                 type_id,
@@ -121,7 +126,8 @@ fn components_of(world: &World, e: Entity) -> Vec<ComponentRow> {
                 size: info.layout().size(),
                 reflected,
                 scene,
-                removable: reflected,
+                live,
+                removable: reflected && !live,
             })
         })
         .collect();
@@ -222,7 +228,7 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             .filter(|r| !is_hidden_component(r.type_id))
             .partition(|r| {
                 if standalone {
-                    r.scene
+                    r.scene || r.live
                 } else {
                     !ops::is_engine_type(&r.name) || is_key_engine_component(&r.short)
                 }
@@ -309,10 +315,52 @@ fn component_card(
             return;
         }
         let Some(t) = row.type_id else { return };
+        if row.live {
+            live_state_ui(world, e, t, ui);
+            return;
+        }
         if component_ui(world, e, t, ui) {
             world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
         }
     });
+}
+
+/// Live state (e.g. a running script's variables): read-only rows, multi-line
+/// text shown as monospace, so values are easy to read while they change.
+fn live_state_ui(world: &World, e: Entity, component_type: TypeId, ui: &mut egui::Ui) {
+    use bevy::reflect::ReflectRef;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let Some(reflect) = registry.get(component_type).and_then(|r| r.data::<ReflectComponent>()) else { return };
+    let Ok(er) = world.get_entity(e) else { return };
+    let Some(value) = reflect.reflect(er) else { return };
+    let ReflectRef::Struct(s) = value.reflect_ref() else {
+        ui.monospace(format!("{value:?}"));
+        return;
+    };
+    for i in 0..s.field_len() {
+        let (Some(name), Some(field)) = (s.name_at(i), s.field_at(i)) else { continue };
+        let text = if let Some(t) = field.try_downcast_ref::<String>() {
+            t.clone()
+        } else if let Some(f) = field.try_downcast_ref::<f32>() {
+            format!("{f:.3}")
+        } else if let Some(f) = field.try_downcast_ref::<f64>() {
+            format!("{f:.3}")
+        } else {
+            format!("{field:?}")
+        };
+        ui.horizontal_top(|ui| {
+            ui.add_sized([110.0, 0.0], egui::Label::new(egui::RichText::new(name).weak()));
+            if text.is_empty() {
+                ui.weak("-");
+            } else {
+                let mut rich = egui::RichText::new(text).monospace();
+                if name.contains("error") {
+                    rich = rich.color(egui::Color32::from_rgb(255, 120, 110));
+                }
+                ui.add(egui::Label::new(rich).wrap());
+            }
+        });
+    }
 }
 
 fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity) {
