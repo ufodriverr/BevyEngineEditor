@@ -7,7 +7,13 @@ What is being worked on and what comes next. Finished items move to
 
 ## Next
 - [ ] Prefab overrides: edits to objects inside an instance are lost today (the
-      Inspector warns); record them like Unity's overrides.
+      Inspector warns); record them like Unity's overrides, with Apply / Revert.
+- [ ] Quick open (Ctrl+P): jump to any asset, scene object, script fn or Rust
+      symbol by typing part of its name.
+- [ ] Code tab: completion for Rhai scripts (the editor's script API, component
+      names and their fields).
+- [ ] Script debugging: breakpoints and stepping in Rhai scripts while playing,
+      with the variables shown.
 
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`
