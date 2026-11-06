@@ -761,7 +761,7 @@ pub static METHODS: &[MethodSpec] = &[
                whether it runs now, and the plugins each one adds. Start here to understand an unfamiliar Bevy game, \
                then follow defined_at with editor.read_source. Rhai scripts are listed too: their fns, the components \
                they read / write, params, the messages they send and the scene objects that use them. Returns \
-               {groups: [{name, kind, at, doc, plugins_added, systems: [{name, schedule, writes, reads, filters, \
+               {groups: [{name, kind, at, doc, plugins_added, systems: [{name, module, schedule, writes, reads, filters, \
                commands, exclusive, running, defined_at, registered_at}]}], scripts: [{rel, file, fns, writes, reads, \
                params, does: [{what, line}], sends: [{to, message, line}], used_by}], group_count, system_count, build_ms}.",
         params_schema: schema!({
