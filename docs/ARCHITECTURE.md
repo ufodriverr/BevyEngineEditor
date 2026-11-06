@@ -254,6 +254,17 @@ closures that run after the UI pass with full world access; scene operations
 live in `ops.rs` / `project_ops.rs` / `prefab_ops.rs` and are shared by the UI
 and the remote API.
 
+**Commands** (`ui/commands.rs`): every editor command (Save, Undo, Play,
+tools, panels, debugger steps …) is one row of `COMMANDS`: a `Cmd`, a title,
+its keys and when the keys act (`Always` — also while typing, `Editing`, or
+`Plain` — single keys, not while flying the camera or while the game has the
+keys). `available` / `enabled` / `label` / `run` are one `match` each. The
+menus (`menu_item`), the toolbar's tooltips, the keyboard handler
+(`handle_keys`, longer modifier combos first because egui matches Ctrl+S while
+Shift is held too), the Ctrl+K command list (`palette`) and the Help window
+(`help_lines`) all read the table, so a new command is added in one place and
+its key shows up everywhere. Unit tests check that no key is bound twice.
+
 Viewport helpers (grid, selection boxes, light/camera icons) are Bevy gizmos on
 render layer 31, which only the editor camera sees. The ground grid and axis
 lines are retained gizmos (`GizmoAsset`s built once per grid spacing,

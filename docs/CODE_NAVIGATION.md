@@ -119,7 +119,8 @@ come last and types / plugins before functions, the query's exact case first. `>
 `a:` assets, `c:` code. ↑ / ↓ and Enter: an object is selected and framed, a code symbol opens in
 the Code tab at its line, a scene opens, a script or shader opens in the Code tab, any other asset
 is shown in the Inspector and the Assets panel. `editor.search` returns the same results
-(`quick_search.rs`; the asset list is cached for a few seconds).
+(`quick_search.rs`; the asset list is cached for a few seconds). Its commands
+come from the editor's command table (`ui/commands.rs`).
 
 ## Jump-to-source buttons
 

@@ -69,6 +69,10 @@ tests (`cargo test --workspace`) and the API smoke test
 - Prefab overrides for added and deleted objects inside an instance (saved,
   re-attached after load / undo / Stop / prefab reload, reverted, applied into
   the prefab file); undo restores shortened lists exactly.
+- One command table (`ui/commands.rs`): menus, toolbar tooltips, keyboard
+  shortcuts, the Ctrl+K command list and the Help window read the same rows
+  (title, keys, when they act, enabled-when, action); ~280 lines of repeated
+  handlers removed.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,

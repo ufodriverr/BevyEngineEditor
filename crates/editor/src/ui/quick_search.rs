@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use super::{Dialog, EditorTab, EditorUiState};
+use super::{EditorTab, EditorUiState};
 use crate::quick_search::{self, Hit, Kind, Target};
-use crate::state::{EditorState, Selection, ViewMode};
+use crate::state::Selection;
 
 #[derive(Default)]
 pub struct QuickSearchState {
@@ -16,6 +16,8 @@ pub struct QuickSearchState {
     query: String,
     shown_for: Option<String>,
     hits: Vec<Hit>,
+    /// The commands offered with `hits` (`Target::Command` indexes into it).
+    commands: Vec<super::commands::Cmd>,
     selected: usize,
     focus: bool,
 }
@@ -31,57 +33,6 @@ impl QuickSearchState {
         }
     }
 }
-
-#[derive(Clone, Copy, Debug)]
-enum Cmd {
-    PlayStop,
-    Pause,
-    Step,
-    Save,
-    SaveAs,
-    NewScene,
-    OpenScene,
-    Undo,
-    Redo,
-    Duplicate,
-    Delete,
-    Frame,
-    SelectAll,
-    Build,
-    ResetLayout,
-    SceneView,
-    GameView,
-    Tab(fn() -> EditorTab),
-}
-
-const COMMANDS: &[(&str, &str, Cmd)] = &[
-    ("Play / Stop", "Ctrl+P", Cmd::PlayStop),
-    ("Pause", "Ctrl+Shift+P", Cmd::Pause),
-    ("Step one frame", "", Cmd::Step),
-    ("Save Scene", "Ctrl+S", Cmd::Save),
-    ("Save Scene As…", "Ctrl+Shift+S", Cmd::SaveAs),
-    ("New Scene", "Ctrl+N", Cmd::NewScene),
-    ("Open Scene…", "Ctrl+O", Cmd::OpenScene),
-    ("Undo", "Ctrl+Z", Cmd::Undo),
-    ("Redo", "Ctrl+Y", Cmd::Redo),
-    ("Duplicate selection", "Ctrl+D", Cmd::Duplicate),
-    ("Delete selection", "Delete", Cmd::Delete),
-    ("Frame selection", "F", Cmd::Frame),
-    ("Select all", "Ctrl+A", Cmd::SelectAll),
-    ("Build Game…", "", Cmd::Build),
-    ("Reset Layout", "", Cmd::ResetLayout),
-    ("Scene view", "", Cmd::SceneView),
-    ("Game view", "", Cmd::GameView),
-    ("Show Hierarchy", "panel", Cmd::Tab(|| EditorTab::Hierarchy)),
-    ("Show Inspector", "panel", Cmd::Tab(|| EditorTab::Inspector)),
-    ("Show Assets", "panel", Cmd::Tab(|| EditorTab::Assets)),
-    ("Show Console", "panel", Cmd::Tab(|| EditorTab::Console)),
-    ("Show Systems", "panel", Cmd::Tab(|| EditorTab::Systems)),
-    ("Show Resources", "panel", Cmd::Tab(|| EditorTab::Resources)),
-    ("Show Profiler", "panel", Cmd::Tab(|| EditorTab::Profiler)),
-    ("Show Code", "panel", Cmd::Tab(|| EditorTab::Code)),
-    ("Show Code Map", "panel", Cmd::Tab(|| EditorTab::CodeMap)),
-];
 
 fn kind_icon(k: Kind) -> &'static str {
     match k {
@@ -99,8 +50,10 @@ pub fn show(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
     // Results follow the query (not rebuilt every frame).
     if s.search.shown_for.as_deref() != Some(s.search.query.as_str()) {
         let index = super::code::index(world);
-        let commands: Vec<(&str, &str)> = COMMANDS.iter().map(|(t, d, _)| (*t, *d)).collect();
+        let offered = super::commands::palette(ctx, world);
+        let commands: Vec<(&str, &str)> = offered.iter().map(|(_, t, k)| (t.as_str(), k.as_str())).collect();
         s.search.hits = quick_search::search(world, index.as_deref(), &s.search.query, &commands, None, 60);
+        s.search.commands = offered.iter().map(|(c, _, _)| *c).collect();
         s.search.shown_for = Some(s.search.query.clone());
         s.search.selected = 0;
     }
@@ -191,8 +144,8 @@ fn go(world: &mut World, s: &mut EditorUiState, hit: Hit) {
             s.queue(move |w| super::code::request_open(w, path, line as usize));
         }
         Target::Command(i) => {
-            if let Some((_, _, cmd)) = COMMANDS.get(i) {
-                run(world, s, *cmd);
+            if let Some(&cmd) = s.search.commands.get(i) {
+                super::commands::run(world, s, cmd);
             }
         }
     }
@@ -212,43 +165,5 @@ fn open_asset(world: &mut World, s: &mut EditorUiState, rel: String, path: PathB
         s.assets.current = PathBuf::from(rel.rsplit_once('/').map_or("", |(dir, _)| dir));
         s.open_tab(EditorTab::Assets);
         s.open_tab(EditorTab::Inspector);
-    }
-}
-
-fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
-    use crate::playmode;
-    use editor_runtime::SimulationState;
-    let standalone = world.resource::<EditorState>().mode.is_standalone();
-    match cmd {
-        Cmd::PlayStop => s.queue(|w| {
-            let r = if playmode::sim_state(w) == SimulationState::Editing { playmode::play(w) } else { playmode::stop(w) };
-            if let Err(e) = r {
-                crate::state::set_status(w, e);
-            }
-        }),
-        Cmd::Pause => s.queue(|w| {
-            let _ = playmode::pause(w);
-        }),
-        Cmd::Step => s.queue(|w| {
-            let _ = playmode::step(w);
-        }),
-        Cmd::Save => s.queue(super::save_scene_or_ask),
-        Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
-        Cmd::NewScene => s.queue(super::request_new_scene),
-        Cmd::OpenScene => s.dialog = Dialog::OpenScene,
-        Cmd::Undo => s.queue(|w| super::run_and_report(w, crate::history::undo)),
-        Cmd::Redo => s.queue(|w| super::run_and_report(w, crate::history::redo)),
-        Cmd::Duplicate => s.queue(super::duplicate_selection),
-        Cmd::Delete => s.queue(super::delete_selection),
-        Cmd::Frame => s.queue(super::frame_selection),
-        Cmd::SelectAll => s.queue(super::select_all),
-        Cmd::Build => s.dialog = Dialog::Build { status: String::new() },
-        Cmd::ResetLayout => {
-            s.dock = super::default_layout(standalone);
-            s.maximized = None;
-        }
-        Cmd::SceneView => world.resource_mut::<EditorState>().view = ViewMode::Scene,
-        Cmd::GameView => world.resource_mut::<EditorState>().view = ViewMode::Game,
-        Cmd::Tab(tab) => s.open_tab(tab()),
     }
 }

@@ -1,0 +1,380 @@
+//! Every editor command in one table ([`COMMANDS`]): the menus, the toolbar,
+//! the keyboard shortcuts, the Ctrl+K command list and the Help window all
+//! read it, so a command is named, bound and implemented once.
+
+use bevy::prelude::*;
+use bevy_egui::egui::{self, Key, KeyboardShortcut, Modifiers};
+use editor_runtime::SimulationState;
+
+use super::{Dialog, EditorTab, EditorUiState};
+use crate::history::History;
+use crate::playmode;
+use crate::state::{EditorState, GizmoTool, Selection, ViewMode};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    NewScene,
+    OpenScene,
+    Save,
+    SaveAs,
+    SetStartupScene,
+    BuildGame,
+    OpenProjectFolder,
+    Exit,
+    Undo,
+    Redo,
+    Duplicate,
+    Delete,
+    Frame,
+    SelectAll,
+    ClearSelection,
+    Rename,
+    Search,
+    PlayStop,
+    Pause,
+    Step,
+    ToolSelect,
+    ToolMove,
+    ToolRotate,
+    ToolScale,
+    ToggleSpace,
+    SceneView,
+    GameView,
+    ResetLayout,
+    ToggleEditor,
+    Panel(EditorTab),
+    DebugContinue,
+    DebugOver,
+    DebugInto,
+    DebugOut,
+}
+
+/// When a command's keys act.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum When {
+    /// Also while typing in a text field (Ctrl+K, the debugger's F-keys).
+    Always,
+    /// Not while a text field has the keyboard.
+    Editing,
+    /// Single keys: also not while flying the camera or while the game runs in
+    /// the Game view (there they belong to the game).
+    Plain,
+}
+
+pub struct Command {
+    pub cmd: Cmd,
+    pub title: &'static str,
+    /// The first one is shown in menus and tooltips.
+    pub keys: &'static [KeyboardShortcut],
+    pub when: When,
+    /// Listed in the Ctrl+K search.
+    pub palette: bool,
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+const CTRL: Modifiers = Modifiers::CTRL;
+const SHIFT: Modifiers = Modifiers::SHIFT;
+const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
+
+const fn k(m: Modifiers, key: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(m, key)
+}
+
+const fn c(cmd: Cmd, title: &'static str, keys: &'static [KeyboardShortcut], when: When) -> Command {
+    Command { cmd, title, keys, when, palette: true }
+}
+
+const fn hidden(cmd: Cmd, title: &'static str, keys: &'static [KeyboardShortcut], when: When) -> Command {
+    Command { cmd, title, keys, when, palette: false }
+}
+
+use When::{Always, Editing, Plain};
+
+pub const COMMANDS: &[Command] = &[
+    c(Cmd::NewScene, "New Scene", &[k(CTRL, Key::N)], Editing),
+    c(Cmd::OpenScene, "Open Scene…", &[k(CTRL, Key::O)], Editing),
+    c(Cmd::Save, "Save Scene", &[k(CTRL, Key::S)], Editing),
+    c(Cmd::SaveAs, "Save Scene As…", &[k(CTRL_SHIFT, Key::S)], Editing),
+    c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
+    c(Cmd::BuildGame, "Build Game…", &[], Editing),
+    c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
+    c(Cmd::Exit, "Exit", &[], Editing),
+    c(Cmd::Undo, "Undo", &[k(CTRL, Key::Z)], Editing),
+    c(Cmd::Redo, "Redo", &[k(CTRL, Key::Y), k(CTRL_SHIFT, Key::Z)], Editing),
+    c(Cmd::Duplicate, "Duplicate", &[k(CTRL, Key::D)], Editing),
+    c(Cmd::Delete, "Delete", &[k(NONE, Key::Delete)], Plain),
+    c(Cmd::Frame, "Frame Selected", &[k(NONE, Key::F)], Plain),
+    c(Cmd::SelectAll, "Select All", &[k(CTRL, Key::A)], Editing),
+    hidden(Cmd::ClearSelection, "Clear selection", &[k(NONE, Key::Escape)], Plain),
+    c(Cmd::Rename, "Rename", &[k(NONE, Key::F2)], Plain),
+    c(Cmd::Search, "Search…", &[k(CTRL, Key::K)], Always),
+    c(Cmd::PlayStop, "Play / Stop", &[k(CTRL, Key::P)], Editing),
+    c(Cmd::Pause, "Pause", &[k(CTRL_SHIFT, Key::P)], Editing),
+    c(Cmd::Step, "Step one frame", &[], Editing),
+    c(Cmd::ToolSelect, "Select tool", &[k(NONE, Key::Q)], Plain),
+    c(Cmd::ToolMove, "Move tool", &[k(NONE, Key::W)], Plain),
+    c(Cmd::ToolRotate, "Rotate tool", &[k(NONE, Key::E)], Plain),
+    c(Cmd::ToolScale, "Scale tool", &[k(NONE, Key::R)], Plain),
+    c(Cmd::ToggleSpace, "Local / global gizmo", &[k(NONE, Key::X)], Plain),
+    c(Cmd::SceneView, "Scene view", &[], Editing),
+    c(Cmd::GameView, "Game view", &[], Editing),
+    c(Cmd::ResetLayout, "Reset Layout", &[], Editing),
+    c(Cmd::ToggleEditor, "Hide / Show Editor", &[k(CTRL_SHIFT, Key::E)], Always),
+    c(Cmd::Panel(EditorTab::Scene), "Show Scene", &[], Editing),
+    c(Cmd::Panel(EditorTab::Hierarchy), "Show Hierarchy", &[], Editing),
+    c(Cmd::Panel(EditorTab::Inspector), "Show Inspector", &[], Editing),
+    c(Cmd::Panel(EditorTab::Assets), "Show Assets", &[], Editing),
+    c(Cmd::Panel(EditorTab::Console), "Show Console", &[], Editing),
+    c(Cmd::Panel(EditorTab::Systems), "Show Systems", &[], Editing),
+    c(Cmd::Panel(EditorTab::Resources), "Show Resources", &[], Editing),
+    c(Cmd::Panel(EditorTab::Profiler), "Show Profiler", &[], Editing),
+    c(Cmd::Panel(EditorTab::Code), "Show Code", &[], Editing),
+    c(Cmd::Panel(EditorTab::CodeMap), "Show Code Map", &[], Editing),
+    c(Cmd::DebugContinue, "Debugger: Continue", &[k(NONE, Key::F5)], Always),
+    c(Cmd::DebugOver, "Debugger: Step Over", &[k(NONE, Key::F10)], Always),
+    c(Cmd::DebugInto, "Debugger: Step Into", &[k(NONE, Key::F11)], Always),
+    c(Cmd::DebugOut, "Debugger: Step Out", &[k(SHIFT, Key::F11)], Always),
+];
+
+pub fn get(cmd: Cmd) -> &'static Command {
+    COMMANDS.iter().find(|c| c.cmd == cmd).expect("every Cmd is in COMMANDS")
+}
+
+/// "Ctrl+Shift+S" for the command's first key.
+pub fn key_text(ctx: &egui::Context, cmd: Cmd) -> Option<String> {
+    get(cmd).keys.first().map(|k| ctx.format_shortcut(k))
+}
+
+fn standalone(world: &World) -> bool {
+    world.resource::<EditorState>().mode.is_standalone()
+}
+
+fn debugging(cmd: Cmd) -> bool {
+    matches!(cmd, Cmd::DebugContinue | Cmd::DebugOver | Cmd::DebugInto | Cmd::DebugOut)
+}
+
+/// Whether the command exists right now (scene and play commands need a
+/// project of our own, debugger commands a breakpoint stop).
+pub fn available(world: &World, cmd: Cmd) -> bool {
+    match cmd {
+        Cmd::NewScene
+        | Cmd::OpenScene
+        | Cmd::Save
+        | Cmd::SaveAs
+        | Cmd::SetStartupScene
+        | Cmd::BuildGame
+        | Cmd::OpenProjectFolder
+        | Cmd::PlayStop => standalone(world),
+        c if debugging(c) => crate::script_debugger::is_debugging(world),
+        _ => true,
+    }
+}
+
+/// Whether it would do something now (menus grey it out otherwise).
+pub fn enabled(world: &World, cmd: Cmd) -> bool {
+    if !available(world, cmd) {
+        return false;
+    }
+    let editing = !standalone(world) || playmode::sim_state(world) == SimulationState::Editing;
+    let selection = !world.resource::<Selection>().entities.is_empty();
+    match cmd {
+        Cmd::Undo => editing && world.resource::<History>().can_undo(),
+        Cmd::Redo => editing && world.resource::<History>().can_redo(),
+        Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::Rename => selection,
+        Cmd::Pause => !standalone(world) || playmode::sim_state(world) != SimulationState::Editing,
+        Cmd::Step => {
+            if standalone(world) {
+                playmode::sim_state(world) == SimulationState::Paused
+            } else {
+                !playmode::is_running(world)
+            }
+        }
+        _ => true,
+    }
+}
+
+/// The title, with what Undo / Redo would undo.
+pub fn label(world: &World, cmd: Cmd) -> String {
+    let h = world.resource::<History>();
+    match cmd {
+        Cmd::Undo => h.undo_label().map(|l| format!("Undo {l}")).unwrap_or_else(|| "Undo".into()),
+        Cmd::Redo => h.redo_label().map(|l| format!("Redo {l}")).unwrap_or_else(|| "Redo".into()),
+        _ => get(cmd).title.to_string(),
+    }
+}
+
+pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
+    use crate::script_debugger::{DebugAction, act};
+    use editor_runtime::script_debug::StepAction;
+    let debug = |s: &mut EditorUiState, a: DebugAction| {
+        s.queue(move |w| {
+            let msg = act(w, a).unwrap_or_else(|e| e);
+            crate::state::set_status(w, msg);
+        })
+    };
+    let tool = |world: &mut World, t: GizmoTool| world.resource_mut::<EditorState>().tool = t;
+    match cmd {
+        Cmd::NewScene => s.queue(super::request_new_scene),
+        Cmd::OpenScene => s.dialog = Dialog::OpenScene,
+        Cmd::Save => s.queue(super::save_scene_or_ask),
+        Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
+        Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
+        Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
+        Cmd::OpenProjectFolder => {
+            if let Some(dir) = world.resource::<EditorState>().mode.project_dir().cloned() {
+                crate::project_ops::open_in_file_manager(&dir);
+            }
+        }
+        Cmd::Exit => s.queue(super::request_exit),
+        Cmd::Undo => s.queue(|w| super::run_and_report(w, crate::history::undo)),
+        Cmd::Redo => s.queue(|w| super::run_and_report(w, crate::history::redo)),
+        Cmd::Duplicate => s.queue(super::duplicate_selection),
+        Cmd::Delete => s.queue(super::delete_selection),
+        Cmd::Frame => s.queue(super::frame_selection),
+        Cmd::SelectAll => s.queue(super::select_all),
+        Cmd::ClearSelection => world.resource_mut::<Selection>().clear(),
+        Cmd::Rename => {
+            if let Some(e) = world.resource::<Selection>().primary() {
+                s.hierarchy.start_rename(world, e);
+                s.open_tab(EditorTab::Hierarchy);
+            }
+        }
+        Cmd::Search => s.search.toggle(),
+        Cmd::PlayStop => s.queue(|w| {
+            let r = if playmode::sim_state(w) == SimulationState::Editing { playmode::play(w) } else { playmode::stop(w) };
+            if let Err(e) = r {
+                crate::state::set_status(w, e);
+            }
+        }),
+        Cmd::Pause => s.queue(|w| {
+            let _ = playmode::pause(w);
+        }),
+        Cmd::Step => s.queue(|w| {
+            let _ = playmode::step(w);
+        }),
+        Cmd::ToolSelect => tool(world, GizmoTool::Select),
+        Cmd::ToolMove => tool(world, GizmoTool::Translate),
+        Cmd::ToolRotate => tool(world, GizmoTool::Rotate),
+        Cmd::ToolScale => tool(world, GizmoTool::Scale),
+        Cmd::ToggleSpace => {
+            let mut st = world.resource_mut::<EditorState>();
+            st.local_space = !st.local_space;
+        }
+        Cmd::SceneView => world.resource_mut::<EditorState>().view = ViewMode::Scene,
+        Cmd::GameView => world.resource_mut::<EditorState>().view = ViewMode::Game,
+        Cmd::ResetLayout => {
+            s.dock = super::default_layout(standalone(world));
+            s.maximized = None;
+        }
+        Cmd::ToggleEditor => s.queue(|w| {
+            let mut st = w.resource_mut::<EditorState>();
+            st.hidden = !st.hidden;
+        }),
+        Cmd::Panel(tab) => s.open_tab(tab),
+        Cmd::DebugContinue => debug(s, DebugAction::Continue),
+        Cmd::DebugOver => debug(s, DebugAction::Step(StepAction::Over)),
+        Cmd::DebugInto => debug(s, DebugAction::Step(StepAction::Into)),
+        Cmd::DebugOut => debug(s, DebugAction::Step(StepAction::Out)),
+    }
+}
+
+/// A menu entry for `cmd` (label, shortcut, greyed out when it can't run).
+pub fn menu_item(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
+    if !available(world, cmd) {
+        return;
+    }
+    let mut button = egui::Button::new(label(world, cmd));
+    if let Some(t) = key_text(ui.ctx(), cmd) {
+        button = button.shortcut_text(t);
+    }
+    if ui.add_enabled(enabled(world, cmd), button).clicked() {
+        run(world, s, cmd);
+    }
+}
+
+/// Tooltip text: "Save Scene (Ctrl+S)".
+pub fn tip(ctx: &egui::Context, cmd: Cmd) -> String {
+    match key_text(ctx, cmd) {
+        Some(k) => format!("{} ({k})", get(cmd).title),
+        None => get(cmd).title.to_string(),
+    }
+}
+
+fn modifier_count(m: Modifiers) -> u8 {
+    m.ctrl as u8 + m.shift as u8 + m.alt as u8 + m.command as u8 + m.mac_cmd as u8
+}
+
+/// Run the commands whose keys were pressed this frame.
+pub fn handle_keys(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
+    let pressed = |k: &KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(k));
+    // Works while the editor is hidden (it brings it back).
+    if get(Cmd::ToggleEditor).keys.iter().any(pressed) {
+        run(world, s, Cmd::ToggleEditor);
+    }
+    if world.resource::<EditorState>().hidden {
+        return;
+    }
+    let typing = ctx.egui_wants_keyboard_input();
+    let flying = world.query::<&crate::camera::EditorCamera>().iter(world).any(|c| c.drag.is_some());
+    let game_has_keys = standalone(world)
+        && playmode::sim_state(world) == SimulationState::Playing
+        && world.resource::<EditorState>().view == ViewMode::Game;
+    // egui matches Ctrl+S while Shift is held too: try the keys with more modifiers first.
+    let mut keys: Vec<(When, std::cmp::Reverse<u8>, KeyboardShortcut, Cmd)> = COMMANDS
+        .iter()
+        .filter(|c| c.cmd != Cmd::ToggleEditor)
+        .flat_map(|c| c.keys.iter().map(move |k| (c.when, std::cmp::Reverse(modifier_count(k.modifiers)), *k, c.cmd)))
+        .collect();
+    keys.sort_by_key(|(w, m, _, _)| (*w, *m));
+    for (when, _, key, cmd) in keys {
+        let blocked = match when {
+            When::Always => false,
+            When::Editing => typing,
+            When::Plain => typing || flying || game_has_keys,
+        };
+        if !blocked && available(world, cmd) && pressed(&key) {
+            run(world, s, cmd);
+        }
+    }
+}
+
+/// Help window lines for every command with keys.
+pub fn help_lines(ctx: &egui::Context) -> Vec<(String, &'static str)> {
+    COMMANDS
+        .iter()
+        .filter(|c| !c.keys.is_empty())
+        .map(|c| (c.keys.iter().map(|k| ctx.format_shortcut(k)).collect::<Vec<_>>().join(" / "), c.title))
+        .collect()
+}
+
+/// The commands the Ctrl+K search can offer now: (command, title, keys).
+pub fn palette(ctx: &egui::Context, world: &World) -> Vec<(Cmd, String, String)> {
+    COMMANDS
+        .iter()
+        .filter(|c| c.palette && available(world, c.cmd) && enabled(world, c.cmd))
+        .map(|c| (c.cmd, label(world, c.cmd), key_text(ctx, c.cmd).unwrap_or_default()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_belongs_to_one_command() {
+        let mut seen: Vec<(When, KeyboardShortcut)> = Vec::new();
+        for c in COMMANDS {
+            for k in c.keys {
+                assert!(!seen.iter().any(|(_, s)| s == k), "{:?} is bound twice", k);
+                seen.push((c.when, *k));
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_is_in_the_table_once() {
+        for (i, a) in COMMANDS.iter().enumerate() {
+            assert!(COMMANDS[i + 1..].iter().all(|b| b.cmd != a.cmd), "{:?} is listed twice", a.cmd);
+        }
+    }
+}
