@@ -4,6 +4,7 @@ use rand_chacha::ChaCha8Rng;
 use rand_core::{Rng as _, SeedableRng};
 
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect), reflect(opaque, Clone, Debug))]
 pub struct GameRng(ChaCha8Rng);
 
 impl GameRng {

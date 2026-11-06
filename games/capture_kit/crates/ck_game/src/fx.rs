@@ -11,10 +11,12 @@ use crate::player::Player;
 use crate::resources::{NodeKind, ResourceNode};
 
 /// Camera shake strength (0..1), read by `camera::follow`.
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Shake(pub f32);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct Spark {
     vel: Vec3,
     life: f32,
@@ -24,7 +26,8 @@ struct Spark {
 }
 
 /// A hit resource node: sways (trees) or shakes (rocks) for a moment.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct Wobble {
     t: f32,
     /// Horizontal direction the hit came from.
@@ -32,13 +35,16 @@ struct Wobble {
 }
 
 /// A node part's rest transform while it wobbles.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct WobbleBase(Transform);
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct HitMarker;
 
-#[derive(Resource, Debug)]
+#[derive(Resource, Debug, Reflect)]
+#[reflect(Resource)]
 struct FxAssets {
     mesh: Handle<Mesh>,
     hit: Handle<StandardMaterial>,
@@ -54,7 +60,8 @@ struct FxAssets {
 }
 
 /// Seconds left on the crosshair hit marker, and whether it was a knock-out.
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 struct Marker {
     t: f32,
     kill: bool,

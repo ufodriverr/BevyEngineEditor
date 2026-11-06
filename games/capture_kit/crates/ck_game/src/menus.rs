@@ -16,7 +16,7 @@ use crate::creatures::Creatures;
 use crate::player::{Health, Hunger, Player, Stamina};
 use crate::progress::Progress;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum Menu {
     None,
     Inventory,
@@ -34,7 +34,8 @@ pub enum Menu {
     Settings,
 }
 
-#[derive(Clone, Resource, Debug)]
+#[derive(Clone, Resource, Debug, Reflect)]
+#[reflect(Resource)]
 pub struct MenuState {
     pub menu: Menu,
     pub dirty: bool,
@@ -62,7 +63,7 @@ impl Default for MenuState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Reflect)]
 pub enum Action {
     Close,
     UseBag(usize),
@@ -111,10 +112,12 @@ pub enum Action {
     Quit,
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct MenuButton(pub Action);
 
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Clicks(pub Vec<Action>);
 
 pub struct MenusPlugin;

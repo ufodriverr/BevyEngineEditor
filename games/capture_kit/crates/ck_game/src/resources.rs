@@ -14,7 +14,7 @@ use crate::log::{GameLog, Say};
 use crate::player::Player;
 use crate::world::{LAKE, Layer, PLATEAU, SEA_LEVEL, Terrain};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum NodeKind {
     Tree,
     Rock,
@@ -77,7 +77,8 @@ impl Tool {
     }
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct ResourceNode {
     pub kind: NodeKind,
     pub hp: f32,
@@ -98,7 +99,8 @@ impl ResourceNode {
     }
 }
 
-#[derive(Resource, Debug)]
+#[derive(Resource, Debug, Reflect)]
+#[reflect(Resource)]
 pub struct WorldRng(pub GameRng);
 
 pub struct ResourcesPlugin;
@@ -118,7 +120,8 @@ fn node(db: &Db, kind: NodeKind) -> ResourceNode {
     ResourceNode { kind, hp, max_hp: hp, defense, steps: 0, batch, last_batch: last, respawn_at: None }
 }
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct NodeAssets {
     pub trunk: Handle<Mesh>,
     pub canopy: Handle<Mesh>,
@@ -238,7 +241,8 @@ pub fn spawn_node(commands: &mut Commands, a: &NodeAssets, db: &Db, kind: NodeKi
     }
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct BerryVisual;
 
 /// Rolls a batch into the player's bag, logging what arrived ("+3 Wood").

@@ -11,7 +11,8 @@ use crate::log::{GameLog, Say};
 use crate::player::Player;
 use crate::world::Terrain;
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct WorldItem {
     pub item: String,
     pub count: u32,
@@ -19,7 +20,8 @@ pub struct WorldItem {
     pub age: f32,
 }
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct DropAssets {
     pub mesh: Handle<Mesh>,
     pub mat: Handle<StandardMaterial>,

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// One slot's content. `durability` is set for items that have it (weapons, tools).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct Stack {
     pub item: String,
     pub count: u32,
@@ -27,6 +28,7 @@ pub trait ItemInfo {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
 pub struct Container {
     pub slots: Vec<Option<Stack>>,
 }

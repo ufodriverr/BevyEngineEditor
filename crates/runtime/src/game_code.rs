@@ -81,7 +81,8 @@ pub fn game_is_running(state: Option<Res<State<SimulationState>>>) -> bool {
 /// It is part of the editor's world like any other (Hierarchy, Inspector,
 /// undo, put back on Stop), but it isn't saved into scene files and opening
 /// another scene keeps it: the game's code makes it again on every run.
-#[derive(Component, Debug, Default, Clone, Copy)]
+#[derive(Component, Debug, Default, Clone, Copy, Reflect)]
+#[reflect(Component, Default)]
 pub struct GameSpawned;
 
 /// After the game's Startup systems: mark what they spawned (the editor opens

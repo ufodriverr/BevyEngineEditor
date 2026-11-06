@@ -6,7 +6,12 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
 
+[features]
+reflect = ["dep:bevy_reflect"]
+
 [dependencies]
+# The editor inspects these types (ck_game enables it).
+bevy_reflect = { version = "=0.19.1", optional = true }
 serde = { workspace = true }
 ron = { workspace = true }
 rand_core = "0.10"

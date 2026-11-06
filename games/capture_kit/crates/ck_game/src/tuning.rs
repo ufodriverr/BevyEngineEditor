@@ -3,7 +3,8 @@
 
 use bevy::prelude::*;
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct MoveTuning {
     pub walk_speed: f32,
     pub sprint_speed: f32,
@@ -48,14 +49,14 @@ pub struct MoveTuning {
     pub camera: CameraTuning,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Reflect)]
 pub struct CameraProfile {
     pub arm: f32,
     /// Camera offset from the arm's end (x back along the arm, y right, z up), metres.
     pub offset: Vec3,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Reflect)]
 pub struct CameraTuning {
     pub walking: CameraProfile,
     pub aiming: CameraProfile,

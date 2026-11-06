@@ -2324,6 +2324,7 @@ name = "ck_core"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bevy_reflect",
  "rand_chacha",
  "rand_core",
  "ron",

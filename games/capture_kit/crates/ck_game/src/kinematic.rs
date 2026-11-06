@@ -11,7 +11,7 @@ pub const SKIN: f32 = 0.02;
 /// Default walkable floor: normal y at least cos 50 degrees = 0.6428 (creatures use 45 degrees = 0.7071).
 pub const WALKABLE_COS: f32 = 0.6428;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub struct Capsule {
     pub radius: f32,
     /// Total half height including the hemispheres.
@@ -25,7 +25,8 @@ impl Capsule {
 }
 
 /// A kinematic character. `feet` is the bottom of the capsule.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Mover {
     pub feet: Vec3,
     pub vel: Vec3,

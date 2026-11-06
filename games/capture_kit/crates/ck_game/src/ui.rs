@@ -24,7 +24,8 @@ pub mod col {
 }
 
 /// Icon handles by id (item id, `build_<id>`, `work_<job>`, `stat_<x>`).
-#[derive(Resource, Debug, Default, Clone)]
+#[derive(Resource, Debug, Default, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct Icons(pub HashMap<String, Handle<Image>>);
 
 impl Icons {
@@ -75,7 +76,8 @@ fn load_icons(assets: Res<AssetServer>, mut icons: ResMut<Icons>) {
 }
 
 /// Buttons light up under the cursor (fill and frame), as the item slot's focus state.
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 pub struct Hoverable {
     pub base: Color,
     pub hover: Color,
@@ -93,19 +95,23 @@ fn hover(mut q: Query<(&Interaction, &Hoverable, &mut BackgroundColor, Option<&m
 }
 
 /// Hover text for a button: a title and body lines, shown in a panel beside the cursor.
-#[derive(Component, Debug, Clone, Default)]
+#[derive(Component, Debug, Clone, Default, Reflect)]
+#[reflect(Component)]
 pub struct Tooltip {
     pub title: String,
     pub body: String,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct TipPanel;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct TipTitle;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct TipBody;
 
 fn spawn_tip(mut commands: Commands) {
@@ -145,11 +151,13 @@ fn tooltip(windows: Query<&Window, With<bevy::window::PrimaryWindow>>, scale: Re
 }
 
 /// A scrollable list (mouse wheel over it). The offset is kept per key across menu rebuilds.
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 #[require(ScrollPosition, RelativeCursorPosition)]
 pub struct Scroll(pub u8);
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct ScrollMemory(pub HashMap<u8, f32>);
 
 fn scroll(mut wheel: MessageReader<bevy::input::mouse::MouseWheel>, mut mem: ResMut<ScrollMemory>, mut q: Query<(&Scroll, &RelativeCursorPosition, &mut ScrollPosition, &ComputedNode)>) {

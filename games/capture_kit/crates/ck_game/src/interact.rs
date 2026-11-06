@@ -9,7 +9,8 @@ use crate::input::PlayerInput;
 use crate::kinematic::Mover;
 use crate::player::Player;
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Interactable {
     pub prompt: String,
     pub radius: f32,
@@ -18,7 +19,8 @@ pub struct Interactable {
 #[derive(Message, Debug, Clone, Copy)]
 pub struct Interact(pub Entity);
 
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Focus(pub Option<(Entity, String)>);
 
 pub struct InteractPlugin;

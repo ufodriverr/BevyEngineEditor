@@ -11,16 +11,19 @@ use crate::log::{GameLog, Say};
 use crate::tuning::MoveTuning;
 use crate::world::{SEA_LEVEL, Terrain};
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct Player;
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Health {
     pub hp: f32,
     pub max: f32,
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Stamina {
     pub sp: f32,
     pub max: f32,
@@ -53,13 +56,14 @@ impl Stamina {
     }
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Hunger {
     pub value: f32,
     pub max: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub enum Mode {
     Ground,
     Air,
@@ -86,7 +90,8 @@ impl Mode {
     }
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Locomotion {
     pub mode: Mode,
     pub crouched: bool,

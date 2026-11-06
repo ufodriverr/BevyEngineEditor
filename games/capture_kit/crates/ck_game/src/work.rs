@@ -51,14 +51,15 @@ pub fn is_facility_work(kind: &str) -> bool {
 }
 
 /// A production building: every `need` work makes one `product`.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Producer {
     pub product: String,
     pub need: f32,
     pub work: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum FarmStage {
     Seeding,
     Watering,
@@ -79,7 +80,8 @@ impl FarmStage {
 }
 
 /// A field and its crop.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Farm {
     pub stage: FarmStage,
     pub work: f32,
@@ -114,14 +116,17 @@ pub fn farm_for(db: &Db, build_id: &str) -> Option<Farm> {
 }
 
 /// A Campfire / Smelter flame: shown while someone works the station.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct Flame;
 
 /// One plant on a field.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct Plant;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 struct Fruit;
 
 pub struct WorkPlugin;

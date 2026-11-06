@@ -36,10 +36,12 @@ fn cry_in(line: &str) -> &'static str {
 /// Sounds further than this from the player are not played.
 const HEAR_M: f32 = 40.0;
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
 struct Clips(HashMap<&'static str, Handle<AudioSource>>);
 
-#[derive(Clone, Resource, Default)]
+#[derive(Clone, Resource, Default, Reflect)]
+#[reflect(Resource)]
 struct Mixer {
     /// Log lines already turned into sounds (`GameLog::total`).
     seen: usize,

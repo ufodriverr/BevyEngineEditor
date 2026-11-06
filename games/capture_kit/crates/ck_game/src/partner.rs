@@ -16,7 +16,8 @@ use crate::creatures::{CreatureActor, Steer};
 use crate::player::Player;
 
 /// On the player while the shield is up.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct ShieldGuard {
     pub creature: Entity,
     pub facing: Vec3,
@@ -30,10 +31,12 @@ impl ShieldGuard {
 }
 
 /// On the companion while it is the shield.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct Shielding;
 
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct PartnerState {
     pub remaining: f32,
     pub cooldown: f32,

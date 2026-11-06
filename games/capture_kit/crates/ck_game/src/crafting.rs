@@ -14,7 +14,7 @@ use crate::log::{GameLog, Say};
 use crate::player::Player;
 use crate::progress::Progress;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Reflect)]
 pub struct Job {
     pub recipe: String,
     pub remaining: u32,
@@ -22,7 +22,8 @@ pub struct Job {
     pub need: f32,
 }
 
-#[derive(Component, Debug, Clone, Default)]
+#[derive(Component, Debug, Clone, Default, Reflect)]
+#[reflect(Component)]
 pub struct Station {
     pub queue: Vec<Job>,
     pub output: Vec<(String, u32)>,
@@ -59,7 +60,8 @@ pub fn creature_work_speed(db: &Db, species: &str, job: &str) -> f32 {
 /// Queues `n` of a recipe, taking the materials now. Returns a reason when it can't.
 /// Free crafting (sandbox cheat, F2): missing materials don't block crafting or building; what the bag has
 /// is still used. On by default in sandbox mode.
-#[derive(Resource, Debug, Clone, Copy)]
+#[derive(Resource, Debug, Clone, Copy, Reflect)]
+#[reflect(Resource)]
 pub struct FreeCraft(pub bool);
 
 pub fn queue(db: &Db, station: &mut Station, inv: &mut Inventory, recipe: &str, n: u32, free: bool) -> Result<(), String> {

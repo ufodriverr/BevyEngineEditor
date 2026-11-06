@@ -18,7 +18,7 @@ use crate::creatures::{AiState, Brain, CreatureActor, CreatureAssets, CreatureBo
 use crate::player::{Health, Locomotion, Player};
 use crate::world::Terrain;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum Stance {
     Default,
     Warlike,
@@ -43,7 +43,8 @@ impl Stance {
     }
 }
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct Party {
     pub selected: usize,
     pub active_id: Option<CreatureId>,
@@ -61,7 +62,8 @@ impl Default for Party {
 }
 
 /// The player's current fight: the last wild creature the player hit or was hit by (assist target).
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct PlayerBattle {
     pub target: Option<Entity>,
     pub until: f32,

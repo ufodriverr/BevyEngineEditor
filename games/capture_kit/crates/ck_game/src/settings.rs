@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 /// Window size when not fullscreen (also the hidden runs' size).
 pub const WINDOWED: (u32, u32) = (1600, 900);
 
-#[derive(Resource, Debug, Clone, Serialize, Deserialize)]
+#[derive(Resource, Debug, Clone, Serialize, Deserialize, Reflect)]
+#[reflect(Resource)]
 #[serde(default)]
 pub struct Settings {
     pub fullscreen: bool,

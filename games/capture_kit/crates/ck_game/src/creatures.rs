@@ -18,24 +18,26 @@ use crate::log::{GameLog, Say};
 use crate::player::{Health, Locomotion, Player};
 use crate::world::{Layer, SEA_LEVEL, Terrain};
 
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Creatures(pub Roster);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub enum Role {
     Wild { home: Vec2, spawner: usize },
     Companion,
     Worker,
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct CreatureActor {
     pub id: CreatureId,
     pub species: String,
     pub role: Role,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub enum AiState {
     Idle,
     Wander,
@@ -66,7 +68,8 @@ impl AiState {
     }
 }
 
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct Brain {
     pub state: AiState,
     pub timer: f32,
@@ -89,7 +92,8 @@ impl Brain {
 }
 
 /// What the AI wants the body to do this frame; `creature_move` applies it.
-#[derive(Component, Debug, Clone, Default)]
+#[derive(Component, Debug, Clone, Default, Reflect)]
+#[reflect(Component)]
 pub struct Steer {
     pub dir: Vec3,
     pub speed: f32,
@@ -139,7 +143,8 @@ fn avoid(sq: &SpatialQuery, m: &Mover, wish: Vec3, goal: Option<Vec3>, b: &mut B
 }
 
 /// Movement and perception numbers from the species row (m/s, metres).
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Reflect)]
+#[reflect(Component)]
 pub struct CreatureBody {
     pub walk: f32,
     pub run: f32,
@@ -152,7 +157,8 @@ pub struct CreatureBody {
 }
 
 /// Unit primitives for creature parts (radius / half extent 1) and each species' part materials.
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct CreatureAssets {
     pub ball: Handle<Mesh>,
     pub cube: Handle<Mesh>,
@@ -184,7 +190,7 @@ fn part_transform(p: &Part, r: f32, flip: bool) -> Transform {
 }
 
 /// A spot that keeps a herd of wild creatures alive (respawns them).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Reflect)]
 pub struct Spawner {
     pub species: String,
     pub center: Vec2,
@@ -195,14 +201,16 @@ pub struct Spawner {
     pub next_at: f32,
 }
 
-#[derive(Clone, Resource, Debug)]
+#[derive(Clone, Resource, Debug, Reflect)]
+#[reflect(Resource)]
 pub struct Spawners {
     pub list: Vec<Spawner>,
     pub rng: GameRng,
 }
 
 /// Game clock: hour of day from rules.ron `start_hour` and `time_scale` (game minutes per real minute).
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Reflect)]
+#[reflect(Resource)]
 pub struct WorldClock {
     pub minutes: f32,
     pub rate: f32,

@@ -23,7 +23,8 @@ pub enum Layer {
 }
 
 /// The terrain's heights, for queries that don't need a physics cast (spawning, water depth).
-#[derive(Resource, Debug)]
+#[derive(Resource, Debug, Reflect)]
+#[reflect(Resource)]
 pub struct Terrain {
     pub heights: Vec<f32>,
 }
@@ -114,7 +115,8 @@ impl Plugin for WorldPlugin {
     }
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct Sun;
 
 /// Visual day/night from the world clock (sun up 05:00-19:00, moonlight at night; the gameplay night is

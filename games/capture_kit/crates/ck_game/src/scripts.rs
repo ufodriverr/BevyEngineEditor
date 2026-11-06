@@ -871,7 +871,8 @@ fn slope_report(w: &mut World, label: &str) {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
 pub struct SlopeMark(pub Option<Vec3>);
 
 fn give_player(w: &mut World, item: &str, n: u32) {
@@ -1014,7 +1015,8 @@ fn steps_report(w: &mut World, label: &str) {
     w.resource_mut::<StepMark>().0 = n;
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
 pub struct StepMark(pub u32);
 
 fn report_menu(w: &mut World, when: &str) {
@@ -1231,7 +1233,8 @@ fn pebble_side_on(w: &mut World) {
     w.insert_resource(TurnTarget(t));
 }
 
-#[derive(Resource)]
+#[derive(Resource, Reflect)]
+#[reflect(Resource)]
 struct TurnTarget(Vec3);
 
 /// The angle between the player's facing and the pebble.

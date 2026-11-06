@@ -22,14 +22,16 @@ pub const THROW_SPEED: f32 = 24.0;
 pub const THROW_GRAVITY: f32 = 9.8;
 pub const SHAKE_TIME: f32 = 0.9;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct OrbBall {
     pub item: String,
     pub vel: Vec3,
     pub life: f32,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct CaptureAttempt {
     pub creature: Entity,
     pub p: f64,
@@ -39,11 +41,13 @@ pub struct CaptureAttempt {
 }
 
 /// The creature is inside an orb: hidden, frozen.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct InOrb;
 
 /// What the HUD shows while aiming an orb.
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct CapturePreview {
     pub aiming: bool,
     pub target: Option<(String, CaptureBreakdown, bool)>,

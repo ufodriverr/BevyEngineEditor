@@ -19,16 +19,19 @@ use crate::creatures::{CreatureActor, Creatures, Role, Steer, WorldClock};
 use crate::player::{Health, Player};
 
 /// A bed. The player's (`creature: false`) skips the night; creature beds are where camp creatures sleep.
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 pub struct Bed {
     pub creature: bool,
 }
 
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 pub struct RepairBench;
 
 /// The Job Board: opens Job Priorities and the Assignment Board.
-#[derive(Component, Debug, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
 pub struct PriorityBoard;
 
 /// Next value when a priority cell is clicked. Everything starts at the least important (5), so one click
@@ -91,7 +94,8 @@ pub fn check_fixed(db: &Db, species: &str, b: &Building, blueprint: bool, ranch:
 
 /// The camp creature being carried, and a short pause after putting one down (the F release that follows must
 /// not open the station's menu).
-#[derive(Clone, Resource, Debug, Default)]
+#[derive(Clone, Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Carry {
     pub creature: Option<Entity>,
     pub cooldown: f32,

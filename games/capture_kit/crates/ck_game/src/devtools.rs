@@ -7,7 +7,8 @@ use bevy::time::TimeUpdateStrategy;
 
 use crate::input::{InputSource, PlayerInput};
 
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, Reflect)]
+#[reflect(Resource)]
 pub struct DevArgs {
     pub screenshot: Option<String>,
     pub frames: u32,
@@ -48,7 +49,7 @@ impl DevArgs {
 }
 
 /// One scripted step: hold this input for `secs`, then optionally screenshot / check.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Reflect)]
 pub struct Step {
     pub secs: f32,
     pub input: PlayerInput,
@@ -59,10 +60,12 @@ pub struct Step {
     pub shot: Option<&'static str>,
     pub label: &'static str,
     /// Run arbitrary world setup before the step.
+    #[reflect(ignore)]
     pub setup: Option<fn(&mut World)>,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Script {
     pub name: String,
     pub steps: Vec<Step>,
