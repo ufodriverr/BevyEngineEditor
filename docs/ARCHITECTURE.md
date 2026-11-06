@@ -6,8 +6,8 @@ Bevy Engine Editor is a Unity-like editor for **Bevy 0.19.1** built with egui
 
 | Mode | How | What it does |
 |------|-----|--------------|
-| **Standalone** | `bevy-editor --project <dir>` | Unity-style scene authoring for a project folder: hierarchy, inspector, gizmos, assets, play mode, undo, build. |
-| **Attached** | `app.add_plugins(editor::EditorPlugin::attached())` in any Bevy 0.19 game | Opens a second window with the editor UI over the game's live world: hierarchy, inspector, systems, resources, free camera, pause/step. |
+| **Standalone** | `bevy-editor --project <dir>` | Unity-style scene authoring for a project folder: hierarchy, inspector, gizmos, assets, prefabs, play mode, undo, build. |
+| **Attached** | `app.add_plugins(editor::EditorPlugin::attached())` in any Bevy 0.19 game | Opens a second window with the editor UI over the game's live world: hierarchy, inspector, systems, resources, profiler, free camera, pause/step. `crates/attach_demo` is a tiny example game (`attach-demo --editor`). |
 
 In both modes the editor serves a JSON-RPC API (Bevy Remote Protocol + `editor.*`
 methods) on `http://127.0.0.1:15702`, so an LLM can drive it
@@ -17,38 +17,72 @@ methods) on `http://127.0.0.1:15702`, so an LLM can drive it
 
 ```
 crates/
-  runtime/     editor_runtime   Scene components, sync systems, scene IO, play state, behaviours.
-                                Used by the editor, the player and any game that loads editor scenes.
-  editor/      editor           The editor library (EditorPlugin): UI, camera, picking, gizmos,
-                                undo, play mode, remote API. Minimal Bevy features so it can be
-                                added to games with a slimmed-down Bevy.
-  editor_app/  bevy-editor      The standalone editor executable (full Bevy features).
-  player/      bevy-player      Runs a project's startup scene without the editor (used by Build).
-  api_spec/    editor_api_spec  The editor.* method list + JSON schemas (shared with the MCP server).
-  mcp/         bevy-editor-mcp  MCP server (stdio) that exposes the editor API as tools for Claude.
+  runtime/       editor_runtime    Scene components, sync systems, scene IO, prefabs, play state,
+                                   built-in behaviours. Lean: no editor or UI code.
+  scripting/     editor_scripting  Rhai scripts (Script component, hot reload, ScriptEvent messages).
+  shaders/       editor_shaders    ShaderMaterial: per-entity WGSL files with hot reload.
+  gameplay/      editor_gameplay   Audio, glTF animation, camera effects, HUD text, particles,
+                                   lifetimes and spawners.
+  physics/       editor_physics    avian3d rigid bodies and colliders (simulated only while playing).
+  game_plugins/  game_plugins      GamePlugins: every runtime feature plugin above, one line each.
+                                   The editor app and the player both add it, so Play == built game.
+  editor/        editor            The editor library (EditorPlugin): UI, camera, picking, gizmos,
+                                   undo, play mode, prefabs, profiler, remote API. Minimal Bevy
+                                   features so it can be attached to games.
+  editor_app/    bevy-editor       The standalone editor executable (full Bevy features).
+  player/        bevy-player       Runs a project's startup scene without the editor (used by Build).
+  api_spec/      editor_api_spec   The editor.* method list + JSON schemas (shared with the MCP server).
+  mcp/           bevy-editor-mcp   MCP server (stdio) + CLI that exposes the editor API to Claude.
+  attach_demo/   attach-demo       Example "existing game" for attached mode.
 ```
+
+Dependency direction: feature crates depend on `editor_runtime` only;
+`game_plugins` depends on the feature crates; the editor depends on the runtime
+(and on feature crates only for small editor integrations such as "Apply
+shader"). Nothing depends on the editor except the editor app, so games and the
+player never pull in egui.
+
+Adding a feature: make a crate with one `Plugin`, register its saved components
+with `app.register_scene_component::<T>("Category")`, keep them pure data
+(no handles), derive runtime components in sync systems, run gameplay systems
+only in `SimulationState::Playing`, and add one line to `GamePlugins`.
 
 ## Scenes
 
 A scene is plain entities. The editor saves only *scene components* (an
 allow-list in `SceneComponentRegistry`): `Name`, `Transform`, `Visibility`,
-`ChildOf`, the light components, and the editor's authoring components:
+`ChildOf`, the light components, and the authoring components:
 
 | Component | Becomes at runtime |
 |-----------|--------------------|
 | `MeshPrimitive` (Cube, Sphere, Plane, …) | `Mesh3d` (shared per shape) |
 | `MaterialSpec` (color, metallic, roughness, emissive, texture…) | `MeshMaterial3d<StandardMaterial>` (one per entity) |
+| `ShaderMaterial` (WGSL file + parameters) | a custom `Material` specialized per shader file |
 | `GltfModel { path, scene }` | `WorldAssetRoot` (glTF scene instance as children) |
-| `GameCamera` | `Camera3d` + `Projection` (active only while playing) |
+| `Prefab { path }` | `DynamicWorldRoot` (another scene file instanced as children) |
+| `GameCamera`, `CameraEffects` | `Camera3d` + `Projection` (+ HDR, bloom, fog…), active only while playing |
 | `Environment` | `ClearColor` + `GlobalAmbientLight` resources |
-| `Rotator`, `Oscillator`, `Mover`, `KeyboardController`, `FollowTarget` | Built-in behaviours, run in Play mode |
+| `Rotator`, `Oscillator`, `Mover`, `KeyboardController`, `FollowTarget`, `Script`, audio, particles, … | Behaviours that run in Play mode |
 
-Runtime-only components are derived by the systems in `runtime/src/sync.rs`, so
-scene files stay small and readable (Bevy's `.scn.ron` dynamic-world format).
-Games add their own components with `app.register_scene_component::<T>("Category")`.
+The full list with every field is in [COMPONENTS.md](COMPONENTS.md).
+Runtime-only components are derived by sync systems, so scene files stay small
+and readable (Bevy's `.scn.ron` dynamic-world format).
 
 `Children` is not saved; `ChildOf` is, and children are rebuilt in file order.
-Children of a `GltfModel` entity are generated, never saved.
+Children of a `GltfModel` or `Prefab` entity are generated from their file and
+never saved with the containing scene (`runtime::is_instance_root`).
+
+### Prefabs
+
+A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸
+right-click ▸ *Save as Prefab* writes the subtree (root at identity transform)
+and replaces it with an instance; dropping a `.scn.ron` from the Assets panel
+into the Scene view instances it. Editing the prefab file (open it like any
+scene) updates every instance through Bevy's asset hot reload. *Unpack* turns an
+instance's children into ordinary scene objects. A prefab that contains itself
+is detected and not spawned. Bevy's scene spawner writes `ChildOf` without
+relationship hooks, so `runtime::sync::repair_child_links` re-links newly
+spawned children (it only looks at `Added<ChildOf>`).
 
 ## Undo, Play mode
 
@@ -57,8 +91,13 @@ Children of a `GltfModel` entity are generated, never saved.
   exist (`runtime/src/scene.rs::restore_snapshot`), so selections and the LLM's
   entity ids survive undo.
 * **Play** snapshots the scene and switches `SimulationState` to `Playing`;
-  **Stop** restores the snapshot and removes components that were added while
-  playing (`editor/src/playmode.rs`). Attached mode only pauses virtual time.
+  **Stop** restores the snapshot, removes components that were added while
+  playing, and respawns glTF models and prefab instances from their files
+  (`editor/src/playmode.rs`). Runtime state can therefore live in components.
+  Attached mode only pauses virtual time.
+* Camera `is_active` changes only in `Update` or earlier: changing it in
+  `PostUpdate` (after Bevy built the directional-light cascades) crashes the
+  renderer.
 
 ## UI
 
@@ -68,7 +107,29 @@ The primary egui context lives on a dedicated full-window `Camera2d`
 Scene tab's rect via `Camera::viewport` (`camera::update_viewports`, ordered
 after egui's pass and before camera updates). UI code queues `UiAction`
 closures that run after the UI pass with full world access; scene operations
-live in `ops.rs` / `project_ops.rs` and are shared by the UI and the remote API.
+live in `ops.rs` / `project_ops.rs` / `prefab_ops.rs` and are shared by the UI
+and the remote API.
 
 Viewport helpers (grid, selection boxes, light/camera icons) are Bevy gizmos on
 render layer 31, which only the editor camera sees.
+
+## Performance
+
+* The hierarchy is virtualized (only visible rows are built) and caches its root
+  list and search results; the console caches its filtered rows and only
+  rebuilds when the log version changes; world statistics refresh twice a second.
+* Sync systems use change detection (`Changed<T>`), meshes are shared per shape.
+* When the window is unfocused the editor redraws reactively (50 ms), so the API
+  keeps answering without burning a core.
+* **Profiler tab**: `editor/src/profiler.rs` inserts a marker schedule after
+  every schedule in `MainScheduleOrder` and shows the CPU time of First,
+  PreUpdate, Update, PostUpdate, … per frame, the "waiting" time (render
+  back-pressure, vsync), the editor UI's own cost, entity/archetype/asset counts
+  and process CPU and memory. Use it on attached games to see where frames go.
+
+## Building
+
+Always build the whole workspace (`cargo build --workspace`, alias `cargo b`):
+building one package alone resolves a different Bevy feature set and rebuilds
+Bevy. Dependencies are compiled at opt-level 3 even in dev builds; our crates at
+opt-level 1 for fast iteration. Use `--release` for real performance numbers.
