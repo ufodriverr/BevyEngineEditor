@@ -27,6 +27,7 @@ pub mod remote_core;
 pub mod remote_world;
 pub mod scene_watch;
 pub mod session;
+pub mod system_profiler;
 pub mod source_index;
 pub mod state;
 pub mod ui;
@@ -172,7 +173,8 @@ impl Plugin for EditorPlugin {
             EditorMode::Attached => source_index::attached_roots(&self.source_dirs),
         };
         app.insert_resource(source_index::SourceIndexer::start(source_roots))
-            .init_resource::<ui::code::CodeNavRequest>();
+            .init_resource::<ui::code::CodeNavRequest>()
+            .init_resource::<system_profiler::SystemTimes>();
 
         app.insert_resource(EditorOverlay(self.overlay && !standalone));
         app.insert_resource(EditorState::new(self.mode.clone()))
@@ -217,6 +219,7 @@ impl Plugin for EditorPlugin {
                 remote_core::cleanup_screenshot_jobs,
                 project_ops::apply_pending_frame_scene,
                 session::save_session,
+                system_profiler::collect_system_times,
                 scene_watch::watch_scene_file.run_if(|s: Res<EditorState>| s.mode.is_standalone()),
             ),
         )

@@ -60,6 +60,10 @@ fn refresh_stats(world: &mut World, stats: &mut WorldStats) {
 
 pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     refresh_stats(world, &mut s.profiler_stats);
+    // Per-system timing stays on while this tab is drawn.
+    crate::system_profiler::keep_alive(world, 1.5);
+    let systems = world.resource::<crate::system_profiler::SystemTimes>().top(30);
+    let index = super::code::index(world);
     if s.profiler_stats.time != s.profiler_passes_time {
         s.profiler_passes_time = s.profiler_stats.time;
         s.profiler_passes = crate::profiler::render_pass_timings(world);
@@ -123,6 +127,9 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
             "Waiting = time outside the main schedule: rendering back-pressure (the render world runs in \
              parallel), vsync and window events. Mostly waiting means the GPU or vsync limits the frame rate.",
         );
+
+        ui.add_space(6.0);
+        systems_ui(ui, &systems, index.as_deref(), s);
 
         ui.add_space(6.0);
         render_passes_ui(ui, &s.profiler_passes);
@@ -226,6 +233,72 @@ fn frame_graph(ui: &mut egui::Ui, frame: &std::collections::VecDeque<f32>, cpu: 
             ));
         }
     }
+}
+
+/// The most expensive systems, with links to their code.
+fn systems_ui(
+    ui: &mut egui::Ui,
+    rows: &[crate::system_profiler::SystemRow],
+    index: Option<&crate::source_index::SourceIndex>,
+    s: &mut EditorUiState,
+) {
+    ui.strong("Systems (smoothed ms per frame, all runs)");
+    if !crate::system_profiler::SystemTimes::available() {
+        ui.weak("No per-system data: this app's Bevy is built without its `trace` feature.");
+        return;
+    }
+    if rows.is_empty() {
+        ui.weak("Collecting…");
+        return;
+    }
+    let total: f32 = rows.iter().filter(|r| !r.runs_others).map(|r| r.avg_ms).sum();
+    egui::Grid::new("system_times").num_columns(5).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+        ui.weak("system");
+        ui.weak("avg ms");
+        ui.weak("peak ms (1 s)");
+        ui.weak("runs");
+        ui.weak("");
+        ui.end_row();
+        for r in rows {
+            let short = short_system_name(&r.name);
+            ui.horizontal(|ui| {
+                // Jump to the system's fn in the Code tab.
+                if let Some(index) = index
+                    && let Some(f) = index.find_fn(&r.name)
+                {
+                    let (path, line) = (index.file(f).path.clone(), f.line as usize);
+                    if ui.small_button("📄").on_hover_text(format!("{}:{line}", index.file(f).rel)).clicked() {
+                        s.queue(move |w| super::code::request_open(w, path, line));
+                    }
+                }
+                if r.runs_others {
+                    ui.weak(format!("⤷ {short}"))
+                        .on_hover_text(format!("{}\nRuns a schedule: its time includes the systems it runs.", r.name));
+                } else {
+                    ui.label(short).on_hover_text(&r.name);
+                }
+            });
+            ui.monospace(format!("{:7.3}", r.avg_ms));
+            ui.monospace(format!("{:7.3}", r.peak_ms));
+            ui.monospace(r.runs.to_string());
+            if r.runs_others {
+                ui.weak("includes others");
+            } else {
+                let frac = if total > 0.0 { (r.avg_ms / total).clamp(0.0, 1.0) } else { 0.0 };
+                ui.add(egui::ProgressBar::new(frac).desired_width(120.0));
+            }
+            ui.end_row();
+        }
+    });
+    ui.weak("Bars: share of the listed systems. ⤷ rows run whole schedules (render world, fixed timestep…), so their time contains other rows. Includes render-world systems; timing runs only while this tab is open.");
+}
+
+/// `crate::module::fn` -> `module::fn` (generic arguments dropped).
+fn short_system_name(name: &str) -> String {
+    let base = name.split('<').next().unwrap_or(name);
+    let parts: Vec<&str> = base.split("::").collect();
+    let n = parts.len();
+    if n >= 2 { format!("{}::{}", parts[n - 2], parts[n - 1]) } else { base.to_string() }
 }
 
 fn render_passes_ui(ui: &mut egui::Ui, passes: &[crate::profiler::RenderPassTiming]) {

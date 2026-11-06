@@ -48,7 +48,8 @@ with jump-to-definition. This page is the recipe, plus notes for the games in
    draws the editor inside the game window and keeps the full frame rate (on
    Windows two windows halve it). Ctrl+Shift+E hides the panels.
 
-4. Optional: capture the game's logs in the editor Console with
+4. Optional (recommended): the game's logs in the editor Console, and per-system
+   timings in the Profiler, need the editor's tracing layer:
    `LogPlugin { custom_layer: editor::log_capture::capture_layer, .. }`.
 
 Components show editable fields only if they `#[derive(Reflect)]` with
@@ -57,7 +58,8 @@ the 📄 button jumps to their definition in the Code tab.
 
 What you get: Hierarchy (all entities, labelled by their most telling
 component), Inspector, Systems (every schedule in run order, with links to the
-`fn` and to its `add_systems` line), Resources, States, Profiler (time per
+`fn` and to its `add_systems` line), Resources, States, Profiler (cost of each
+system, with jump-to-code; the editor turns on Bevy's `trace` feature for this, time per
 schedule, render passes on the GPU), Code (symbol search across the game's
 workspace), pause/step of the game's virtual time, a free fly camera, and the
 LLM API (`bevy-editor-mcp`), so Claude can inspect the running game too.

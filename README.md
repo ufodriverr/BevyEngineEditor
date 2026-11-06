@@ -24,7 +24,7 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`.
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
   scene file; instances update when the prefab changes, and can be unpacked.
-* **Profiler** – per-phase frame timings (First, PreUpdate, Update, PostUpdate,
+* **Profiler** – the most expensive systems (with jump-to-code), per-phase frame timings (First, PreUpdate, Update, PostUpdate,
   render wait), editor UI cost, entity/asset counts, CPU and memory.
 * **Physics** – Unity-style `RigidBody3d`, `Collider3d` and
   `CharacterController3d` powered by avian3d, collider gizmos, and physics in

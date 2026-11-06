@@ -259,6 +259,27 @@ pub fn m_redo(world: &mut World, _params: Option<Value>) -> Result<Value, String
 }
 
 pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    // Per-system timing runs while someone looks; an API call keeps it on for 10 s.
+    let was_on = world.resource::<crate::system_profiler::SystemTimes>().is_on();
+    crate::system_profiler::keep_alive(world, 10.0);
+    let round3 = |v: f32| (v * 1000.0).round() / 1000.0;
+    let systems: Vec<Value> = world
+        .resource::<crate::system_profiler::SystemTimes>()
+        .top(25)
+        .into_iter()
+        .map(|r| {
+            json!({ "system": r.name, "avg_ms": round3(r.avg_ms), "peak_ms": round3(r.peak_ms), "runs": r.runs,
+                    "includes_other_systems": r.runs_others })
+        })
+        .collect();
+    let systems_note = if !crate::system_profiler::SystemTimes::available() {
+        "no system spans: the app's Bevy is built without its `trace` feature"
+    } else if !was_on {
+        "per-system timing just switched on; call again in a second"
+    } else {
+        "smoothed ms per frame per system (all its runs), most expensive first; includes render-world systems; \
+         rows with includes_other_systems run a schedule and their time contains the systems they run"
+    };
     let entities = world.entities().count_spawned();
     let archetypes = world.archetypes().len();
     let meshes = world.get_resource::<Assets<Mesh>>().map_or(0, |a| a.len());
@@ -285,6 +306,8 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "render_passes": crate::profiler::render_pass_timings(world).iter().take(20).map(|t| json!({
             "pass": t.pass, "gpu_ms": t.gpu_ms.map(|v| (v * 1000.0).round() / 1000.0), "cpu_ms": t.cpu_ms.map(|v| (v * 1000.0).round() / 1000.0),
         })).collect::<Vec<_>>(),
+        "systems": systems,
+        "systems_note": systems_note,
         "debug_build": cfg!(debug_assertions),
         "world": { "entities": entities, "archetypes": archetypes, "meshes": meshes, "standard_materials": materials, "images": images },
     }))
