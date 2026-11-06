@@ -85,7 +85,13 @@ A game's architecture at a glance, built from the index in ~40 ms (dmon: 125 sys
   (`&mut World`). Click a type to show every system that uses it.
 - **Running:** a green dot marks systems that are in a schedule right now (attached to a running
   game, or the editor's own app); *Running only* hides the rest.
-- The filter matches plugin, system, schedule and type names.
+- **Scripts:** every `.rhai` file with the objects in the open scene that use it (click one to
+  select it), its fns (callbacks in bold), the components it reads / writes (`get` / `has_component`
+  / `set` / `add` / `remove("T")`, `this.position` / `rotation` / `scale` = Transform, `this.color` =
+  MaterialSpec, `set_text` = HudText, `emit` = ParticleEmitter), its `param(..)`s, what else it does
+  (`plays "audio/coin.ogg"`, `spawns "cube"`, `finds "Sparkle"`, `destroys objects`) and the
+  messages it sends (`"hello" to Ball`, `"game_over" to everyone`).
+- The filter matches plugin, system, schedule and type names, and script names, data, messages and objects.
 
 A registration's system is resolved with its written module path (`model_view::turn` must live in a
 module ending in `model_view`), preferring the registration's own file, module and crate, so a

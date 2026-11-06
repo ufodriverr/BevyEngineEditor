@@ -79,8 +79,41 @@ pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, Str
             break;
         }
     }
+    let users = crate::project_ops::script_users(world);
+    let mut scripts = Vec::new();
+    for sc in &map.scripts {
+        let file = &index.files[sc.file as usize];
+        let full = file.path.to_string_lossy().replace('\\', "/");
+        let used_by: Vec<String> = users
+            .iter()
+            .filter(|(k, _)| full.ends_with(&format!("/{k}")))
+            .flat_map(|(_, v)| v.iter().map(|(_, n)| n.clone()))
+            .collect();
+        let pick = |a: Access| sc.types.iter().filter(|(_, x, _)| *x == a).map(|(t, _, _)| t.clone()).collect::<Vec<_>>();
+        let hit = filter.as_ref().is_none_or(|f| {
+            file.rel.to_lowercase().contains(f)
+                || sc.types.iter().any(|(t, _, _)| t.to_lowercase().contains(f))
+                || sc.sends.iter().any(|(t, m, _)| t.to_lowercase().contains(f) || m.to_lowercase().contains(f))
+                || used_by.iter().any(|n| n.to_lowercase().contains(f))
+        });
+        if !hit {
+            continue;
+        }
+        scripts.push(json!({
+            "rel": file.rel,
+            "file": file.path.display().to_string(),
+            "fns": sc.callbacks.iter().map(|(n, l)| json!({"name": n, "line": l})).collect::<Vec<_>>(),
+            "writes": pick(Access::Write),
+            "reads": pick(Access::Read),
+            "params": sc.params,
+            "does": sc.actions.iter().map(|(a, l)| json!({"what": a, "line": l})).collect::<Vec<_>>(),
+            "sends": sc.sends.iter().map(|(t, m, l)| json!({"to": t, "message": m, "line": l})).collect::<Vec<_>>(),
+            "used_by": used_by,
+        }));
+    }
     Ok(json!({
         "groups": groups,
+        "scripts": scripts,
         "group_count": map.groups.len(),
         "system_count": map.system_count,
         "build_ms": map.build_ms,
