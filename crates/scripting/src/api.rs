@@ -30,8 +30,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     // Scene
     ("find", &["name"]),
     ("find_all", &["name_prefix"]),
-    ("spawn", &["kind_or_model"]),
-    ("spawn", &["kind_or_model", "position"]),
+    ("instantiate", &["kind_or_path"]),
+    ("instantiate", &["kind_or_path", "position"]),
     ("destroy", &["entity"]),
     ("param", &["name", "default"]),
     // Messages and game events
@@ -95,7 +95,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     // Scene
     ("find", "The first entity with this name, or () when there is none."),
     ("find_all", "An array of the entities whose name starts with the prefix."),
-    ("spawn", "Spawn a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position. Returns the entity."),
+    ("instantiate", "Create a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position; like Unity's Instantiate. Returns the entity (`spawn` is a reserved word in Rhai)."),
     ("destroy", "Despawn an entity at the end of the frame."),
     ("param", "A parameter with a default, shown and edited in the Inspector (Script > params), e.g. let speed = param(\"speed\", 3.0)."),
     // Messages and game events
@@ -550,8 +550,9 @@ impl ScriptHost {
                 ScriptEntity { id }
             };
             let s2 = spawn.clone();
-            engine.register_fn("spawn", move |kind: &str, pos: Vec3| s2(kind, pos));
-            engine.register_fn("spawn", move |kind: &str| spawn(kind, Vec3::ZERO));
+            // `spawn` is a reserved keyword in Rhai, so scripts could never call it by that name.
+            engine.register_fn("instantiate", move |kind: &str, pos: Vec3| s2(kind, pos));
+            engine.register_fn("instantiate", move |kind: &str| spawn(kind, Vec3::ZERO));
             let c2 = c.clone();
             engine.register_fn("destroy", move |e: ScriptEntity| {
                 let mut g = lock(&c2);

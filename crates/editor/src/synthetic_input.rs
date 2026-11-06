@@ -152,7 +152,9 @@ pub fn type_text(text: &str) -> Vec<Frame> {
 }
 
 /// One key (`Enter`, `Escape`, `F5`, `S`…) with modifiers held.
-pub fn press_key(code: KeyCode, key: Key, modifiers: &[(KeyCode, Key)]) -> Vec<Frame> {
+/// Press and release a key; `hold` frames between the two keep it down (a
+/// game sees `key_pressed` for that long, e.g. W to walk).
+pub fn press_key(code: KeyCode, key: Key, modifiers: &[(KeyCode, Key)], hold: usize) -> Vec<Frame> {
     let mut frames = Vec::new();
     if !modifiers.is_empty() {
         frames.push(modifiers.iter().map(|(c, k)| key_event(*c, k.clone(), None, true)).collect());
@@ -163,6 +165,7 @@ pub fn press_key(code: KeyCode, key: Key, modifiers: &[(KeyCode, Key)]) -> Vec<F
         _ => None,
     };
     frames.push(vec![key_event(code, key.clone(), text, true)]);
+    frames.extend(std::iter::repeat_n(Vec::new(), hold));
     frames.push(vec![key_event(code, key, None, false)]);
     if !modifiers.is_empty() {
         frames.push(modifiers.iter().map(|(c, k)| key_event(*c, k.clone(), None, false)).collect());
@@ -340,7 +343,7 @@ mod tests {
         assert_eq!(t.len(), 4);
         assert!(matches!(&t[0][0], Synth::Key { code: KeyCode::KeyH, text: Some(s), pressed: true, .. } if s == "H"));
         // Ctrl+S does not type an "s".
-        let k = press_key(KeyCode::KeyS, Key::Character("s".into()), &[parse_modifier("ctrl").unwrap()]);
+        let k = press_key(KeyCode::KeyS, Key::Character("s".into()), &[parse_modifier("ctrl").unwrap()], 0);
         assert!(matches!(&k[1][0], Synth::Key { text: None, pressed: true, .. }));
     }
 }

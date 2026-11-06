@@ -429,5 +429,22 @@ mod api_tests {
             assert!(doc.ends_with('.') && !doc.contains("  "), "DOCS row {n}: one or two full sentences");
         }
     }
+
+    /// Every API name can be written in a script: Rhai reserves some words
+    /// (`spawn`, `go`, `thread`…), and a function registered under one can never be called.
+    #[test]
+    fn every_api_name_parses_in_a_script() {
+        let host = ScriptHost::new();
+        let (api, _, _) = host.api_and_unnamed();
+        for e in &api.entries {
+            let src = match e.kind {
+                editor_runtime::script_api::ApiKind::Function => format!("fn t() {{ {}(); }}", e.name),
+                editor_runtime::script_api::ApiKind::Method => format!("fn t(x) {{ x.{}(); }}", e.name),
+                editor_runtime::script_api::ApiKind::Property => format!("fn t(x) {{ x.{} }}", e.name),
+            };
+            assert!(host.engine.compile(&src).is_ok(), "`{}` can't be written in a script: {:?}", e.name, host.engine.compile(&src).err());
+        }
+        assert!(host.engine.compile("fn t() { instantiate(\"cube\", vec3(0.0, 1.0, 0.0)); }").is_ok());
+    }
 }
 

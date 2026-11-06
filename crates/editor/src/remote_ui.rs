@@ -186,5 +186,6 @@ pub fn m_ui_type(world: &mut World, params: Option<Value>) -> Result<Value, Stri
 pub fn m_ui_key(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let name = p_str(&params, "key").ok_or("'key' is required, e.g. Enter, Escape, Delete, F, S")?;
     let (code, key) = synth::parse_key(&name).ok_or_else(|| format!("unknown key '{name}'"))?;
-    Ok(queue(world, synth::press_key(code, key, &modifiers(&params)?)))
+    let hold = p_f32(&params, "hold_frames").map_or(0, |f| f.clamp(0.0, 3600.0) as usize);
+    Ok(queue(world, synth::press_key(code, key, &modifiers(&params)?, hold)))
 }

@@ -142,6 +142,36 @@ pub struct GltfModel {
     pub scene: usize,
 }
 
+/// A mesh loaded from a file, like Unity's MeshFilter with a mesh asset: a
+/// glTF mesh primitive such as `models/rock.glb#Mesh0/Primitive0` (games
+/// imported into the editor use this for meshes their code built). Drawn
+/// with the entity's `MaterialSpec`.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(Transform, Visibility)]
+pub struct MeshAsset {
+    /// Path relative to the assets folder, with the glTF label.
+    pub path: String,
+}
+
+/// Components of an imported game that the editor doesn't know (the game's
+/// own types), kept as data: shown in the Inspector, saved with the scene,
+/// readable by scripts through `this.get("ImportedData")`.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
+#[reflect(Component, Default, Debug, Clone)]
+pub struct ImportedData {
+    pub components: Vec<ImportedComponent>,
+}
+
+#[derive(Reflect, Clone, Debug, PartialEq, Default)]
+#[reflect(Default, Debug, Clone)]
+pub struct ImportedComponent {
+    /// The game's type, e.g. `my_game::Enemy`.
+    pub type_path: String,
+    /// Its value as RON (empty when the type isn't reflected).
+    pub value: String,
+}
+
 /// An instance of another scene file (a prefab), spawned as this entity's
 /// children. Edit the file (open it as a scene) and every instance updates.
 /// The children are not saved with the scene that contains the instance.

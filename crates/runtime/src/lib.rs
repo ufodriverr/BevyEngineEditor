@@ -91,6 +91,8 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<MaterialSpec>("Rendering")
             .register_scene_component::<SharedMaterial>("Rendering")
             .register_scene_component::<GltfModel>("Rendering")
+            .register_scene_component::<MeshAsset>("Rendering")
+            .register_scene_component::<ImportedData>("Imported")
             .register_scene_component::<Prefab>("Scene")
             .register_hidden_scene_component::<prefab_overrides::PrefabOverrides>("Scene")
             .register_hidden_scene_component::<prefab_overrides::PrefabAttach>("Scene")
@@ -112,6 +114,7 @@ impl Plugin for RuntimePlugin {
             PostUpdate,
             (
                 sync_primitives,
+                sync_mesh_assets,
                 sync_materials,
                 material_asset::sync_shared_materials,
                 sync_models,
