@@ -102,6 +102,7 @@ pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, Str
                 let pick = |a: Access| s.types.iter().filter(|(_, x)| *x == a).map(|(t, _)| t.clone()).collect::<Vec<_>>();
                 json!({
                     "name": s.name,
+                    "module": s.module,
                     "schedule": s.schedule,
                     "writes": pick(Access::Write),
                     "reads": pick(Access::Read),
