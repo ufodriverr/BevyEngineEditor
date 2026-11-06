@@ -102,6 +102,8 @@ pub fn unpack(world: &mut World, e: Entity) -> Result<Entity, String> {
         ec.remove::<Prefab>();
         ec.remove::<DynamicWorldRoot>();
         ec.remove::<WorldInstance>();
+        ec.remove::<editor_runtime::prefab_overrides::PrefabOverrides>();
+        ec.remove::<editor_runtime::prefab_overrides::PrefabBaseline>();
     }
     let children: Vec<Entity> = world.get::<Children>(e).map(|c| c.to_vec()).unwrap_or_default();
     let result = match children[..] {
@@ -138,6 +140,37 @@ pub fn unpack(world: &mut World, e: Entity) -> Result<Entity, String> {
     history::commit(world, "Unpack Prefab");
     set_status(world, "Unpacked prefab");
     Ok(result)
+}
+
+/// Throw away an instance's overrides (one undo step).
+pub fn revert_overrides(world: &mut World, instance: Entity) -> Result<usize, String> {
+    let n = override_count(world, instance).ok_or("not a prefab instance")?;
+    editor_runtime::prefab_overrides::revert(world, instance);
+    history::commit(world, "Revert Prefab Overrides");
+    set_status(world, format!("Reverted {n} override(s)"));
+    Ok(n)
+}
+
+/// Write an instance (with its overrides) into its prefab file, so every
+/// instance gets the changes; the file edit is an undo step.
+pub fn apply_overrides(world: &mut World, instance: Entity) -> Result<String, String> {
+    let file = prefab_file(world, instance).ok_or("not a prefab instance")?;
+    let root = merged_root(world, instance).ok_or("only prefabs with one root object can be applied from an instance")?;
+    let rel = world.get::<Prefab>(instance).map(|p| p.path.clone()).unwrap_or_default();
+    let before = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let after = editor_runtime::scene::serialize_prefab(world, root)?;
+    std::fs::write(&file, &after).map_err(|e| format!("{}: {e}", file.display()))?;
+    history::push_file_step(world, "Apply Prefab Overrides", &rel, before, after);
+    editor_runtime::prefab_overrides::rebase(world, instance);
+    history::commit(world, "Apply Prefab Overrides");
+    set_status(world, format!("Applied the instance to {rel}"));
+    Ok(rel)
+}
+
+/// How many overrides an instance has (None = not a prefab instance).
+pub fn override_count(world: &World, instance: Entity) -> Option<usize> {
+    world.get::<Prefab>(instance)?;
+    Some(world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(instance).map_or(0, |o| o.entries.len()))
 }
 
 /// Absolute path of a prefab instance's file.

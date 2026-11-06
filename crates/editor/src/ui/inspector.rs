@@ -39,6 +39,14 @@ fn is_hidden_component(type_id: Option<TypeId>) -> bool {
         || t == TypeId::of::<Children>()
         || t == TypeId::of::<Visibility>()
         || t == TypeId::of::<editor_runtime::EditorOnly>()
+        || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabOverrides>()
+}
+
+/// Short names of the overridden components of `object` (inside an instance).
+fn overridden_names(world: &World, object: Entity) -> Vec<String> {
+    editor_runtime::prefab_overrides::overrides_of(world, object)
+        .map(|(_, list)| list.iter().map(|t| t.rsplit("::").next().unwrap_or(t).to_string()).collect())
+        .unwrap_or_default()
 }
 
 /// Attached mode: engine components worth showing up front (the rest go to
@@ -223,8 +231,16 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             && let Some((owner, path, is_prefab)) = crate::prefab_ops::owning_instance(world, e)
         {
             ui.horizontal_wrapped(|ui| {
-                let what = if is_prefab { "prefab" } else { "model" };
-                ui.colored_label(egui::Color32::from_rgb(230, 190, 80), format!("⚠ Part of the {what} {path}: changes here are not saved."));
+                if is_prefab {
+                    ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 Part of the prefab {path}"))
+                        .on_hover_text("Changes here are saved as overrides of this instance (Revert / Apply on the instance)");
+                    let names = overridden_names(world, e);
+                    if !names.is_empty() {
+                        ui.label(egui::RichText::new(format!("overridden: {}", names.join(", "))).strong().color(egui::Color32::from_rgb(120, 175, 255)));
+                    }
+                } else {
+                    ui.colored_label(egui::Color32::from_rgb(230, 190, 80), format!("⚠ Part of the model {path}: changes here are not saved."));
+                }
                 if ui.small_button("Select instance").clicked() {
                     world.resource_mut::<Selection>().set(owner);
                 }
@@ -280,6 +296,37 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                     });
                 }
             });
+            let entries = world
+                .get::<editor_runtime::prefab_overrides::PrefabOverrides>(e)
+                .map(|o| o.entries.clone())
+                .unwrap_or_default();
+            if !entries.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    let list: Vec<String> = entries
+                        .iter()
+                        .map(|o| {
+                            let c = o.component.rsplit("::").next().unwrap_or(&o.component);
+                            if o.value.is_empty() { format!("{} − {c}", o.object) } else { format!("{} · {c}", o.object) }
+                        })
+                        .collect();
+                    ui.label(egui::RichText::new(format!("{} override{}", entries.len(), if entries.len() == 1 { "" } else { "s" })).strong())
+                        .on_hover_text(format!("Changed in this instance (saved with the scene):\n{}", list.join("\n")));
+                    if ui.small_button("Revert").on_hover_text("Back to the prefab's values").clicked() {
+                        s.queue(move |w| {
+                            if let Err(err) = crate::prefab_ops::revert_overrides(w, e) {
+                                crate::state::set_status(w, err);
+                            }
+                        });
+                    }
+                    if ui.small_button("Apply").on_hover_text("Write these changes into the prefab file: every instance gets them").clicked() {
+                        s.queue(move |w| {
+                            if let Err(err) = crate::prefab_ops::apply_overrides(w, e) {
+                                crate::state::set_status(w, err);
+                            }
+                        });
+                    }
+                });
+            }
             ui.separator();
         }
 
@@ -327,15 +374,29 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             ui.add_space(6.0);
             ui.separator();
             let path = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()).unwrap_or_default();
-            ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 From {path}"))
-                .on_hover_text("The prefab's root object. Open the prefab to change it for every instance; changes made here are not saved.");
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 From {path}")).on_hover_text(
+                    "The prefab's root object. Changes here are saved as overrides of this instance; Open the prefab to change every instance.",
+                );
+                let names = overridden_names(world, root);
+                if !names.is_empty() {
+                    ui.label(egui::RichText::new(format!("overridden: {}", names.join(", "))).strong().color(egui::Color32::from_rgb(120, 175, 255)));
+                }
+            });
             let root_rows = components_of(world, root);
             let mut remove_root = None;
             for row in root_rows.iter().filter(|r| !is_hidden_component(r.type_id) && (r.scene || r.live)) {
                 if row.type_id == Some(TypeId::of::<Transform>()) {
                     continue;
                 }
-                component_card(ui, world, s, root, &[], row, false, &mut remove_root);
+                component_card(ui, world, s, root, &[], row, true, &mut remove_root);
+            }
+            if let Some(t) = remove_root {
+                s.queue(move |w| {
+                    if ops::remove_component(w, root, t).is_ok() {
+                        crate::history::commit(w, "Remove Component");
+                    }
+                });
             }
         }
         if let Some(t) = remove {

@@ -31,6 +31,10 @@ tests (`cargo test --workspace`) and the API smoke test
   background, material balls), New Folder / Shader / Script / Material, drag
   onto objects or into the scene, context menus.
 - Prefabs: save a subtree as prefab, instances, unpack, open, respawn on Stop.
+- Prefab overrides like Unity's: component changes inside an instance are
+  saved with the scene and re-applied on load / Stop / prefab change (also in
+  built games), with Revert / Apply in the Inspector and
+  `editor.prefab_overrides`; undoable.
 - Material assets (`.material.ron`, like Unity's `.mat`): shared by every user,
   edited live, saved to the file.
 - Live 3D preview of a selected material or shader in the Inspector (sphere or
@@ -64,7 +68,7 @@ tests (`cargo test --workspace`) and the API smoke test
   UI cost, world and asset counts.
 
 ## LLM control
-- 52 `editor.*` methods over BRP (port 15702), MCP server and CLI
+- 53 `editor.*` methods over BRP (port 15702), MCP server and CLI
   (`bevy-editor-mcp`); `docs/LLM_CONTROL.md` lists them (generated, tested).
 - Synthetic UI input (`editor.ui_click` / `ui_drag` / `ui_scroll` / `ui_type` /
   `ui_key`): the LLM clicks and types in the editor without moving the real

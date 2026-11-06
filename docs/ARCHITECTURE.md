@@ -146,10 +146,29 @@ root object is spawned as its child. When there is exactly one
 (`prefab_ops::merged_root`), the Hierarchy shows its children directly under
 the instance and the Inspector shows its components below the instance's
 ("From prefabs/Lamp.scn.ron"), so an instance looks like one object as in
-Unity. Objects inside an instance or an imported model are spawned from the
-asset and not saved: their Inspector says so, with *Select instance* and
-*Open prefab* (`prefab_ops::owning_instance`). `editor.scene_tree` still
-reports the real entity tree.
+Unity. Objects inside an imported model are spawned from the asset and not
+saved (their Inspector says so). `editor.scene_tree` still reports the real
+entity tree.
+
+**Overrides** (`runtime/src/prefab_overrides.rs`): edits to the objects inside
+an instance are saved with the scene, like Unity's prefab overrides. Nothing
+records edits as they happen: when an instance has spawned
+(`WorldInstanceReady`), the values the prefab produced become its
+`PrefabBaseline` (runtime only; values that systems fill in during the next
+three frames, such as script parameters, join it), and `refresh` (before every
+undo snapshot and every save) compares the objects with it and writes the
+differences into `PrefabOverrides` on the instance: (object path, component
+type, RON value; empty = removed), e.g. `Lamp/Bulb` · `Transform`. So every way
+of editing is covered, and undo, redo and Stop restore overrides like any
+component: when they change, the objects are made to match (an override's
+value, else the baseline's). Only objects whose components changed since the
+last refresh are serialized again. On spawn (scene load, Stop, the prefab file
+changing) the overrides are applied again, also in a built game. The
+instance's Inspector shows *N overrides* with **Revert** (back to the prefab)
+and **Apply** (write the instance into the prefab file: every instance gets the
+change; the file edit is an undo step); `editor.prefab_overrides` does the
+same for the LLM. Not covered yet: adding or deleting objects inside an
+instance.
 
 ## Undo, Play mode
 

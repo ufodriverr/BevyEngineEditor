@@ -16,6 +16,7 @@ pub mod components;
 pub mod material_asset;
 pub mod named_fields;
 pub mod play;
+pub mod prefab_overrides;
 pub mod project;
 pub mod scene;
 pub mod script_params;
@@ -87,6 +88,7 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<SharedMaterial>("Rendering")
             .register_scene_component::<GltfModel>("Rendering")
             .register_scene_component::<Prefab>("Scene")
+            .register_hidden_scene_component::<prefab_overrides::PrefabOverrides>("Scene")
             .register_scene_component::<GameCamera>("Rendering")
             .register_scene_component::<Environment>("Scene")
             .register_scene_component::<Rotator>("Behaviour")
@@ -116,6 +118,9 @@ impl Plugin for RuntimePlugin {
                 .in_set(RuntimeSystems::Sync),
         )
         .add_systems(PostUpdate, repair_child_links.before(bevy::transform::TransformSystems::Propagate))
+        // Prefab overrides: baseline on spawn, re-applied when they change.
+        .add_observer(prefab_overrides::on_instance_ready)
+        .add_systems(Last, prefab_overrides::prefab_override_system)
         // Camera activity must change before PostUpdate (see update_game_camera_activity).
         .add_systems(Update, update_game_camera_activity.in_set(RuntimeSystems::Sync))
         .add_systems(

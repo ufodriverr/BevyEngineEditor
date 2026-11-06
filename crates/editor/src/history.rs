@@ -94,6 +94,8 @@ fn editing(world: &World) -> bool {
 
 /// The scene as RON text, re-serializing only what changed since the last snapshot.
 pub fn snapshot(world: &mut World) -> Result<String, String> {
+    // Edits inside prefab instances become their overrides first.
+    editor_runtime::prefab_overrides::refresh(world);
     let mut cache = std::mem::take(&mut world.resource_mut::<History>().cache);
     let result = snap::snapshot(world, &mut cache);
     world.resource_mut::<History>().cache = cache;
