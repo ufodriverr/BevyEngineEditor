@@ -3,7 +3,7 @@
 A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can drive.
 
 * **Scene editor** – dockable Scene / Hierarchy / Inspector / Assets / Console /
-  Systems / Resources panels, a translate/rotate/scale gizmo, click-to-select,
+  Systems / Resources / Profiler panels, a translate/rotate/scale gizmo, click-to-select,
   drag-and-drop reparenting, undo/redo, and multi-object duplicate/delete.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
@@ -19,6 +19,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   camera effects (HDR, bloom, tonemapping, fog), HUD text, CPU particles,
   lifetimes and spawners, all scriptable. Every built-in component is listed in
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`.
+* **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
+  scene file; instances update when the prefab changes, and can be unpacked.
+* **Profiler** – per-phase frame timings (First, PreUpdate, Update, PostUpdate,
+  render wait), editor UI cost, entity/asset counts, CPU and memory.
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.
