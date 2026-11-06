@@ -21,5 +21,6 @@ impl PluginGroup for GamePlugins {
             .add(editor_scripting::ScriptingPlugin { assets_dir: self.assets_dir.clone() })
             .add(editor_shaders::ShadersPlugin)
             .add(editor_gameplay::GameplayPlugin { assets_dir: self.assets_dir.clone() })
+            .add(editor_physics::PhysicsPlugin)
     }
 }

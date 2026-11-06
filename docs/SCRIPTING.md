@@ -61,4 +61,12 @@ fn update(dt) {
 | `lerp(a, b, t)`, `clamp(v, lo, hi)`, `min`, `max`, `deg(rad)`, `rad(deg)`, `sin`, `cos`, `abs`, `sqrt`… | Math |
 | `print(x)` | Write to the Console |
 
+## Physics
+
+With physics enabled (the default in this editor), scripts on entities with a
+`RigidBody3d` / `Collider3d` can use `this.velocity`, `this.angular_velocity`,
+`this.apply_impulse(v)`, `this.apply_force(v)`, `raycast(origin, dir, max)` and
+the callbacks `fn on_collision(other)` / `fn on_trigger(other)`. See
+[PHYSICS.md](PHYSICS.md#scripting) and `scripts/launcher.rhai`.
+
 Changes made while playing are discarded when you press Stop, like in Unity.
