@@ -179,6 +179,8 @@ commands. `editor.undo` reverts.
 | `editor.set_view` |  | Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own camera, as the player sees it). |
 | `editor.build` |  | Build the game (cargo build of the project's player) and report the output path; run=true also starts it. Building runs in the background: follow progress with editor.logs. |
 | `editor.batch` | yes | Run several editor.* calls in one request, in order, as ONE undo step. Returns [{ok: result} \| {error: message}] per command. Stops at the first error unless continue_on_error=true. Use it for multi-step edits like building a small scene. |
+| `editor.find_symbol` |  | Search the project's / game's source code index for symbols by name: structs, enums, traits, fns (methods as Type::fn), plugins (impl Plugin), add_systems / add_plugins registrations, Rhai and WGSL fns. Ranking: exact > prefix > substring > fuzzy. Returns [{name, kind, file, rel, line, doc, detail, module, derives?, container?}]. Follow up with editor.read_source. |
+| `editor.read_source` |  | Read a source file from the indexed folders with line numbers ('>' marks the requested line). path can be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. Returns {path, start_line, end_line, total_lines, text}. |
 <!-- methods:end -->
 
 ## 6. Worked example session

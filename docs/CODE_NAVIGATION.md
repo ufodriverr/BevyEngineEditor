@@ -1,0 +1,96 @@
+# Code navigation
+
+The editor indexes the source files of the project (standalone) or of the game it is
+attached to, so you can see where a component, resource, system or plugin is defined
+without leaving the editor.
+
+## What gets indexed
+
+| Mode | Folders |
+|---|---|
+| Standalone | the project folder (`assets/scripts/*.rhai`, `assets/shaders/*.wgsl`, `*.ron`, `*.toml`, any `.rs`), plus `EditorPlugin::with_source_dir(..)` folders |
+| Attached | `EditorPlugin::with_source_dir(..)` folders if given; else the cargo workspace around `CARGO_MANIFEST_DIR` (set by `cargo run`); else the workspace around the current directory |
+
+When the game is not started with `cargo run`, point the editor at the source explicitly:
+
+```rust
+app.add_plugins(editor::EditorPlugin::attached().with_source_dir(env!("CARGO_MANIFEST_DIR")));
+```
+
+File types: `.rs`, `.rhai`, `.wgsl`, `.ron`, `.toml`. Skipped folders: `target`, `node_modules`,
+`dist`, `build`, `screenshots` and every folder whose name starts with `.` or `_` (for example
+`.git` and data dumps such as `_data`). Files over 2 MB are listed but not parsed; the walk stops
+after 200,000 directory entries.
+
+Symbols, found by a line-based scanner (no compiler involved):
+
+- Rust: `struct` / `enum` / `union` / `trait` / `type` / `fn` (methods get their `impl` type, so
+  they show as `Type::method`) / `const` / `static` / `mod` / `macro_rules!` / `impl` blocks, with
+  `pub(crate)`, generics, `async` / `const fn`, attributes and `///` doc comments. `#[derive(..)]`
+  names are recorded, so components and resources can be filtered.
+- `impl Plugin for X` → a **plugin** symbol.
+- `.add_systems(Schedule, (a, b.after(c)).chain())` → a **system registration** per system fn
+  (`a`, `b`), remembering the schedule; `.add_observer(f)` likewise. `.add_plugins(..)` → a
+  **plugin registration** per plugin.
+- Rhai: `fn` / `private fn` / top-level `const`. WGSL: `fn` (with `@vertex` / `@fragment` /
+  `@compute` tags), `struct`, `alias`, module-scope `const` / `override` / `var`.
+
+The index is built on a background thread and polls modification times every 3 seconds;
+only changed files are parsed again. The ⟳ button re-parses everything.
+
+Files are parsed on up to 4 threads. Measured on the user's games (dev profile, warm file cache;
+the very first cold read took 0.8–3.7 s single-threaded):
+
+| Workspace | Files | Lines | Symbols | Components / Resources | Full build | Re-check (walk + compare) |
+|---|---|---|---|---|---|---|
+| capture-kit-bevy | 63 | 16.7k | 1,309 | 106 / 52 | 10 ms | 30 ms |
+| dungeonborne-bevy | 194 | 62.3k | 4,522 | 201 / 140 | 32 ms | 10 ms |
+| dmon-1-bevy | 141 | 93.4k | 5,676 | 93 / 22 | 42 ms | 21 ms |
+| s4league-bevy | 157 | 64.0k | 3,749 | 206 / 82 | 42 ms | 72 ms |
+| jade-cocoon-bevy | 213 | 179.5k | 11,634 | 33 / 88 | 69 ms | 81 ms |
+
+A symbol search over jade-cocoon takes about 1 ms. Reproduce with the ignored test
+`source_index::tests::index_user_repos` (`cargo test --workspace --lib index_user_repos -- --ignored --nocapture`).
+
+## The Code tab
+
+Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
+
+- **Left:** a symbol search box (exact > prefix > substring > fuzzy subsequence match; `Type::fn`
+  narrows by container; ⏷ picks a kind filter: types, components, resources, functions, plugins,
+  system registrations). Hovering a result shows its declaration, derives and doc comment. With
+  an empty search box the left side is a file tree of the indexed folders.
+- **Right:** the file with line numbers and syntax highlighting (Rust, Rhai, WGSL, RON, TOML).
+  The target line of a jump is highlighted and scrolled into view; click a line number to mark a
+  line. **Ctrl+F** finds in the file (Enter / Shift+Enter step through matches). **☰ Outline**
+  lists the file's symbols. **Open in VS Code** runs `code -g file:line` (falls back to the
+  OS default app).
+- **Editing:** `.rhai`, `.wgsl` and `.ron` files are editable in place; **Ctrl+S** or 💾 Save
+  writes them, and the asset watcher hot-reloads scripts and shaders in the running scene.
+  Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it
+  reloads; with edits, a warning offers to reload. Rust files are read-only (use VS Code).
+
+## Jump-to-source buttons
+
+- **Inspector:** a 📄 button on a component card's header when the index has a struct / enum
+  with that type's name in the same crate (types from crates outside the index, such as Bevy's,
+  get no button). Hover for the doc comment; click to open the Code tab at the definition.
+- **Systems:** each system row gets 📄 (the system fn) and ⚙ (the `add_systems` line that
+  registers it; the tooltip names the schedule). System names are full paths
+  (`my_game::player::move_player`); the module path disambiguates fns with the same name.
+- **Resources / States:** 📄 next to the type path (for `State<Screen>` the button opens `Screen`).
+
+## LLM API
+
+- `editor.find_symbol {query, kind?, limit?}` → `[{name, kind, file, rel, line, doc, detail, module, derives?, container?}]`
+- `editor.read_source {path, line?, context?, show?}` → `{path, start_line, end_line, total_lines, text}`;
+  `text` has line numbers and `>` on the requested line. `path` may be absolute, relative to an
+  indexed folder, a unique file name (`player.rs`) or `file.rs:42`. Only files inside the indexed
+  folders can be read. `show: true` also opens the file in the Code tab.
+
+## Limits
+
+The scanner is heuristic: macros that generate items, items declared mid-line, and
+`add_systems` calls built from variables are not seen; a system registered through a helper fn
+links to the helper's call site only if it uses `add_systems` directly. Generic and closure
+systems link by fn name.
