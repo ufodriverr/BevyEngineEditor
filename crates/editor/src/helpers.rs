@@ -21,31 +21,104 @@ pub fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 1.5;
 }
 
-pub fn draw_grid(mut gizmos: Gizmos<EditorGizmos>, state: Res<EditorState>, cams: Query<&EditorCamera>) {
-    if !state.show_grid || state.hidden {
-        return;
+/// The ground grid and the X/Z axis lines, as retained gizmos: the lines are
+/// built once per spacing and uploaded once, instead of every frame (the
+/// immediate-mode grid cost ~0.65 ms of CPU per frame in a release build).
+#[derive(Resource)]
+pub struct GridGizmos {
+    /// (spacing, grid) for the zoom levels.
+    grids: Vec<(f32, Handle<GizmoAsset>)>,
+    axes: Handle<GizmoAsset>,
+    /// Retained gizmos ignore `Visibility`; hidden = this empty asset.
+    empty: Handle<GizmoAsset>,
+    grid_entity: Entity,
+    axes_entity: Entity,
+}
+
+const GRID_CELLS: u32 = 80;
+/// Half length of the axis lines: the extent of the widest grid.
+const AXIS_LENGTH: f32 = 400.0;
+
+pub fn setup_grid(mut commands: Commands, mut assets: ResMut<Assets<GizmoAsset>>) {
+    let grids = [1.0f32, 2.0, 10.0]
+        .into_iter()
+        .map(|spacing| {
+            let mut g = GizmoAsset::new();
+            g.grid(
+                Isometry3d::new(Vec3::ZERO, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                UVec2::splat(GRID_CELLS),
+                Vec2::splat(spacing),
+                Color::srgba(0.6, 0.6, 0.6, 0.18),
+            );
+            (spacing, assets.add(g))
+        })
+        .collect();
+    // Short segments: one huge line with an end behind the camera clips badly.
+    let mut axes = GizmoAsset::new();
+    let step = 10.0;
+    let mut a = -AXIS_LENGTH;
+    while a < AXIS_LENGTH {
+        axes.line(Vec3::new(a, 0.0, 0.0), Vec3::new(a + step, 0.0, 0.0), Color::srgba(0.9, 0.25, 0.25, 0.7));
+        axes.line(Vec3::new(0.0, 0.0, a), Vec3::new(0.0, 0.0, a + step), Color::srgba(0.25, 0.45, 0.95, 0.7));
+        a += step;
     }
-    let Ok(cam) = cams.single() else { return };
-    // Pick a spacing that suits the zoom level.
-    let spacing = if cam.distance > 150.0 {
-        10.0
-    } else if cam.distance > 40.0 {
-        2.0
-    } else {
-        1.0
+    let axes = assets.add(axes);
+    let empty = assets.add(GizmoAsset::new());
+    let line_config = GizmoLineConfig { width: 1.5, ..default() };
+    // The axes lie on grid lines: a tiny depth bias keeps them on top.
+    let mut spawn = |name: &str, depth_bias: f32| {
+        commands
+            .spawn((
+                Name::new(name.to_string()),
+                EditorOnly,
+                Gizmo { handle: empty.clone(), line_config: line_config.clone(), depth_bias },
+                Transform::default(),
+                RenderLayers::layer(EDITOR_LAYER),
+            ))
+            .id()
     };
-    let cells = 80u32;
-    let center = (cam.pivot / spacing).round() * spacing;
-    let center = Vec3::new(center.x, 0.0, center.z);
-    gizmos.grid(
-        Isometry3d::new(center, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-        UVec2::splat(cells),
-        Vec2::splat(spacing),
-        Color::srgba(0.6, 0.6, 0.6, 0.18),
-    );
-    let half = cells as f32 * spacing * 0.5;
-    gizmos.line(Vec3::new(center.x - half, 0.0, 0.0), Vec3::new(center.x + half, 0.0, 0.0), Color::srgba(0.9, 0.25, 0.25, 0.7));
-    gizmos.line(Vec3::new(0.0, 0.0, center.z - half), Vec3::new(0.0, 0.0, center.z + half), Color::srgba(0.25, 0.45, 0.95, 0.7));
+    let grid_entity = spawn("Editor Grid", 0.0);
+    let axes_entity = spawn("Editor Axes", -0.0005);
+    commands.insert_resource(GridGizmos { grids, axes, empty, grid_entity, axes_entity });
+}
+
+/// Pick the grid for the zoom level and keep it under the camera's pivot
+/// (only touches the entities when something changes).
+pub fn update_grid(
+    state: Res<EditorState>,
+    cams: Query<&EditorCamera>,
+    grid: Option<Res<GridGizmos>>,
+    mut q: Query<(&mut Gizmo, &mut Transform)>,
+) {
+    let Some(grid) = grid else { return };
+    let cam = cams.single().ok();
+    let visible = state.show_grid && !state.hidden && cam.is_some();
+    let distance = cam.map_or(10.0, |c| c.distance);
+    let index = if distance > 150.0 {
+        2
+    } else if distance > 40.0 {
+        1
+    } else {
+        0
+    };
+    let (spacing, grid_handle) = &grid.grids[index.min(grid.grids.len() - 1)];
+    let center = cam.map_or(Vec3::ZERO, |c| {
+        let snapped = (c.pivot / *spacing).round() * *spacing;
+        Vec3::new(snapped.x, 0.0, snapped.z)
+    });
+    let targets = [
+        (grid.grid_entity, if visible { grid_handle } else { &grid.empty }, center),
+        (grid.axes_entity, if visible { &grid.axes } else { &grid.empty }, Vec3::ZERO),
+    ];
+    for (e, handle, translation) in targets {
+        let Ok((mut gizmo, mut transform)) = q.get_mut(e) else { continue };
+        if gizmo.handle != *handle {
+            gizmo.handle = handle.clone();
+        }
+        if transform.translation != translation {
+            transform.translation = translation;
+        }
+    }
 }
 
 pub fn draw_selection(
