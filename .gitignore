@@ -10,3 +10,8 @@ target-*/
 /.claude/worktrees/
 /sample_project/.editor/
 /sample_project/assets/scenes/_smoke/
+# Dogfooding games: packaged builds and screenshots stay local
+/games/*/build/
+/games/*/_shots/
+/games/*/screenshots/
+/sample_project/*.png
