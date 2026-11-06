@@ -16,6 +16,77 @@ fn index(world: &World) -> Result<std::sync::Arc<SourceIndex>, String> {
         .ok_or_else(|| "the source index is still being built; try again in a moment".to_string())
 }
 
+/// Plugins -> systems per schedule -> the data each one touches (see `code_map`).
+pub fn m_code_map(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use crate::code_map::{GroupKind, Loc};
+    use crate::type_uses::Access;
+    let filter = p_str(&params, "filter").map(|f| f.to_lowercase()).filter(|f| !f.is_empty());
+    let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 5000) as usize;
+    let index = index(world)?;
+    let map = crate::code_map::get(world, &index);
+    let running = crate::code_map::running_systems(world);
+    let loc = |(f, l): Loc| {
+        let file = &index.files[f as usize];
+        json!({ "rel": file.rel, "file": file.path.display().to_string(), "line": l })
+    };
+    let mut groups = Vec::new();
+    for g in &map.groups {
+        let group_hit = filter.as_ref().is_none_or(|f| g.name.to_lowercase().contains(f));
+        let systems: Vec<Value> = g
+            .systems
+            .iter()
+            .filter(|s| {
+                group_hit
+                    || filter.as_ref().is_some_and(|f| {
+                        s.name.to_lowercase().contains(f)
+                            || s.schedule.to_lowercase().contains(f)
+                            || s.types.iter().any(|(t, _)| t.to_lowercase().contains(f))
+                    })
+            })
+            .map(|s| {
+                let pick = |a: Access| s.types.iter().filter(|(_, x)| *x == a).map(|(t, _)| t.clone()).collect::<Vec<_>>();
+                json!({
+                    "name": s.name,
+                    "schedule": s.schedule,
+                    "writes": pick(Access::Write),
+                    "reads": pick(Access::Read),
+                    "filters": pick(Access::Filter),
+                    "commands": s.commands,
+                    "exclusive": s.world,
+                    "running": s.is_running(&running),
+                    "defined_at": s.def.map(loc),
+                    "registered_at": loc(s.registered),
+                })
+            })
+            .collect();
+        if !group_hit && systems.is_empty() {
+            continue;
+        }
+        let kind = match g.kind {
+            GroupKind::Plugin => "plugin",
+            GroupKind::Function => "fn",
+            GroupKind::File => "file",
+        };
+        groups.push(json!({
+            "name": g.name,
+            "kind": kind,
+            "at": loc(g.at),
+            "doc": g.doc,
+            "plugins_added": g.plugins.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
+            "systems": systems,
+        }));
+        if groups.len() >= limit {
+            break;
+        }
+    }
+    Ok(json!({
+        "groups": groups,
+        "group_count": map.groups.len(),
+        "system_count": map.system_count,
+        "build_ms": map.build_ms,
+    }))
+}
+
 /// Which functions / scripts use a type, and how (see `type_uses`).
 pub fn m_type_uses(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let ty = p_str(&params, "type").ok_or("missing 'type'")?;

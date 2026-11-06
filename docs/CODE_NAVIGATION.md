@@ -70,6 +70,27 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it
   reloads; with edits, a warning offers to reload. Rust files are read-only (use VS Code).
 
+## The Code Map tab
+
+A game's architecture at a glance, built from the index in ~40 ms (dmon: 125 systems):
+
+- **Groups:** every `impl Plugin for X` (🔌) and every other fn that calls `add_systems` /
+  `add_observer` / `add_plugins` (ƒ: fn-style plugins such as `pub fn plugin(app: &mut App)`,
+  `main`, setup helpers), with its file and line and the plugins it adds (click one to show it).
+- **Systems:** per group, each registered system with its schedule (`Update`, `FixedUpdate`,
+  `OnEnter(Screen::Title)`, `observer`), a link to its definition and ⚙ to the `add_systems` line.
+- **Data:** what each system's signature touches, coloured: *writes* (`&mut T`, `ResMut<T>`,
+  `MessageWriter<T>`, `NextState<T>`), *reads* (`&T`, `Res<T>`, `MessageReader<T>`, `On<T>`),
+  *filters by* (`With`, `Without`, `Changed`, `Added`, `Has`); ⚡ = takes `Commands`, 🌐 = exclusive
+  (`&mut World`). Click a type to show every system that uses it.
+- **Running:** a green dot marks systems that are in a schedule right now (attached to a running
+  game, or the editor's own app); *Running only* hides the rest.
+- The filter matches plugin, system, schedule and type names.
+
+A registration's system is resolved with its written module path (`model_view::turn` must live in a
+module ending in `model_view`), preferring the registration's own file, module and crate, so a
+same-named fn in another crate is not picked (`code_map.rs::resolve_system`).
+
 ## Jump-to-source buttons
 
 - **Inspector:** a 📄 button on a component card's header when the index has a struct / enum
@@ -99,6 +120,9 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
 ## LLM API
 
 - `editor.find_symbol {query, kind?, limit?}` → `[{name, kind, file, rel, line, doc, detail, module, derives?, container?}]`
+- `editor.code_map {filter?, limit?}` → `{groups: [{name, kind, at, doc, plugins_added, systems: [{name,
+  schedule, writes, reads, filters, commands, exclusive, running, defined_at, registered_at}]}], group_count,
+  system_count, build_ms}`: the Code Map above. The first call to make on an unfamiliar game.
 - `editor.type_uses {type, limit?}` → `{type, count, uses: [{function, access, file, rel, line, snippet}]}`:
   the "Used by" list above, e.g. `{"type": "Player"}` to see which systems move or read the player.
 - `editor.read_source {path, line?, context?, show?}` → `{path, start_line, end_line, total_lines, text}`;

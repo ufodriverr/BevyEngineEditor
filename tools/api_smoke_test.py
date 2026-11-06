@@ -631,7 +631,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
 
     # --- panels, profiler, code navigation ------------------------------------------------
     def show_tab():
-        for tab in ["profiler", "code", "console", "assets"]:
+        for tab in ["profiler", "code", "code_map", "console", "assets"]:
             ok("show_tab", call("show_tab", {"tab": tab}).get("tab") == tab, f"open {tab}")
         ok("show_tab", "unknown tab" in call_err("show_tab", {"tab": "nope"}), "bad tab error")
     step("show_tab", show_tab)
@@ -664,6 +664,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("type_uses", uses["type"] == "MaterialSpec" and uses["count"] == len(uses["uses"]), f"{uses['count']} uses")
         ok("type_uses", any(u["access"] == "writes" for u in pulse), f"material_pulse.rhai writes it: {pulse}")
         ok("type_uses", call("type_uses", {"type": "ZzzNoSuchType"})["count"] == 0, "unknown type has no uses")
+        cmap = call("code_map")
+        ok("code_map", cmap["system_count"] == sum(len(g["systems"]) for g in cmap["groups"]) or cmap["group_count"] > len(cmap["groups"]), f"{cmap['group_count']} groups, {cmap['system_count']} systems")
+        ok("code_map", call("code_map", {"filter": "zzzz_no_such_thing"})["groups"] == [], "filter with no match")
     step("find_symbol", code_navigation)
 
     def build():

@@ -2,6 +2,7 @@
 
 mod assets;
 pub mod code;
+pub mod code_map;
 pub mod source_links;
 mod console;
 mod highlight;
@@ -50,6 +51,7 @@ pub enum EditorTab {
     Resources,
     Profiler,
     Code,
+    CodeMap,
 }
 
 impl EditorTab {
@@ -64,6 +66,7 @@ impl EditorTab {
             EditorTab::Resources => "🗄 Resources",
             EditorTab::Profiler => "📈 Profiler",
             EditorTab::Code => "📄 Code",
+            EditorTab::CodeMap => "🗺 Code Map",
         }
     }
 }
@@ -105,6 +108,7 @@ pub struct EditorUiState {
     pub profiler_passes: Vec<crate::profiler::RenderPassTiming>,
     pub profiler_passes_time: f64,
     pub code: code::CodeState,
+    pub code_map: code_map::CodeMapState,
     pub themed: bool,
     pub pixels_per_point: f32,
     pub actions: Vec<UiAction>,
@@ -135,6 +139,7 @@ impl EditorUiState {
             profiler_passes: Vec::new(),
             profiler_passes_time: -1.0,
             code: Default::default(),
+            code_map: Default::default(),
             themed: false,
             pixels_per_point: 1.0,
             actions: Vec::new(),
@@ -188,9 +193,17 @@ pub fn default_layout(standalone: bool) -> DockState<EditorTab> {
         },
     );
     let bottom = if standalone {
-        vec![EditorTab::Assets, EditorTab::Console, EditorTab::Code, EditorTab::Systems, EditorTab::Resources, EditorTab::Profiler]
+        vec![
+            EditorTab::Assets,
+            EditorTab::Console,
+            EditorTab::Code,
+            EditorTab::CodeMap,
+            EditorTab::Systems,
+            EditorTab::Resources,
+            EditorTab::Profiler,
+        ]
     } else {
-        vec![EditorTab::Console, EditorTab::Assets, EditorTab::Code, EditorTab::Profiler]
+        vec![EditorTab::Console, EditorTab::Assets, EditorTab::Code, EditorTab::CodeMap, EditorTab::Profiler]
     };
     let [_scene, _bottom] = tree.split_below(scene, 0.70, bottom);
     state
@@ -333,6 +346,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Resources => world_panels::resources_tab(ui, self.world, self.ui),
             EditorTab::Profiler => profiler::profiler_tab(ui, self.world, self.ui),
             EditorTab::Code => code::code_tab(ui, self.world, self.ui),
+            EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
         }
     }
 
@@ -439,6 +453,7 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 EditorTab::Resources,
                 EditorTab::Profiler,
                 EditorTab::Code,
+                EditorTab::CodeMap,
             ] {
                 if ui.button(tab.title()).clicked() {
                     s.open_tab(tab);

@@ -330,6 +330,69 @@ pub fn find_uses(index: &SourceIndex, type_path: &str) -> Vec<TypeUse> {
     out
 }
 
+/// What one fn's parameters use: each data type with its strongest access,
+/// in signature order, plus whether it takes `Commands` or the `World`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignatureUses {
+    pub types: Vec<(String, Access)>,
+    pub commands: bool,
+    pub world: bool,
+}
+
+/// Wrappers and engine plumbing, not the game's data.
+const NOT_DATA: &[&str] = &[
+    "Query", "Res", "ResMut", "With", "Without", "Changed", "Added", "Has", "Or", "AnyOf", "Option", "Mut", "Ref",
+    "Single", "Populated", "Commands", "Entity", "Local", "MessageReader", "MessageWriter", "EventReader",
+    "EventWriter", "Assets", "Handle", "On", "Trigger", "NonSend", "NonSendMut", "RemovedComponents", "Self", "State",
+    "NextState", "Vec", "Box", "String", "World", "DeferredWorld", "ParamSet", "Result", "In", "InRef", "InMut",
+    "Gizmos", "PhantomData", "HashMap", "HashSet", "Arc", "Rc", "Fn", "FnMut", "FnOnce", "Send", "Sync", "Sized",
+];
+
+/// Identifier runs in `text` with their byte offsets.
+fn idents(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        if is_ident_char(c) {
+            start.get_or_insert(i);
+        } else if let Some(s) = start.take() {
+            out.push((s, &text[s..i]));
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, &text[s..]));
+    }
+    out
+}
+
+/// The data types a fn declared at `lines[first]` takes, and how.
+pub fn signature_uses(lines: &[&str], first: usize) -> Option<SignatureUses> {
+    let (params, _) = fn_parts(lines, first)?;
+    let mut out = SignatureUses::default();
+    for param in split_params(&params) {
+        let ty_at = param.find(':').map_or(0, |i| i + 1);
+        let ty = &param[ty_at..];
+        for (start, word) in idents(ty) {
+            match word {
+                "Commands" => out.commands = true,
+                "World" | "DeferredWorld" => out.world = true,
+                _ => {}
+            }
+            let upper = word.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+            if !upper || word.len() < 2 || NOT_DATA.contains(&word) || ty[start + word.len()..].starts_with("::") {
+                continue;
+            }
+            let Some(access) = classify_param(param, ty_at + start) else { continue };
+            match out.types.iter_mut().find(|(n, _)| n == word) {
+                Some((_, a)) if access < *a => *a = access,
+                Some(_) => {}
+                None => out.types.push((word.to_string(), access)),
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Results per type, valid for one index generation.
 #[derive(Resource, Default)]
 pub struct TypeUsesCache {
@@ -388,6 +451,28 @@ mod tests {
         // Word boundaries: `Health` must not match `HealthBar`.
         assert_eq!(use_in("fn f(q: Query<&HealthBar>) {}", "Health"), None);
         assert_eq!(use_in("fn f(mut c: Commands) { c.entity(e).remove::<Health>(); }", "Health"), Some(Access::Creates));
+    }
+
+    #[test]
+    fn signature_lists_data_types() {
+        let src = "pub fn tick(\n    mut commands: Commands,\n    time: Res<Time>,\n    mut q: Query<(&mut Transform, &crate::a::Player), (With<Grounded>, Without<Enemy>)>,\n    mut meshes: ResMut<Assets<Mesh>>,\n    mut hits: MessageWriter<Hit>,\n    p: Single<&Player>,\n) {}";
+        let lines: Vec<&str> = src.lines().collect();
+        let s = signature_uses(&lines, 0).unwrap();
+        assert!(s.commands && !s.world);
+        assert_eq!(
+            s.types,
+            vec![
+                ("Time".to_string(), Access::Read),
+                ("Transform".to_string(), Access::Write),
+                ("Player".to_string(), Access::Read),
+                ("Grounded".to_string(), Access::Filter),
+                ("Enemy".to_string(), Access::Filter),
+                ("Mesh".to_string(), Access::Write),
+                ("Hit".to_string(), Access::Write),
+            ]
+        );
+        let lines = ["fn setup(world: &mut World) {}"];
+        assert!(signature_uses(&lines, 0).unwrap().world);
     }
 
     #[test]

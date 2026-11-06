@@ -56,7 +56,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Code navigation** – a Code tab with a file tree, symbol search, syntax-highlighted
   source and in-place editing of scripts / shaders, plus 📄 jump-to-source buttons on
   components, systems and resources, and 🔗 "Used by" lists: which systems read, write or
-  filter by a component or resource, each linked to its line. See [docs/CODE_NAVIGATION.md](docs/CODE_NAVIGATION.md).
+  filter by a component or resource, each linked to its line. The **Code Map** tab shows a
+  game's architecture: each plugin, the systems it registers per schedule, and the data
+  each system reads / writes / filters by (click a type to see everything that uses it). See [docs/CODE_NAVIGATION.md](docs/CODE_NAVIGATION.md).
 * **LLM control** – a JSON-RPC API (Bevy Remote Protocol plus `editor.*` methods)
   and an MCP server, so Claude can build scenes, take screenshots, play, read
   logs and inspect systems. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
