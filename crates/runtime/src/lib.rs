@@ -91,6 +91,7 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<GltfModel>("Rendering")
             .register_scene_component::<Prefab>("Scene")
             .register_hidden_scene_component::<prefab_overrides::PrefabOverrides>("Scene")
+            .register_hidden_scene_component::<prefab_overrides::PrefabAttach>("Scene")
             .register_scene_component::<GameCamera>("Rendering")
             .register_scene_component::<Environment>("Scene")
             .register_scene_component::<Rotator>("Behaviour")
@@ -123,6 +124,7 @@ impl Plugin for RuntimePlugin {
         // Prefab overrides: baseline on spawn, re-applied when they change.
         .add_observer(prefab_overrides::on_instance_ready)
         .add_systems(Last, prefab_overrides::prefab_override_system)
+        .add_systems(Update, prefab_overrides::protect_added_on_reload)
         // Camera activity must change before PostUpdate (see update_game_camera_activity).
         .add_systems(Update, update_game_camera_activity.in_set(RuntimeSystems::Sync))
         .add_systems(

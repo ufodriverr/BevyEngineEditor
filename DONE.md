@@ -66,6 +66,9 @@ tests (`cargo test --workspace`) and the API smoke test
   return values), the game pauses, Over / Into / Out / Back walk the recording;
   `editor.script_breakpoints` / `editor.script_debug`. Breakpoints are kept in
   the session file and move with their lines while the script is edited.
+- Prefab overrides for added and deleted objects inside an instance (saved,
+  re-attached after load / undo / Stop / prefab reload, reverted, applied into
+  the prefab file); undo restores shortened lists exactly.
 - Code Map: plugins → systems per schedule → the data each one touches, plus
   every script's data, actions and messages (tested on dmon: 125 systems).
   Messages are linked from `send` to the `on_message` that handles them,

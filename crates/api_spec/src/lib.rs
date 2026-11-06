@@ -261,10 +261,13 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.prefab_overrides",
         help: "A prefab instance's overrides, like Unity's: changes made to the objects inside the instance (any edit: \
                set_component, set_transform, set_material, the Inspector, the gizmo) are saved with the scene as \
-               overrides and re-applied whenever the prefab spawns. action=list (default) returns {instance, prefab, \
-               overrides: [{object, component, removed}]} (object = path below the instance, e.g. 'Lamp/Bulb'); \
-               revert drops them (back to the prefab's values); apply writes the instance into the prefab file so \
-               every instance gets the changes (prefabs with one root object). Revert and apply are undoable.",
+               overrides and re-applied whenever the prefab spawns. Objects added under the instance's objects \
+               (spawn with a parent inside it) and deleted prefab objects are overrides too. action=list (default) \
+               returns {instance, prefab, overrides: [{object, component, removed}], added_objects: [{entity, under}], \
+               removed_objects: [path]} (object / under = path below the instance, e.g. 'Lamp/Bulb'); revert drops \
+               them (back to the prefab: added objects go, deleted ones return); apply writes the instance, added \
+               objects included, into the prefab file so every instance gets the changes (prefabs with one root \
+               object). Revert and apply are undoable.",
         params_schema: schema!({
             "entity": entity!("The prefab instance, or any object inside it."),
             "action": enumeration!("What to do (default list).", ["list", "revert", "apply"]),

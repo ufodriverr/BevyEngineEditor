@@ -477,12 +477,28 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("set_transform", {"entity": cyl, "position": [0, 4, 0]})
             with open(file, encoding="utf-8") as f:
                 before = f.read()
+            since = call("logs", {"limit": 1})["next_seq"]
             r = call("prefab_overrides", {"entity": inst, "action": "apply"})
             with open(file, encoding="utf-8") as f:
                 after = f.read()
             ok("prefab_overrides", r["applied_to"] == path and r["overrides"] == [] and after != before and "4.0" in after, "apply wrote the prefab file")
             ok("prefab_overrides", "unknown action" in call_err("prefab_overrides", {"entity": inst, "action": "explode"}), "bad action error")
             ok("prefab_overrides", "not a prefab instance" in call_err("prefab_overrides", {"entity": "SmokeCube"}), "not an instance error")
+            # Added and deleted objects are overrides too (after Apply's file write reloads the prefab).
+            if wait_for(lambda: any(stem in e["message"] for e in call("logs", {"since": since, "filter": "Reloaded"})["entries"]), 3):
+                time.sleep(0.6)
+            ok("prefab_overrides", wait_for(lambda: cylinder() is not None), "instance respawned after apply")
+            merged = entity(inst)["children"][0]["id"]
+            added = call("spawn", {"kind": "empty", "name": "SmokeAdded", "parent": inst})["id"]
+            ok("prefab_overrides", wait_for(lambda: entity(added)["parent"]["id"] == merged), "an object put on the instance goes under its root object")
+            call("delete", {"entity": cylinder()["id"]})
+            r = call("prefab_overrides", {"entity": inst})
+            ok("prefab_overrides", [a["entity"]["name"] for a in r["added_objects"]] == ["SmokeAdded"] and len(r["removed_objects"]) == 1
+               and r["removed_objects"][0].split("/")[-1].startswith("SmokeCylinder"), f"added + removed listed {r['added_objects']} {r['removed_objects']}")
+            call("undo")
+            ok("prefab_overrides", wait_for(lambda: cylinder() is not None) and call("prefab_overrides", {"entity": inst})["removed_objects"] == [], "undo brings the deleted object back")
+            r = call("prefab_overrides", {"entity": inst, "action": "revert"})
+            ok("prefab_overrides", wait_for(lambda: find_one("SmokeAdded") is None) and call("prefab_overrides", {"entity": inst})["added_objects"] == [], "revert removes the added object")
             call("delete", {"entity": inst})
         finally:
             if path.startswith("prefabs/Smoke") and os.path.isfile(file):

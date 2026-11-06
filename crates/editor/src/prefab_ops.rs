@@ -170,7 +170,10 @@ pub fn apply_overrides(world: &mut World, instance: Entity) -> Result<String, St
 /// How many overrides an instance has (None = not a prefab instance).
 pub fn override_count(world: &World, instance: Entity) -> Option<usize> {
     world.get::<Prefab>(instance)?;
-    Some(world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(instance).map_or(0, |o| o.entries.len()))
+    let added = world
+        .try_query::<&editor_runtime::prefab_overrides::PrefabAttach>()
+        .map_or(0, |mut q| q.iter(world).filter(|a| a.instance == instance).count());
+    Some(world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(instance).map_or(0, |o| o.entries.len() + o.removed.len()) + added)
 }
 
 /// Absolute path of a prefab instance's file.
@@ -183,7 +186,12 @@ pub fn merged_root(world: &World, instance: Entity) -> Option<Entity> {
     let mut roots = world
         .get::<Children>(instance)?
         .iter()
-        .filter(|c| world.get::<Transform>(*c).is_some() && world.get::<editor_runtime::EditorOnly>(*c).is_none());
+        .filter(|c| {
+            world.get::<Transform>(*c).is_some()
+                && world.get::<editor_runtime::EditorOnly>(*c).is_none()
+                // (An added object waiting here while the instance respawns.)
+                && world.get::<editor_runtime::prefab_overrides::PrefabAttach>(*c).is_none()
+        });
     let first = roots.next()?;
     roots.next().is_none().then_some(first)
 }

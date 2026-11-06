@@ -175,6 +175,9 @@ pub fn repair_child_links(
 pub fn respawn_instances(world: &mut World) {
     let mut q = world.query_filtered::<Entity, Or<(With<WorldAssetRoot>, With<DynamicWorldRoot>)>>();
     let roots: Vec<Entity> = q.iter(world).collect();
+    for &e in &roots {
+        crate::prefab_overrides::detach_added(world, e);
+    }
     for e in roots {
         if let Some(mut r) = world.get_mut::<WorldAssetRoot>(e) {
             r.set_changed();
