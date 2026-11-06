@@ -154,8 +154,8 @@ pub struct CodeState {
     completion: super::completion::CompletionState,
     /// Breakpoints and the debugger's line for the open script (set each frame).
     debug_view: Option<DebugView>,
-    /// The open shader's compile error.
-    compile_error: Option<crate::shader_errors::ShaderError>,
+    /// The open shader's or script's error.
+    compile_error: Option<crate::code_errors::CodeError>,
     /// A gutter click / F9 on this 1-based line, and lines inserted / deleted
     /// this frame (cursor line after the edit, change in line count).
     breakpoint_toggle: Option<u32>,
@@ -386,9 +386,9 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     st.compile_error = st
         .open
         .as_ref()
-        .filter(|o| o.lang == Lang::Wgsl)
+        .filter(|o| matches!(o.lang, Lang::Wgsl | Lang::Rhai))
         .and_then(|o| crate::script_debugger::script_rel(world, &o.path))
-        .and_then(|rel| world.get_resource::<crate::shader_errors::ShaderErrors>()?.by_file.get(&rel).cloned());
+        .and_then(|rel| world.get_resource::<crate::code_errors::CodeErrors>()?.by_file.get(&rel).cloned());
     st.debug_view = st.open.as_ref().filter(|o| o.lang == Lang::Rhai).and_then(|o| crate::script_debugger::script_rel(world, &o.path)).map(|rel| {
         use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession};
         let b = world.get_resource::<ScriptBreakpoints>();

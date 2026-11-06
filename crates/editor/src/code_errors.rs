@@ -1,0 +1,193 @@
+//! Errors in the project's source files, read from the log, one per file:
+//!
+//! * **Shaders:** Bevy's `failed to process shader` carries the place as
+//!   `┌─ shaders/water.wgsl:25:5`. Bevy compiles a shader when something using
+//!   it is drawn, and logs nothing when it compiles again.
+//! * **Scripts:** the scripting plugin logs `scripts/door.rhai: update(): …
+//!   (line 12, position 5)` once per error and Play (compile errors too).
+//!
+//! The Code tab marks the line, the Inspector shows the error on the file and
+//! on objects using it, and `editor.code_errors` lists them for the LLM. An
+//! error lasts until its file is saved (the next compile / run reports again
+//! if it is still wrong); script errors also go when Play starts, since the
+//! new run reports them again.
+
+use std::collections::BTreeMap;
+use std::time::SystemTime;
+
+use bevy::prelude::*;
+use editor_runtime::SimulationState;
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    Shader,
+    Script,
+}
+
+impl ErrorKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ErrorKind::Shader => "shader",
+            ErrorKind::Script => "script",
+        }
+    }
+
+    /// "Doesn't compile" / "Error".
+    pub fn headline(self) -> &'static str {
+        match self {
+            ErrorKind::Shader => "Doesn't compile",
+            ErrorKind::Script => "Script error",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeError {
+    pub kind: ErrorKind,
+    /// 1-based.
+    pub line: u32,
+    pub column: u32,
+    /// The error itself, e.g. ``expected `;`, found "let"`` or `update(): Variable not found: x`.
+    pub message: String,
+    /// The whole log message (with the source excerpt for shaders).
+    pub details: String,
+    /// The file's modification time when the error came (a later save clears it).
+    mtime: Option<SystemTime>,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct CodeErrors {
+    /// By path relative to assets/, e.g. `shaders/water.wgsl`.
+    pub by_file: BTreeMap<String, CodeError>,
+    next_seq: u64,
+    checked: f64,
+}
+
+/// One parsed error: (asset path, kind, line, column, message).
+pub type Parsed = (String, ErrorKind, u32, u32, String);
+
+/// A shader compile error: `error: …` and `┌─ path:line:col`.
+pub fn parse_shader(message: &str) -> Option<Parsed> {
+    let at = message.find("┌─")?;
+    let loc = message[at + "┌─".len()..].lines().next()?.trim();
+    // `shaders/x.wgsl:25:5` (a Windows path has more colons: split from the right).
+    let mut parts = loc.rsplitn(3, ':');
+    let column = parts.next()?.trim().parse().ok()?;
+    let line = parts.next()?.trim().parse().ok()?;
+    let path = parts.next()?.trim().replace('\\', "/");
+    if !path.ends_with(".wgsl") {
+        return None;
+    }
+    let error = message
+        .lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("error:"))
+        .map(|m| m.trim().to_string())
+        .unwrap_or_else(|| message.lines().next().unwrap_or_default().trim().to_string());
+    Some((path, ErrorKind::Shader, line, column, error))
+}
+
+/// A script error: `scripts/x.rhai: update(): … (line 12, position 5)`; the
+/// first place is where it happened (later ones are the calls leading there).
+pub fn parse_script(message: &str) -> Option<Parsed> {
+    let first = message.lines().next()?;
+    let end = first.find(".rhai: ")? + ".rhai".len();
+    let path = first[..end].trim().replace('\\', "/");
+    let rest = &first[end + 2..];
+    let at = rest.find("(line ")?;
+    let nums = &rest[at + "(line ".len()..];
+    let line: u32 = nums.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    let column = nums
+        .find("position ")
+        .and_then(|p| nums[p + "position ".len()..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .unwrap_or(0);
+    Some((path, ErrorKind::Script, line, column, rest[..at].trim().to_string()))
+}
+
+fn mtime(path: &std::path::Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Read new log entries for errors and drop stale ones (4 times a second).
+pub fn collect(
+    mut errs: ResMut<CodeErrors>,
+    st: Res<crate::state::EditorState>,
+    time: Res<Time<Real>>,
+    sim: Option<Res<State<SimulationState>>>,
+    mut was: Local<Option<SimulationState>>,
+) {
+    // Play started: the run reports its script errors again.
+    let now_sim = sim.map(|s| *s.get());
+    if *was == Some(SimulationState::Editing) && now_sim == Some(SimulationState::Playing) {
+        errs.by_file.retain(|_, e| e.kind != ErrorKind::Script);
+    }
+    *was = now_sim;
+    let now = time.elapsed_secs_f64();
+    if now - errs.checked < 0.25 {
+        return;
+    }
+    errs.checked = now;
+    let Some(assets) = st.mode.assets_dir() else { return };
+    let new = crate::log_capture::entries_since(errs.next_seq);
+    if let Some(last) = new.last() {
+        errs.next_seq = last.seq + 1;
+    }
+    // Saved (or deleted) since the error: it is stale.
+    errs.by_file.retain(|path, e| {
+        let m = mtime(&assets.join(path));
+        m.is_some() && m == e.mtime
+    });
+    for e in new.iter().filter(|e| e.level <= bevy::log::tracing::Level::WARN) {
+        if let Some((path, kind, line, column, message)) = parse_shader(&e.message).or_else(|| parse_script(&e.message)) {
+            let mtime = mtime(&assets.join(&path));
+            errs.by_file.insert(path, CodeError { kind, line, column, message, details: e.message.clone(), mtime });
+        }
+    }
+}
+
+/// `editor.code_errors`: the shaders and scripts with an error.
+pub fn m_code_errors(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    let errors: Vec<Value> = world
+        .get_resource::<CodeErrors>()
+        .map(|e| {
+            e.by_file
+                .iter()
+                .map(|(path, e)| {
+                    json!({ "path": path, "kind": e.kind.name(), "line": e.line, "column": e.column, "message": e.message, "details": e.details })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "count": errors.len(), "errors": errors }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHADER_LOG: &str = "failed to process shader error:\nerror: expected `;`, found \"let\"\n   ┌─ shaders/_err_test.wgsl:25:5\n   │\n25 │     let along = p.y;\n   │     ^^^ expected `;`\n";
+
+    #[test]
+    fn reads_shader_errors() {
+        assert_eq!(parse_shader(SHADER_LOG), Some(("shaders/_err_test.wgsl".into(), ErrorKind::Shader, 25, 5, "expected `;`, found \"let\"".into())));
+        let win = SHADER_LOG.replace("shaders/_err_test.wgsl", r"C:\game\assets\shaders\x.wgsl");
+        assert_eq!(parse_shader(&win).map(|p| (p.0, p.2)), Some(("C:/game/assets/shaders/x.wgsl".into(), 25)));
+        assert_eq!(parse_shader("error: something else\n   ┌─ src/main.rs:3:1"), None, "only shaders");
+        assert_eq!(parse_shader("failed to process shader: no location"), None);
+    }
+
+    #[test]
+    fn reads_script_errors() {
+        let runtime = "scripts/door.rhai: update(): Variable not found: spead (line 12, position 20) in call to function 'open' (line 30, position 5)";
+        assert_eq!(
+            parse_script(runtime),
+            Some(("scripts/door.rhai".into(), ErrorKind::Script, 12, 20, "update(): Variable not found: spead".into())),
+            "the first place is where it happened"
+        );
+        let compile = "scripts/a.rhai: Expecting ')' to close the parameters list of function 'update' (line 1, position 13)";
+        assert_eq!(parse_script(compile).map(|p| (p.2, p.3)), Some((1, 13)));
+        assert_eq!(parse_script("scripts/a.rhai: no place given"), None);
+        assert_eq!(parse_script("Reloaded scripts/a.rhai"), None);
+    }
+}

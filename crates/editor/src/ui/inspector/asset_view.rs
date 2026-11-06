@@ -73,10 +73,13 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
         } else if crate::ui::assets::is_image(&name) {
             image_preview(ui, world, s, rel);
         } else if crate::ui::assets::is_script(&name) {
+            if let Some(err) = world.get_resource::<crate::code_errors::CodeErrors>().and_then(|e| e.by_file.get(rel)).cloned() {
+                code_error_line(ui, s, &path, &err);
+            }
             ui.weak("A Rhai script. Drag it onto an object to attach it.");
         } else if editor_shaders::is_shader_file(&name) {
-            if let Some(err) = world.get_resource::<crate::shader_errors::ShaderErrors>().and_then(|e| e.by_file.get(rel)).cloned() {
-                shader_error_line(ui, s, &path, &err);
+            if let Some(err) = world.get_resource::<crate::code_errors::CodeErrors>().and_then(|e| e.by_file.get(rel)).cloned() {
+                code_error_line(ui, s, &path, &err);
             }
             crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Shader(rel.to_string()));
             ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
@@ -120,9 +123,9 @@ pub(super) fn image_preview(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
 }
 
 /// "⛔ Doesn't compile, line 25: …" with a button that opens the line.
-pub(super) fn shader_error_line(ui: &mut egui::Ui, s: &mut EditorUiState, file: &std::path::Path, err: &crate::shader_errors::ShaderError) {
+pub(super) fn code_error_line(ui: &mut egui::Ui, s: &mut EditorUiState, file: &std::path::Path, err: &crate::code_errors::CodeError) {
     ui.horizontal_wrapped(|ui| {
-        ui.colored_label(egui::Color32::from_rgb(235, 100, 90), format!("⛔ Doesn't compile, line {}: {}", err.line, err.message))
+        ui.colored_label(egui::Color32::from_rgb(235, 100, 90), format!("⛔ {}, line {}: {}", err.kind.headline(), err.line, err.message))
             .on_hover_text(egui::RichText::new(&err.details).monospace());
         if ui.small_button("Open").on_hover_text("Open the line in the Code tab").clicked() {
             let (p, l) = (file.to_path_buf(), err.line as usize);

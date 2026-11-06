@@ -69,12 +69,15 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
     });
     if let Some(err) = &st.compile_error {
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(COMPILE_ERROR, format!("⛔ Doesn't compile, line {}: {}", err.line, err.message))
+            ui.colored_label(COMPILE_ERROR, format!("⛔ {}, line {}: {}", err.kind.headline(), err.line, err.message))
                 .on_hover_text(egui::RichText::new(&err.details).monospace());
             if ui.small_button("Go to line").clicked() {
                 acts.push(Act::Goto(err.line as usize));
             }
-            ui.weak("(save to check again)");
+            ui.weak(match err.kind {
+                crate::code_errors::ErrorKind::Shader => "(save to check again)",
+                crate::code_errors::ErrorKind::Script => "(from the last Play)",
+            });
         });
     }
     if o.changed_on_disk {

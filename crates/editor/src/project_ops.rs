@@ -486,6 +486,17 @@ pub fn attach_script(world: &mut World, targets: &[Entity], rel: &str) -> usize 
     n
 }
 
+/// The script path (relative to assets/) of `e`'s Script component, if it has one.
+pub fn script_path(world: &World, e: Entity) -> Option<String> {
+    let (t, _) = ops::resolve_component_type(world, "Script").ok()?;
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let reg = registry.read();
+    let rc = reg.get(t)?.data::<ReflectComponent>()?;
+    let value = rc.reflect(world.get_entity(e).ok()?)?;
+    let path = value.reflect_path("path").ok()?.try_downcast_ref::<String>()?.trim().replace('\\', "/");
+    (!path.is_empty()).then_some(path)
+}
+
 /// Scene objects per attached script path (`scripts/player.rhai` -> [(entity, label)]).
 pub fn script_users(world: &World) -> std::collections::HashMap<String, Vec<(Entity, String)>> {
     let mut out: std::collections::HashMap<String, Vec<(Entity, String)>> = Default::default();
