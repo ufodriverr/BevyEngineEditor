@@ -11,6 +11,7 @@
 //! `editor.*` methods) so an LLM can drive it. See `docs/LLM_CONTROL.md`.
 
 pub mod camera;
+pub mod camera_preview;
 pub mod helpers;
 pub mod history;
 pub mod log_capture;
@@ -199,6 +200,7 @@ impl Plugin for EditorPlugin {
             (
                 camera::editor_camera_controls,
                 camera::editor_camera_activity,
+                camera_preview::preview_activity,
                 picking::process_pick,
                 (helpers::draw_grid, helpers::draw_selection, helpers::draw_icons),
                 handle_close_requests,
@@ -221,7 +223,13 @@ impl Plugin for EditorPlugin {
         .add_systems(EguiPrimaryContextPass, ui::editor_ui_system)
         .add_systems(
             PostUpdate,
-            camera::update_viewports.after(EguiPostUpdateSet::EndPass).before(CameraUpdateSystems),
+            (camera::update_viewports, camera_preview::update_preview_view)
+                .after(EguiPostUpdateSet::EndPass)
+                .before(CameraUpdateSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            camera_preview::follow_preview_source.after(bevy::transform::TransformSystems::Propagate),
         );
     }
 
@@ -280,6 +288,7 @@ fn setup_editor(
         ui_cam.insert(RenderTarget::Window(WindowRef::Entity(w)));
     }
     camera::spawn_editor_camera(&mut commands, window);
+    camera_preview::spawn_preview_camera(&mut commands, window);
 }
 
 fn load_startup_scene(world: &mut World) {

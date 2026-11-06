@@ -213,6 +213,25 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         painter.rect_stroke(rect.shrink(2.0), 0.0f32, egui::Stroke::new(2.0f32, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
     }
 
+    // Camera preview frame (the preview camera renders inside it).
+    let preview = world
+        .query::<(&Camera, &crate::camera_preview::CameraPreview)>()
+        .iter(world)
+        .find(|(c, _)| c.is_active)
+        .and_then(|(_, p)| p.source);
+    if let (Some(source), Some(r)) = (preview, crate::camera_preview::preview_rect(&state)) {
+        let rect = egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y), egui::pos2(r.max.x, r.max.y));
+        painter.rect_stroke(rect, 2.0f32, egui::Stroke::new(1.5f32, egui::Color32::from_gray(200)), egui::StrokeKind::Outside);
+        let name = crate::ops::entity_label(world, source);
+        painter.text(
+            rect.left_top() + egui::vec2(6.0, 4.0),
+            egui::Align2::LEFT_TOP,
+            format!("🎥 {name}"),
+            egui::FontId::proportional(12.0),
+            egui::Color32::from_white_alpha(220),
+        );
+    }
+
     // Camera-control hint.
     painter.text(
         rect.right_bottom() - egui::vec2(8.0, 6.0),
