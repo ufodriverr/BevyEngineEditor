@@ -1,0 +1,270 @@
+# Built-in components
+
+Every component you can add from the inspector's **Add Component** menu (or with
+`world.insert_components` over the API), grouped by menu category. All of them are
+plain scene data: they are saved in `.scn.ron` files, and the engine builds the
+runtime pieces (meshes, cameras, sounds, UI nodes, particles…) from them.
+
+* **Edit mode**: rendering components (meshes, materials, models, lights, cameras,
+  camera effects) are live; gameplay components do nothing unless they have a
+  `preview` flag.
+* **Play mode**: everything runs. **Stop** restores the scene exactly as it was and
+  removes everything created while playing (sounds, HUD nodes, particles, spawned
+  objects).
+
+Type paths are what scene files and the remote API use (e.g.
+`"editor_gameplay::particles::ParticleEmitter"`). Colours are Bevy `Color`s
+(`Srgba((red: 1.0, green: 0.5, blue: 0.0, alpha: 1.0))` in RON).
+
+Sources: `crates/runtime/src/components.rs` (runtime), `crates/scripting/src/lib.rs`
+(Script), `crates/gameplay/src/*.rs` (standard library).
+
+---
+
+## Core
+
+| Component | Type path | Notes |
+|-----------|-----------|-------|
+| `Name` | `bevy_ecs::name::Name` | Shown in the hierarchy; scripts find entities by name. |
+| `Transform` | `bevy_transform::components::transform::Transform` | Position, rotation, scale (local). |
+| `Visibility` | `bevy_camera::visibility::Visibility` | `Inherited`, `Visible`, `Hidden`. |
+| `ChildOf` | `bevy_ecs::hierarchy::ChildOf` | Parent (set by drag and drop in the hierarchy). |
+
+## Rendering
+
+### MeshPrimitive — `editor_runtime::components::MeshPrimitive`
+A procedural mesh (an enum). Gets a default `MaterialSpec` if it has none.
+
+| Variant | Fields |
+|---------|--------|
+| `Cube` | `size: Vec3` |
+| `Sphere` | `radius` |
+| `Plane` | `size: Vec2` (XZ plane, faces +Y) |
+| `Cylinder` | `radius`, `height` |
+| `Capsule` | `radius`, `length` |
+| `Cone` | `radius`, `height` |
+| `Torus` | `minor_radius`, `major_radius` |
+
+### MaterialSpec — `editor_runtime::components::MaterialSpec`
+PBR surface for a `MeshPrimitive` (becomes a `StandardMaterial`).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `base_color` | light grey | Albedo (alpha < 1 needs `transparent`). |
+| `metallic` | 0 | 0 = dielectric, 1 = metal. |
+| `roughness` | 0.5 | 0 = mirror, 1 = fully rough. |
+| `emissive` | black | Light the surface emits. |
+| `emissive_strength` | 1 | Multiplier for `emissive`; > 1 glows with bloom (see `CameraEffects`). |
+| `texture` | "" | Base colour texture path, e.g. `textures/brick.png`. |
+| `unlit` | false | Ignore lighting. |
+| `double_sided` | false | Render back faces. |
+| `transparent` | false | Alpha blending. |
+
+### GltfModel — `editor_runtime::components::GltfModel`
+A glTF / GLB model from the assets folder.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `path` | "" | e.g. `models/windmill.glb`. |
+| `scene` | 0 | Which glTF scene to spawn. |
+
+Its spawned children are generated (not saved). Animate it with `ModelAnimation`.
+
+### GameCamera — `editor_runtime::components::GameCamera`
+The scene's camera. Inactive while editing; the primary one renders in Play mode
+and in the built game.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `primary` | true | The camera that renders the game. |
+| `fov_degrees` | 60 | Vertical field of view (perspective). |
+| `near`, `far` | 0.1, 1000 | Clip planes. |
+| `orthographic` | false | Orthographic projection. |
+| `ortho_height` | 10 | Visible height in world units (orthographic). |
+| `order` | 0 | Render order among cameras. |
+
+### CameraEffects — `editor_gameplay::camera_fx::CameraEffects`
+Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `hdr` | true | High dynamic range rendering (forced on when bloom > 0). |
+| `bloom_intensity` | 0.15 | Glow around bright pixels. 0 = off, 0.15 natural, 0.5 strong. |
+| `tonemapping` | `TonyMcMapface` | `None`, `Reinhard`, `ReinhardLuminance`, `AcesFitted`, `AgX`, `SomewhatBoringDisplayTransform`, `TonyMcMapface`, `BlenderFilmic`. |
+| `exposure_ev100` | 9.7 | Exposure value; higher = darker. |
+| `msaa` | `Sample4` | `Off`, `Sample2`, `Sample4`, `Sample8`. |
+| `fog` | `Off` | `Off`, `Linear`, `Exponential`, `ExponentialSquared`. |
+| `fog_color` | blue-grey | Fog colour (alpha scales the strength). |
+| `fog_start`, `fog_end` | 10, 60 | Linear fog distances. |
+| `fog_density` | 0.05 | Exponential fog density. |
+| `fog_sun_color` | transparent | Glow toward directional lights through the fog. |
+| `editor_camera` | true | Primary camera only: the editor's Scene-view camera gets the same HDR, bloom, tonemapping and exposure (not fog), so glowing things look the same while editing. |
+
+Becomes Bevy's `Hdr`, `Bloom`, `Tonemapping`, `Exposure`, `Msaa` and `DistanceFog`.
+
+## Light
+
+Bevy's own light components, edited directly: `DirectionalLight`
+(`bevy_light::directional_light::DirectionalLight`: `color`, `illuminance` lux,
+`shadow_maps_enabled`…), `PointLight` (`color`, `intensity` lumens, `range`,
+`radius`, `shadow_maps_enabled`…) and `SpotLight` (point light fields plus
+`inner_angle`, `outer_angle`).
+
+## Scene
+
+### Environment — `editor_runtime::components::Environment`
+One per scene.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `clear_color` | dark blue-grey | Background colour. |
+| `ambient_color` | white | Ambient light colour. |
+| `ambient_brightness` | 300 | Ambient light in cd/m². |
+
+## Behaviour (Play mode)
+
+| Component | Fields (default) | Behaviour |
+|-----------|------------------|-----------|
+| `Rotator` | `axis` (Y), `degrees_per_second` (90) | Spins around a local axis. |
+| `Oscillator` | `axis` (Y), `amplitude` (0.5), `frequency_hz` (0.5) | Sine-wave motion around the start position. |
+| `Mover` | `velocity` (0) | Constant world-space velocity. |
+| `KeyboardController` | `speed` (5), `face_movement` (true), `allow_vertical` (false) | WASD / arrows on XZ; Space/Shift or E/Q up/down. |
+| `FollowTarget` | `target` (name), `offset` (0,5,10), `smoothing` (5), `look_at` (true) | Follows another entity by name, optionally looking at it. |
+
+Type paths: `editor_runtime::components::<Name>`.
+
+## Scripting
+
+### Script — `editor_scripting::Script`
+| Field | Meaning |
+|-------|---------|
+| `path` | Rhai file in the assets folder, e.g. `scripts/spinner.rhai`. |
+
+`start()` runs once when Play starts, `update(dt)` every frame. See
+[SCRIPTING.md](SCRIPTING.md). Scripts talk to the components below through events
+(see [Script events](#script-events)).
+
+## Audio
+
+### AudioSource3d — `editor_gameplay::audio::AudioSource3d`
+Plays a sound while the game runs. Files are **Ogg Vorbis (`.ogg`)** — the format
+Bevy's default features decode (`.wav`/`.mp3` need extra Bevy features).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `path` | "" | e.g. `audio/ambient_loop.ogg`. |
+| `volume` | 1 | Linear volume. |
+| `speed` | 1 | Playback speed (also pitch). |
+| `looped` | false | Repeat forever. |
+| `play_on_start` | true | Start when Play starts (or when spawned during play). |
+| `spatial` | false | Positional: panned/attenuated relative to the primary game camera (which gets a `SpatialListener`). |
+| `spatial_scale` | 0.25 | Spatial only: distances are scaled by this (smaller = audible further away). |
+
+Pause pauses all sounds; Stop stops them. Volume and speed edits apply to a playing
+sound. Sample sounds: `audio/ambient_loop.ogg` (6 s seamless loop), `audio/coin.ogg`,
+`audio/blip.ogg`.
+
+## Animation
+
+### ModelAnimation — `editor_gameplay::animation::ModelAnimation`
+Plays an animation clip of the entity's `GltfModel`.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `clip` | "" | Clip name in the glTF file, or its index (`"0"`). Empty = first clip. |
+| `speed` | 1 | Playback speed (negative = backwards). |
+| `looped` | true | Repeat forever. |
+| `play_on_start` | true | Start when Play starts. |
+| `preview` | false | Also play while editing. |
+
+When the model has spawned, the engine finds its `AnimationPlayer`, builds an
+`AnimationGraph` from all clips of the file and plays the chosen one. Stopping
+puts the model back in its rest pose. Sample: `models/windmill.glb` (clip `Spin`).
+
+## UI
+
+### HudText — `editor_gameplay::hud::HudText`
+Screen-space text drawn with Bevy UI over the game camera's view (inside the Game
+view in the editor, the whole window in a built game). Visible while playing.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `text` | "Text" | The text (`\n` for new lines). |
+| `font_size` | 24 | Logical pixels. |
+| `color` | white | |
+| `anchor` | `TopLeft` | `TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`, `BottomCenter`, `BottomRight`. |
+| `offset` | (16, 16) | Pixels from the anchored edges. |
+| `shadow` | true | Drop shadow. |
+| `camera` | "" | Name of the game camera to draw on; empty = primary. |
+
+Hiding the entity (`Visibility::Hidden`, or `this.visible = false` in a script)
+hides the text. Scripts change it with `set_text("Name", text)`.
+
+## Effects
+
+### ParticleEmitter — `editor_gameplay::particles::ParticleEmitter`
+Fast CPU particles: simulated in world space, drawn as camera-facing soft quads in
+**one mesh with one material per emitter** (one draw call, no per-particle
+entities). Particles leave along the entity's local +Y.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `emitting` | true | Continuous emission (bursts work either way). |
+| `rate` | 50 | Particles per second. |
+| `burst_on_start` | 0 | Particles emitted at once on start. |
+| `max_particles` | 1000 | Live particle limit. |
+| `lifetime`, `lifetime_random` | 1.5, 0.2 | Seconds; random variation 0..1. |
+| `speed`, `speed_random` | 3, 0.3 | Start speed; random variation 0..1. |
+| `spread_degrees` | 25 | Emission cone half-angle (180 = all directions). |
+| `gravity` | (0,-2,0) | Acceleration (use +Y for smoke). |
+| `drag` | 0 | Fraction of velocity lost per second. |
+| `start_size`, `end_size` | 0.15, 0.02 | World size over the lifetime. |
+| `start_color`, `end_color` | orange → transparent red | Colour (and alpha) over the lifetime. |
+| `intensity` | 1 | Brightness multiplier; > 1 glows with bloom. |
+| `shape` | `Point` | `Point`, `Sphere(radius)`, `Box(size)`, `Disc(radius)` (local XZ). |
+| `blend` | `Additive` | `Additive` (fire, sparks) or `Alpha` (smoke; sorted back to front). |
+| `preview` | false | Also run while editing. |
+
+## Gameplay
+
+### Lifetime — `editor_gameplay::spawning::Lifetime`
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `seconds` | 5 | Despawns the entity (and its children) after this much play time. |
+
+### Spawner — `editor_gameplay::spawning::Spawner`
+Spawns objects at the entity's position while playing (they are removed on Stop).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `prefab` | "sphere" | A primitive name (`cube`, `sphere`, `capsule`…), a model (`models/crate.glb`) or a prefab scene (`prefabs/coin.scn.ron`, its root entities are moved to the spawn point). |
+| `interval` | 1 | Seconds between spawns. |
+| `count` | 0 | Total to spawn (0 = no limit). |
+| `spawn_on_start` | true | Spawn one immediately. |
+| `random_radius` | 0 | Random offset around the spawner. |
+| `velocity` | 0 | Initial velocity (adds a `Mover`). |
+| `lifetime` | 5 | Adds a `Lifetime` (0 = live forever). |
+| `color` | light grey | Colour of spawned primitives. |
+| `scale` | 1 | Uniform scale of spawned objects. |
+| `name` | "" | Name of spawned objects (scripts: `find_all(name)`); empty = automatic. |
+
+## Script events
+
+Scripts send events that these components react to:
+
+| Script call | Effect |
+|-------------|--------|
+| `set_text("Score", "Coins: 3")` | Sets the `HudText` of the entity named `Score`. |
+| `play_sound("audio/coin.ogg")` / `emit("play_sound", #{ path: "audio/coin.ogg", volume: 0.5 })` | One-shot sound. |
+| `emit("play_audio", "Name")` / `emit("stop_audio", "Name")` | (Re)start / stop an `AudioSource3d`. |
+| `emit("play_animation", "Name")` / `emit("play_animation", #{ target: "Name", clip: "Spin" })` / `emit("stop_animation", "Name")` | Control a `ModelAnimation`. |
+| `emit("burst", #{ target: "Name", count: 40 })` | Emit particles at once. |
+| `emit("set_emitting", #{ target: "Name", on: false })` | Turn continuous emission on/off. |
+
+## Demo
+
+`scenes/gameplay_demo.scn.ron` uses all of the above: a game camera with bloom and
+linear fog, an animated windmill, a campfire (additive fire + alpha smoke + point
+light), an ambient sound loop, HUD title / score / timer / hint, a coin spawner and
+`scripts/gameplay_demo.rhai`, which catches falling coins, updates the score with
+`set_text`, plays a chime and fires a sparkle burst.

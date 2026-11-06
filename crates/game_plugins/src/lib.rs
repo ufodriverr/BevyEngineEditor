@@ -19,5 +19,6 @@ impl PluginGroup for GamePlugins {
         PluginGroupBuilder::start::<Self>()
             .add(editor_runtime::RuntimePlugin)
             .add(editor_scripting::ScriptingPlugin { assets_dir: self.assets_dir.clone() })
+            .add(editor_gameplay::GameplayPlugin { assets_dir: self.assets_dir.clone() })
     }
 }
