@@ -521,6 +521,41 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         print(f"  screenshot: {path}")
     step("screenshot", screenshot)
 
+    # --- synthetic UI input (never the real mouse) -----------------------------------------
+    def ui_idle():
+        return wait_for(lambda: call("info")["ui_input_pending"] == 0, 10) and (time.sleep(0.3) or True)
+
+    def ui_key():
+        call("spawn", {"kind": "cube", "name": "SmokeUiTemp"})
+        r = call("ui_key", {"key": "Z", "modifiers": ["ctrl"]})
+        ok("ui_key", r["queued_frames"] == 4, f"ctrl down, Z down, Z up, ctrl up: {r}")
+        ok("ui_key", ui_idle() and wait_for(lambda: find_one("SmokeUiTemp") is None, 5), "ctrl+Z undid the spawn")
+        ok("ui_key", "unknown key" in call_err("ui_key", {"key": "NoSuchKey"}), "bad key error")
+    step("ui_key", ui_key)
+
+    def ui_click():
+        call("select", {"entities": ["SmokeCube"]})
+        x, y, w, h = call("info")["scene_view_rect"]
+        # The sky at the top of the Scene view: nothing to pick, so the selection clears.
+        r = call("ui_click", {"x": x + w * 0.5, "y": y + h * 0.04})
+        ok("ui_click", r["queued_frames"] == 2, f"{r}")
+        ok("ui_click", ui_idle() and wait_for(lambda: call("info")["selection"] == [], 5), "click on empty sky cleared the selection")
+        ok("ui_click", "required" in call_err("ui_click", {"x": 10}), "missing y error")
+        ok("ui_click", "button" in call_err("ui_click", {"x": 1, "y": 1, "button": "fourth"}), "bad button error")
+    step("ui_click", ui_click)
+
+    def ui_drag_scroll_type():
+        x, y, w, h = call("info")["scene_view_rect"]
+        r = call("ui_drag", {"from": [x + 5, y + 5], "to": [x + 15, y + 8], "steps": 4})
+        ok("ui_drag", r["queued_frames"] == 8, f"move, press, 4 moves, settle, release: {r}")
+        ok("ui_drag", "[x, y]" in call_err("ui_drag", {"from": [1], "to": [2, 2]}), "bad point error")
+        r = call("ui_scroll", {"x": 5, "y": 5, "lines": 0})
+        ok("ui_scroll", r["queued_frames"] == 2, f"{r}")
+        r = call("ui_type", {"text": "ab"})
+        ok("ui_type", r["queued_frames"] == 4, f"{r}")
+        ok("ui_type", ui_idle(), "all input played")
+    step("ui_drag", ui_drag_scroll_type)
+
     # --- assets / systems / resources ------------------------------------------------------
     def list_assets():
         lst = call("list_assets")

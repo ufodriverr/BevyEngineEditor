@@ -86,7 +86,8 @@ pub fn assign_to_selection(world: &mut World, rel: &str) {
 /// Objects in the world that use the material file `rel`.
 pub fn users(world: &mut World, rel: &str) -> Vec<Entity> {
     let rel = normalize(rel);
-    let mut q = world.query::<(Entity, &SharedMaterial)>();
+    // Scene objects only (not the Inspector's preview sphere).
+    let mut q = world.query_filtered::<(Entity, &SharedMaterial), Without<editor_runtime::EditorOnly>>();
     q.iter(world).filter(|(_, m)| normalize(&m.path) == rel).map(|(e, _)| e).collect()
 }
 

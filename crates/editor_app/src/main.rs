@@ -1,6 +1,10 @@
 //! `bevy-editor`: the standalone Bevy Engine Editor.
 //!
-//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote]`
+//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background]`
+//!
+//! `--background`: open without taking focus and stay behind other windows
+//! (automated runs: the LLM drives it through `editor.*`, including the
+//! synthetic `editor.ui_*` input).
 //! `--source` adds a folder (e.g. another Bevy game) to the Code tab's index.
 //! Without `--project` it opens the bundled `sample_project`.
 
@@ -8,7 +12,7 @@ use std::path::PathBuf;
 
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
-use bevy::window::WindowResolution;
+use bevy::window::{WindowLevel, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
 use editor::EditorPlugin;
 
@@ -30,9 +34,14 @@ fn main() {
         Some(value("--port").and_then(|p| p.parse().ok()).unwrap_or(editor::DEFAULT_PORT))
     };
     let assets = editor_runtime::project::assets_dir(&project_dir);
+    // Automated runs: don't take focus, stay behind the user's windows.
+    let background = args.iter().any(|a| a == "--background");
 
-    App::new()
-        .add_plugins(
+    let mut app = App::new();
+    if background {
+        app.insert_resource(editor::BackgroundWindow);
+    }
+    app.add_plugins(
             DefaultPlugins
                 .set(AssetPlugin {
                     file_path: assets.to_string_lossy().to_string(),
@@ -43,6 +52,8 @@ fn main() {
                     primary_window: Some(Window {
                         title: "Bevy Editor".into(),
                         resolution: WindowResolution::new(1600, 900),
+                        focused: !background,
+                        window_level: if background { WindowLevel::AlwaysOnBottom } else { WindowLevel::Normal },
                         ..default()
                     }),
                     close_when_requested: false,

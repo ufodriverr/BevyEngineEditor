@@ -406,6 +406,66 @@ pub static METHODS: &[MethodSpec] = &[
         }),
         mutates: false,
     },
+    // --- Synthetic UI input -------------------------------------------------------
+    MethodSpec {
+        name: "editor.ui_click",
+        help: "Click in the editor UI like a user: synthetic input (the real mouse never moves; works with the window in \
+               the background). x/y are pixels of an editor.screenshot region=window image. Returns {queued_frames, \
+               pending_frames}: the events play over the next frames (one press or release per frame); wait until \
+               editor.info ui_input_pending is 0 before the next screenshot. Prefer the dedicated editor.* methods; use \
+               this to test the UI itself.",
+        params_schema: schema!({
+            "x": number!("Pixels from the left of the window screenshot."),
+            "y": number!("Pixels from the top of the window screenshot."),
+            "button": enumeration!("Mouse button (default left).", ["left", "right", "middle"]),
+            "double": boolean!("Double click. Default false."),
+            "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the click, e.g. ['ctrl'] to add to the selection."}"#,
+        }, required: ["x", "y"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.ui_drag",
+        help: "Drag in the editor UI (synthetic input, like editor.ui_click): press at `from`, move to `to` over `steps` \
+               frames, release. Use it for sliders, dock tabs, drag-and-drop (an asset onto a field or the Scene view, \
+               a Hierarchy row onto another) and the Scene view's rectangle selection.",
+        params_schema: schema!({
+            "from": r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"Start [x, y], pixels of the window screenshot."}"#,
+            "to": r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"End [x, y], pixels of the window screenshot."}"#,
+            "button": enumeration!("Mouse button (default left).", ["left", "right", "middle"]),
+            "steps": integer!("Frames of movement between press and release (2-120, default 8)."),
+            "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the drag."}"#,
+        }, required: ["from", "to"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.ui_scroll",
+        help: "Scroll the mouse wheel over a point of the editor UI (synthetic input): lists, the Code tab, the Scene \
+               view (zoom).",
+        params_schema: schema!({
+            "x": number!("Pixels from the left of the window screenshot."),
+            "y": number!("Pixels from the top of the window screenshot."),
+            "lines": number!("Wheel lines; positive scrolls up, negative down (default -3)."),
+            "horizontal": number!("Horizontal wheel lines (default 0)."),
+        }, required: ["x", "y"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.ui_type",
+        help: "Type text into the focused editor field (synthetic key presses; click the field with editor.ui_click \
+               first). '\\n' presses Enter, '\\t' Tab. Up to 2000 characters.",
+        params_schema: schema!({ "text": string!("The text to type.") }, required: ["text"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.ui_key",
+        help: "Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, \
+               F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12.",
+        params_schema: schema!({
+            "key": string!("Key name: Enter, Escape, Tab, Backspace, Delete, Space, Up/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, or one letter or digit."),
+            "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held, e.g. ['ctrl'] for ctrl+key."}"#,
+        }, required: ["key"]),
+        mutates: false,
+    },
     // --- Scenes / assets --------------------------------------------------------
     MethodSpec {
         name: "editor.new_scene",

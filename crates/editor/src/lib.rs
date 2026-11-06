@@ -25,11 +25,14 @@ pub mod profiler;
 pub mod project_ops;
 pub mod remote;
 pub mod remote_code;
+pub mod remote_ui;
 pub mod remote_core;
 pub mod remote_world;
 pub mod scene_watch;
 pub mod session;
 pub mod system_profiler;
+pub mod asset_preview;
+pub mod synthetic_input;
 pub mod code_map;
 pub mod thumbnails;
 pub mod type_uses;
@@ -48,6 +51,13 @@ use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPostUpdateSet, EguiPrimaryCo
 use editor_runtime::{EditorOnly, GameCamerasActive, RuntimePlugin};
 
 pub use state::{EditorMode, EditorState, Selection};
+
+/// `bevy-editor --background`: the window opens without taking focus, stays
+/// behind other windows and its position is neither restored nor saved; for
+/// automated runs (LLM, UI tests with `editor.ui_*` synthetic input) while
+/// someone uses the PC.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct BackgroundWindow;
 
 /// The window that hosts the editor UI (`None` = the primary window).
 #[derive(Resource, Default, Clone, Copy, Debug)]
@@ -210,12 +220,20 @@ impl Plugin for EditorPlugin {
             app.add_systems(PostStartup, session::restore_session);
         }
         app.add_systems(PreUpdate, camera::capture_editor_input.after(bevy::input::InputSystems));
+        // API / UI-test input goes in before Bevy and egui read the frame's input.
+        app.init_resource::<synthetic_input::SyntheticInput>().add_systems(
+            PreUpdate,
+            synthetic_input::feed_synthetic_input
+                .before(bevy::input::InputSystems)
+                .before(bevy_egui::EguiInputSet::InitReading),
+        );
         app.add_systems(
             Update,
             (
                 camera::editor_camera_controls,
                 camera::editor_camera_activity,
                 camera_preview::preview_activity,
+                asset_preview::update_asset_preview,
                 picking::process_pick,
                 (helpers::update_grid, helpers::draw_selection, helpers::draw_icons),
                 handle_close_requests,

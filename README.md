@@ -28,7 +28,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   work as in the list.
 * **Material assets** – `.material.ron` files shared by every object that uses
   them, like Unity's `.mat`: ➕ Material in Assets, drag one onto an object,
-  click it to edit it in the Inspector (all users update live). See
+  click it to edit it in the Inspector (all users update live), with a live 3D
+  preview (sphere or cube, drag to turn; `.wgsl` shaders get one too). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#sharedmaterial--editor_runtimematerial_assetsharedmaterial).
 * **Custom shaders** – a ShaderMaterial component gives any object its own WGSL
   file, hot reloaded on save, with a small prelude and sample shaders
@@ -64,7 +65,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   each system reads / writes / filters by (click a type to see everything that uses it). See [docs/CODE_NAVIGATION.md](docs/CODE_NAVIGATION.md).
 * **LLM control** – a JSON-RPC API (Bevy Remote Protocol plus `editor.*` methods)
   and an MCP server, so Claude can build scenes, take screenshots, play, read
-  logs and inspect systems. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
+  logs and inspect systems. It can also click, drag, scroll and type in the
+  editor UI (`editor.ui_*`, synthetic input: the real mouse never moves), and
+  `bevy-editor --background` keeps the window behind yours, so it can work while
+  you use the PC. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
 * **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
   into `<project>/build/<name>/`.

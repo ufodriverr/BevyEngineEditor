@@ -1,0 +1,73 @@
+# Done
+
+Grouped by area; `git log` has the details. All of it is covered by the unit
+tests (`cargo test --workspace`) and the API smoke test
+(`tools/api_smoke_test.py`, every `editor.*` method).
+
+## Editor and scene editing
+- Dockable Scene / Hierarchy / Inspector / Assets / Console / Systems /
+  Resources / Profiler / Code / Code Map panels; Reset Layout.
+- Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
+  selection, F to frame, retained grid and axes, picture-in-picture preview of a
+  selected game camera.
+- Hierarchy: drag to reparent and to reorder (root order is saved), search,
+  rename, context menu; prefab instances shown as one object.
+- Inspector: every reflected component, Add Component with search, multi-object
+  editing with "mixed" badges, component copy / paste / reset, named shader
+  properties, value ranges, live script state, full-width text fields that take
+  a dropped asset file, warnings on parts of prefabs and models.
+- Undo / redo with cached per-entity snapshots (fast on 20 000 objects).
+- Scene files reload when changed on disk; session remembers the last scene,
+  camera, window and Console / Game view options.
+
+## Play mode
+- Play / Pause / Step / Stop; Stop restores the scene exactly and does not mark
+  it modified.
+- Game view: shows the game camera while editing too, aspect / resolution menu
+  (letterboxed), Maximize, Maximize On Play, Stats box.
+
+## Assets, prefabs, materials
+- Assets panel: list and grid view (image thumbnails decoded in the
+  background, material balls), New Folder / Shader / Script / Material, drag
+  onto objects or into the scene, context menus.
+- Prefabs: save a subtree as prefab, instances, unpack, open, respawn on Stop.
+- Material assets (`.material.ron`, like Unity's `.mat`): shared by every user,
+  edited live, saved to the file.
+- Live 3D preview of a selected material or shader in the Inspector (sphere or
+  cube, drag to turn), rendered off to the side and free when not shown.
+
+## Scripting, shaders, components
+- Rhai scripts: callbacks, component get / set / add / remove, messages,
+  `param()` fields in the Inspector, templates, errors linked to their line.
+- WGSL `ShaderMaterial` with hot reload and sample shaders.
+- Physics (avian3d): rigid bodies, colliders, character controller.
+- Gameplay components: audio, animation, camera effects, HUD text, particles,
+  spawners.
+
+## Code understanding
+- Source index of the project and any `--source` folder; Code tab with search,
+  outline, editing of scripts and shaders; jump-to-source buttons everywhere.
+- "Used by" (🔗): which systems read / write / filter by a component.
+- Code Map: plugins → systems per schedule → the data each one touches, plus
+  every script's data, actions and messages (tested on dmon: 125 systems).
+
+## Console and profiling
+- Console: level filters with counts, search, Collapse, detail pane, Clear on
+  Play, Error Pause, links to file and line.
+- Profiler: per-phase frame times, per-system timings, render passes, editor
+  UI cost, world and asset counts.
+
+## LLM control
+- 50 `editor.*` methods over BRP (port 15702), MCP server and CLI
+  (`bevy-editor-mcp`); `docs/LLM_CONTROL.md` lists them (generated, tested).
+- Synthetic UI input (`editor.ui_click` / `ui_drag` / `ui_scroll` / `ui_type` /
+  `ui_key`): the LLM clicks and types in the editor without moving the real
+  mouse; `bevy-editor --background` keeps the window behind the user's.
+- Undo back to the saved state (e.g. undoing a delete) no longer leaves the
+  scene marked modified.
+
+## Attached mode and shipping
+- Attach the editor to a running game (overlay or second window); guide for
+  the neighbouring games in `docs/ATTACH_YOUR_GAMES.md`.
+- Build Game (File menu / `editor.build`); release package in
+  `dist/BevyEngineEditor/` refreshed after each feature.
