@@ -42,6 +42,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 
 ## Quick start
 
+A ready-built release is in `dist/BevyEngineEditor/` (not in git): double-click
+`bevy-editor.exe`, see its `README.txt`. To build it yourself:
+
 ```sh
 cargo run -p editor_app --release                    # opens sample_project/
 cargo run -p editor_app --release -- --project ../my_game
