@@ -5,6 +5,7 @@
 //   set_text("Score", ..)                        -> HudText named "Score"
 //   play_sound("audio/coin.ogg")                 -> one-shot sound
 //   emit("burst", #{ target: "Sparkle", count }) -> ParticleEmitter named "Sparkle"
+// Press R to start the scene over (reload_scene, like Unity's LoadScene).
 
 fn start() {
     this.score = 0;
@@ -42,5 +43,8 @@ fn update(dt) {
     if s != this.last_second {
         this.last_second = s;
         set_text("Timer", "Time: " + s + " s");
+    }
+    if key_just_pressed("R") {
+        reload_scene();
     }
 }

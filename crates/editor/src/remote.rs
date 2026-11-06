@@ -366,6 +366,10 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "project_dir": st.mode.project_dir().map(|p| p.display().to_string()),
         "scene_path": st.scene_path.as_ref().map(|p| p.display().to_string()),
         "scene_asset_path": st.scene_asset_path(),
+        // While playing: the scene the game runs (a script's load_scene changes it; Stop returns).
+        "running_scene": (sim != "Editing")
+            .then(|| world.get_resource::<editor_runtime::scene_switch::SceneSwitch>().map(|s| s.current.clone()))
+            .flatten(),
         "unsaved_changes": dirty,
         "simulation": sim,
         "virtual_time_paused": paused,

@@ -204,7 +204,7 @@ scene and copies `bevy-player` (built with the workspace), `project.ron` and `as
 | Method | Changes scene | Description |
 |---|---|---|
 | `editor.help` |  | List every editor.* method with its description and whether it changes the scene. |
-| `editor.info` |  | Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, selection, editor camera pose and undo/redo depth. Call this first to orient yourself. |
+| `editor.info` |  | Editor status: mode, project dir, open scene path, unsaved changes, play state, current view, selection, editor camera pose and undo/redo depth. While playing, `running_scene` is the scene the game runs (a script's load_scene switches it; Stop returns to the open scene). Call this first to orient yourself. |
 | `editor.scene_tree` |  | The scene hierarchy as a nested tree: {entities: [{id, name, components?, children: [...]}], count, total, truncated}. By default only scene entities (what gets saved) are listed; all=true adds engine/editor entities (and the contents of loaded models). |
 | `editor.find` |  | Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}]. |
 | `editor.entity` |  | Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts (null if the type is not reflected). |

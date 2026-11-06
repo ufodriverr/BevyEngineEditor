@@ -766,6 +766,63 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("step", "paused" in call_err("step"), "step outside pause errors")
     step("play", play)
 
+    def scene_switch():
+        target_rel = "scenes/_smoke/switch_target.scn.ron"
+        target = os.path.join(assets_dir, "scenes", "_smoke", "switch_target.scn.ron")
+        rel = "scripts/_smoke_switch.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_switch.rhai")
+        with open(target, "w", newline="\n") as f:
+            f.write('(\n  resources: {},\n  entities: {\n    1: (\n      components: {\n'
+                    '        "bevy_ecs::name::Name": "SwitchedIn",\n'
+                    '        "bevy_transform::components::transform::Transform": (translation: (0.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),\n'
+                    '      },\n    ),\n  },\n)\n')
+        # reload_scene: the cube rises and restarts its scene 1 unit up, so it never gets higher.
+        with open(path, "w", newline="\n") as f:
+            f.write("fn update(dt) {\n    if !this.has(\"y0\") { this.y0 = this.position.y; }\n"
+                    "    this.position = this.position + vec3(0.0, dt * 4.0, 0.0);\n"
+                    "    if this.position.y > this.y0 + 1.0 { reload_scene(); }\n}\n")
+        start = entity("SmokeCube")["transform"]["position"]
+        try:
+            call("add_component", {"entity": "SmokeCube", "component": "Script", "value": {"path": rel}})
+            call("play")
+            ok("scene_switch", wait_for(lambda: call("info")["simulation"] == "Playing"), "playing")
+            info = call("info")
+            ok("scene_switch", info["running_scene"] == (info["scene_asset_path"] or ""), f"running_scene is the open scene {info['running_scene']!r}")
+            ids, ys = set(), []
+            t_end = time.time() + 2.0
+            while time.time() < t_end:
+                e = entity("SmokeCube")
+                ids.add(e["id"])
+                ys.append(e["transform"]["position"][1])
+                time.sleep(0.05)
+            ok("scene_switch", len(ids) >= 3 and max(ys) < start[1] + 1.3 and max(ys) > start[1] + 0.3,
+               f"reload_scene restarts the scene: {len(ids)} cube ids, y {min(ys):.2f}..{max(ys):.2f} from {start[1]:.2f}")
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            # load_scene: another file replaces the scene; Stop brings the edited scene back.
+            with open(path, "w", newline="\n") as f:
+                f.write("fn update(dt) {\n    if play_time() > 0.2 { load_scene(\"" + target_rel + "\"); }\n}\n")
+            time.sleep(0.5)  # the asset watcher picks up the new script text
+            call("play")
+            ok("scene_switch", wait_for(lambda: find_one("SwitchedIn") is not None and find_one("SmokeCube") is None, 5),
+               "load_scene replaced the scene")
+            ok("scene_switch", call("info")["running_scene"] == target_rel, f"running_scene {call('info')['running_scene']}")
+            call("stop")
+            ok("scene_switch", wait_for(lambda: call("info")["simulation"] == "Editing"), "stopped")
+            ok("scene_switch", find_one("SwitchedIn") is None and find_one("SmokeCube") is not None, "Stop returns to the edited scene")
+            ok("scene_switch", close(entity("SmokeCube")["transform"]["position"], start), "with its values")
+            ok("scene_switch", call("info")["running_scene"] is None, "running_scene only while playing")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            try:
+                call("remove_component", {"entity": "SmokeCube", "component": "Script"})
+            except Exception:
+                pass
+            os.remove(path)
+            os.remove(target)
+    step("scene_switch", scene_switch)
+
     def script_debug():
         rel = "scripts/_smoke_debug.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_debug.rhai")

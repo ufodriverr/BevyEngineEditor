@@ -95,6 +95,13 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Scene switching from scripts (Unity's LoadScene): load_scene(path),
+  reload_scene(), current_scene() (runtime scene_switch: loads through the
+  asset server, swaps every scene entity at the start of a frame; same code in
+  the editor and the player). In the editor the open scene restarts as it was
+  at Play (unsaved edits included) and Stop returns to it; editor.info has
+  running_scene. spawn() also takes prefabs. The gameplay demo restarts on R.
+  Smoke step scene_switch (reload loop + load + Stop).
 - Script API docs: every function / method / property scripts can use has a
   one-line doc next to its registration (scripting DOCS tables; a test fails
   when one is missing or a row matches nothing). Ctrl+hover a built-in in a

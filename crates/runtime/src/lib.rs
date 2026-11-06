@@ -19,6 +19,7 @@ pub mod play;
 pub mod prefab_overrides;
 pub mod project;
 pub mod scene;
+pub mod scene_switch;
 pub mod script_api;
 pub mod script_debug;
 pub mod script_params;
@@ -66,6 +67,7 @@ impl Plugin for RuntimePlugin {
             .register_type_mutable_state::<SimulationState>()
             .init_resource::<SceneComponentRegistry>()
             .init_resource::<scene::RootOrder>()
+            .init_resource::<scene_switch::SceneSwitch>()
             .init_resource::<PrimitiveMeshCache>()
             .init_asset::<material_asset::MaterialAsset>()
             .init_asset_loader::<material_asset::MaterialAssetLoader>()
@@ -140,6 +142,8 @@ impl Plugin for RuntimePlugin {
         )
         .add_systems(OnEnter(SimulationState::Playing), unpause_virtual_time)
         .add_systems(OnEnter(SimulationState::Paused), pause_virtual_time_on_pause)
-        .add_systems(OnEnter(SimulationState::Editing), (clear_oscillator_origins, unpause_virtual_time));
+        .add_systems(OnEnter(SimulationState::Editing), (clear_oscillator_origins, unpause_virtual_time, scene_switch::reset_scene_switch))
+        // `load_scene` from scripts: the new scene replaces the old one at the start of a frame.
+        .add_systems(PreUpdate, scene_switch::apply_scene_switch.run_if(not(in_state(SimulationState::Editing))));
     }
 }
