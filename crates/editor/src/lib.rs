@@ -19,7 +19,9 @@ pub mod picking;
 pub mod playmode;
 pub mod project_ops;
 pub mod remote;
+pub mod remote_code;
 pub mod remote_core;
+pub mod source_index;
 pub mod state;
 pub mod ui;
 
@@ -46,6 +48,10 @@ pub struct EditorPlugin {
     pub mode: EditorMode,
     /// Port for the remote API; `None` disables it.
     pub remote_port: Option<u16>,
+    /// Extra source folders for the Code tab / source index. Attached mode: when
+    /// empty, the game's cargo workspace is found from `CARGO_MANIFEST_DIR` (set by
+    /// `cargo run`) or the current directory. Standalone: added to the project folder.
+    pub source_dirs: Vec<PathBuf>,
 }
 
 impl EditorPlugin {
@@ -53,12 +59,19 @@ impl EditorPlugin {
     pub fn standalone(project_dir: impl Into<PathBuf>) -> Self {
         let project_dir = editor_runtime::project::absolute(&project_dir.into());
         let config = editor_runtime::project::load_project(&project_dir);
-        Self { mode: EditorMode::Standalone { project_dir, config }, remote_port: Some(DEFAULT_PORT) }
+        Self { mode: EditorMode::Standalone { project_dir, config }, remote_port: Some(DEFAULT_PORT), source_dirs: Vec::new() }
     }
 
     /// Attach to a running game: the editor opens in its own window.
     pub fn attached() -> Self {
-        Self { mode: EditorMode::Attached, remote_port: Some(DEFAULT_PORT) }
+        Self { mode: EditorMode::Attached, remote_port: Some(DEFAULT_PORT), source_dirs: Vec::new() }
+    }
+
+    /// Index this folder in the Code tab (e.g. `env!("CARGO_MANIFEST_DIR")` of the game crate,
+    /// so it also works when the game is not started through `cargo run`).
+    pub fn with_source_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.source_dirs.push(dir.into());
+        self
     }
 
     /// `Some(attached())` only when `--editor` is on the command line or `BEVY_EDITOR=1`
@@ -97,6 +110,17 @@ impl Plugin for EditorPlugin {
             app.add_plugins((remote::remote_plugin(), bevy::remote::http::RemoteHttpPlugin::default().with_port(port)));
             app.insert_resource(remote::RemoteInfo { port });
         }
+
+        let source_roots = match &self.mode {
+            EditorMode::Standalone { project_dir, .. } => {
+                let mut roots = vec![project_dir.clone()];
+                roots.extend(self.source_dirs.iter().map(|d| editor_runtime::project::absolute(d)));
+                roots
+            }
+            EditorMode::Attached => source_index::attached_roots(&self.source_dirs),
+        };
+        app.insert_resource(source_index::SourceIndexer::start(source_roots))
+            .init_resource::<ui::code::CodeNavRequest>();
 
         app.insert_resource(EditorState::new(self.mode.clone()))
             .insert_resource(GameCamerasActive(!standalone))

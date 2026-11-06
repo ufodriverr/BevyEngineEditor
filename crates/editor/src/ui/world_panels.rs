@@ -133,6 +133,7 @@ pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
                                 ui.add_space(12.0);
                                 ui.monospace(format!("{i:>3}"));
                                 ui.label(short_type_name(n)).on_hover_text(n.as_str());
+                                super::code::system_links(ui, world, n);
                             });
                         }
                     }
@@ -169,6 +170,7 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 }
                 ui.horizontal(|ui| {
                     ui.label(short_type_name(name));
+                    super::code::type_link(ui, world, name);
                     if let Some(t) = type_id {
                         let value = crate::remote::resource_debug_string(world, *t);
                         ui.monospace(value.unwrap_or_else(|| "(not reflected)".into()));
@@ -190,7 +192,10 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             let reflected = type_id.and_then(|t| reg.get(t)).is_some_and(|r| r.data::<ReflectComponent>().is_some());
             let title = if reflected { egui::RichText::new(&short) } else { egui::RichText::new(&short).weak() };
             egui::CollapsingHeader::new(title).id_salt(("res", cid.index())).show(ui, |ui| {
-                ui.weak(&name);
+                ui.horizontal(|ui| {
+                    ui.weak(&name);
+                    super::code::type_link(ui, world, &name);
+                });
                 match (reflected, type_id) {
                     (true, Some(t)) => {
                         bevy_inspector_egui::bevy_inspector::by_type_id::ui_for_resource(world, t, ui, &short, &reg);

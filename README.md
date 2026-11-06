@@ -15,6 +15,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.
+* **Code navigation** – a Code tab with a file tree, symbol search, syntax-highlighted
+  source and in-place editing of scripts / shaders, plus 📄 jump-to-source buttons on
+  components, systems and resources. See [docs/CODE_NAVIGATION.md](docs/CODE_NAVIGATION.md).
 * **LLM control** – a JSON-RPC API (Bevy Remote Protocol plus `editor.*` methods)
   and an MCP server, so Claude can build scenes, take screenshots, play, read
   logs and inspect systems. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md).
