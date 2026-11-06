@@ -488,6 +488,34 @@ pub fn attach_script(world: &mut World, targets: &[Entity], rel: &str) -> usize 
     n
 }
 
+/// Scene objects per attached script path (`scripts/player.rhai` -> [(entity, label)]).
+pub fn script_users(world: &World) -> std::collections::HashMap<String, Vec<(Entity, String)>> {
+    let mut out: std::collections::HashMap<String, Vec<(Entity, String)>> = Default::default();
+    let Ok((t, _)) = ops::resolve_component_type(world, "Script") else { return out };
+    let Some(cid) = world.components().get_id(t) else { return out };
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let reg = registry.read();
+    let Some(rc) = reg.get(t).and_then(|r| r.data::<ReflectComponent>()) else { return out };
+    let entities: Vec<Entity> = world
+        .archetypes()
+        .iter()
+        .filter(|a| a.contains(cid))
+        .flat_map(|a| a.entities().iter().map(|e| e.id()))
+        .collect();
+    for e in entities {
+        if world.get::<editor_runtime::EditorOnly>(e).is_some() {
+            continue;
+        }
+        let Some(value) = rc.reflect(world.entity(e)) else { continue };
+        let Some(path) = value.reflect_path("path").ok().and_then(|f| f.try_downcast_ref::<String>()) else { continue };
+        let path = path.trim().replace('\\', "/");
+        if !path.is_empty() {
+            out.entry(path).or_default().push((e, ops::entity_label(world, e)));
+        }
+    }
+    out
+}
+
 pub fn attach_script_to_selection(world: &mut World, rel: &str) {
     let sel = world.resource::<Selection>().entities.clone();
     if sel.is_empty() {

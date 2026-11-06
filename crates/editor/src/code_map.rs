@@ -3,7 +3,9 @@
 //! Every `add_systems` / `add_observer` / `add_plugins` call in the indexed
 //! code, grouped by the plugin (or fn) that makes it, with each system's
 //! schedule, its definition and the data its signature reads, writes or
-//! filters by (`type_uses::signature_uses`). Built once per index generation.
+//! filters by (`type_uses::signature_uses`). Rhai scripts get their own
+//! entries: callbacks, the components they get / set, the messages they send.
+//! Built once per index generation.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -54,12 +56,163 @@ pub struct MapGroup {
     pub plugins: Vec<(String, Loc)>,
 }
 
+/// One Rhai script: what it does, read from its source.
+#[derive(Clone, Debug, Default)]
+pub struct MapScript {
+    pub file: u32,
+    /// Its fns (start, update, on_message, on_collision, helpers) with lines.
+    pub callbacks: Vec<(String, u32)>,
+    /// Components it reads / writes (`this.get("T")`, `this.set("T", ..)`,
+    /// `this.position`, `this.color`), strongest access, first line.
+    pub types: Vec<(String, Access, u32)>,
+    /// `send(target, "message", ..)` / `broadcast("message", ..)`: (target, message, line); target "*" = broadcast.
+    pub sends: Vec<(String, String, u32)>,
+    /// `param("name", default)` names.
+    pub params: Vec<String>,
+    /// What else it does, readable: `plays "audio/coin.ogg"`, `sets text of "Score"`, `spawns "cube"`.
+    pub actions: Vec<(String, u32)>,
+}
+
+/// Script functions that act on the world: (fn, description, component it writes).
+const SCRIPT_ACTIONS: &[(&str, &str, Option<&str>)] = &[
+    ("set_text", "sets text of", Some("HudText")),
+    ("emit", "emits", Some("ParticleEmitter")),
+    ("play_sound", "plays", None),
+    ("spawn", "spawns", None),
+    ("destroy", "destroys objects", None),
+    ("find", "finds", None),
+    ("find_all", "finds all", None),
+    ("apply_impulse", "applies impulses", None),
+    ("apply_force", "applies forces", None),
+    ("apply_torque", "applies torque", None),
+    ("move", "moves its character", None),
+    ("jump", "jumps", None),
+    ("raycast", "raycasts", None),
+];
+
 #[derive(Debug, Default)]
 pub struct CodeMap {
     pub generation: u64,
     pub groups: Vec<MapGroup>,
+    pub scripts: Vec<MapScript>,
     pub system_count: usize,
     pub build_ms: f32,
+}
+
+/// A line without its `//` comment (string literals are respected).
+fn code_part(line: &str) -> &str {
+    let b = line.as_bytes();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => in_str = !in_str,
+            b'\\' if in_str => i += 1,
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
+}
+
+/// The string literal at the start of `s` (after spaces).
+fn leading_string(s: &str) -> Option<&str> {
+    let rest = s.trim_start().strip_prefix('"')?;
+    Some(&rest[..rest.find('"')?])
+}
+
+/// The argument text after each `name(` call in `line` (not part of a longer name).
+fn calls<'a>(line: &'a str, name: &str) -> Vec<&'a str> {
+    let needle = format!("{name}(");
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = line[from..].find(&needle) {
+        let at = from + i;
+        from = at + needle.len();
+        if !line[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            out.push(&line[from..]);
+        }
+    }
+    out
+}
+
+/// What a Rhai script's source touches (callbacks come from the index).
+pub fn scan_script(text: &str) -> MapScript {
+    let mut s = MapScript::default();
+    let note = |s: &mut MapScript, name: &str, access: Access, line: u32| match s.types.iter_mut().find(|(n, _, _)| n == name) {
+        Some((_, a, _)) if access < *a => *a = access,
+        Some(_) => {}
+        None => s.types.push((name.to_string(), access, line)),
+    };
+    for (i, raw) in text.lines().enumerate() {
+        let line = code_part(raw);
+        let n = i as u32 + 1;
+        for (call, access) in [
+            ("get", Access::Read),
+            ("has_component", Access::Read),
+            ("set", Access::Write),
+            ("add", Access::Write),
+            ("remove", Access::Write),
+        ] {
+            for args in calls(line, call) {
+                // Component names are PascalCase (`map.get("key")` is not a component).
+                if let Some(name) = leading_string(args).filter(|t| t.starts_with(|c: char| c.is_ascii_uppercase())) {
+                    note(&mut s, name, access, n);
+                }
+            }
+        }
+        // Built-in properties.
+        for (prop, component) in [("position", "Transform"), ("rotation", "Transform"), ("scale", "Transform"), ("color", "MaterialSpec")] {
+            let needle = format!("this.{prop}");
+            for (at, _) in line.match_indices(&needle) {
+                let after = line[at + needle.len()..].trim_start();
+                if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') && !after.starts_with('.') {
+                    continue;
+                }
+                let assigns = ["=", "+=", "-=", "*=", "/="].iter().any(|op| after.starts_with(op)) && !after.starts_with("==");
+                note(&mut s, component, if assigns { Access::Write } else { Access::Read }, n);
+            }
+        }
+        for method in ["rotate_x", "rotate_y", "rotate_z", "translate", "look_at"] {
+            if line.contains(&format!("this.{method}(")) {
+                note(&mut s, "Transform", Access::Write, n);
+            }
+        }
+        for args in calls(line, "send") {
+            let target = match leading_string(args) {
+                Some(t) => t.to_string(),
+                None => args.split(',').next().unwrap_or("").trim().to_string(),
+            };
+            let message = args.split_once(',').and_then(|(_, rest)| leading_string(rest)).unwrap_or("?");
+            s.sends.push((target, message.to_string(), n));
+        }
+        for args in calls(line, "broadcast") {
+            s.sends.push(("*".into(), leading_string(args).unwrap_or("?").to_string(), n));
+        }
+        for (call, verb, component) in SCRIPT_ACTIONS {
+            for args in calls(line, call) {
+                let what = match leading_string(args) {
+                    Some(t) => format!("{verb} \"{t}\""),
+                    None => verb.to_string(),
+                };
+                if !s.actions.iter().any(|(a, _)| *a == what) {
+                    s.actions.push((what, n));
+                }
+                if let Some(c) = component {
+                    note(&mut s, c, Access::Write, n);
+                }
+            }
+        }
+        for args in calls(line, "param") {
+            if let Some(p) = leading_string(args)
+                && !s.params.iter().any(|q| q == p)
+            {
+                s.params.push(p.to_string());
+            }
+        }
+    }
+    s
 }
 
 impl CodeMap {
@@ -189,7 +342,21 @@ pub fn build(index: &SourceIndex) -> CodeMap {
         (rank(a.kind), &index.files[a.at.0 as usize].rel, a.at.1).cmp(&(rank(b.kind), &index.files[b.at.0 as usize].rel, b.at.1))
     });
     let system_count = groups.iter().map(|g| g.systems.len()).sum();
-    CodeMap { generation: index.generation, groups, system_count, build_ms: started.elapsed().as_secs_f32() * 1000.0 }
+    let mut scripts = Vec::new();
+    for (id, file) in index.files.iter().enumerate() {
+        if file.lang != crate::source_index::Lang::Rhai {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file.path) else { continue };
+        let mut script = scan_script(&text);
+        script.file = id as u32;
+        if let Some(list) = fns.get(&(id as u32)) {
+            script.callbacks = list.iter().map(|f| (f.name.clone(), f.line)).collect();
+        }
+        scripts.push(script);
+    }
+    scripts.sort_by(|a, b| index.files[a.file as usize].rel.cmp(&index.files[b.file as usize].rel));
+    CodeMap { generation: index.generation, groups, scripts, system_count, build_ms: started.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// The map for the current index, rebuilt when the index changes.
@@ -226,6 +393,46 @@ impl MapSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scans_what_a_script_touches() {
+        let s = scan_script(
+            r#"// this.set("Ignored", #{}) in a comment
+fn update(dt) {
+    let m = this.get("MaterialSpec");
+    if !this.has_component("Rotator") { this.add("Rotator"); }
+    this.set("MaterialSpec", #{ metallic: 1.0 });
+    let speed = param("speed", 2.0);
+    let p = this.position;
+    this.position = p + vec3(0.0, dt, 0.0);
+    let cfg = map.get("key");
+    send("Ball", "hello", #{ at: 1 });
+    send(sender, "hi back", #{});
+    broadcast("game_over", ());
+    set_text("Score", "Coins: 1");
+    play_sound("audio/coin.ogg");
+    let coins = find_all("Coin");
+}"#,
+        );
+        assert_eq!(
+            s.actions,
+            vec![("sets text of \"Score\"".into(), 13), ("plays \"audio/coin.ogg\"".into(), 14), ("finds all \"Coin\"".into(), 15)]
+        );
+        assert_eq!(
+            s.types,
+            vec![
+                ("MaterialSpec".into(), Access::Write, 3),
+                ("Rotator".into(), Access::Write, 4),
+                ("Transform".into(), Access::Write, 7),
+                ("HudText".into(), Access::Write, 13),
+            ]
+        );
+        assert_eq!(s.params, vec!["speed".to_string()]);
+        assert_eq!(
+            s.sends,
+            vec![("Ball".into(), "hello".into(), 10), ("sender".into(), "hi back".into(), 11), ("*".into(), "game_over".into(), 12)]
+        );
+    }
 
     #[test]
     fn groups_systems_by_plugin_with_their_data() {

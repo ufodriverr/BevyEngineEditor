@@ -667,6 +667,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         cmap = call("code_map")
         ok("code_map", cmap["system_count"] == sum(len(g["systems"]) for g in cmap["groups"]) or cmap["group_count"] > len(cmap["groups"]), f"{cmap['group_count']} groups, {cmap['system_count']} systems")
         ok("code_map", call("code_map", {"filter": "zzzz_no_such_thing"})["groups"] == [], "filter with no match")
+        pulse = [sc for sc in cmap["scripts"] if sc["rel"].endswith("material_pulse.rhai")]
+        ok("code_map", pulse and "MaterialSpec" in pulse[0]["writes"] and any(m["to"] == "Ball" for m in pulse[0]["sends"]), f"material_pulse.rhai: {pulse[:1]}")
     step("find_symbol", code_navigation)
 
     def build():
