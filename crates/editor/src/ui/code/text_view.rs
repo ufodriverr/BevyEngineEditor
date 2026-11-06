@@ -238,17 +238,24 @@ pub(super) fn readonly_body(ui: &mut egui::Ui, o: &mut OpenFile, matches: &[(usi
                         clicked = Some(i);
                     }
                     let resp = ui.add(egui::Label::new(job).extend().selectable(true));
-                    // Ctrl+hover a name: underline it and show its definition; Ctrl+click goes there.
-                    if ctrl && let Some(p) = resp.hover_pos() {
+                    // Ctrl+hover a name: underline it and show its definition; Ctrl+click goes
+                    // there; right-click opens the name menu.
+                    let menu = resp.secondary_clicked();
+                    if (ctrl || menu) && let Some(p) = resp.hover_pos() {
                         let chars: Vec<char> = text.chars().collect();
                         let col = ((p.x - resp.rect.left()) / digit_w).floor().max(0.0) as usize;
                         if let Some((a, b, word)) = word_at(&chars, col) {
                             let x = |c: usize| resp.rect.left() + c as f32 * digit_w;
                             let r = egui::Rect::from_min_max(egui::pos2(x(a), resp.rect.top()), egui::pos2(x(b), resp.rect.top() + row_h));
-                            if resp.clicked() {
-                                nav.goto = Some(GotoReq { name: word.clone(), rect: r, line: i + 1 });
+                            let req = GotoReq { name: word.clone(), rect: r, line: i + 1 };
+                            if menu {
+                                nav.menu = Some(req);
+                            } else {
+                                if resp.clicked() {
+                                    nav.goto = Some(req);
+                                }
+                                nav.hovered = Some((word, r));
                             }
-                            nav.hovered = Some((word, r));
                         }
                     }
                 });
@@ -451,18 +458,32 @@ pub(super) fn editable_body(
                 changed = resp.changed();
                 // Go to Definition: Ctrl+hover underlines a name, Ctrl+click or F12 goes there.
                 let to_screen = |c: egui::text::CCursor| out.galley.pos_from_cursor(c).translate(out.galley_pos.to_vec2());
-                if ui.input(|i| i.modifiers.command)
+                let menu = resp.secondary_clicked();
+                if (menu || ui.input(|i| i.modifiers.command))
                     && let Some(p) = resp.hover_pos()
                 {
                     let at = out.galley.cursor_from_pos(p - out.galley_pos);
                     if let Some((a, b, word)) = word_at_index(&o.text, at.index) {
                         let (ra, rb) = (to_screen(egui::text::CCursor::new(a)), to_screen(egui::text::CCursor::new(b)));
                         let r = egui::Rect::from_min_max(ra.left_top(), egui::pos2(rb.left(), ra.bottom()));
-                        if ui.input(|i| i.pointer.primary_clicked()) {
-                            nav.goto = Some(GotoReq { name: word.clone(), rect: r, line: line_of(&o.text, at.index) });
+                        let req = GotoReq { name: word.clone(), rect: r, line: line_of(&o.text, at.index) };
+                        if menu {
+                            nav.menu = Some(req);
+                        } else {
+                            if ui.input(|i| i.pointer.primary_clicked()) {
+                                nav.goto = Some(req);
+                            }
+                            nav.hovered = Some((word, r));
                         }
-                        nav.hovered = Some((word, r));
                     }
+                }
+                // Shift+F12 first: a plain F12 shortcut also matches while Shift is held.
+                if ui.memory(|m| m.has_focus(edit_id))
+                    && let Some(r) = out.cursor_range
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F12))
+                    && let Some((_, _, word)) = word_at_index(&o.text, r.primary.index)
+                {
+                    nav.refs = Some(GotoReq { name: word, rect: to_screen(r.primary), line: line_of(&o.text, r.primary.index) });
                 }
                 if ui.memory(|m| m.has_focus(edit_id))
                     && let Some(r) = out.cursor_range

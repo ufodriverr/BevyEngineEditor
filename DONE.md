@@ -95,6 +95,11 @@ tests (`cargo test --workspace`) and the API smoke test
 - Code Map: big groups (a game's main plugin: dungeonborne 160 systems,
   s4league 212, dmon 104) are split by the module each system is defined in,
   biggest first; `editor.code_map` systems carry their `module`.
+- Find References: right-click a name (or Shift+F12) to list every use in the
+  side panel, grouped by file, declarations marked, click to open; a whole-word
+  scan outside comments / strings on a background thread (tested);
+  `editor.find_references` for the LLM. The editor crate now declares bevy's
+  `ui` feature it uses (it only built inside the workspace before).
 - Go to Definition in the Code tab: Ctrl+hover card (kind, file:line,
   declaration, docs), Ctrl+click / F12 to jump, a pick list when several
   declarations share the name (same file, then crate, then others), Alt+Left /

@@ -961,6 +961,12 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("type_uses", uses["type"] == "MaterialSpec" and uses["count"] == len(uses["uses"]), f"{uses['count']} uses")
         ok("type_uses", any(u["access"] == "writes" for u in pulse), f"material_pulse.rhai writes it: {pulse}")
         ok("type_uses", call("type_uses", {"type": "ZzzNoSuchType"})["count"] == 0, "unknown type has no uses")
+        refs = call("find_references", {"name": "celebrate"})
+        demo = [r for r in refs["references"] if r["rel"].endswith("gameplay_demo.rhai")]
+        ok("find_references", any(r["declaration"] for r in demo) and any(not r["declaration"] for r in demo), f"declaration and a call: {demo}")
+        ok("find_references", all("celebrate" in r["text"] for r in refs["references"]) and refs["count"] == len(refs["references"]), "every row shows the name")
+        ok("find_references", call("find_references", {"name": "Script::zzz_no_such_name"})["count"] == 0, "a path uses its last segment; no match")
+        ok("find_references", "not a name" in call_err("find_references", {"name": "2bad"}), "bad name error")
         cmap = call("code_map")
         ok("code_map", cmap["system_count"] == sum(len(g["systems"]) for g in cmap["groups"]) or cmap["group_count"] > len(cmap["groups"]), f"{cmap['group_count']} groups, {cmap['system_count']} systems")
         ok("code_map", call("code_map", {"filter": "zzzz_no_such_thing"})["groups"] == [], "filter with no match")

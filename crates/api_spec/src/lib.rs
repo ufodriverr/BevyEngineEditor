@@ -714,6 +714,19 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.find_references",
+        help: "Every place a name is used in the indexed source (Rust, Rhai, WGSL): whole-word matches outside \
+               comments and string literals, like the Code tab's Find References (right-click a name or Shift+F12). \
+               By name only, without type checking, so other items with the same name are listed too; declarations \
+               the index knows are marked. Returns {name, count, files, truncated, references: [{file, rel, line, \
+               column, text, declaration}]} in file order. Follow up with editor.read_source.",
+        params_schema: schema!({
+            "name": string!("The name, e.g. 'Health', 'spawn_player' or 'celebrate'; for a path ('Player::new') the last segment is used."),
+            "limit": integer!("Maximum references (default 200, max 5000)."),
+        }, required: ["name"]),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.search",
         help: "Search everything at once, like the editor's Ctrl+K: scene objects (by name), asset files (by file \
                name, or path when the query has '/') and code symbols (structs, fns, plugins, Rhai / WGSL fns), best \

@@ -72,6 +72,13 @@ Window ▸ 📄 Code (in the default layout it sits next to Assets / Console).
   types come before fns, and an `impl` block only when nothing else has the name. **Alt+Left**
   or ◀ goes back to where you were (up to 50 steps). It works by name in Rust, Rhai and WGSL
   files of the indexed folders (no type checking, so `new` lists every `new`).
+- **Find References:** right-click a name (Go to Definition / Find References), or press
+  **Shift+F12** at the text cursor. The left side then lists every use of the name, grouped by
+  file, with the line and the name underlined; ◆ marks a declaration. Click a line to open it
+  (Alt+Left comes back); ✖ or typing in the search box returns to the file tree. It is a
+  whole-word match outside comments and strings, run in the background (about 50 ms for 200
+  files); like Go to Definition it goes by name, so other items with the same name show up
+  too. `editor.find_references` gives the LLM the same list.
 - **Editing:** `.rhai`, `.wgsl` and `.ron` files are editable in place; **Ctrl+S** or 💾 Save
   writes them, and the asset watcher hot-reloads scripts and shaders in the running scene.
   Line endings (LF / CRLF) are kept. If a file changes on disk while you have no edits, it

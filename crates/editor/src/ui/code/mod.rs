@@ -166,6 +166,12 @@ pub struct CodeState {
     def_cache: Option<(String, Option<usize>, Vec<u32>)>,
     /// Several definitions to pick from (the request, symbol ids).
     def_choices: Option<(GotoReq, Vec<u32>)>,
+    /// The right-click menu on a name.
+    name_menu: Option<GotoReq>,
+    /// Find References for this name (started below, where the index `Arc` is at hand).
+    refs_request: Option<String>,
+    /// The Find References list in the side panel.
+    refs: Option<RefsPanel>,
     /// A gutter click / F9 on this 1-based line, and lines inserted / deleted
     /// this frame (cursor line after the edit, change in line count).
     breakpoint_toggle: Option<u32>,
@@ -471,6 +477,9 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         }
         if let Some(msg) = viewer(ui, st, index.as_deref()) {
             status = Some(msg);
+        }
+        if let (Some(name), Some(index)) = (st.refs_request.take(), index.clone()) {
+            st.find_references(index, name);
         }
     });
     if let (Some((cursor, delta)), Some(view)) = (st.line_shift.take(), st.debug_view.as_ref())

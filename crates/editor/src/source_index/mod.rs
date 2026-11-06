@@ -24,9 +24,11 @@ use bevy::prelude::Resource;
 mod index;
 mod parse;
 mod indexer;
+mod references;
 pub use index::*;
 pub use parse::*;
 pub use indexer::*;
+pub use references::*;
 
 /// Files larger than this are listed but not parsed.
 pub const MAX_PARSE_BYTES: u64 = 2 * 1024 * 1024;

@@ -221,6 +221,42 @@ pub fn m_type_uses(world: &mut World, params: Option<Value>) -> Result<Value, St
     }))
 }
 
+/// `editor.find_references`: every use of a name in the indexed source.
+pub fn m_find_references(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let raw = p_str(&params, "name").ok_or("missing 'name'")?;
+    // `Type::fn` or a path: the last segment.
+    let name = raw.trim().rsplit("::").next().unwrap_or("").trim().to_string();
+    if !crate::source_index::is_identifier(&name) {
+        return Err(format!("'{raw}' is not a name (letters, digits and _, not starting with a digit)"));
+    }
+    let limit = p(&params, "limit").and_then(|v| v.as_u64()).unwrap_or(200).clamp(1, 5000) as usize;
+    let index = index(world)?;
+    let found = crate::source_index::references(&index, &name, limit);
+    let rows: Vec<Value> = found
+        .refs
+        .iter()
+        .map(|r| {
+            let f = &index.files[r.file as usize];
+            json!({
+                "file": f.path.display().to_string(),
+                "rel": f.rel,
+                "line": r.line,
+                "column": r.col + 1,
+                "text": r.text,
+                "declaration": r.declaration,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "name": name,
+        "count": rows.len(),
+        "files": found.files,
+        "truncated": found.truncated,
+        "references": rows,
+        "note": "whole-word matches outside comments and strings, by name only (no type checking): other items with the same name are listed too",
+    }))
+}
+
 pub fn m_find_symbol(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let query = p_str(&params, "query").ok_or("missing 'query'")?;
     let filter = match p_str(&params, "kind") {
