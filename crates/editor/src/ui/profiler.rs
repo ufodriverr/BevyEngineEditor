@@ -60,6 +60,10 @@ fn refresh_stats(world: &mut World, stats: &mut WorldStats) {
 
 pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     refresh_stats(world, &mut s.profiler_stats);
+    if s.profiler_stats.time != s.profiler_passes_time {
+        s.profiler_passes_time = s.profiler_stats.time;
+        s.profiler_passes = crate::profiler::render_pass_timings(world);
+    }
     let stats = s.profiler_stats.clone();
     let (cpu, mem) = {
         let d = world.get_resource::<DiagnosticsStore>();
@@ -119,6 +123,9 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
             "Waiting = time outside the main schedule: rendering back-pressure (the render world runs in \
              parallel), vsync and window events. Mostly waiting means the GPU or vsync limits the frame rate.",
         );
+
+        ui.add_space(6.0);
+        render_passes_ui(ui, &s.profiler_passes);
 
         ui.add_space(6.0);
         let ui_ms = prof.editor_ui_ms.back().copied().unwrap_or(0.0);
@@ -218,6 +225,30 @@ fn frame_graph(ui: &mut egui::Ui, frame: &std::collections::VecDeque<f32>, cpu: 
                 cpu.get(i).copied().unwrap_or(0.0)
             ));
         }
+    }
+}
+
+fn render_passes_ui(ui: &mut egui::Ui, passes: &[crate::profiler::RenderPassTiming]) {
+    ui.strong("Render passes (render world, smoothed)");
+    if passes.is_empty() {
+        ui.weak("No render timings yet (they appear after a few frames).");
+        return;
+    }
+    let gpu_total: f64 = passes.iter().filter_map(|p| p.gpu_ms).sum();
+    egui::Grid::new("render_passes").num_columns(3).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
+        ui.weak("pass");
+        ui.weak("GPU ms");
+        ui.weak("CPU ms");
+        ui.end_row();
+        for p in passes.iter().take(14) {
+            ui.label(&p.pass);
+            ui.monospace(p.gpu_ms.map_or("-".into(), |v| format!("{v:7.3}")));
+            ui.monospace(p.cpu_ms.map_or("-".into(), |v| format!("{v:7.3}")));
+            ui.end_row();
+        }
+    });
+    if gpu_total > 0.0 {
+        ui.weak(format!("GPU total ≈ {gpu_total:.2} ms per frame (sum of passes)."));
     }
 }
 

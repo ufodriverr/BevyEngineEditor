@@ -63,6 +63,14 @@ fn main() {
     .add_systems(OnEnter(GameState::GameOver), game_over)
     .add_systems(Update, restart.run_if(in_state(GameState::GameOver)));
 
+    // `--fps` logs the frame rate every second (to compare with and without the editor).
+    if std::env::args().any(|a| a == "--fps") {
+        app.add_plugins((
+            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+            bevy::diagnostic::LogDiagnosticsPlugin::default(),
+        ));
+    }
+
     // EDITOR: only with `--editor` or BEVY_EDITOR=1, so normal runs are untouched.
     #[cfg(feature = "editor")]
     if let Some(editor) = editor::EditorPlugin::attached_if_requested() {
