@@ -33,6 +33,16 @@ struct Session {
     /// Console Clear on Play / Error Pause.
     #[serde(default)]
     console: Option<ConsoleOptions>,
+    /// Game view aspect / Maximize On Play / Stats.
+    #[serde(default)]
+    game_view: Option<GameViewOptions>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+struct GameViewOptions {
+    aspect: String,
+    maximize_on_play: bool,
+    stats: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -198,6 +208,12 @@ pub fn restore_session(world: &mut World) {
     let session = load(world.resource::<EditorState>());
     restore_window(world, session.as_ref().and_then(|s| s.window));
     let Some(session) = session else { return };
+    if let Some(g) = &session.game_view {
+        let mut st = world.resource_mut::<EditorState>();
+        st.game_aspect = crate::state::GameAspect::parse(&g.aspect).unwrap_or_default();
+        st.maximize_on_play = g.maximize_on_play;
+        st.game_stats = g.stats;
+    }
     if let Some(c) = session.console {
         let mut prefs = world.get_resource_or_insert_with(crate::log_capture::ConsolePrefs::default);
         prefs.clear_on_play = c.clear_on_play;
@@ -237,7 +253,11 @@ fn snapshot(world: &mut World) -> Option<String> {
     let console = world
         .get_resource::<crate::log_capture::ConsolePrefs>()
         .map(|p| ConsoleOptions { clear_on_play: p.clear_on_play, error_pause: p.error_pause });
-    let session = Session { version: VERSION, camera, scene, window, console };
+    let game_view = {
+        let st = world.resource::<EditorState>();
+        Some(GameViewOptions { aspect: st.game_aspect.label(), maximize_on_play: st.maximize_on_play, stats: st.game_stats })
+    };
+    let session = Session { version: VERSION, camera, scene, window, console, game_view };
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 

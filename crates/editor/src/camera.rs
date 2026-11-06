@@ -275,11 +275,23 @@ fn pan_scale(cam: &EditorCamera, projection: &Projection, viewport: Option<Rect>
 /// Update: turn the editor camera on in Scene view, off in Game view.
 /// (Camera activity must not change in PostUpdate, after Bevy built the
 /// directional-light shadow cascades for this frame.)
-pub fn editor_camera_activity(state: Res<EditorState>, mut cams: Query<&mut Camera, With<EditorCamera>>) {
+pub fn editor_camera_activity(
+    state: Res<EditorState>,
+    mut cams: Query<&mut Camera, With<EditorCamera>>,
+    mut game_cameras: ResMut<editor_runtime::GameCamerasActive>,
+) {
     let active = state.view == ViewMode::Scene && state.viewport_rect.is_some() && !state.hidden;
     for mut cam in &mut cams {
         if cam.is_active != active {
             cam.is_active = active;
+        }
+    }
+    // Standalone: the game camera also renders while editing when the Game
+    // view is shown (like Unity), not only in Play mode.
+    if state.mode.is_standalone() {
+        let game = state.view == ViewMode::Game && state.viewport_rect.is_some() && !state.hidden;
+        if game_cameras.0 != game {
+            game_cameras.0 = game;
         }
     }
 }
@@ -304,7 +316,7 @@ pub fn update_viewports(
     let window_entity = ui_window.0.or_else(|| primary.single().ok());
     let Some(window) = window_entity.and_then(|w| windows.get(w).ok()) else { return };
     let scale = state.pixels_per_point;
-    let viewport = state.viewport_rect.filter(|_| !state.hidden).and_then(|r| {
+    let to_viewport = |r: Rect| {
         let min = (r.min * scale).max(Vec2::ZERO);
         let max = (r.max * scale).min(Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
         let size = (max - min).max(Vec2::ZERO);
@@ -316,7 +328,10 @@ pub fn update_viewports(
             physical_size: UVec2::new(size.x as u32, size.y as u32),
             ..default()
         })
-    });
+    };
+    let viewport = state.viewport_rect.filter(|_| !state.hidden).and_then(to_viewport);
+    // Game view: the letterboxed rect under the Game view toolbar.
+    let game_viewport = state.game_rect.filter(|_| !state.hidden).and_then(to_viewport).or_else(|| viewport.clone());
 
     for (mut cam, _) in &mut editor_cams {
         if viewport.is_some() && !same_viewport(&cam.viewport, &viewport) {
@@ -326,8 +341,8 @@ pub fn update_viewports(
     // Standalone mode: game cameras render into the same rect in Game view.
     if state.mode.is_standalone() {
         for mut cam in &mut game_cams {
-            if viewport.is_some() && !same_viewport(&cam.viewport, &viewport) {
-                cam.viewport = viewport.clone();
+            if game_viewport.is_some() && !same_viewport(&cam.viewport, &game_viewport) {
+                cam.viewport = game_viewport.clone();
             }
         }
     }

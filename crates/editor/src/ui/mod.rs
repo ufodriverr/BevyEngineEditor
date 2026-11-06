@@ -108,6 +108,15 @@ pub struct EditorUiState {
     pub themed: bool,
     pub pixels_per_point: f32,
     pub actions: Vec<UiAction>,
+    /// The layout to restore while the Scene / Game view is maximized.
+    pub maximized: Option<DockState<EditorTab>>,
+    /// Maximize was switched on by Maximize On Play (undone on Stop).
+    maximized_by_play: bool,
+    was_playing: bool,
+    /// Toggle maximize after the dock pass (tabs see a placeholder dock).
+    pub pending_maximize: bool,
+    /// Game view Stats text and when it was computed.
+    pub game_stats_text: Option<(f64, String)>,
 }
 
 impl EditorUiState {
@@ -129,7 +138,21 @@ impl EditorUiState {
             themed: false,
             pixels_per_point: 1.0,
             actions: Vec::new(),
+            maximized: None,
+            maximized_by_play: false,
+            was_playing: false,
+            pending_maximize: false,
+            game_stats_text: None,
         }
+    }
+
+    /// Maximize the Scene / Game view (only it in the dock), or restore the layout.
+    pub fn toggle_maximize(&mut self) {
+        match self.maximized.take() {
+            Some(saved) => self.dock = saved,
+            None => self.maximized = Some(std::mem::replace(&mut self.dock, DockState::new(vec![EditorTab::Scene]))),
+        }
+        self.maximized_by_play = false;
     }
 
     pub fn queue(&mut self, f: impl FnOnce(&mut World) + Send + Sync + 'static) {
@@ -137,6 +160,10 @@ impl EditorUiState {
     }
 
     pub fn open_tab(&mut self, tab: EditorTab) {
+        // Opening another panel ends a maximized view.
+        if tab != EditorTab::Scene && self.maximized.is_some() {
+            self.toggle_maximize();
+        }
         match self.dock.find_tab(&tab) {
             Some(path) => {
                 let _ = self.dock.set_active_tab(path);
@@ -229,6 +256,17 @@ pub fn editor_ui_system(world: &mut World) {
                 ui_state.code.open_at(path, line);
                 ui_state.open_tab(EditorTab::Code);
             }
+            // Maximize On Play: maximize when Play starts, restore on Stop.
+            let playing = world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
+            if playing != ui_state.was_playing {
+                ui_state.was_playing = playing;
+                if playing && world.resource::<EditorState>().maximize_on_play && ui_state.maximized.is_none() {
+                    ui_state.toggle_maximize();
+                    ui_state.maximized_by_play = true;
+                } else if !playing && ui_state.maximized_by_play {
+                    ui_state.toggle_maximize();
+                }
+            }
             let mut dock = std::mem::replace(&mut ui_state.dock, DockState::new(vec![]));
             {
                 let mut viewer = EditorTabViewer { world, ui: &mut ui_state };
@@ -241,6 +279,9 @@ pub fn editor_ui_system(world: &mut World) {
                     .show_inside(&mut root, &mut viewer);
             }
             ui_state.dock = dock;
+            if std::mem::take(&mut ui_state.pending_maximize) {
+                ui_state.toggle_maximize();
+            }
             // If the Scene tab isn't visible, the 3D view has nowhere to render.
             let scene_visible = ui_state
                 .dock
@@ -406,6 +447,7 @@ fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             ui.separator();
             if ui.button("Reset Layout").clicked() {
                 s.dock = default_layout(standalone);
+                s.maximized = None;
             }
             let mut st = world.resource_mut::<EditorState>();
             ui.checkbox(&mut st.show_grid, "Show Grid");

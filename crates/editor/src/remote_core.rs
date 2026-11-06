@@ -339,8 +339,19 @@ pub fn m_set_view(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "game" => ViewMode::Game,
         _ => return Err("view must be 'scene' or 'game'".into()),
     };
-    world.resource_mut::<EditorState>().view = v;
-    Ok(json!({ "view": view }))
+    let aspect = match p_str(&params, "aspect") {
+        Some(a) => Some(
+            crate::state::GameAspect::parse(&a)
+                .ok_or_else(|| format!("unknown aspect '{a}': use free, a ratio like 16:9, or a size like 1920x1080"))?,
+        ),
+        None => None,
+    };
+    let mut st = world.resource_mut::<EditorState>();
+    st.view = v;
+    if let Some(a) = aspect {
+        st.game_aspect = a;
+    }
+    Ok(json!({ "view": view, "aspect": st.game_aspect.label() }))
 }
 
 /// Pending screenshots: (path, crop to viewport?).
@@ -376,7 +387,9 @@ pub fn m_screenshot(world: &mut World, params: Option<Value>) -> Result<Value, S
     }
     let (rect, ppp, hidden) = {
         let st = world.resource::<EditorState>();
-        (st.viewport_rect, st.pixels_per_point, st.hidden)
+        // Game view: just the game image (letterboxed, below its toolbar).
+        let rect = if st.view == ViewMode::Game { st.game_rect.or(st.viewport_rect) } else { st.viewport_rect };
+        (rect, st.pixels_per_point, st.hidden)
     };
     let crop = if region == "window" || hidden {
         None

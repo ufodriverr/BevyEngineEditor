@@ -36,6 +36,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`.
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
   scene file; instances update when the prefab changes, and can be unpacked.
+* **Game view** – like Unity's: aspect menu (Free, 16:9, 16:10, 4:3, 21:9,
+  9:16, 1920x1080, 1280x720, 1080x1920; letterboxed, fixed sizes pixel-exact),
+  Maximize, Maximize On Play and a Stats box (FPS, resolution, visible meshes,
+  triangles, lights, entities). It shows the game camera while editing too.
 * **Console** – level filters with counts, search, Collapse (repeated messages
   counted), a detail pane for the selected message, Clear on Play and Error Pause
   (Play pauses at the first error, e.g. a script error), and 📄 links to the file

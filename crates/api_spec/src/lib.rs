@@ -524,8 +524,13 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.set_view",
         help: "Switch the main view between the Scene view (editor camera, gizmos) and the Game view (the game's own \
-               camera, as the player sees it).",
-        params_schema: schema!({ "view": enumeration!("Which view to show.", ["scene", "game"]) }, required: ["view"]),
+               camera, as the player sees it). aspect sets the Game view size like Unity's aspect menu; the game \
+               camera renders letterboxed into it and screenshot (region viewport) captures exactly that image. \
+               Returns {view, aspect}.",
+        params_schema: schema!({
+            "view": enumeration!("Which view to show.", ["scene", "game"]),
+            "aspect": string!("Game view size: 'free', a ratio such as '16:9' or '9:16', or a resolution such as '1920x1080' (shown 1:1 when it fits, scaled down otherwise)."),
+        }, required: ["view"]),
         mutates: false,
     },
     MethodSpec {

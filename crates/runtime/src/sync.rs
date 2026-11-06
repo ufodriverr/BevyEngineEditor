@@ -256,6 +256,13 @@ pub fn sync_game_cameras(
     }
 }
 
+/// Bumped by systems that fill in scene data derived from files, such as a
+/// Script's parameter list from `param("speed", 2.0)` calls in its source. The
+/// editor folds such changes into its undo history without an undo step, so a
+/// freshly opened scene does not count as modified.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct DerivedDataChanges(pub u64);
+
 /// Whether game cameras should render. The editor turns this off while editing;
 /// a standalone game leaves it on.
 #[derive(Resource, Clone, Copy, Debug)]
