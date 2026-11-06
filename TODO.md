@@ -6,8 +6,6 @@ What is being worked on and what comes next. Finished items move to
 ## In progress
 
 ## Next
-- [ ] Rhai signatures with parameter names (`rotate_y(degrees: f64)`): the
-      engine only knows types; register the functions with parameter info.
 
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`

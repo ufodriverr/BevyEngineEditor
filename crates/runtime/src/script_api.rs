@@ -154,11 +154,53 @@ impl ScriptApi {
         entries.sort_by(|a, b| (a.kind, &a.receiver, &a.name).cmp(&(b.kind, &b.receiver, &b.name)));
         Self { entries }
     }
+
+    /// Name the arguments of every function and method signature from
+    /// `names`: (function, its arguments' names), matched by name and number
+    /// of arguments (a method's receiver doesn't count), so
+    /// `rotate_y(f64)` reads `rotate_y(degrees: f64)`. Rhai only knows the
+    /// types. Returns the signatures with arguments that `names` didn't cover.
+    pub fn name_params(&mut self, names: &[(&str, &[&str])]) -> Vec<String> {
+        let mut unnamed = Vec::new();
+        for e in self.entries.iter_mut().filter(|e| e.kind != ApiKind::Property) {
+            for sig in &mut e.signatures {
+                let (Some(open), Some(close)) = (sig.find('('), sig.find('(').and_then(|o| closing_paren(sig, o))) else { continue };
+                let types: Vec<String> = params(&sig[open + 1..close]).into_iter().map(String::from).collect();
+                if types.is_empty() {
+                    continue;
+                }
+                match names.iter().find(|(n, args)| *n == e.name && args.len() == types.len()) {
+                    Some((_, args)) => {
+                        let named: Vec<String> = args.iter().zip(&types).map(|(n, t)| format!("{n}: {t}")).collect();
+                        *sig = format!("{}({}){}", &sig[..open], named.join(", "), &sig[close + 1..]);
+                    }
+                    None => unnamed.push(sig.clone()),
+                }
+            }
+        }
+        unnamed
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_arguments_by_arity() {
+        let lines: Vec<String> =
+            ["vec3(_: f64, _: f64, _: f64) -> Vec3", "vec3(_: f64) -> Vec3", "rotate_y(_: &mut ScriptEntity, _: f64)", "time() -> f64", "spawn(_: string)"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        let mut api = ScriptApi::from_signatures(&lines, &["ScriptEntity"]);
+        let unnamed = api.name_params(&[("vec3", &["x", "y", "z"]), ("vec3", &["value"]), ("rotate_y", &["degrees"])]);
+        let sigs = |n: &str| api.entries.iter().find(|e| e.name == n).unwrap().signatures.clone();
+        assert_eq!(sigs("vec3"), vec!["vec3(x: f64, y: f64, z: f64) -> Vec3", "vec3(value: f64) -> Vec3"]);
+        assert_eq!(sigs("rotate_y"), vec!["rotate_y(degrees: f64)"]);
+        assert_eq!(sigs("time"), vec!["time() -> f64"], "no arguments, nothing to name");
+        assert_eq!(unnamed, vec!["spawn(string)"]);
+    }
 
     #[test]
     fn parses_rhai_signatures() {

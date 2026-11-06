@@ -23,6 +23,17 @@ use rhai::{Dynamic, Engine, Map};
 
 use crate::{ScriptEntity, Shared, lock};
 
+/// Argument names for the physics functions' signatures (see `api::PARAM_NAMES`).
+pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
+    ("apply_impulse", &["impulse"]),
+    ("apply_force", &["force"]),
+    ("apply_torque", &["torque"]),
+    ("apply_angular_impulse", &["impulse"]),
+    ("move", &["direction"]),
+    ("raycast", &["origin", "direction", "max_distance"]),
+    ("raycast", &["origin", "direction", "max_distance", "ignore"]),
+];
+
 #[derive(Default, Clone, Debug)]
 pub(crate) struct BodyData {
     pub velocity: Vec3,

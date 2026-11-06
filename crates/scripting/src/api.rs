@@ -3,6 +3,60 @@
 
 use super::*;
 
+/// Argument names for the signatures the Code tab and `editor.script_api`
+/// show (Rhai only knows the types): (function, names) per number of
+/// arguments; methods without `this`. A test checks that every function with
+/// arguments is listed and every row matches a function.
+pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
+    // Math and vectors
+    ("vec3", &["x", "y", "z"]),
+    ("vec3", &["value"]),
+    ("clamp", &["value", "min", "max"]),
+    ("lerp", &["a", "b", "t"]),
+    ("min", &["a", "b"]),
+    ("max", &["a", "b"]),
+    ("deg", &["radians"]),
+    ("rad", &["degrees"]),
+    ("random_range", &["min", "max"]),
+    ("dot", &["a", "b"]),
+    ("cross", &["a", "b"]),
+    ("distance", &["a", "b"]),
+    // Input
+    ("key_pressed", &["key"]),
+    ("key_just_pressed", &["key"]),
+    ("mouse_pressed", &["button"]),
+    ("mouse_just_pressed", &["button"]),
+    ("axis", &["negative_key", "positive_key"]),
+    // Scene
+    ("find", &["name"]),
+    ("find_all", &["name_prefix"]),
+    ("spawn", &["kind_or_model"]),
+    ("spawn", &["kind_or_model", "position"]),
+    ("destroy", &["entity"]),
+    ("param", &["name", "default"]),
+    // Messages and game events
+    ("send", &["to", "message", "data"]),
+    ("broadcast", &["message", "data"]),
+    ("emit", &["event"]),
+    ("emit", &["event", "data"]),
+    ("play_sound", &["path"]),
+    ("set_text", &["target", "text"]),
+    // this.
+    ("translate", &["offset"]),
+    ("translate_local", &["offset"]),
+    ("rotate_x", &["degrees"]),
+    ("rotate_y", &["degrees"]),
+    ("rotate_z", &["degrees"]),
+    ("look_at", &["point"]),
+    ("distance_to", &["other"]),
+    ("get", &["component"]),
+    ("set", &["component", "fields"]),
+    ("add", &["component"]),
+    ("remove", &["component"]),
+    ("has_component", &["component"]),
+    ("has", &["variable"]),
+];
+
 impl ScriptHost {
     /// An engine with every script function registered (they share `ctx`).
     pub(super) fn build_engine(ctx: &Shared) -> Engine {
