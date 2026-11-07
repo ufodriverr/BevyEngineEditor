@@ -10,9 +10,6 @@ it work like Unity, so Unity users can work in Bevy. In order:
 
 Done: all of session 1 (see DONE.md). Next, while waiting for session 2
 (from the owner's Unity screenshots in FeedbackSession1):
-3. Assets: rename, move (drag onto a folder in the tree or the listing) and
-   delete like Unity's Project window. Moving a file must update what refers
-   to it by path (scene files, prefabs, materials, object fields), or warn.
 5. Quality / Graphics settings (MSAA, shadows).
 6. Owner's rule (global CLAUDE.md): code knows, it doesn't guess. Audit the
    editor for "remember the last value and compare" and interval re-checks:
@@ -23,6 +20,60 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
    (feed it the watcher's paths), the Hierarchy roots cache (0.5 s) and
    search refresh, the scripts' snapshot rebuild every 0.5 s, the Systems
    list capture every 2 s, code_errors' log read.
+
+## Roadmap: engine features (Unity parity)
+
+The editor is not "done": these are the engine areas still to build, in
+order. ✅ have · ◐ partly · ☐ missing. Each milestone ends with live checks,
+smoke tests, docs and a fresh `dist/` for the owner to test.
+
+**M1. UI system + a visual UI editor** (the owner: "making UI via code is a
+huge pain"). Now: ◐ HUD components (HudText, HudBar, HudImage with
+camera/follow), games' own bevy_ui code runs and is clickable.
+- ☐ UI objects like Unity's uGUI on top of bevy_ui: Canvas (screen space /
+  world space, scaler), Panel, Text, Image, Button, Toggle, Slider, Input
+  Field, Scroll View, Dropdown; layout groups (horizontal / vertical / grid
+  = flexbox and grid).
+- ☐ RectTransform-style placement: anchors, pivot, offsets, anchor presets
+  widget in the Inspector.
+- ☐ Editing UI in the Scene view: a 2D UI mode showing the canvas at the
+  Game view's resolution, select / drag / resize with the Rect tool (T),
+  snapping to siblings, the UI objects in the Hierarchy like any object.
+- ☐ Events without code: a Button's On Click list in the Inspector (call a
+  script function, show / hide an object, load a scene), plus script
+  callbacks (`on_click`, `on_value_changed`).
+- ☐ Styles: fonts as assets, a reusable UI style / theme asset, sprites with
+  9-slice borders.
+- ☐ UI prefabs (a menu screen as a prefab), and screens switched by scripts.
+
+**M2. Input system** (Unity's Input System). Now: ◐ scripts read keys and
+mouse (`key_pressed`, `mouse_delta`, `mouse_ray`…), KeyboardController.
+- ☐ Input Actions asset edited in the editor (Project Settings ▸ Input):
+  actions (Jump, Move, Look, Fire) with bindings for keyboard, mouse and
+  gamepad; axes and 2D composites (WASD → Move).
+- ☐ Scripts read actions: `action_pressed("Jump")`, `action_value("Move")`.
+- ☐ Gamepads (Bevy's gilrs), rebinding at runtime, an input debugger panel.
+
+**M3. Physics, the rest.** Now: ✅ RigidBody3d (kinds, mass, damping,
+gravity scale, axis locks, CCD), Collider3d (box, sphere, capsule, cylinder,
+convex / mesh), character controller, raycasts, trigger / collision events in
+scripts, 2D physics on sprites, gravity / timestep in Project Settings.
+- ☐ Joints (avian3d): fixed, hinge (revolute, limits, motor), slider
+  (prismatic), ball (spherical), distance / spring; picked partner object,
+  Scene view gizmos for anchors and axes.
+- ☐ Layers and the collision matrix (Project Settings ▸ Physics), Tags.
+- ☐ Physics materials as assets (friction, bounciness, combine modes).
+- ☐ Forces / impulses in the Inspector while playing, a physics debugger
+  (contacts, sleeping bodies).
+
+**M4. Project and build.** ☐ Tags & Layers, Build Settings (scenes in the
+build, startup order), Quality / Graphics settings (MSAA, shadows, vsync),
+asset import settings (texture filtering, model scale / materials).
+
+**M5. Later.** Animator (state machine for model animations), audio mixer,
+NavMesh (the owner's Unity screenshot uses AI Navigation), terrain,
+lighting / reflection probes, nested prefabs and prefab variants,
+multi-scene editing.
 
 Port the owner's Rust games into the editor **by adapting their code** (not
 rewriting them in scripts); whatever is hard to port is an editor gap to fix.

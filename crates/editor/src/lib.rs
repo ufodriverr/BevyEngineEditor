@@ -28,6 +28,7 @@ pub mod prefab_ops;
 pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;
+pub mod asset_ops;
 pub mod file_watch;
 pub mod refresh;
 pub mod remote;

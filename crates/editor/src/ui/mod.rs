@@ -100,6 +100,9 @@ pub enum Dialog {
     ConfirmDiscard { then: PendingAfterConfirm },
     /// The open scene file changed outside the editor while it had unsaved edits.
     SceneChangedOnDisk { path: PathBuf },
+    /// Delete a file or folder in assets/ (it goes to .editor/deleted/),
+    /// listing what uses it.
+    DeleteAsset { rel: String, used_by: Vec<String>, named_in: Vec<String> },
     Build { status: String },
     Help,
     About,

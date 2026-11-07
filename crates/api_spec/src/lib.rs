@@ -749,6 +749,33 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.move_asset",
+        help: "Move or rename a file or folder in assets/ (like dragging it in Unity's Project window) and update \
+               what refers to it by path: scene and prefab files, materials, project.ron's startup scene and the \
+               open scene's objects. Code that names the old path is listed, not changed. Returns {from, to, \
+               rewritten, objects, startup_scene, mentioned_in_code}.",
+        params_schema: schema!({
+            "from": string!("Path relative to assets/, e.g. 'scripts/old.rhai' or a folder 'textures/props'."),
+            "to": string!("New path relative to assets/ (same folder = rename), e.g. 'scripts/new.rhai'."),
+        }, required: ["from", "to"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.asset_uses",
+        help: "Where a file or folder in assets/ is used: scene, prefab and material files that store its path \
+               (used_by) and scripts or shaders whose code names it (named_in_code).",
+        params_schema: schema!({ "path": string!("Path relative to assets/.") }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.delete_asset",
+        help: "Delete a file or folder in assets/: it is moved to <project>/.editor/deleted/<time>/, from where it \
+               can be put back. Not the open scene. Returns {moved_to, was_used_by, named_in_code}: those now show \
+               it as Missing.",
+        params_schema: schema!({ "path": string!("Path relative to assets/.") }, required: ["path"]),
+        mutates: true,
+    },
+    MethodSpec {
         name: "editor.refresh",
         help: "Re-read files changed outside the editor, like Unity's Assets > Refresh: project.ron (its changes \
                are adopted), the open scene's file, the file open in the Code tab and the Assets listing. The \

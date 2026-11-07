@@ -1,0 +1,91 @@
+# UI system (roadmap M1): design
+
+Unity-like UI (uGUI) on top of Bevy UI (`bevy_ui`) and Bevy's headless
+widgets (`bevy_ui_widgets`: button, checkbox, radio, slider, text input,
+scroll area, menu, popover), edited visually in the editor. The owner's
+reason: "making UI via code is a huge pain".
+
+Status: design. The HUD components (`HudText`, `HudBar`, `HudImage`, see
+COMPONENTS.md) stay as the quick way to show a value on screen; the UI
+system is for menus, panels and real interfaces.
+
+## What is saved: plain data, like every scene component
+
+Scene components are plain data; the engine builds the runtime pieces from
+them (meshes, materials, HUD nodes work the same way). The UI objects are
+ordinary scene objects (Hierarchy, prefabs, undo, the API) carrying:
+
+| Component | Unity | Fields |
+|---|---|---|
+| `UiCanvas` | Canvas + Canvas Scaler | reference resolution, scale mode (constant pixels / scale with screen, match width-height), game camera (by name; empty = the primary), sort order |
+| `RectTransform` | RectTransform | anchor min / max (0..1 of the parent, y up), pivot, anchored position, size delta |
+| `UiImage` | Image | sprite (an image asset, object field), color, 9-slice border, raycast target |
+| `UiText` | Text (TMP) | text, font (asset), size, color, alignment (9 ways), wrapping |
+| `UiButton` | Button | interactable, colors (normal / highlighted / pressed / disabled), On Click |
+| `UiToggle` | Toggle | is on, On Value Changed |
+| `UiSlider` | Slider | min, max, value, whole numbers, direction, On Value Changed |
+| `UiInputField` | Input Field | text, placeholder, character limit, content type, On End Edit |
+| `UiScrollView` | Scroll Rect | horizontal, vertical |
+| `UiDropdown` | Dropdown | options, value, On Value Changed |
+| `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | kind, spacing, padding, child alignment, cell size (grid) |
+
+Events without code: `On Click` and friends are lists of actions edited in
+the Inspector, each a target object (an object field) and an action: call a
+script function, set active, load a scene, send a message. Scripts also get
+`on_click`, `on_value_changed`, `on_end_edit` callbacks.
+
+## How it becomes Bevy UI
+
+Sync systems react to the components being added or changed (explicit
+change events, no polling) and put the Bevy UI pieces on the same entity, so
+the Hierarchy is the UI hierarchy:
+
+- `UiCanvas` → a root `Node` filling the target camera's viewport,
+  `UiTargetCamera` (the named game camera), scaling for the canvas.
+- `RectTransform` → `Node` with `position_type: Absolute`, mapped exactly
+  without per-frame layout code (Bevy UI has no `calc()`, but insets plus
+  margins add up the same way Unity's anchors plus offsets do):
+  - stretched axis (anchor min ≠ max): `left = anchor_min.x %`,
+    `right = (1 - anchor_max.x) %`, margins = the pixel offsets;
+  - fixed axis (anchor min = max): `left = anchor.x %`, `width = size px`,
+    `margin.left = anchored position - pivot × size`;
+  - vertical the same with `bottom` / `top` (Unity's y points up).
+- A child of a `UiLayoutGroup` is placed by the group: the group's node gets
+  flex (horizontal / vertical) or grid layout, the child is `Relative`
+  with its size as the preferred size.
+- `UiImage` → `ImageNode` (sprite, 9-slice) or `BackgroundColor`.
+- `UiText` → `Text`, `TextFont`, `TextColor`, `TextLayout`.
+- `UiButton` / `UiToggle` / `UiSlider` / `UiInputField` / `UiScrollView` /
+  `UiDropdown` → the matching `bevy_ui_widgets` widget plus its look, and
+  `Interaction` for the colour states.
+
+Runtime pieces are not saved (the scene allow-list keeps only the data
+components), so files stay small and readable, and the same file runs in the
+built game.
+
+## Editing it (editor crate)
+
+- GameObject ▸ UI ▸ Canvas, Panel, Text, Image, Button, Toggle, Slider,
+  Input Field, Scroll View, Dropdown (a Canvas is created first when there
+  is none, as in Unity).
+- Inspector: a Rect Transform card instead of Transform for UI objects, with
+  Unity's anchor presets (the 4×4 grid; Shift sets the pivot, Alt the
+  position too).
+- Editing in the Game view, where the UI renders at the game's resolution:
+  click selects the topmost UI object under the pointer, drag moves it,
+  eight handles resize it (the Rect tool, T), snapping to the parent's edges
+  and centre and to siblings. While editing, widgets don't react; in Play
+  they do.
+- `editor.ui_layout` for an LLM: every UI object's rectangle in Game view
+  pixels, so a layout can be checked without a screenshot.
+
+## Phases
+
+1. Runtime: the data components, the sync to Bevy UI, Canvas scaling,
+   Image / Text / Button / Toggle / Slider / Input Field / Scroll View /
+   Dropdown, layout groups; tests for the anchor mapping.
+2. Editor: the UI menu, the Rect Transform card with anchor presets, UI
+   objects without a 3D gizmo.
+3. Editor: selecting, moving and resizing UI in the Game view, snapping.
+4. Events: On Click lists in the Inspector, script callbacks, UI prefabs,
+   fonts as assets, a style asset.

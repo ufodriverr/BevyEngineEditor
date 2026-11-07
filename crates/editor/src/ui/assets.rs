@@ -38,7 +38,10 @@ pub struct AssetBrowserState {
     pub new_shader_name: Option<String>,
     pub new_script_name: Option<String>,
     pub new_material_name: Option<String>,
-    pub confirm_delete: Option<PathBuf>,
+    /// The file or folder being renamed (relative to assets/) and the name
+    /// typed for it.
+    pub renaming: Option<String>,
+    pub rename_to: Option<String>,
     /// Tiles with thumbnails instead of a list (like Unity's Project window).
     pub grid: bool,
     /// Tile width in the grid view, in points.
@@ -215,6 +218,16 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         s.assets.invalidate();
     }
     let create_script = prompt_row(ui, "New script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
+    let rename_label = format!("Rename {}:", s.assets.renaming.as_deref().unwrap_or(""));
+    if let Some((name, _)) = prompt_row(ui, &rename_label, &mut s.assets.rename_to, &[("Rename", "")])
+        && let Some(from) = s.assets.renaming.take()
+    {
+        let to = match from.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{}", name.trim()),
+            None => name.trim().to_string(),
+        };
+        queue_move(s, from, to);
+    }
     let create_material = prompt_row(ui, "New material:", &mut s.assets.new_material_name, &[("Create", "")]).map(|(n, _)| n);
     if let Some(name) = create_material {
         let dir2 = dir.clone();
@@ -263,9 +276,13 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if ui.available_width() >= TWO_COLUMNS_MIN {
         let side = (ui.available_width() * 0.3).clamp(140.0, 260.0);
         egui::Panel::left("assets_folder_tree").resizable(false).exact_size(side).show_inside(ui, |ui| {
+            let mut moves = Vec::new();
             egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_tree_scroll").show(ui, |ui| {
-                folder_node(ui, &mut s.assets, &assets_root, PathBuf::new(), "Assets", 0);
+                folder_node(ui, &mut s.assets, &assets_root, PathBuf::new(), "Assets", 0, &mut moves);
             });
+            for (from, to) in moves {
+                queue_move(s, from, to);
+            }
         });
     }
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_scroll").show(ui, |ui| {
@@ -308,6 +325,15 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     (true, true) => resp.on_hover_text(&entry.name),
                     (false, _) => resp.on_hover_text(format!("{rel}\n{} KB", entry.size / 1024 + 1)),
                 };
+                // Drop a file on a folder: move it there (references follow).
+                if entry.is_dir {
+                    if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
+                        let name = p.relative.rsplit('/').next().unwrap_or(&p.relative).to_string();
+                        queue_move(s, p.relative.clone(), format!("{rel}/{name}"));
+                    } else if resp.dnd_hover_payload::<AssetPayload>().is_some() {
+                        drop_highlight(ui, resp.rect);
+                    }
+                }
                 if !entry.is_dir {
                     resp.dnd_set_drag_payload(AssetPayload { relative: rel.clone() });
                 }
@@ -392,6 +418,19 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         crate::project_ops::open_in_file_manager(entry.path.parent().unwrap_or(&entry.path));
                         ui.close();
                     }
+                    ui.separator();
+                    if ui.button("Rename…").on_hover_text("Scenes, prefabs and materials that use it are updated").clicked() {
+                        s.assets.renaming = Some(rel.clone());
+                        s.assets.rename_to = Some(entry.name.clone());
+                        ui.close();
+                    }
+                    if ui.button("Delete…").clicked() {
+                        match crate::asset_ops::uses(world, &rel) {
+                            Ok(u) => s.dialog = super::Dialog::DeleteAsset { rel: rel.clone(), used_by: u.data, named_in: u.code },
+                            Err(e) => crate::state::set_status(world, e),
+                        }
+                        ui.close();
+                    }
                 });
             }
         });
@@ -403,7 +442,32 @@ const TWO_COLUMNS_MIN: f32 = 420.0;
 
 /// One folder of the tree (and its open subfolders): click to show it, the
 /// arrow opens it. The shown folder is highlighted.
-fn folder_node(ui: &mut egui::Ui, st: &mut AssetBrowserState, root: &Path, rel: PathBuf, name: &str, depth: usize) {
+/// Move a file or folder (after the UI pass) and say what was updated.
+fn queue_move(s: &mut EditorUiState, from: String, to: String) {
+    s.queue(move |w| {
+        let msg = match crate::asset_ops::move_asset(w, &from, &to) {
+            Ok(m) => crate::asset_ops::summary(&from, &to, &m),
+            Err(e) => e,
+        };
+        crate::state::set_status(w, msg);
+    });
+    s.assets.invalidate();
+}
+
+/// A folder that takes the file being dragged over it.
+fn drop_highlight(ui: &egui::Ui, rect: egui::Rect) {
+    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.5f32, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
+}
+
+fn folder_node(
+    ui: &mut egui::Ui,
+    st: &mut AssetBrowserState,
+    root: &Path,
+    rel: PathBuf,
+    name: &str,
+    depth: usize,
+    moves: &mut Vec<(String, String)>,
+) {
     let subfolders = st.subfolders(root, &rel).to_vec();
     let is_root = rel.as_os_str().is_empty();
     let open = is_root || st.open_folders.contains(&rel);
@@ -425,6 +489,14 @@ fn folder_node(ui: &mut egui::Ui, st: &mut AssetBrowserState, root: &Path, rel: 
             st.search.clear();
             st.show_folder(rel.clone());
         }
+        // Drop a file on a folder: move it there (references follow).
+        if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
+            let file = p.relative.rsplit('/').next().unwrap_or(&p.relative).to_string();
+            let folder = rel.to_string_lossy().replace('\\', "/");
+            moves.push((p.relative.clone(), if is_root { file } else { format!("{folder}/{file}") }));
+        } else if resp.dnd_hover_payload::<AssetPayload>().is_some() {
+            drop_highlight(ui, resp.rect);
+        }
         if resp.double_clicked() && !subfolders.is_empty() && !is_root {
             if open {
                 st.open_folders.remove(&rel);
@@ -435,7 +507,7 @@ fn folder_node(ui: &mut egui::Ui, st: &mut AssetBrowserState, root: &Path, rel: 
     });
     if open {
         for sub in subfolders {
-            folder_node(ui, st, root, rel.join(&sub), &sub, depth + 1);
+            folder_node(ui, st, root, rel.join(&sub), &sub, depth + 1, moves);
         }
     }
 }

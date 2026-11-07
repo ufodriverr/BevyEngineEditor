@@ -178,6 +178,52 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 s.dialog = Dialog::Build { status };
             }
         }
+        Dialog::DeleteAsset { rel, used_by, named_in } => {
+            let mut confirmed = false;
+            let m = egui::Modal::new(egui::Id::new("delete_asset")).show(ctx, |ui| {
+                ui.heading(format!("Delete {rel}?"));
+                let list = |ui: &mut egui::Ui, items: &[String]| {
+                    for item in items.iter().take(12) {
+                        ui.label(format!("  • {item}"));
+                    }
+                    if items.len() > 12 {
+                        ui.weak(format!("  … and {} more", items.len() - 12));
+                    }
+                };
+                if used_by.is_empty() {
+                    ui.label("No scene, prefab or material in the project uses it.");
+                } else {
+                    ui.label("Used by (they will show it as Missing):");
+                    list(ui, &used_by);
+                }
+                if !named_in.is_empty() {
+                    ui.label("Named in code:");
+                    list(ui, &named_in);
+                }
+                ui.weak("It is moved to .editor/deleted/ in the project folder, from where it can be put back.");
+                ui.horizontal(|ui| {
+                    if ui.button("Delete").clicked() {
+                        confirmed = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if confirmed {
+                let rel = rel.clone();
+                s.queue(move |w| {
+                    let msg = match crate::asset_ops::delete_asset(w, &rel) {
+                        Ok(dst) => format!("Deleted {rel} (kept in {})", dst.display()),
+                        Err(e) => e,
+                    };
+                    crate::state::set_status(w, msg);
+                });
+                s.assets.invalidate();
+                close = true;
+            }
+            close |= m.should_close();
+        }
         Dialog::Help => {
             let m = egui::Modal::new(egui::Id::new("help")).show(ctx, |ui| {
                 ui.heading("Controls");

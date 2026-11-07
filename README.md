@@ -53,7 +53,12 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Project window like Unity's** – the Assets panel has the folder tree on the
   left and the folder's contents on the right (one column when the panel is
   narrow); showing a folder from anywhere (the path, a double-click, an object
-  field's click) opens its parents in the tree.
+  field's click) opens its parents in the tree. Rename (right-click), move
+  (drag a file onto a folder in the tree or the listing) and delete like
+  Unity: scenes, prefabs, materials, the startup scene and the open scene's
+  objects that use the file are updated (scripts that name it are listed);
+  Delete lists what uses it and keeps it in `.editor/deleted/`. For an LLM:
+  `editor.move_asset`, `editor.asset_uses`, `editor.delete_asset`.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
   Project window: image thumbnails (decoded at 128 px on a background thread),
   a shaded ball per material that follows live edits, and icons for the rest;

@@ -369,6 +369,14 @@ stopped (`playmode::play` / `stop`: show the Game view, Maximize On Play),
 show a tab (`ui::set_view` for every Scene / Game switch), re-check the Code
 tab's open file. The rule (owner's): code knows that something happened, it
 doesn't remember the last value and compare it each frame to guess.
+`asset_ops.rs` renames, moves and deletes files under assets/. References
+are paths relative to assets/ (Unity uses GUIDs), so a move rewrites the
+quoted path (or a folder's quoted prefix) in `.scn.ron` / `.material.ron`
+files, project.ron's startup scene, and the open scene's marked fields
+(through reflection, then `history::rebase`, so a clean scene stays clean);
+code naming the path is only listed. Delete moves into
+`.editor/deleted/<time>/`.
+
 `file_watch.rs` watches the project folder through the OS (notify, the
 watcher Bevy's asset hot reload uses; build output, `.git` and `.editor/` are
 left out) and hands each change to what shows that file: project.ron

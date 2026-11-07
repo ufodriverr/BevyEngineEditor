@@ -254,6 +254,54 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("refresh")
     step("project_settings", project_settings)
 
+    # --- assets: move / rename / delete, references follow --------------------
+    def asset_ops():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_ops")
+        os.makedirs(d, exist_ok=True)
+        shutil.copyfile(os.path.join(assets_dir, "textures", "checker.png"), os.path.join(d, "tex.png"))
+        ref = os.path.join(d, "ref.scn.ron")
+        with open(ref, "w", encoding="utf-8", newline="\n") as f:
+            f.write('// texture: "_smoke_ops/tex.png"\n(resources: {}, entities: {})\n')
+        with open(os.path.join(d, "s.rhai"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("fn update(dt) {}\n")
+        cube = call("spawn", {"kind": "cube", "name": "SmokeOpsCube", "position": [0, -50, 0]})["id"]
+        moved_to = None
+        try:
+            call("add_component", {"entity": cube, "component": "Script", "value": {"path": "_smoke_ops/s.rhai"}})
+            u = call("asset_uses", {"path": "_smoke_ops/tex.png"})
+            ok("asset_uses", u["used_by"] == ["_smoke_ops/ref.scn.ron"], f"the scene file uses the texture: {u}")
+            r = call("move_asset", {"from": "_smoke_ops/tex.png", "to": "_smoke_ops/sub/tex2.png"})
+            text = open(ref, encoding="utf-8").read()
+            ok("move_asset", r["rewritten"] == ["_smoke_ops/ref.scn.ron"] and '"_smoke_ops/sub/tex2.png"' in text,
+               f"a move rewrites the reference: {r}")
+            ok("move_asset", os.path.isfile(os.path.join(d, "sub", "tex2.png")) and not os.path.exists(os.path.join(d, "tex.png")),
+               "the file moved")
+            r = call("move_asset", {"from": "_smoke_ops/sub", "to": "_smoke_ops/sub2"})
+            ok("move_asset", '"_smoke_ops/sub2/tex2.png"' in open(ref, encoding="utf-8").read(), f"a folder move rewrites the prefix: {r}")
+            r = call("move_asset", {"from": "_smoke_ops/s.rhai", "to": "_smoke_ops/s2.rhai"})
+            comps = call("entity", {"entity": cube})["components"]
+            paths = [c.get("value", {}).get("path") for c in comps if "Script" in (c.get("type") or c.get("name") or "")] \
+                if isinstance(comps, list) else [v.get("path") for k, v in comps.items() if k.endswith("Script")]
+            ok("move_asset", r["objects"] == 1 and paths == ["_smoke_ops/s2.rhai"], f"the open scene's object follows: {r} {paths}")
+            for bad, want in [({"from": "_smoke_ops", "to": "_smoke_ops/inner"}, "into itself"),
+                              ({"from": "_smoke_ops/s2.rhai", "to": "_smoke_ops/ref.scn.ron"}, "already exists"),
+                              ({"from": "_smoke_ops/s2.rhai", "to": "../outside.rhai"}, "inside assets")]:
+                ok("move_asset", want in call_err("move_asset", bad), f"refused: {bad}")
+            call("remove_component", {"entity": cube, "component": "Script"})
+            r = call("delete_asset", {"path": "_smoke_ops"})
+            moved_to = r["moved_to"]
+            ok("delete_asset", os.path.isdir(moved_to) and not os.path.exists(d) and ".editor" in moved_to,
+               f"deleted into .editor/deleted: {r}")
+        finally:
+            call("delete", {"entity": cube})
+            # The test's own files (kept under .editor/deleted by the delete).
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+            if os.path.isdir(d):
+                shutil.rmtree(d, ignore_errors=True)
+    step("move_asset", asset_ops)
+
     def new_scene():
         r = call("new_scene")
         ok("new_scene", r.get("ok") is True, "ok")
