@@ -51,7 +51,16 @@ pub fn draw_authoring_colliders(
     state: Res<State<SimulationState>>,
     cameras: Query<(&Camera, &RenderLayers)>,
     q: Query<
-        (Entity, &Collider3d, &GlobalTransform, Option<&MeshPrimitive>, Has<GltfModel>, Option<&RigidBody3d>, Option<&Aabb>),
+        (
+            Entity,
+            &Collider3d,
+            &GlobalTransform,
+            Option<&MeshPrimitive>,
+            Has<GltfModel>,
+            Option<&RigidBody3d>,
+            Option<&Aabb>,
+            Has<editor_runtime::SpriteRenderer>,
+        ),
         Without<EditorOnly>,
     >,
     children: Query<&Children>,
@@ -61,15 +70,21 @@ pub fn draw_authoring_colliders(
     if !settings.show_colliders || *state.get() != SimulationState::Editing || !editor_camera_present(&cameras) {
         return;
     }
-    for (e, col, gt, prim, is_model, rb, aabb) in &q {
+    for (e, col, gt, prim, is_model, rb, aabb, is_sprite) in &q {
         let dynamic = rb.is_some_and(|r| r.kind == BodyKind::Dynamic);
-        let (desc, center) = describe(col, prim, is_model, dynamic);
+        let sprite = aabb.filter(|_| is_sprite).map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0));
+        let (desc, center) = describe(col, prim, sprite, is_model, dynamic);
         let color = if col.sensor { SENSOR_COLOR } else { COLLIDER_COLOR };
         let (scale, rotation, _) = gt.to_scale_rotation_translation();
         let world_center = gt.transform_point(center);
         let iso = Isometry3d::new(world_center, rotation);
         let radial = scale.x.abs().max(scale.z.abs());
+        // A sprite's deep 2D box: just its rectangle.
+        let sprite_box = sprite.is_some() && prim.is_none() && col.shape == crate::ColliderShape::Auto;
         match desc {
+            ShapeDesc::Box(size) if sprite_box => {
+                gizmos.rect(iso, size.truncate() * scale.truncate().abs(), color);
+            }
             ShapeDesc::Box(size) => {
                 let t = gt.mul_transform(Transform::from_translation(center).with_scale(size.max(Vec3::splat(1e-3))));
                 gizmos.cube(t.compute_transform(), color);

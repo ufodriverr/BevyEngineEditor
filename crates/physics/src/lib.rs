@@ -260,11 +260,11 @@ fn locked_axes(rb: &RigidBody3d) -> LockedAxes {
 fn apply_bodies(
     mut commands: Commands,
     q: Query<
-        (Entity, &RigidBody3d, Option<&RigidBody>, Has<PhysicsBodyApplied>),
+        (Entity, &RigidBody3d, Option<&RigidBody>, Has<PhysicsBodyApplied>, Has<editor_runtime::SpriteRenderer>),
         (Without<EditorOnly>, Or<(Changed<RigidBody3d>, Without<PhysicsBodyApplied>)>),
     >,
 ) {
-    for (e, rb, current, applied) in &q {
+    for (e, rb, current, applied, sprite) in &q {
         let kind = match rb.kind {
             BodyKind::Dynamic => RigidBody::Dynamic,
             BodyKind::Static => RigidBody::Static,
@@ -278,7 +278,8 @@ fn apply_bodies(
             LinearDamping(rb.linear_damping.max(0.0)),
             AngularDamping(rb.angular_damping.max(0.0)),
             GravityScale(rb.gravity_scale),
-            locked_axes(rb),
+            // A sprite moves in its plane and turns only about z (2D).
+            if sprite { locked_axes(rb).lock_translation_z().lock_rotation_x().lock_rotation_y() } else { locked_axes(rb) },
             PhysicsBodyApplied,
         ));
         if rb.mass > 0.0 {
@@ -314,6 +315,8 @@ fn apply_colliders(
             Has<GltfModel>,
             Option<&RigidBody3d>,
             Option<&PhysicsColliderApplied>,
+            Has<editor_runtime::SpriteRenderer>,
+            Option<Ref<bevy::camera::primitives::Aabb>>,
         ),
         Without<EditorOnly>,
     >,
@@ -322,8 +325,14 @@ fn apply_colliders(
     parts: Query<(&Transform, Option<&Mesh3d>, Option<&ChildOf>)>,
     authored_bodies: Query<(), With<RigidBody3d>>,
 ) {
-    for (e, col, prim, is_model, rb, applied) in &q {
-        let changed = col.is_changed() || prim.as_ref().is_some_and(|p| p.is_changed());
+    for (e, col, prim, is_model, rb, applied, is_sprite, aabb) in &q {
+        // A sprite's Auto box follows its drawn rectangle (Bevy's Aabb: size,
+        // sheet frame, anchor), which exists once its image has loaded.
+        let sprite_box = is_sprite && prim.is_none() && col.shape == ColliderShape::Auto;
+        let sprite = if is_sprite { aabb.as_ref().map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0)) } else { None };
+        let changed = col.is_changed()
+            || prim.as_ref().is_some_and(|p| p.is_changed())
+            || (sprite_box && aabb.as_ref().is_some_and(|a| a.is_changed()));
         let needs = match applied {
             None => true,
             Some(a) => a.pending_mesh || changed,
@@ -334,19 +343,19 @@ fn apply_colliders(
         let dynamic = rb.is_some_and(|rb| rb.kind == BodyKind::Dynamic);
         // Unity semantics: a collider without a body (here or on an ancestor) is static.
         let implicit_static = rb.is_none() && !children_of_body(e, &parts, &authored_bodies);
-        let built = shapes::build_collider(
-            e,
-            &col,
-            prim.as_deref(),
-            is_model,
-            dynamic,
-            &meshes,
-            &children,
-            &parts,
-        );
+        let built = if sprite_box && sprite.is_none() {
+            shapes::Built::Pending
+        } else {
+            shapes::build_collider(e, &col, prim.as_deref(), sprite, is_model, dynamic, &meshes, &children, &parts)
+        };
         let mut ec = commands.entity(e);
         match built {
             shapes::Built::Ready(collider) => {
+                if sprite_box {
+                    ec.insert(ColliderDensity(1.0 / shapes::SPRITE_DEPTH));
+                } else {
+                    ec.remove::<ColliderDensity>();
+                }
                 ec.insert((
                     collider,
                     Friction::new(col.friction.max(0.0)),
@@ -413,7 +422,7 @@ fn remove_unauthored(
     }
     for (e, applied) in &colliders {
         let mut ec = commands.entity(e);
-        ec.remove::<(Collider, Friction, Restitution, Sensor, CollisionEventsEnabled, PhysicsColliderApplied)>();
+        ec.remove::<(Collider, ColliderDensity, Friction, Restitution, Sensor, CollisionEventsEnabled, PhysicsColliderApplied)>();
         if applied.implicit_static {
             ec.remove::<RigidBody>();
         }

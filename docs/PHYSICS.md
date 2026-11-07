@@ -48,6 +48,14 @@ a triangle mesh for static colliders, a convex hull for dynamic bodies.
 for models, the collider is built from all meshes of the model once it has
 loaded. Use triangle meshes only for static level geometry.
 
+**2D (sprites).** On a `SpriteRenderer`, `Auto` is a box of the sprite's drawn
+rectangle (its size, sheet frame and anchor). 2D runs on the same 3D engine:
+the box is 1000 units deep (`shapes::SPRITE_DEPTH`), so sprites drawn at
+different z (layers within ±500) still touch, with density 1 / depth so a
+sprite's mass is its area. A `RigidBody3d` on a sprite moves only in its plane
+and turns only about z (z movement and x / y rotation are locked). The
+collider gizmo draws the sprite's rectangle.
+
 A `Collider3d` without a `RigidBody3d` on itself or an ancestor is a **static
 collider** (the ground, walls). The entity's Transform scale scales the collider.
 
