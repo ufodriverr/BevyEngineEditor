@@ -33,6 +33,7 @@ pub struct LifetimeAge(pub f32);
 pub struct Spawner {
     /// What to spawn: a primitive ("cube", "sphere", "capsule"…), a model
     /// ("models/crate.glb") or a prefab scene file ("prefabs/coin.scn.ron").
+    #[reflect(@editor_runtime::AssetField::ModelOrPrefab)]
     pub prefab: String,
     /// Seconds between spawns.
     pub interval: f32,

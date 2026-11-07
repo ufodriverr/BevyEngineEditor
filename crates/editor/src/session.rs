@@ -1,9 +1,8 @@
 //! Editor session: the editor camera, the last open scene, script breakpoints
 //! and the editor window's position / size / maximized state are restored on the next start
-//! (like Unity reopening where you left off). The first start opens the window
-//! maximized, so it never ends up under the taskbar. The panel layout
-//! is not saved (egui_dock's serde feature would change Bevy's dependency
-//! features and force a full Bevy rebuild).
+//! (like Unity reopening where you left off), and so are the panel layout
+//! (`ui::layout`) and the Scene view's tool settings. The first start opens
+//! the window maximized, so it never ends up under the taskbar.
 //!
 //! Standalone: `<project>/.editor/session.ron`. Attached: a file per game
 //! working directory under the user config folder
@@ -42,6 +41,22 @@ struct Session {
     /// Conditions and log messages: (script, line, condition, log).
     #[serde(default)]
     breakpoint_options: Vec<(String, u32, Option<String>, Option<String>)>,
+    /// Where the panels are (see `ui::layout`).
+    #[serde(default)]
+    layout: Option<crate::ui::layout::LayoutNode>,
+    /// The Scene view's Pivot / Center, Global / Local and snapping.
+    #[serde(default)]
+    scene_tools: Option<SceneTools>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+struct SceneTools {
+    local: bool,
+    center: bool,
+    snapping: bool,
+    snap_move: f32,
+    snap_rotate: f32,
+    snap_scale: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -181,6 +196,8 @@ pub struct SessionState {
     pub restored_camera: bool,
     last_saved: String,
     last_check: f64,
+    /// The last layout seen (a save from inside the UI pass can't read it).
+    layout: Option<crate::ui::layout::LayoutNode>,
 }
 
 pub fn session_path(state: &EditorState) -> Option<PathBuf> {
@@ -253,6 +270,21 @@ pub fn restore_session(world: &mut World) {
         prefs.clear_on_play = c.clear_on_play;
         prefs.error_pause = c.error_pause;
     }
+    if let Some(layout) = &session.layout
+        && let Some(dock) = crate::ui::layout::build(layout)
+        && let Some(mut ui) = world.get_resource_mut::<crate::ui::EditorUiState>()
+    {
+        ui.dock = dock;
+    }
+    if let Some(t) = session.scene_tools {
+        let mut st = world.resource_mut::<EditorState>();
+        st.local_space = t.local;
+        st.pivot_center = t.center;
+        st.snapping = t.snapping;
+        st.snap_translate = t.snap_move.max(0.001);
+        st.snap_rotate_degrees = t.snap_rotate.max(0.1);
+        st.snap_scale = t.snap_scale.max(0.001);
+    }
     if let Some(pose) = session.camera {
         let mut q = world.query::<&mut EditorCamera>();
         for mut cam in q.iter_mut(world) {
@@ -303,7 +335,29 @@ fn snapshot(world: &mut World) -> Option<String> {
     let breakpoints = bps.iter().map(|(s, l, _)| (s.clone(), *l)).collect();
     let breakpoint_options =
         bps.into_iter().filter(|(_, _, o)| !o.is_plain()).map(|(s, l, o)| (s, l, o.condition, o.log)).collect();
-    let session = Session { version: VERSION, camera, scene, window, console, game_view, breakpoints, breakpoint_options };
+    let captured = world
+        .get_resource::<crate::ui::EditorUiState>()
+        .and_then(|u| crate::ui::layout::capture(u.maximized.as_ref().unwrap_or(&u.dock)));
+    let layout = {
+        let mut st = world.get_resource_or_insert_with(SessionState::default);
+        if captured.is_some() {
+            st.layout = captured;
+        }
+        st.layout.clone()
+    };
+    let scene_tools = {
+        let st = world.resource::<EditorState>();
+        Some(SceneTools {
+            local: st.local_space,
+            center: st.pivot_center,
+            snapping: st.snapping,
+            snap_move: st.snap_translate,
+            snap_rotate: st.snap_rotate_degrees,
+            snap_scale: st.snap_scale,
+        })
+    };
+    let session =
+        Session { version: VERSION, camera, scene, window, console, game_view, breakpoints, breakpoint_options, layout, scene_tools };
     ron::ser::to_string_pretty(&session, ron::ser::PrettyConfig::default()).ok()
 }
 

@@ -4,7 +4,9 @@ use bevy::math::{DMat4, DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_egui::egui;
 use editor_runtime::{EditorOnly, GameCamera, SimulationState};
-use transform_gizmo_egui::{GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, math::Transform as GTransform};
+use transform_gizmo_egui::{
+    GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, config::TransformPivotPoint, math::Transform as GTransform,
+};
 
 use super::{EditorUiState, assets::AssetPayload};
 use crate::camera::EditorCamera;
@@ -166,11 +168,110 @@ fn game_stats_text(world: &mut World, (w, h): (u32, u32)) -> String {
     )
 }
 
+/// The Scene view's bar (Unity's Scene view toolbar): where the handle sits
+/// (Pivot / Center), its axes (Global / Local), snapping with its increments,
+/// 2D, and on the right what the view shows (playing, paused).
+fn scene_view_bar(ui: &mut egui::Ui, world: &mut World, bar: egui::Rect, label: &str) {
+    ui.painter_at(bar).rect_filled(bar, 0.0, ui.visuals().panel_fill);
+    let ctx = ui.ctx().clone();
+    let key = |cmd| super::commands::key_text(&ctx, cmd).map(|k| format!(" ({k})")).unwrap_or_default();
+    let (pivot_key, space_key) = (key(super::commands::Cmd::TogglePivot), key(super::commands::Cmd::ToggleSpace));
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(6.0, 1.0))).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            let mut st = world.resource_mut::<EditorState>();
+            let st = &mut *st;
+            egui::ComboBox::from_id_salt("scene_pivot")
+                .selected_text(if st.pivot_center { "Center" } else { "Pivot" })
+                .width(70.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut st.pivot_center, false, "Pivot").on_hover_text(
+                        "The handle sits on the object's own origin; several objects rotate / scale each around their own",
+                    );
+                    ui.selectable_value(&mut st.pivot_center, true, "Center")
+                        .on_hover_text("The handle sits at the selection's middle; several objects rotate / scale around it together");
+                })
+                .response
+                .on_hover_text(format!("Handle position: Pivot or Center{pivot_key}"));
+            egui::ComboBox::from_id_salt("scene_space")
+                .selected_text(if st.local_space { "Local" } else { "🌐 Global" })
+                .width(80.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut st.local_space, false, "🌐 Global").on_hover_text("The handles follow the world's axes");
+                    ui.selectable_value(&mut st.local_space, true, "Local").on_hover_text("The handles follow the object's own rotation");
+                })
+                .response
+                .on_hover_text(format!("Handle rotation: Global or Local{space_key}"));
+            ui.separator();
+            ui.toggle_value(&mut st.snapping, "⊞ Snap")
+                .on_hover_text("Snap moves, rotations and scales to the increments next to it (hold Ctrl to flip it while dragging)");
+            ui.add(egui::DragValue::new(&mut st.snap_translate).speed(0.05).range(0.001..=100.0).max_decimals(3))
+                .on_hover_text("Move increment (units)");
+            ui.add(egui::DragValue::new(&mut st.snap_rotate_degrees).speed(1.0).range(1.0..=180.0).suffix("°"))
+                .on_hover_text("Rotate increment (degrees)");
+            ui.add(egui::DragValue::new(&mut st.snap_scale).speed(0.01).range(0.01..=10.0).max_decimals(2))
+                .on_hover_text("Scale increment");
+            ui.separator();
+            ui.toggle_value(&mut st.scene_2d, "2D").on_hover_text(
+                "2D Scene view: orthographic, looking down -Z at the XY plane (sprites); right / middle drag pans, scroll zooms",
+            );
+            if !label.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(label);
+                });
+            }
+        },
+    );
+}
+
+/// The tools as a small vertical bar in the Scene view's corner (Unity 6's
+/// Tools overlay): Select, Move, Rotate, Scale.
+fn tools_overlay(ui: &mut egui::Ui, world: &mut World, at: egui::Rect) {
+    use super::commands::Cmd;
+    let ctx = ui.ctx().clone();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
+        egui::Frame::new()
+            .fill(ui.visuals().panel_fill.gamma_multiply(0.92))
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::same(3))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let mut st = world.resource_mut::<EditorState>();
+                for (tool, icon, cmd) in [
+                    (GizmoTool::Select, "🖱", Cmd::ToolSelect),
+                    (GizmoTool::Translate, "↔", Cmd::ToolMove),
+                    (GizmoTool::Rotate, "⟲", Cmd::ToolRotate),
+                    (GizmoTool::Scale, "⛶", Cmd::ToolScale),
+                ] {
+                    let button = egui::Button::new(egui::RichText::new(icon).size(15.0))
+                        .selected(st.tool == tool)
+                        .min_size(egui::vec2(24.0, 24.0));
+                    if ui.add(button).on_hover_text(super::commands::tip(&ctx, cmd)).clicked() {
+                        st.tool = tool;
+                    }
+                }
+            });
+    });
+}
+
+/// Where [`tools_overlay`] goes in the 3D view `rect`.
+fn tools_overlay_rect(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::vec2(32.0, 4.0 * 26.0 + 8.0))
+}
+
 pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let full = ui.max_rect();
-    let rect = full;
+    // The Scene view has its bar on top (as in Unity); the 3D view is under it.
+    let scene_view = world.resource::<EditorState>().view == ViewMode::Scene;
+    let scene_bar = scene_view.then(|| egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, full.min.y + GAME_BAR_H)));
+    let rect = match scene_bar {
+        Some(bar) => egui::Rect::from_min_max(egui::pos2(full.min.x, bar.max.y), full.max),
+        None => full,
+    };
     let ctx = ui.ctx().clone();
-    let pointer_in = ctx.rect_contains_pointer(ui.layer_id(), rect);
+    let over_tools = scene_view && ctx.pointer_hover_pos().is_some_and(|p| tools_overlay_rect(rect).contains(p));
+    let pointer_in = ctx.rect_contains_pointer(ui.layer_id(), rect) && !over_tools;
 
     {
         let mut st = world.resource_mut::<EditorState>();
@@ -200,8 +301,13 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     };
     let game_view = state.view == ViewMode::Game && state.mode.is_standalone();
     let label_top = if game_view { GAME_BAR_H + 8.0 } else { 8.0 };
-    // The Game view draws its label after its letterbox bars (game_view_chrome).
-    if !label.is_empty() && !game_view {
+    // The Game view draws its label after its letterbox bars (game_view_chrome),
+    // the Scene view in its bar.
+    if let Some(bar) = scene_bar {
+        scene_view_bar(ui, world, bar, label);
+        tools_overlay(ui, world, tools_overlay_rect(rect));
+    }
+    if !label.is_empty() && !game_view && !scene_view {
         painter.text(
             rect.left_top() + egui::vec2(10.0, label_top),
             egui::Align2::LEFT_TOP,
@@ -294,6 +400,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             viewport: rect,
             modes,
             orientation: if state.local_space { GizmoOrientation::Local } else { GizmoOrientation::Global },
+            pivot_point: if state.pivot_center { TransformPivotPoint::MedianPoint } else { TransformPivotPoint::IndividualOrigins },
             snapping,
             snap_distance: state.snap_translate,
             snap_angle: state.snap_rotate_degrees.to_radians(),

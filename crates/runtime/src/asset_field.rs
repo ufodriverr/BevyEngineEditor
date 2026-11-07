@@ -1,0 +1,174 @@
+//! Fields that name an asset file or a scene object.
+//!
+//! A component marks such a `String` field with a Bevy reflect attribute,
+//! next to the field:
+//!
+//! ```ignore
+//! #[reflect(@AssetField::Script)]
+//! pub path: String,
+//! ```
+//!
+//! The editor then shows it as an object field, like Unity's: the asset's
+//! name and type, drag and drop from the Assets panel (from the Hierarchy for
+//! [`AssetField::Object`]), a click shows where it is, a double-click opens
+//! it, ⊙ picks one from a list of matching files. The value stays a path
+//! relative to the assets folder, so scene files, scripts and the API don't
+//! change.
+
+use bevy::reflect::{Reflect, TypeInfo};
+
+/// What a marked field names.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AssetField {
+    Script,
+    Material,
+    /// An object shader (`ShaderMaterial`).
+    Shader,
+    /// A full-screen effect shader (`PostProcessShader`).
+    Effect,
+    Model,
+    Prefab,
+    /// A model or a prefab file (what a `Spawner` makes); a primitive's name
+    /// such as "cube" can still be typed in.
+    ModelOrPrefab,
+    Scene,
+    Image,
+    Audio,
+    Font,
+    /// The `Name` of an object in the scene (not a file).
+    Object,
+}
+
+/// What a file in the assets folder is, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Scene,
+    Material,
+    Model,
+    Image,
+    Audio,
+    Script,
+    Shader,
+    Font,
+    Data,
+    /// A glTF's binary buffer (`.bin`).
+    ModelData,
+    Other,
+}
+
+/// What an asset file is, by its name (the one list of extensions the editor
+/// uses: the Assets panel, `editor.list_assets`, object fields).
+pub fn file_kind(path: &str) -> FileKind {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".scn.ron") || lower.ends_with(".scn") {
+        return FileKind::Scene;
+    }
+    if lower.ends_with(".material.ron") {
+        return FileKind::Material;
+    }
+    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    match ext {
+        "glb" | "gltf" | "obj" | "fbx" => FileKind::Model,
+        "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" | "tga" | "bmp" | "webp" | "dds" | "basis" => FileKind::Image,
+        "ogg" | "wav" | "mp3" | "flac" => FileKind::Audio,
+        "rhai" | "lua" | "js" => FileKind::Script,
+        "wgsl" | "glsl" | "vert" | "frag" => FileKind::Shader,
+        "ttf" | "otf" => FileKind::Font,
+        "ron" | "json" | "toml" | "yaml" | "yml" | "txt" | "csv" => FileKind::Data,
+        "bin" => FileKind::ModelData,
+        _ => FileKind::Other,
+    }
+}
+
+impl AssetField {
+    /// The type name shown in the field ("None (Script)").
+    pub fn label(self) -> &'static str {
+        match self {
+            AssetField::Script => "Script",
+            AssetField::Material => "Material",
+            AssetField::Shader => "Shader",
+            AssetField::Effect => "Effect",
+            AssetField::Model => "Model",
+            AssetField::Prefab => "Prefab",
+            AssetField::ModelOrPrefab => "Model or Prefab",
+            AssetField::Scene => "Scene",
+            AssetField::Image => "Texture",
+            AssetField::Audio => "Audio Clip",
+            AssetField::Font => "Font",
+            AssetField::Object => "Object",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            AssetField::Script => "📜",
+            AssetField::Material => "🎨",
+            AssetField::Shader | AssetField::Effect => "✨",
+            AssetField::Model | AssetField::ModelOrPrefab => "📦",
+            AssetField::Prefab => "🔷",
+            AssetField::Scene => "🎬",
+            AssetField::Image => "🖼",
+            AssetField::Audio => "🔊",
+            AssetField::Font => "🗛",
+            AssetField::Object => "🧊",
+        }
+    }
+
+    /// Whether a file (relative to the assets folder) fits the field. Shader
+    /// and Effect both take `.wgsl`; the editor tells them apart by content.
+    pub fn accepts(self, path: &str) -> bool {
+        let kind = file_kind(path);
+        match self {
+            AssetField::Script => kind == FileKind::Script,
+            AssetField::Material => kind == FileKind::Material,
+            AssetField::Shader | AssetField::Effect => kind == FileKind::Shader,
+            AssetField::Model => kind == FileKind::Model,
+            AssetField::Prefab | AssetField::Scene => kind == FileKind::Scene,
+            AssetField::ModelOrPrefab => matches!(kind, FileKind::Model | FileKind::Scene),
+            AssetField::Image => kind == FileKind::Image,
+            AssetField::Audio => kind == FileKind::Audio,
+            AssetField::Font => kind == FileKind::Font,
+            AssetField::Object => false,
+        }
+    }
+
+    /// The marked fields of a struct type: (field index, name, kind).
+    pub fn fields_of(info: &TypeInfo) -> Vec<(usize, &'static str, AssetField)> {
+        let TypeInfo::Struct(s) = info else { return Vec::new() };
+        s.iter().enumerate().filter_map(|(i, f)| f.get_attribute::<AssetField>().map(|a| (i, f.name(), *a))).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::reflect::Typed;
+
+    #[derive(Reflect, Default)]
+    struct Door {
+        #[reflect(@AssetField::Script)]
+        script: String,
+        open: bool,
+        #[reflect(@AssetField::Object)]
+        key_holder: String,
+    }
+
+    #[test]
+    fn marked_fields_are_found() {
+        let fields = AssetField::fields_of(Door::type_info());
+        assert_eq!(fields, vec![(0, "script", AssetField::Script), (2, "key_holder", AssetField::Object)]);
+    }
+
+    #[test]
+    fn files_are_told_apart() {
+        assert!(AssetField::Script.accepts("scripts/door.rhai"));
+        assert!(!AssetField::Script.accepts("scripts/door.wgsl"));
+        assert!(AssetField::Material.accepts("materials/gold.material.ron"));
+        assert!(!AssetField::Scene.accepts("materials/gold.material.ron"));
+        assert!(AssetField::Prefab.accepts("prefabs/lamp.scn.ron"));
+        assert!(AssetField::ModelOrPrefab.accepts("models/crate.glb") && AssetField::ModelOrPrefab.accepts("prefabs/coin.scn.ron"));
+        assert!(AssetField::Image.accepts("textures/Brick.PNG"));
+        assert!(!AssetField::Object.accepts("anything.rhai"));
+        assert_eq!(file_kind("models/robot.bin"), FileKind::ModelData);
+    }
+}

@@ -12,6 +12,7 @@
 //!    });
 //! ```
 
+pub mod asset_field;
 pub mod components;
 pub mod game_code;
 pub mod material_asset;
@@ -31,6 +32,7 @@ pub mod sync;
 
 use bevy::prelude::*;
 
+pub use asset_field::AssetField;
 pub use components::*;
 pub use game_code::GameAppExt;
 pub use material_asset::{MaterialAsset, SharedMaterial};
@@ -140,6 +142,7 @@ impl Plugin for RuntimePlugin {
         .init_resource::<sync::ChildLinkOrder>()
         .add_observer(sync::record_child_link)
         .add_systems(PostUpdate, repair_child_links.before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PreUpdate, play::apply_time_settings)
         // Prefab overrides: baseline on spawn, re-applied when they change.
         .add_observer(prefab_overrides::on_instance_ready)
         .add_systems(Last, prefab_overrides::prefab_override_system)

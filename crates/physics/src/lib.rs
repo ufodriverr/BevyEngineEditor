@@ -22,6 +22,16 @@ mod gizmos;
 mod shapes;
 
 use avian3d::prelude::*;
+
+/// Project Settings ▸ Physics ▸ Gravity (`project.ron`), whenever it changes.
+fn apply_gravity(settings: Option<Res<editor_runtime::project::GameSettings>>, mut gravity: ResMut<Gravity>) {
+    if let Some(s) = settings
+        && s.is_changed()
+    {
+        let [x, y, z] = s.physics.gravity;
+        gravity.0 = Vec3::new(x as f32, y as f32, z as f32);
+    }
+}
 use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive, SimulationState};
@@ -192,6 +202,7 @@ impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         // No PhysicsDebugPlugin: the editor draws colliders itself (gizmos.rs).
         app.add_plugins(PhysicsPlugins::default());
+        app.add_systems(PreUpdate, apply_gravity);
 
         app.register_scene_component::<RigidBody3d>("Physics")
             .register_scene_component::<Collider3d>("Physics")

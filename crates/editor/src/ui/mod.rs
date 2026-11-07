@@ -13,6 +13,8 @@ mod dialogs;
 mod highlight;
 mod hierarchy;
 pub mod inspector;
+pub mod layout;
+pub mod object_field;
 mod profiler;
 mod quick_search;
 pub mod widgets;
@@ -30,7 +32,7 @@ use editor_runtime::SimulationState;
 use crate::history::History;
 use crate::ops::{self, SpawnKind};
 use crate::playmode;
-use crate::state::{EditorState, GizmoTool, Selection, ViewMode};
+use crate::state::{EditorState, Selection, ViewMode};
 
 pub use assets::AssetBrowserState;
 pub use console::ConsoleState;
@@ -123,6 +125,8 @@ pub struct EditorUiState {
     pub world_panels: world_panels::WorldPanelsState,
     pub inspector: inspector::InspectorState,
     pub profiler_stats: profiler::WorldStats,
+    /// An object field's picker ("Select Script"), when open.
+    pub picker: Option<object_field::Picker>,
     pub profiler_passes: Vec<crate::profiler::RenderPassTiming>,
     pub profiler_passes_time: f64,
     pub code: code::CodeState,
@@ -135,6 +139,8 @@ pub struct EditorUiState {
     /// Maximize was switched on by Maximize On Play (undone on Stop).
     maximized_by_play: bool,
     was_playing: bool,
+    /// The Scene / Game view last drawn (a switch brings the Scene tab to front).
+    shown_view: Option<ViewMode>,
     /// Toggle maximize after the dock pass (tabs see a placeholder dock).
     pub pending_maximize: bool,
     /// Game view Stats text and when it was computed.
@@ -157,6 +163,7 @@ impl EditorUiState {
             world_panels: Default::default(),
             inspector: Default::default(),
             profiler_stats: Default::default(),
+            picker: None,
             profiler_passes: Vec::new(),
             profiler_passes_time: -1.0,
             code: Default::default(),
@@ -167,6 +174,7 @@ impl EditorUiState {
             maximized: None,
             maximized_by_play: false,
             was_playing: false,
+            shown_view: None,
             pending_maximize: false,
             game_stats_text: None,
             search: Default::default(),
@@ -201,33 +209,22 @@ impl EditorUiState {
     }
 }
 
+/// Unity's arrangement (and the owner's own, from their first test session):
+/// the Hierarchy on the left; the Scene view with the Profiler and the code
+/// panels in the middle, Assets | Console under it; the Inspector with
+/// Systems and Resources on the right. (In egui_dock a split's fraction is
+/// the left / top part's share.)
 pub fn default_layout(standalone: bool) -> DockState<EditorTab> {
-    let mut state = DockState::new(vec![EditorTab::Scene]);
+    let mut state = DockState::new(vec![EditorTab::Scene, EditorTab::Profiler, EditorTab::Code, EditorTab::CodeMap]);
     let tree = state.main_surface_mut();
-    let [scene, _inspector] = tree.split_right(NodeIndex::root(), 0.77, vec![EditorTab::Inspector]);
-    let [scene, _hierarchy] = tree.split_left(
-        scene,
-        0.24,
-        if standalone {
-            vec![EditorTab::Hierarchy]
-        } else {
-            vec![EditorTab::Hierarchy, EditorTab::Systems, EditorTab::Resources]
-        },
-    );
-    let bottom = if standalone {
-        vec![
-            EditorTab::Assets,
-            EditorTab::Console,
-            EditorTab::Code,
-            EditorTab::CodeMap,
-            EditorTab::Systems,
-            EditorTab::Resources,
-            EditorTab::Profiler,
-        ]
-    } else {
-        vec![EditorTab::Console, EditorTab::Assets, EditorTab::Code, EditorTab::CodeMap, EditorTab::Profiler]
-    };
-    let [_scene, _bottom] = tree.split_below(scene, 0.70, bottom);
+    let [middle, _inspector] =
+        tree.split_right(NodeIndex::root(), 0.77, vec![EditorTab::Inspector, EditorTab::Systems, EditorTab::Resources]);
+    // (A split returns [old, new]; on the left, the new part's share is the fraction.)
+    let [middle, _hierarchy] = tree.split_left(middle, 0.15, vec![EditorTab::Hierarchy]);
+    // Attached to a running game the Console matters more than the files.
+    let (first, second) = if standalone { (EditorTab::Assets, EditorTab::Console) } else { (EditorTab::Console, EditorTab::Assets) };
+    let [_scene, bottom] = tree.split_below(middle, 0.70, vec![first]);
+    tree.split_right(bottom, 0.48, vec![second]);
     state
 }
 
@@ -293,6 +290,15 @@ pub fn editor_ui_system(world: &mut World) {
                 status_bar(ui, world, &ui_state);
             });
             ui_state.tab_ms.push(("Status bar", ms_since(t)));
+            // Like Unity, Play and a Scene / Game view switch show that view
+            // (its tab may be behind the Code tab, say). Before the Code tab's
+            // requests: a breakpoint hit on Play's first frame shows its line.
+            let view = world.resource::<EditorState>().view;
+            let play_started = !ui_state.was_playing
+                && world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
+            if ui_state.shown_view.replace(view).is_some_and(|v| v != view) || play_started {
+                ui_state.open_tab(EditorTab::Scene);
+            }
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
                 ui_state.code.sync_project(world);
                 ui_state.code.navigate(nav);
@@ -341,6 +347,7 @@ pub fn editor_ui_system(world: &mut World) {
         ui_state.tab_ms.push(("Dialogs", ms_since(t)));
         let t = std::time::Instant::now();
         quick_search::show(&ctx, world, &mut ui_state);
+        object_field::picker_window(&ctx, world, &mut ui_state);
         ui_state.tab_ms.push(("Quick search", ms_since(t)));
         let t = std::time::Instant::now();
         commands::handle_keys(&ctx, world, &mut ui_state);

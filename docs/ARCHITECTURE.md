@@ -371,7 +371,15 @@ Find References: the name under the pointer, the hover card, the name menu, the
 pick list and the references list; lookups ranked by `SourceIndex::definitions`,
 uses found by `source_index::references` on a thread), `debugger_view.rs` and
 `links.rs` (jump-to-source buttons for other panels); `ui/inspector/` into the
-cards (`mod.rs`), `fields.rs`, `add_component.rs` and `asset_view.rs`. In the
+cards (`mod.rs`), `fields.rs`, `add_component.rs` and `asset_view.rs`.
+`ui/object_field.rs` draws Unity-style object fields inside bevy-inspector-egui:
+at Startup it gives every field marked `#[reflect(@AssetField::…)]`
+(`runtime/src/asset_field.rs`, also the one list of file kinds) a per-field
+inspector option and replaces the `String` and `Entity` drawers; what a field
+asks for (ping, open, pick) is collected in egui's temp data and done after the
+Inspector drew, with the whole world. `ui/layout.rs` describes the dock tree
+(splits, sizes, tabs) for the session, since egui_dock's serde feature would
+rebuild Bevy. In the
 scripting crate, `lib.rs` has the components, the plugin and the script host,
 `api.rs` everything a script can call, `runner.rs` the per-frame loop and
 `debug.rs` the breakpoint hook. The API handlers in `remote_world/` are one

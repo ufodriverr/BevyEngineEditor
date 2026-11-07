@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bevy::prelude::*;
-use editor_runtime::project::{GameResolution, PROJECT_FILE, ProjectConfig};
+use editor_runtime::project::{GameResolution, GameSettings, PROJECT_FILE, ProjectConfig};
 use serde_json::{Value, json};
 
 use crate::state::{EditorMode, EditorState};
@@ -62,6 +62,18 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
             problems.push(format!("source folder '{d}' does not exist"));
         }
     }
+    if !config.physics.gravity.iter().all(|g| g.is_finite() && g.abs() <= 1000.0) {
+        problems.push(format!("physics.gravity {:?} must be three numbers within ±1000", config.physics.gravity));
+    }
+    if !(0.001..=0.5).contains(&config.time.fixed_timestep) {
+        problems.push(format!("time.fixed_timestep {} is outside 0.001..0.5 seconds", config.time.fixed_timestep));
+    }
+    if !(0.0..=100.0).contains(&config.time.time_scale) {
+        problems.push(format!("time.time_scale {} is outside 0..100", config.time.time_scale));
+    }
+    if !(0.0..=1.0).contains(&config.audio.volume) {
+        problems.push(format!("audio.volume {} is outside 0..1", config.audio.volume));
+    }
     problems
 }
 
@@ -79,6 +91,11 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("window_height", a.window_height != b.window_height);
     diff("transparent_window", a.transparent_window != b.transparent_window);
     diff("source_dirs", a.source_dirs != b.source_dirs);
+    diff("vsync", a.vsync != b.vsync);
+    diff("physics.gravity", a.physics.gravity != b.physics.gravity);
+    diff("time.fixed_timestep", a.time.fixed_timestep != b.time.fixed_timestep);
+    diff("time.time_scale", a.time.time_scale != b.time.time_scale);
+    diff("audio.volume", a.audio.volume != b.audio.volume);
     out
 }
 
@@ -99,6 +116,23 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     }
     if changed.contains(&"source_dirs") {
         out.push("The code index is rebuilding with the new source folders.".into());
+    }
+    if changed.contains(&"vsync") {
+        out.push("VSync applies to the built game (bevy-player).".into());
+    }
+    if changed.contains(&"physics.gravity") {
+        let [x, y, z] = config.physics.gravity;
+        out.push(format!("Gravity is ({x}, {y}, {z}) m/s² now, in Play and in the built game."));
+    }
+    if changed.contains(&"time.fixed_timestep") {
+        let step = config.time.fixed_timestep;
+        out.push(format!("Physics and FixedUpdate step every {step} s ({:.0} times a second).", 1.0 / step));
+    }
+    if changed.contains(&"time.time_scale") {
+        out.push(format!("The game runs at {}x speed while playing.", config.time.time_scale));
+    }
+    if changed.contains(&"audio.volume") {
+        out.push(format!("Sounds that start from now on play at {:.0}% volume.", config.audio.volume * 100.0));
     }
     out
 }
@@ -142,6 +176,10 @@ pub fn adopt(world: &mut World, config: ProjectConfig) {
     let Ok((dir, old)) = current(world) else { return };
     if (old.window_width, old.window_height) != (config.window_width, config.window_height) {
         world.insert_resource(GameResolution::from(&config));
+    }
+    let settings = GameSettings::from(&config);
+    if world.get_resource::<GameSettings>() != Some(&settings) {
+        world.insert_resource(settings);
     }
     if old.source_dirs != config.source_dirs
         && let Some(indexer) = world.get_resource::<crate::source_index::SourceIndexer>()
@@ -208,11 +246,23 @@ pub fn m_set_project_settings(world: &mut World, params: Option<Value>) -> Resul
     let mut merged = settings_json(&config);
     let fields = merged.as_object_mut().ok_or("settings are not an object")?;
     for (key, value) in patch {
-        if !fields.contains_key(&key) {
+        let Some(slot) = fields.get_mut(&key) else {
             let known: Vec<&String> = fields.keys().collect();
             return Err(format!("unknown setting '{key}'; the settings are {known:?}"));
+        };
+        // A section ({"time": {"time_scale": 0.5}}) changes only what it names.
+        match (slot, value) {
+            (Value::Object(section), Value::Object(part)) => {
+                for (k, v) in part {
+                    if !section.contains_key(&k) {
+                        let known: Vec<&String> = section.keys().collect();
+                        return Err(format!("unknown setting '{key}.{k}'; {key} has {known:?}"));
+                    }
+                    section.insert(k, v);
+                }
+            }
+            (slot, value) => *slot = value,
         }
-        fields.insert(key, value);
     }
     let new: ProjectConfig = serde_json::from_value(merged).map_err(|e| format!("bad value: {e}"))?;
     let changed = apply(world, new)?;
@@ -232,6 +282,25 @@ mod tests {
         let config = ProjectConfig { name: "Test".into(), ..default() };
         editor_runtime::project::save_project(&dir, &config).unwrap();
         (dir, config)
+    }
+
+    #[test]
+    fn sections_patch_only_what_they_name() {
+        let (dir, config) = project("sections");
+        let mut world = World::new();
+        world.insert_resource(EditorState::new(EditorMode::Standalone { project_dir: dir.clone(), config }));
+        let out = m_set_project_settings(&mut world, Some(json!({"time": {"time_scale": 0.5}, "physics": {"gravity": [0.0, -3.0, 0.0]}})))
+            .unwrap();
+        assert_eq!(out["changed"], json!(["physics.gravity", "time.time_scale"]));
+        let (_, now) = current(&world).unwrap();
+        assert_eq!(now.time.time_scale, 0.5);
+        assert_eq!(now.time.fixed_timestep, 1.0 / 64.0, "the section's other setting is kept");
+        assert_eq!(world.resource::<GameSettings>().physics.gravity, [0.0, -3.0, 0.0]);
+        assert_eq!(editor_runtime::project::load_project(&dir).time.time_scale, 0.5, "saved");
+        let err = m_set_project_settings(&mut world, Some(json!({"time": {"speed": 2}}))).unwrap_err();
+        assert!(err.contains("time.speed"), "{err}");
+        let err = m_set_project_settings(&mut world, Some(json!({"audio": {"volume": 3.0}}))).unwrap_err();
+        assert!(err.contains("audio.volume"), "{err}");
     }
 
     #[test]

@@ -12,14 +12,27 @@ use bevy_egui::egui;
 use super::EditorUiState;
 use crate::ops::short_type_name;
 
-#[derive(Default)]
 pub struct WorldPanelsState {
     pub system_search: String,
     pub hide_engine: bool,
     pub resource_search: String,
     pub hide_engine_resources: bool,
-    initialized: bool,
 }
+
+impl Default for WorldPanelsState {
+    /// The engine's own systems and resources start hidden (hundreds of them).
+    fn default() -> Self {
+        Self { system_search: String::new(), hide_engine: true, resource_search: String::new(), hide_engine_resources: true }
+    }
+}
+
+/// Resources that are set in Project Settings (they show a link there): the
+/// type path's start and the category.
+const SETTINGS_RESOURCES: &[(&str, super::dialogs::SettingsCategory)] = &[
+    ("avian3d::dynamics::integrator::Gravity", super::dialogs::SettingsCategory::Physics),
+    ("bevy_time::time::Time<bevy_time::fixed::Fixed>", super::dialogs::SettingsCategory::Time),
+    ("bevy_audio::volume::GlobalVolume", super::dialogs::SettingsCategory::Audio),
+];
 
 /// Snapshot of every schedule's systems, refreshed periodically from `First`
 /// and `Last` (a schedule can't be inspected while it is running).
@@ -29,15 +42,13 @@ pub struct ScheduleInfo {
     pub last_update: f64,
 }
 
+/// Engine-side code: Bevy, the editor and its libraries (physics, UI,
+/// scripting), Rust's own types. The game's code is the rest.
 pub fn is_engine_name(name: &str) -> bool {
+    const ENGINE: &[&str] =
+        &["bevy_", "editor", "egui", "transform_gizmo", "avian3d", "parry3d", "rhai", "core::", "alloc::", "std::"];
     let n = name.trim_start_matches('<');
-    n.starts_with("bevy_")
-        || n.starts_with("editor")
-        || n.starts_with("egui")
-        || n.starts_with("transform_gizmo")
-        || n.starts_with("core::")
-        || n.starts_with("alloc::")
-        || n.starts_with("std::")
+    ENGINE.iter().any(|p| n.starts_with(p))
 }
 
 /// Exclusive system (First and Last): record systems of all non-running schedules.
@@ -88,16 +99,14 @@ const MAIN_ORDER: &[&str] = &[
 
 pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let st = &mut s.world_panels;
-    if !st.initialized {
-        st.hide_engine = true;
-        st.hide_engine_resources = true;
-        st.initialized = true;
-    }
+    ui.weak(
+        "Systems are the code that runs every frame (what Update() is in a Unity script, kept apart from the data). \
+         Each schedule runs top to bottom, in this order; 📄 opens a system's code, ⚙ where it is added.",
+    );
     ui.horizontal(|ui| {
-        ui.checkbox(&mut st.hide_engine, "Hide engine systems");
+        ui.checkbox(&mut st.hide_engine, "Hide engine systems").on_hover_text("Bevy's and the plugins' own systems");
         ui.add(egui::TextEdit::singleline(&mut st.system_search).hint_text("🔍 Filter systems").desired_width(f32::INFINITY));
     });
-    ui.weak("Schedules run top to bottom each frame; systems are listed in execution order.");
     ui.separator();
     let info = world.resource::<ScheduleInfo>().clone();
     let search = st.system_search.to_lowercase();
@@ -144,8 +153,18 @@ pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
 
 pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let st = &mut s.world_panels;
+    let mut open_settings: Option<super::dialogs::SettingsCategory> = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(
+            "Resources are the world's global data, one of each (the game's score, the engine's clock and gravity). \
+             These are live values: an edit works at once and is not saved. Project-wide settings are kept in",
+        );
+        if ui.link("Project Settings").clicked() {
+            open_settings = Some(super::dialogs::SettingsCategory::Player);
+        }
+    });
     ui.horizontal(|ui| {
-        ui.checkbox(&mut st.hide_engine_resources, "Hide engine resources");
+        ui.checkbox(&mut st.hide_engine_resources, "Hide engine resources").on_hover_text("Bevy's and the plugins' own resources");
         ui.add(egui::TextEdit::singleline(&mut st.resource_search).hint_text("🔍 Filter").desired_width(f32::INFINITY));
     });
     ui.separator();
@@ -182,7 +201,9 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         ui.label(egui::RichText::new("Resources").strong());
         let reg = registry.read();
         for (cid, name, type_id, size) in others {
-            if hide_engine && is_engine_name(&name) {
+            let settings = SETTINGS_RESOURCES.iter().any(|(path, _)| name.starts_with(path));
+            // Project settings stay in sight (with their link) even among the engine's.
+            if hide_engine && is_engine_name(&name) && !settings {
                 continue;
             }
             let short = short_type_name(&name);
@@ -197,6 +218,15 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                     super::code::type_link(ui, world, &name);
                     super::inspector::uses_button(ui, world, &name);
                 });
+                if let Some((_, category)) = SETTINGS_RESOURCES.iter().find(|(path, _)| name.starts_with(path)) {
+                    ui.horizontal(|ui| {
+                        ui.weak("Set for the project in");
+                        if ui.link(format!("Project Settings ▸ {}", category.label())).clicked() {
+                            open_settings = Some(*category);
+                        }
+                        ui.weak("(an edit here lasts until the editor restarts)");
+                    });
+                }
                 match (reflected, type_id) {
                     (true, Some(t)) => {
                         bevy_inspector_egui::bevy_inspector::by_type_id::ui_for_resource(world, t, ui, &short, &reg);
@@ -210,6 +240,11 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         ui.separator();
         component_stats(ui, world, hide_engine, &search);
     });
+    if let Some(category) = open_settings
+        && let Some(draft) = super::dialogs::SettingsDraft::open_at(world, category)
+    {
+        s.dialog = super::Dialog::ProjectSettings(Box::new(draft));
+    }
 }
 
 fn component_stats(ui: &mut egui::Ui, world: &mut World, hide_engine: bool, search: &str) {

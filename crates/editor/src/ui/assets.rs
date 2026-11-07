@@ -37,6 +37,16 @@ pub struct AssetBrowserState {
     pub grid: bool,
     /// Tile width in the grid view, in points.
     pub tile_size: f32,
+    /// A file highlighted for a moment (an object field's click: Unity's ping).
+    pub ping: Option<(String, f64)>,
+    ping_scrolled: bool,
+}
+
+impl AssetBrowserState {
+    /// A new ping scrolls its file into view once.
+    pub fn reset_ping_scroll(&mut self) {
+        self.ping_scrolled = false;
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -125,8 +135,28 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         s.assets.tile_size = 80.0;
     }
 
-    // Breadcrumbs + tools.
+    // As Unity's Project window: Create (+) and the search on top, the folder
+    // path under them (it wraps instead of running under the buttons when the
+    // panel is narrow).
     ui.horizontal(|ui| {
+        ui.menu_button("➕", |ui| create_menu(ui, s)).response.on_hover_text("Create a folder, script, material or shader here");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("⟳").on_hover_text("Refresh").clicked() {
+                s.assets.cache_time = -10.0;
+            }
+            if ui.button("📂").on_hover_text("Show in file manager").clicked() {
+                crate::project_ops::open_in_file_manager(&dir);
+            }
+            ui.toggle_value(&mut s.assets.grid, "Grid")
+                .on_hover_text("Show the folder as tiles with thumbnails (images, materials)");
+            if s.assets.grid && ui.available_width() > 180.0 {
+                ui.add(egui::Slider::new(&mut s.assets.tile_size, 48.0..=160.0).show_value(false)).on_hover_text("Tile size");
+            }
+            let width = ui.available_width().clamp(40.0, 220.0);
+            ui.add(egui::TextEdit::singleline(&mut s.assets.search).hint_text("🔍 Search").desired_width(width));
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
         if ui.button("assets").clicked() {
             s.assets.current = PathBuf::new();
         }
@@ -138,32 +168,6 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 s.assets.current = acc.clone();
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("⟳").on_hover_text("Refresh").clicked() {
-                s.assets.cache_time = -10.0;
-            }
-            if ui.button("📂").on_hover_text("Show in file manager").clicked() {
-                crate::project_ops::open_in_file_manager(&dir);
-            }
-            if ui.button("➕ Folder").clicked() {
-                s.assets.new_folder_name = Some("New Folder".into());
-            }
-            if ui.button("➕ Shader").on_hover_text("New shader… (commented .wgsl template)").clicked() {
-                s.assets.new_shader_name = Some("new_shader".into());
-            }
-            if ui.button("➕ Script").on_hover_text("New script… (commented .rhai template)").clicked() {
-                s.assets.new_script_name = Some("new_script".into());
-            }
-            if ui.button("➕ Material").on_hover_text("New material file (shared by every object you drop it on)").clicked() {
-                s.assets.new_material_name = Some("new_material".into());
-            }
-            ui.add(egui::TextEdit::singleline(&mut s.assets.search).hint_text("🔍").desired_width(120.0));
-            if s.assets.grid {
-                ui.add(egui::Slider::new(&mut s.assets.tile_size, 48.0..=160.0).show_value(false)).on_hover_text("Tile size");
-            }
-            ui.toggle_value(&mut s.assets.grid, "Grid")
-                .on_hover_text("Show the folder as tiles with thumbnails (images, materials)");
-        });
     });
     if let Some((name, _)) = prompt_row(ui, "New folder:", &mut s.assets.new_folder_name, &[("Create", "")]) {
         let _ = std::fs::create_dir_all(dir.join(name.trim()));
@@ -267,6 +271,16 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 };
                 if !entry.is_dir {
                     resp.dnd_set_drag_payload(AssetPayload { relative: rel.clone() });
+                }
+                if let Some((pinged, t)) = &s.assets.ping
+                    && *pinged == rel
+                    && now - t < 2.0
+                {
+                    ui.painter().rect_stroke(resp.rect.expand(1.0), 3.0, egui::Stroke::new(2.0f32, super::hierarchy::PING), egui::StrokeKind::Outside);
+                    if !std::mem::replace(&mut s.assets.ping_scrolled, true) {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    ui.ctx().request_repaint();
                 }
                 if resp.double_clicked() {
                     if entry.is_dir {
@@ -561,6 +575,28 @@ fn loaded_assets_ui(ui: &mut egui::Ui, world: &mut World) {
 /// replaces the default, like Unity), one button per `creates` entry (text,
 /// hover; Enter is the first) and Cancel. Returns the name and the button
 /// pressed; Create and Cancel close the row.
+/// The Assets tab's Create menu (its ➕, and a right-click on empty space):
+/// each item asks for a name in the current folder.
+fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
+    if ui.button("📁 Folder").clicked() {
+        s.assets.new_folder_name = Some("New Folder".into());
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("📜 Script").on_hover_text("A commented .rhai template; drag it onto an object").clicked() {
+        s.assets.new_script_name = Some("new_script".into());
+        ui.close();
+    }
+    if ui.button("🎨 Material").on_hover_text("A material file, shared by every object you drop it on").clicked() {
+        s.assets.new_material_name = Some("new_material".into());
+        ui.close();
+    }
+    if ui.button("✨ Shader").on_hover_text("An object shader or a full-screen effect (commented .wgsl templates)").clicked() {
+        s.assets.new_shader_name = Some("new_shader".into());
+        ui.close();
+    }
+}
+
 fn prompt_row(ui: &mut egui::Ui, label: &str, slot: &mut Option<String>, creates: &[(&str, &str)]) -> Option<(String, usize)> {
     let name = slot.as_mut()?;
     let id = egui::Id::new(("assets_name_prompt", label));

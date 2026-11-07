@@ -43,6 +43,7 @@ pub use runner::*;
 #[reflect(Component, Default, Debug, Clone)]
 pub struct Script {
     /// Path relative to the assets folder, e.g. "scripts/spinner.rhai".
+    #[reflect(@editor_runtime::AssetField::Script)]
     pub path: String,
     /// Values for the script's `param("name", default)` calls (filled from the
     /// script source; edit them in the Inspector).

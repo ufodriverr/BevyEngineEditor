@@ -606,30 +606,40 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.project_settings",
         help: "The project's settings (project.ron, Edit > Project Settings): name, startup_scene (opened by the \
                built game and by the editor on start), window_width / window_height (the game's window: the Game \
-               view shows the game at this size), transparent_window (built game only), source_dirs (more code \
-               folders indexed with the project). Also returns the file path and the scenes to pick from.",
+               view shows the game at this size), transparent_window and vsync (built game only), source_dirs \
+               (more code folders indexed with the project), and Unity's Project Settings sections: physics \
+               {gravity: [x, y, z] m/s²}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
+               time_scale: game speed while playing}, audio {volume: 0..1}. Also returns the file path and the \
+               scenes to pick from.",
         params_schema: schema!(),
         mutates: false,
     },
     MethodSpec {
         name: "editor.set_project_settings",
         help: "Change project settings (only the ones passed) and save project.ron; the editor uses them at once \
-               (the Game view's size, the window title, the code index). Checked first: the startup scene must \
-               exist in assets/, the size be 16..16384, source folders exist. Returns {changed, settings, notes}.",
+               (the Game view's size, the window title, the code index, gravity, the fixed timestep, the time \
+               scale while playing, the volume). A section changes only what it names, e.g. {\"time\": \
+               {\"time_scale\": 0.5}}. Checked first: the startup scene must exist in assets/, the size be \
+               16..16384, source folders exist, gravity within ±1000, fixed_timestep 0.001..0.5, time_scale \
+               0..100, volume 0..1. Returns {changed, settings, notes}.",
         params_schema: schema!({
             "name": string!("Project name (window titles)."),
             "startup_scene": string!("Scene relative to assets/, e.g. 'scenes/main.scn.ron'."),
             "window_width": integer!("The game's window width in pixels."),
             "window_height": integer!("The game's window height in pixels."),
             "transparent_window": boolean!("The built game's window is see-through where it clears to a transparent color."),
-            "source_dirs": any!("Array of code folders (absolute or relative to the project folder).")
+            "source_dirs": any!("Array of code folders (absolute or relative to the project folder)."),
+            "vsync": boolean!("The built game waits for the display between frames."),
+            "physics": any!("{gravity: [x, y, z]} in m/s² (default [0, -9.81, 0])."),
+            "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
+            "audio": any!("{volume: 0..1 (default 1)}.")
         }),
         mutates: false,
     },
     MethodSpec {
         name: "editor.list_assets",
         help: "List files and folders in the project's assets/ folder (or a subfolder) with their kind (model, texture, \
-               scene, audio, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture.",
+               scene, material, audio, script, shader, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture.",
         params_schema: schema!({
             "dir": string!("Subfolder relative to assets/ (default: the whole assets folder)."),
         }),

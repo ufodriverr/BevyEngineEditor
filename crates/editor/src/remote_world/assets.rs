@@ -2,22 +2,21 @@
 
 use super::*;
 
+/// The kind `editor.list_assets` reports (from the runtime's one list of extensions).
 pub fn asset_kind(path: &str) -> &'static str {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".scn.ron") {
-        return "scene";
-    }
-    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    match ext {
-        "glb" | "gltf" | "obj" | "fbx" => "model",
-        "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" | "tga" | "bmp" | "webp" | "dds" | "basis" => "texture",
-        "ogg" | "wav" | "mp3" | "flac" => "audio",
-        "rhai" | "lua" | "js" => "script",
-        "wgsl" | "glsl" | "vert" | "frag" => "shader",
-        "ttf" | "otf" => "font",
-        "ron" | "json" | "toml" | "yaml" | "yml" | "txt" | "csv" => "data",
-        "bin" => "model_data",
-        _ => "other",
+    use editor_runtime::asset_field::{FileKind, file_kind};
+    match file_kind(path) {
+        FileKind::Scene => "scene",
+        FileKind::Material => "material",
+        FileKind::Model => "model",
+        FileKind::Image => "texture",
+        FileKind::Audio => "audio",
+        FileKind::Script => "script",
+        FileKind::Shader => "shader",
+        FileKind::Font => "font",
+        FileKind::Data => "data",
+        FileKind::ModelData => "model_data",
+        FileKind::Other => "other",
     }
 }
 

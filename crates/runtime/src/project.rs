@@ -26,6 +26,73 @@ pub struct ProjectConfig {
     /// More source folders the editor indexes with the project (absolute or
     /// relative to the project folder): an imported game's own code.
     pub source_dirs: Vec<String>,
+    /// The built game's window waits for the display (no tearing).
+    pub vsync: bool,
+    pub physics: PhysicsSettings,
+    pub time: TimeSettings,
+    pub audio: AudioSettings,
+}
+
+/// Unity's Project Settings ▸ Physics.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PhysicsSettings {
+    /// World gravity in m/s² (Unity's default too). Settings are f64 so the
+    /// file and the API show 9.81, not 9.8100004196167.
+    pub gravity: [f64; 3],
+}
+
+impl Default for PhysicsSettings {
+    fn default() -> Self {
+        Self { gravity: [0.0, -9.81, 0.0] }
+    }
+}
+
+/// Unity's Project Settings ▸ Time.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct TimeSettings {
+    /// Seconds per fixed step, for physics and `FixedUpdate` (Unity's Fixed
+    /// Timestep; Bevy's default is 1/64).
+    pub fixed_timestep: f64,
+    /// The game's speed while playing (Unity's Time Scale): 0.5 = slow motion.
+    pub time_scale: f64,
+}
+
+impl Default for TimeSettings {
+    fn default() -> Self {
+        Self { fixed_timestep: 1.0 / 64.0, time_scale: 1.0 }
+    }
+}
+
+/// Unity's Project Settings ▸ Audio.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// The volume of every sound, 0 to 1 (Unity's Global Volume).
+    pub volume: f64,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self { volume: 1.0 }
+    }
+}
+
+/// The game-wide settings of `project.ron` that systems apply (inserted by the
+/// editor and the player): gravity (physics crate), fixed timestep and time
+/// scale ([`crate::play::apply_time_settings`]), volume (gameplay crate).
+#[derive(bevy::prelude::Resource, Clone, Debug, PartialEq, Default)]
+pub struct GameSettings {
+    pub physics: PhysicsSettings,
+    pub time: TimeSettings,
+    pub audio: AudioSettings,
+}
+
+impl From<&ProjectConfig> for GameSettings {
+    fn from(config: &ProjectConfig) -> Self {
+        Self { physics: config.physics.clone(), time: config.time.clone(), audio: config.audio.clone() }
+    }
 }
 
 impl Default for ProjectConfig {
@@ -37,6 +104,10 @@ impl Default for ProjectConfig {
             window_height: 720,
             transparent_window: false,
             source_dirs: Vec::new(),
+            vsync: true,
+            physics: PhysicsSettings::default(),
+            time: TimeSettings::default(),
+            audio: AudioSettings::default(),
         }
     }
 }

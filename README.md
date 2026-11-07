@@ -9,10 +9,22 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   editing (an edited field changes on every selected object; a "mixed: N"
   badge lists the fields that differ between them), component
   copy / paste / reset (⚙ on each component), multi-object duplicate/delete,
-  drag a file from Assets onto any text field in the Inspector (a texture onto
-  `texture`, a script onto `path`) to set it, and reload of a scene file
-  changed on disk. The editor reopens your last scene
-  with the camera and the window where you left them (maximized on first start).
+  and reload of a scene file changed on disk. The editor reopens your last
+  scene with the camera, the window and the panel layout where you left them
+  (Window ▸ Reset Layout gives Unity's arrangement back).
+* **Object fields like Unity's** – a field that names a file (a script, material,
+  texture, model, prefab, shader, sound) or a scene object shows its icon, name
+  and type ("📜 trigger_zone (Script)", "None (Texture)", "Missing (Model)").
+  Drop a file from Assets (an object from the Hierarchy) onto it, click it to
+  find it (the file in Assets, the object in the Hierarchy, highlighted), double-click
+  to open it, ⊙ to pick from the project's matching files or the scene's
+  objects. Your own components get them with `#[reflect(@AssetField::Image)]` on
+  a field ([docs/COMPONENTS.md](docs/COMPONENTS.md#object-fields)); `Entity` fields
+  always do.
+* **Scene view like Unity's** – its bar has Pivot / Center (Z) and Global / Local
+  (X) for the handles, Snap with the move / rotate / scale increments, and 2D;
+  the Select / Move / Rotate / Scale tools sit in its corner. Right-click the
+  Hierarchy to create objects (on a row: under it).
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.
@@ -87,10 +99,16 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
 * **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
   into `<project>/build/<name>/`.
-* **Project Settings** – Edit ▸ Project Settings edits `project.ron` (name,
-  startup scene, the game's window size, transparent window, source folders)
-  and the editor uses it at once; `editor.set_project_settings` for an LLM, and
-  a hand edit of the file is picked up too.
+* **Project Settings like Unity's** – Edit ▸ Project Settings edits
+  `project.ron` by category: **Player** (name, startup scene, the game's window
+  size, transparent window, VSync), **Physics** (gravity), **Time** (fixed
+  timestep, time scale while playing), **Audio** (global volume) and
+  **Editor** (code folders). The editor uses a change at once, Play and the
+  built game use the same values; `editor.set_project_settings` for an LLM
+  (`{"physics": {"gravity": [0, -3, 0]}}`), and a hand edit of the file is
+  picked up too. The Resources panel shows the live values (Gravity links to
+  Project Settings ▸ Physics); the Systems and Resources panels say what they
+  are at the top.
 
 ## Quick start
 
@@ -113,7 +131,7 @@ opens that way. Help ▸ Controls lists them all.
 
 ```
 my_game/
-  project.ron            name, startup scene, window size (Edit ▸ Project Settings)
+  project.ron            Project Settings: name, startup scene, window, gravity, time, volume
   assets/
     scenes/main.scn.ron  scenes (Bevy dynamic-world RON, small and readable)
     models/*.glb         drag into the Scene view or double-click

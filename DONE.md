@@ -494,6 +494,38 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Owner's test session 1 (TestingFeedbackHistory/FeedbackSession1), made
+  like Unity:
+  - Layout: their arrangement is the default (Hierarchy left; Scene,
+    Profiler, Code, Code Map with Assets | Console below; Inspector, Systems,
+    Resources right) and the layout is kept in the session (`ui/layout.rs`,
+    round-trip test); Window ▸ Reset Layout.
+  - Scene view bar: Pivot / Center (Z, the gizmo's pivot point) and Global /
+    Local (X) as dropdowns, Snap with the move / rotate / scale increments,
+    2D; the tools as an overlay in the view's corner; kept in the session.
+  - Hierarchy right-click: the empty space under the rows was 4 px tall, so
+    right-click there did nothing; now it opens Create, and a row's menu ends
+    with the create items ("Create under X").
+  - Assets toolbar: ➕ Create menu and search on top, the folder path on its
+    own wrapping row (it ran under the buttons when narrow).
+  - Object fields like Unity's for every field naming a file or a scene
+    object (`#[reflect(@AssetField::…)]`) and every `Entity`: name and type,
+    None / Missing, drag and drop with type check, click pings it in Assets
+    or the Hierarchy, double-click opens it, ⊙ picker with Assets / Scene
+    tabs and search. Checked live: ping highlights `trigger_zone.rhai` in
+    scripts/, the picker sets and resets the script, dropping `spinner.rhai`
+    sets it (undo restores), double-click opens it in the Code tab.
+  - Project Settings like Unity's: categories Player / Physics / Time /
+    Audio / Editor; `project.ron` gained `vsync`, `physics.gravity`,
+    `time.fixed_timestep`, `time.time_scale` (while playing only) and
+    `audio.volume`, applied in the editor and the player through the
+    `GameSettings` resource (systems in the physics, runtime and gameplay
+    crates). `editor.set_project_settings` takes sections and changes only
+    what they name. Checked live: gravity (0, -3, 0) reaches avian, time
+    scale 0.5 in Play and 1 after Stop, a bad key names the right ones.
+  - Resources and Systems panels say what they are; avian, parry and rhai
+    count as engine (hidden by default) except settings resources, which
+    stay with a link to their Project Settings category.
 - A game's own 2D camera follows the game's screen: picking 1920x1080 or
   640x360 in the aspect menu shows the area the game's window of that size
   would (Breakout: 720 → 1080 → 360 world units tall), and the player's

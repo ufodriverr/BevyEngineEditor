@@ -5,6 +5,13 @@ What is being worked on and what comes next. Finished items move to
 
 ## In progress
 
+**Owner's test session 1** (`TestingFeedbackHistory/FeedbackSession1`): make
+it work like Unity, so Unity users can work in Bevy. In order:
+
+Done: all of session 1 (see DONE.md). Next, while waiting for session 2:
+Quality / Graphics settings (MSAA, shadows), Unity's two-column Project
+window (folder tree), Scene view orientation gizmo.
+
 Port the owner's Rust games into the editor **by adapting their code** (not
 rewriting them in scripts); whatever is hard to port is an editor gap to fix.
 How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
