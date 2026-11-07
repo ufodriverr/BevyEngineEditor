@@ -47,8 +47,9 @@ pub struct FrameProfiler {
     /// Time spent building the editor UI in the last frames (ms), newest last.
     pub editor_ui_ms: VecDeque<f32>,
     /// The editor UI's cost per part, smoothed (ms): each visible panel by
-    /// name, then the menus, dialogs and queued actions. A hidden panel
-    /// costs nothing and fades out of the list.
+    /// name, the menu bar, status bar, dialogs, quick search, shortcuts,
+    /// queued actions and the rest. A hidden panel costs nothing and fades
+    /// out of the list.
     pub editor_ui_parts: Vec<(&'static str, f32)>,
     last_peak_reset: Option<Instant>,
     /// Pause recording (freeze the graphs).

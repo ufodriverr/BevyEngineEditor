@@ -437,7 +437,8 @@ functions and runs the hooked one only while breakpoints are set.
   every schedule in `MainScheduleOrder` and shows the CPU time of First,
   PreUpdate, Update, PostUpdate, … per frame, the "waiting" time (render
   back-pressure, vsync), the editor UI's own cost split by panel (each tab's
-  `ui()` is timed; "Menus, dialogs, actions" is the rest), entity/archetype/asset
+  `ui()` is timed, and the menu bar, status bar, dialogs, quick search,
+  shortcuts and queued actions), entity/archetype/asset
   counts and process CPU and memory. Use it on attached games to see where frames go.
   Scripts report their own split (`script_debug::ScriptFrameTimes`): building
   the world snapshot they read, running the Rhai calls, applying their changes.
