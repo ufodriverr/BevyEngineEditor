@@ -1,5 +1,5 @@
 //! Engine constants that aren't content (feel and timing). Units: metres, seconds.
-//! Content values (stats, costs, rates) live in content/*.ron instead.
+//! Content values (stats, costs, rates) live in assets/content/*.ron instead.
 
 /// Stamina regained per second when not spending.
 pub const STAMINA_REGEN_PER_S: f32 = 30.0;

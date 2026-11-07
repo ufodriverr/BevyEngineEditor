@@ -33,6 +33,10 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     let config: ProjectConfig = project::load_project(&project_dir);
     let scene_rel = arg_value("--scene").unwrap_or_else(|| config.startup_scene.clone());
     let assets = project::assets_dir(&project_dir);
+    // `--background`: an unfocused window behind the others (automated checks
+    // of a packaged game, like the editor's flag), so it never takes the
+    // keyboard or a cursor lock from the person at the computer.
+    let background = args.iter().any(|a| a == "--background");
 
     let mut app = App::new();
     app.add_plugins(
@@ -42,6 +46,8 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                 primary_window: Some(Window {
                     title: config.name.clone(),
                     resolution: WindowResolution::new(config.window_width, config.window_height),
+                    focused: !background,
+                    window_level: if background { bevy::window::WindowLevel::AlwaysOnBottom } else { default() },
                     ..default()
                 }),
                 ..default()
@@ -51,8 +57,13 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     .insert_resource(StartupScene(assets.join(&scene_rel)))
     .insert_resource(editor_runtime::scene_switch::SceneSwitch::with_current(&scene_rel))
     .insert_state(SimulationState::Playing)
-    .add_systems(Startup, load_startup_scene)
-    .add_systems(PostStartup, add_fallback_camera);
+    // After the game's own Startup built its world and that world was marked
+    // `GameSpawned` (like the editor): loading a scene clears scene objects,
+    // and it took the game's player and world with it.
+    .add_systems(
+        PostStartup,
+        (load_startup_scene, add_fallback_camera).chain().after(editor_runtime::game_code::mark_game_spawned),
+    );
     game(&mut app);
 
     if let Some(i) = args.iter().position(|a| a == "--remote") {

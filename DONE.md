@@ -114,6 +114,12 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Capture Kit's packaged build (Build Game) runs anywhere: its content tables
+  moved to assets/content (packaged, in the Assets tab); the player loads the
+  startup scene after the game's Startup world is marked GameSpawned (it
+  crashed at start before); `--background` for the player, so a package can
+  be checked through `--remote` without taking the screen. Checked: Player
+  and 17 creatures in the packaged game, no errors.
 - Capture Kit's 106 components and 51 of its 52 resources are reflected (derive
   Reflect, field types too; ck_core behind a `reflect` feature): the
   Inspector shows and edits Health, Stamina, Combatant, Inventory, Brain…

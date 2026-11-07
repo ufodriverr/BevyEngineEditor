@@ -1,4 +1,4 @@
-//! Game content: `content/*.ron` loaded into typed tables (docs/CONTENT.md). Ids are matched
+//! Game content: `assets/content/*.ron` loaded into typed tables (docs/CONTENT.md). Ids are matched
 //! case-insensitively. [`GameData::validate`] reports every reference to something that doesn't exist.
 
 use std::collections::{BTreeMap, HashMap};
@@ -428,7 +428,7 @@ pub struct StatusDef {
     pub color: String,
 }
 
-/// content/rules.ron (the comments there explain each value).
+/// assets/content/rules.ron (the comments there explain each value).
 #[derive(Debug, Clone, Deserialize)]
 pub struct Rules {
     pub player_hp: f32,
@@ -533,10 +533,17 @@ fn read<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T> {
 }
 
 impl GameData {
-    /// The `content` folder, found next to the executable, in the working directory or in the repo.
+    /// The `assets/content` folder (so a packaged game carries it and the editor's
+    /// Assets tab shows it), found next to the executable, in the working
+    /// directory or in the repo.
     pub fn default_dir() -> PathBuf {
-        let candidates = [std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("content"))), Some(PathBuf::from("content")), Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))];
-        candidates.into_iter().flatten().find(|p| p.join("rules.ron").exists()).unwrap_or_else(|| PathBuf::from("content"))
+        let in_assets = |dir: &Path| dir.join("assets").join("content");
+        let candidates = [
+            std::env::current_exe().ok().and_then(|p| p.parent().map(in_assets)),
+            Some(in_assets(Path::new("."))),
+            Some(in_assets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))),
+        ];
+        candidates.into_iter().flatten().find(|p| p.join("rules.ron").exists()).unwrap_or_else(|| in_assets(Path::new(".")))
     }
 
     pub fn load(dir: &Path) -> Result<Self> {

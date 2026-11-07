@@ -195,8 +195,11 @@ bevy-editor-mcp call ui_key '{"key": "Z", "modifiers": ["ctrl"]}'           # un
 bevy-editor-mcp call ui_click '{"x": 53, "y": 236}'                         # or plain pixels
 ```
 
-`editor.pause` is idempotent (it does not toggle). `editor.build` packages the game (no cargo build): it saves the
-scene and copies `bevy-player` (built with the workspace), `project.ron` and `assets/` into `<project>/build/<name>/`.
+`editor.pause` is idempotent (it does not toggle). `editor.build` packages the game: it saves the scene and copies
+`bevy-player` (built with the workspace), `project.ron` and `assets/` into `<project>/build/<name>/` (a project with
+its own Rust code: its own player, built first). To check a package without disturbing whoever sits at the
+computer, start it with `--background` (an unfocused window behind the others, no keyboard or cursor lock) and
+`--remote <port>` (Bevy's remote API: `world.query`, `world.list_resources`, ...).
 
 ## 5. Methods
 

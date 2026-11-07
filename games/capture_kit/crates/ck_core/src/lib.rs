@@ -1,4 +1,4 @@
-//! Capture Kit core: game content (`content/*.ron`, see docs/CONTENT.md) and the rules built on it, with
+//! Capture Kit core: game content (`assets/content/*.ron`, see docs/CONTENT.md) and the rules built on it, with
 //! no Bevy dependency so they can be unit tested and reused.
 
 pub mod capture;
