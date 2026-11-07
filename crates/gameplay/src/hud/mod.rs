@@ -232,7 +232,11 @@ fn update_hud<T: HudElement>(
     children: Query<&Children>,
 ) {
     for (owner, el, ui, visibility) in &q {
-        if el.is_changed() && !el.is_added() {
+        // Not `&& !is_added()`: on this system's first run of a Play session
+        // every element counts as added, so a text a script set in that frame
+        // was skipped and, if never changed again, stayed blank (the arena's
+        // MP / class / gear lines). A fresh UI just gets its content twice.
+        if el.is_changed() {
             // Camera changed (or gone): rebuild.
             if find_camera(el.camera(), &cams) != Some(ui.camera) {
                 commands.entity(owner).remove::<HudUi<T>>();
