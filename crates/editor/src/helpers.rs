@@ -105,7 +105,7 @@ pub fn setup_grid(
         commands
             .spawn((
                 Name::new(name.to_string()),
-                EditorOnly,
+                editor_runtime::EditorView,
                 Gizmo { handle: empty.clone(), line_config: line_config.clone(), depth_bias },
                 Transform::default(),
                 RenderLayers::layer(EDITOR_LAYER),
@@ -134,7 +134,7 @@ pub fn setup_grid(
         commands
             .spawn((
                 Name::new(name.to_string()),
-                EditorOnly,
+                editor_runtime::EditorView,
                 Mesh2d(meshes.add(mesh)),
                 MeshMaterial2d(material.clone()),
                 Transform::default(),

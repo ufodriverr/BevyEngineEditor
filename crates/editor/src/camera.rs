@@ -18,7 +18,6 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use bevy::render::camera::CameraRenderGraph;
 use bevy::window::{PrimaryWindow, WindowRef};
-use editor_runtime::EditorOnly;
 
 use crate::state::{EditorState, ViewMode};
 
@@ -181,7 +180,7 @@ pub fn spawn_editor_camera(commands: &mut Commands, window: Option<Entity>) -> E
     let transform = cam.transform();
     let mut ec = commands.spawn((
         Name::new("Editor Camera"),
-        EditorOnly,
+        editor_runtime::EditorView,
         cam,
         Camera3d::default(),
         Camera { order: 50, ..default() },
@@ -280,12 +279,20 @@ pub fn capture_editor_input(
 }
 
 /// PostUpdate (after the game's systems, before winit applies the cursor): a
-/// game may lock or hide the cursor only while it has the Game view focus.
+/// game may lock or hide the cursor only while it has the Game view focus,
+/// and never makes the editor window click-through (`hit_test`, a desk toy's
+/// transparent window passing clicks to the desktop).
 pub fn free_cursor_without_game_focus(state: Res<EditorState>, mut cursors: Query<&mut bevy::window::CursorOptions>) {
-    if !state.mode.is_standalone() || state.game_focus {
+    if !state.mode.is_standalone() {
         return;
     }
     for mut c in &mut cursors {
+        if !c.hit_test {
+            c.hit_test = true;
+        }
+        if state.game_focus {
+            continue;
+        }
         if c.grab_mode != bevy::window::CursorGrabMode::None || !c.visible {
             c.grab_mode = bevy::window::CursorGrabMode::None;
             c.visible = true;

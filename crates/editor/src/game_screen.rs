@@ -30,8 +30,16 @@
 //! the game's. (The cursor's lock and visibility are `CursorOptions`, which
 //! the Game view focus gates.)
 //!
+//! - **The editor's own entities** ([`EditorView`]: its cameras, grid and
+//!   axes, asset preview) carry [`HiddenFromGame`], a disabling component,
+//!   while game code runs, so a game's `Single<&Camera>`, its loop over
+//!   `With<Camera3d>` or its despawn of `With<Camera>` sees only its own (also
+//!   when the editor is attached to a game). The editor's per-frame systems
+//!   run in [`EditorUpdate`], after [`LeaveGameScreen`], where its window and
+//!   entities are back.
+//!
 //! Not covered: game systems in `Startup`, `PostUpdate` and `Last` see the
-//! editor window.
+//! editor window and entities.
 
 use bevy::app::MainScheduleOrder;
 use bevy::camera::Viewport;
@@ -41,6 +49,7 @@ use bevy::reflect::structs::Struct;
 use bevy::window::PrimaryWindow;
 
 use crate::state::{EditorState, GameAspect};
+use editor_runtime::{EditorView, HiddenFromGame};
 
 /// Runs right after `PreUpdate`: [`enter_game_screen`].
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
@@ -49,6 +58,12 @@ pub struct EnterGameScreen;
 /// Runs right after `Update`: [`leave_game_screen`].
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LeaveGameScreen;
+
+/// The editor's per-frame systems (camera controls, picking, Scene view
+/// helpers…): right after [`LeaveGameScreen`], so they see the editor's
+/// window and [`EditorView`] entities, and the game's `Update` is done.
+#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EditorUpdate;
 
 /// What [`enter_game_screen`] and [`scale_game_view`] replaced, while in.
 #[derive(Resource, Default)]
@@ -59,15 +74,6 @@ pub struct GameScreen {
     scaled: Vec<(Entity, f32)>,
     /// Window fields already warned about.
     warned: bevy::platform::collections::HashSet<String>,
-}
-
-impl GameScreen {
-    /// The editor window's own cursor (logical pixels) while the game's
-    /// screen is in; `None` when it is not (read the `Window`).
-    pub fn editor_cursor(&self, window: Entity) -> Option<Option<Vec2>> {
-        let (_, swap, _) = self.swap.as_ref().filter(|(w, ..)| *w == window)?;
-        Some(swap.editor.cursor_position())
-    }
 }
 
 /// The editor's window the game's screen replaced.
@@ -152,8 +158,8 @@ pub fn install(app: &mut App) {
     app.init_resource::<GameScreen>()
         .init_schedule(EnterGameScreen)
         .init_schedule(LeaveGameScreen)
-        .add_systems(EnterGameScreen, enter_game_screen.run_if(editor_runtime::game_code::game_is_running))
-        .add_systems(LeaveGameScreen, leave_game_screen)
+        .add_systems(EnterGameScreen, (enter_game_screen, hide_editor_view).run_if(game_runs_this_frame))
+        .add_systems(LeaveGameScreen, (leave_game_screen, show_editor_view))
         .add_systems(
             PostUpdate,
             scale_game_view.in_set(bevy::camera::CameraUpdateSystems).after(bevy::render::camera::camera_system),
@@ -162,6 +168,35 @@ pub fn install(app: &mut App) {
     let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
     order.insert_after(PreUpdate, EnterGameScreen);
     order.insert_after(Update, LeaveGameScreen);
+    order.insert_after(LeaveGameScreen, EditorUpdate);
+}
+
+/// Whether the game's per-frame code runs this frame: playing, or about to
+/// (Play, Resume and Step set the next state, which `StateTransition` applies
+/// after [`EnterGameScreen`]; without this, the first frame of Play ran the
+/// game against the editor's window and cameras).
+pub fn game_runs_this_frame(
+    state: Option<Res<State<editor_runtime::SimulationState>>>,
+    next: Option<Res<NextState<editor_runtime::SimulationState>>>,
+) -> bool {
+    match next.as_deref() {
+        Some(NextState::Pending(s) | NextState::PendingIfNeq(s)) => *s == editor_runtime::SimulationState::Playing,
+        _ => editor_runtime::game_code::game_is_running(state),
+    }
+}
+
+/// The editor's own entities out of game code's queries (see the module docs).
+pub fn hide_editor_view(mut commands: Commands, view: Query<Entity, With<EditorView>>) {
+    for e in &view {
+        commands.entity(e).insert(HiddenFromGame);
+    }
+}
+
+/// ... and back for the editor and Bevy's own passes.
+pub fn show_editor_view(mut commands: Commands, hidden: Query<Entity, With<HiddenFromGame>>) {
+    for e in &hidden {
+        commands.entity(e).remove::<HiddenFromGame>();
+    }
 }
 
 /// The window the game cameras render into and the Game view's rect in it
@@ -282,6 +317,27 @@ pub fn unscale_game_view(mut screen: ResMut<GameScreen>, mut cameras: Query<&mut
 mod tests {
     use super::*;
     use bevy::window::{WindowMode, WindowResolution};
+
+    #[test]
+    fn game_queries_skip_the_editors_view_while_it_is_hidden() {
+        let mut world = World::new();
+        editor_runtime::register_hidden_from_game(&mut world);
+        let editor_cam = world.spawn((EditorView, Camera::default())).id();
+        let game_cam = world.spawn(Camera::default()).id();
+        let particles = world.spawn((editor_runtime::EditorOnly, Transform::default())).id();
+        world.entity_mut(editor_cam).insert(HiddenFromGame);
+        // A game's `Single<&Camera>` / `With<Camera>` despawn sees one camera.
+        let cams: Vec<Entity> = world.query_filtered::<Entity, With<Camera>>().iter(&world).collect();
+        assert_eq!(cams, vec![game_cam]);
+        // Other editor-only entities (particle meshes) stay visible.
+        let editor_only: Vec<Entity> = world.query_filtered::<Entity, With<editor_runtime::EditorOnly>>().iter(&world).collect();
+        assert_eq!(editor_only, vec![particles]);
+        // Editor code that runs meanwhile asks for them.
+        let all = world.query_filtered::<Entity, (With<Camera>, bevy::ecs::query::Allow<HiddenFromGame>)>().iter(&world).count();
+        assert_eq!(all, 2);
+        world.entity_mut(editor_cam).remove::<HiddenFromGame>();
+        assert_eq!(world.query_filtered::<Entity, With<Camera>>().iter(&world).count(), 2);
+    }
 
     fn editor_window(cursor: Option<Vec2>) -> Window {
         let mut w = Window { resolution: WindowResolution::new(1600, 900), ..default() };

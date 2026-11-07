@@ -36,6 +36,7 @@ The game logic (about 400 lines) is unchanged. Two small binaries:
 | Stop left the game in `GameOver` (Bevy's `State<GameState>` counted as an engine resource) | `State<S>` / `NextState<S>` of a game's state type are game resources: copied at Play, put back on Stop |
 | The second Play crashed on the first arrow key: the game's `teardown` despawns everything at game over, Stop re-created the alien with a new id, and `Game.player.entity` still held the old one | Stop remaps entity ids inside the game's reflected components and resources (fields, `Option`, lists, tuples, enums, map keys and values) to the re-created objects |
 | After a game over and Stop the scene showed as modified (the re-created objects have new ids) and the next edit made a bogus undo step | Stop rebases the undo history when ids changed: same scene, no undo step, still unmodified |
+| Playing with the Scene view shown turned the editor's camera to the board: `focus_camera` points every `With<Camera3d>` at the cake, the editor's camera included (found porting Desk Toy) | the editor's own cameras and helpers are hidden from game code's queries while it runs (`EditorView` + `HiddenFromGame`), also on Play's first frame |
 | The Resources tab listed `State<GameState>` without its value | the game registers its state type for reflection (`register_type_mutable_state`) |
 
 Checked through the API with synthetic keys only: three Play → game over →

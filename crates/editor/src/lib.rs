@@ -57,7 +57,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::BlendState;
 use bevy::window::{WindowCloseRequested, WindowRef, WindowResolution};
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPostUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext};
-use editor_runtime::{EditorOnly, GameCamerasActive, RuntimePlugin};
+use editor_runtime::{GameCamerasActive, RuntimePlugin};
 
 pub use state::{EditorMode, EditorState, Selection};
 
@@ -239,9 +239,10 @@ impl Plugin for EditorPlugin {
             )
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
-            .add_systems(Update, session::track_window)
+            .init_schedule(game_screen::EditorUpdate)
+            .add_systems(game_screen::EditorUpdate, session::track_window)
             .init_resource::<code_errors::CodeErrors>()
-            .add_systems(Update, code_errors::collect)
+            .add_systems(game_screen::EditorUpdate, code_errors::collect)
             .insert_resource(render_errors::handler());
         if standalone {
             // Like Unity, the fixed loop (FixedUpdate and avian's physics sets) runs
@@ -281,7 +282,7 @@ impl Plugin for EditorPlugin {
                     .chain()
                     .after(editor_runtime::game_code::mark_game_spawned),
             );
-            app.add_systems(Update, game_build::poll_recompile);
+            app.add_systems(game_screen::EditorUpdate, game_build::poll_recompile);
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }
@@ -289,7 +290,7 @@ impl Plugin for EditorPlugin {
         app.add_systems(PostUpdate, camera::free_cursor_without_game_focus);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
         app.init_resource::<ui_tree::UiTree>()
-            .add_systems(Update, ui_tree::toggle_ui_tree)
+            .add_systems(game_screen::EditorUpdate, ui_tree::toggle_ui_tree)
             .add_systems(PostUpdate, ui_tree::capture_ui_tree.after(EguiPostUpdateSet::ProcessOutput));
         // API / UI-test input goes in before Bevy and egui read the frame's input.
         app.init_resource::<synthetic_input::SyntheticInput>().add_systems(
@@ -305,7 +306,7 @@ impl Plugin for EditorPlugin {
         )
         .add_systems(PostUpdate, synthetic_input::restore_os_cursor);
         app.add_systems(
-            Update,
+            game_screen::EditorUpdate,
             (
                 (camera::apply_scene_mode, camera::editor_camera_controls).chain(),
                 camera::editor_camera_activity,
@@ -374,7 +375,7 @@ fn setup_editor(
                     present_mode: bevy::window::PresentMode::AutoNoVsync,
                     ..default()
                 },
-                EditorOnly,
+                editor_runtime::EditorView,
                 Name::new("Editor Window"),
             ))
             .id();
@@ -385,7 +386,7 @@ fn setup_editor(
     // Full-window camera that only draws egui.
     let mut ui_cam = commands.spawn((
         Name::new("Editor UI Camera"),
-        EditorOnly,
+        editor_runtime::EditorView,
         Camera2d,
         PrimaryEguiContext,
         RenderLayers::none(),

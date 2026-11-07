@@ -295,8 +295,21 @@ stay around 50 ms).
   minimize requests; found by diffing the reflected fields) is dropped with
   one warning per field. bevy_ui focus and picking
   (`PreUpdate`), `camera_system`, rendering and the editor UI see the real
-  values; the editor's own cursor reads (`synthetic_input::cursor`) take
-  the saved value meanwhile.
+  values. The screen goes in on Play's first frame too
+  (`game_runs_this_frame`: the state is playing or about to be).
+* **Game code doesn't see the editor's own entities**: the editor's cameras,
+  Scene view grid and axes, asset preview and attached window are
+  `editor_runtime::EditorView` (which requires `EditorOnly`), and
+  `game_screen::hide_editor_view` gives them `HiddenFromGame`, a disabling
+  component the runtime registers at build (Bevy's default query filters),
+  while the game's screen is in. A game's `Single<&Camera>`, its loop over
+  `With<Camera3d>` (Alien Cake Addict turned the Scene camera) or its
+  despawn of `With<Camera>` finds only its own. The editor's per-frame
+  systems run in `game_screen::EditorUpdate`, right after
+  `LeaveGameScreen`, where its window and entities are back; editor code
+  that must run in `Update` asks with `Allow<HiddenFromGame>` (gameplay's
+  `camera_fx::sync_editor_camera_look`). Particle meshes are plain
+  `EditorOnly` (not saved) and stay visible: they are what the game shows.
 * **Derived data is not an edit**: systems that fill scene data from files
   (a Script's parameter list from its `param(..)` calls) bump
   `editor_runtime::DerivedDataChanges`; `history::absorb_derived_changes`

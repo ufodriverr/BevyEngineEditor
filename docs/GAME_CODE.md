@@ -140,6 +140,17 @@ this binary, the game's player binary, this build's profile). Then:
   them, as Unity ignores `Screen.fullScreen` there; the player applies
   them. Systems in `Startup`, `PostUpdate` and `Last` still see the editor
   window.
+- **The editor's cameras are not the game's**, as a Unity game never sees
+  the Scene view camera. While the game's code runs, the editor's cameras,
+  grid and preview are hidden from its queries, so `Single<(&Camera,
+  &GlobalTransform)>`, `Query<&mut Transform, With<Camera3d>>` and a
+  despawn of `With<Camera>` work on the game's own cameras only (from
+  `Startup`, `PostUpdate` or `Last` they would still see the editor's).
+- **Window settings** that only apply when the window is created
+  (`transparent`) are the project's: `project.ron`'s `transparent_window`
+  makes the player's window transparent. The editor's window never is (a
+  transparent clear color shows black in the Game view), and a game can't
+  make it click-through (`CursorOptions::hit_test` stays on).
 
 ## Porting checklist
 
