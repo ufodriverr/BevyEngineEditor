@@ -529,6 +529,10 @@ tests (`cargo test --workspace`) and the API smoke test
     as the perspective view at the pivot, so zoom and frame still work),
     Shift+click the centre for a free view, right-click lists the views;
     kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - Unity's scene row on top of the Hierarchy: the scene's name (* when
+    unsaved), its arrow folds the objects away, an object dropped on it
+    becomes a root, right-click: Save, Save As, Set as Startup Scene, Show
+    in Assets, Create. Checked live.
   - Unity's two-column Project window: the Assets panel shows the folder
     tree on the left (from 420 px wide; one column when narrower), the
     shown folder highlighted; every way of showing a folder goes through

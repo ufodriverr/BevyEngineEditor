@@ -13,7 +13,6 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
 3. Assets: rename, move (drag onto a folder in the tree or the listing) and
    delete like Unity's Project window. Moving a file must update what refers
    to it by path (scene files, prefabs, materials, object fields), or warn.
-4. Hierarchy: the open scene as the top node (Unity's "Main" row).
 5. Quality / Graphics settings (MSAA, shadows).
 6. Owner's rule (global CLAUDE.md): code knows, it doesn't guess. Audit the
    editor for "remember the last value and compare" and interval re-checks:

@@ -20,6 +20,8 @@ use crate::state::{EditorState, Selection};
 #[derive(Default)]
 pub struct HierarchyState {
     pub search: String,
+    /// The scene row's arrow folded the scene's objects away.
+    scene_collapsed: bool,
     pub expanded: HashSet<Entity>,
     pub renaming: Option<(Entity, String, bool)>,
     /// Cached root list, rebuilt when [`roots_signature`] changes, a cached
@@ -281,6 +283,12 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     // (entity, new parent, index among the new siblings)
     let mut reparent: Option<(Entity, Option<Entity>, Option<usize>)> = None;
     let mut double_clicked: Option<Entity> = None;
+    if standalone {
+        scene_row(ui, world, s, row_height, &mut reparent);
+        if s.hierarchy.scene_collapsed {
+            rows.clear();
+        }
+    }
     let reveal_index = s.hierarchy.reveal.take().and_then(|r| rows.iter().position(|row| row.entity == r));
 
     let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("hierarchy_scroll");
@@ -488,6 +496,74 @@ enum DropZone {
     Before,
     After,
     Child,
+}
+
+/// Unity's scene row on top of the Hierarchy: the open scene's name (* =
+/// unsaved changes), its arrow folds the objects away, an object dropped on
+/// it becomes a root, right-click has the scene's commands.
+fn scene_row(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    s: &mut EditorUiState,
+    row_height: f32,
+    reparent: &mut Option<(Entity, Option<Entity>, Option<usize>)>,
+) {
+    use super::commands::Cmd;
+    let path = world.resource::<EditorState>().scene_path.clone();
+    let name = path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().trim_end_matches(".scn.ron").to_string())
+        .unwrap_or_else(|| "Untitled".into());
+    let dirty = world.resource::<crate::history::History>().is_dirty();
+    let dragging = egui::DragAndDrop::has_payload_of_type::<DragEntity>(ui.ctx());
+    let row = ui.horizontal(|ui| {
+        ui.set_height(row_height);
+        let open = !s.hierarchy.scene_collapsed;
+        if ui.add(egui::Button::new(if open { "⏷" } else { "⏵" }).frame(false).small()).clicked() {
+            s.hierarchy.scene_collapsed = open;
+        }
+        let text = egui::RichText::new(format!("🎬 {name}{}", if dirty { " *" } else { "" })).strong();
+        ui.add(egui::Label::new(text).sense(egui::Sense::click()).truncate())
+    });
+    let resp = row.inner.union(row.response);
+    if dragging && resp.contains_pointer() {
+        ui.painter().rect_stroke(resp.rect, 3.0, egui::Stroke::new(1.5f32, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
+    }
+    if let Some(d) = resp.dnd_release_payload::<DragEntity>() {
+        *reparent = Some((d.0, None, None));
+    }
+    let tip = match &path {
+        Some(p) => format!("{}{}", p.display(), if dirty { "\nUnsaved changes" } else { "" }),
+        None => "Not saved yet".to_string(),
+    };
+    let resp = resp.on_hover_text(tip);
+    resp.context_menu(|ui| {
+        if ui.button("Save Scene").clicked() {
+            super::commands::run(world, s, Cmd::Save);
+            ui.close();
+        }
+        if ui.button("Save Scene As…").clicked() {
+            super::commands::run(world, s, Cmd::SaveAs);
+            ui.close();
+        }
+        if let Some(p) = &path {
+            if ui.button("Set as Startup Scene").clicked() {
+                super::commands::run(world, s, Cmd::SetStartupScene);
+                ui.close();
+            }
+            if ui.button("Show in Assets").clicked() {
+                if let Some(rel) = crate::project_ops::assets_relative(world, p) {
+                    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+                    super::object_field::ping_file(world, s, &rel, now);
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.menu_button("Create", |ui| super::create_menu(ui, s, None));
+    });
+    ui.separator();
 }
 
 fn entity_icon(world: &World, e: Entity) -> &'static str {

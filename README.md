@@ -27,7 +27,11 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   orientation gizmo in the other: click an axis to look from that side (Top,
   Right, Front…), the centre or the label for Persp / Iso, Shift+click the
   centre for a free perspective view, right-click for the list of views.
-  Right-click the Hierarchy to create objects (on a row: under it).
+  Right-click the Hierarchy to create objects (on a row: under it). The
+  Hierarchy's top row is the open scene, like Unity's: its name (* when
+  unsaved), its arrow folds the objects away, drop an object on it to make it
+  a root, right-click for Save / Save As / Set as Startup Scene / Show in
+  Assets.
 * **Changes from other programs** – the editor watches the project folder
   (the OS reports each change, no timers): an edited `project.ron` is adopted,
   the open scene reloads (or asks first when it has unsaved edits), the Code
