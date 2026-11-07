@@ -57,6 +57,8 @@ pub fn open_scene(world: &mut World, path: &Path) -> Result<usize, String> {
     let entities = load_scene_file(world, path)?;
     world.resource_mut::<Selection>().clear();
     world.resource_mut::<EditorState>().scene_path = Some(path.to_path_buf());
+    // What was loaded is not a change from outside.
+    crate::scene_watch::note_written(world, path);
     crate::history::reset(world);
     frame_scene(world);
     set_status(world, format!("Opened {} ({} objects)", path.display(), entities.len()));

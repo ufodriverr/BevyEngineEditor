@@ -192,6 +192,14 @@ pub fn adopt(world: &mut World, config: ProjectConfig) {
     }
 }
 
+/// The file watcher saw `paths` change (`file_watch.rs`, never while
+/// playing): adopt project.ron if it is among them.
+pub fn files_changed(world: &mut World, paths: &[PathBuf]) {
+    if paths.iter().any(|p| p.file_name().is_some_and(|n| n == PROJECT_FILE)) {
+        reload_from_disk(world);
+    }
+}
+
 /// Read `project.ron` again (saved in the Code tab, or by another program:
 /// `refresh.rs` says when) and adopt what changed; what is wrong with it is
 /// logged (it is still adopted: the file is the truth). Returns the

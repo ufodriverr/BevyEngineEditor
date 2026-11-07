@@ -239,16 +239,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("set_project_settings", "unknown setting" in err, f"an unknown key is refused: {err}")
             r = call("set_project_settings", {"window_width": s["window_width"]})
             ok("set_project_settings", r["changed"] == ["window_width"], "set back")
-            # Another program edits the file: no timer picks it up, editor.refresh does.
+            # Another program edits the file: the OS tells the editor (file watcher).
             edited = open(path, encoding="utf-8", newline="").read()
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(edited.replace(f"window_width: {s['window_width']}", f"window_width: {s['window_width'] + 32}"))
-            time.sleep(1.5)
-            ok("refresh", call("project_settings")["settings"]["window_width"] == s["window_width"],
-               "an outside edit is not read on a timer")
+            ok("refresh", wait_for(lambda: call("project_settings")["settings"]["window_width"] == s["window_width"] + 32, 5),
+               "the file watcher adopts an outside edit")
             r = call("refresh")
-            ok("refresh", r["project_settings_changed"] == ["window_width"], f"refresh adopts it: {r}")
-            ok("refresh", call("project_settings")["settings"]["window_width"] == s["window_width"] + 32, "the new width is used")
+            ok("refresh", r["project_settings_changed"] == [], f"refresh finds nothing left to read: {r}")
         finally:
             # The file as it was, read again.
             with open(path, "w", encoding="utf-8", newline="") as f:

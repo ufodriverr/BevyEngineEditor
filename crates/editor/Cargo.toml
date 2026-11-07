@@ -12,6 +12,9 @@ bevy-inspector-egui = { workspace = true }
 egui_dock = { workspace = true }
 # Asset thumbnails (thumbnails.rs); the same version and features Bevy already builds.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The project folder's file watcher (file_watch.rs): the version and features
+# Bevy's asset hot reload already builds.
+notify-debouncer-full = { version = "0.7.0", default-features = false }
 # The source index honours .gitignore (ripgrep's walker): vendored dependency
 # copies, decompiled dumps and release folders stay out of code navigation.
 ignore = "0.4"

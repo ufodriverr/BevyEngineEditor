@@ -369,9 +369,14 @@ stopped (`playmode::play` / `stop`: show the Game view, Maximize On Play),
 show a tab (`ui::set_view` for every Scene / Game switch), re-check the Code
 tab's open file. The rule (owner's): code knows that something happened, it
 doesn't remember the last value and compare it each frame to guess.
-`refresh.rs` re-reads what other programs may have changed (project.ron, the
-Code tab's file) when the editor window gets focus back, on Stop and on
-`editor.refresh`, instead of a timer.
+`file_watch.rs` watches the project folder through the OS (notify, the
+watcher Bevy's asset hot reload uses; build output, `.git` and `.editor/` are
+left out) and hands each change to what shows that file: project.ron
+(`project_settings::files_changed`), the open scene (`scene_watch`), the
+Code tab and the Assets listing (`UiRequest::FilesChanged`). No timers: the
+Assets panel's listing is read when another folder is shown or after a
+change. While the game plays the changes wait; Stop calls `refresh.rs`,
+which re-reads all of them (also `editor.refresh`).
 
 `EditorUiState::open_tab` only queues the tab: it is applied just before and
 just after the dock pass, because while egui_dock draws the tabs the dock is
