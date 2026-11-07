@@ -242,7 +242,7 @@ fn apply_model_animations(
 
 /// Script events: `emit("play_animation", "Name")` or `emit("play_animation", #{ target: "Name", clip: "Spin" })`,
 /// `emit("stop_animation", "Name")`.
-fn handle_animation_events(mut events: MessageReader<ScriptEvent>, mut q: Query<(&Name, &mut ModelAnimationState)>) {
+fn handle_animation_events(mut events: MessageReader<ScriptEvent>, mut q: Query<(Entity, Option<&Name>, &mut ModelAnimationState)>) {
     for ev in events.read() {
         let play = match ev.name.as_str() {
             "play_animation" => true,
@@ -250,7 +250,7 @@ fn handle_animation_events(mut events: MessageReader<ScriptEvent>, mut q: Query<
             _ => continue,
         };
         let Some(target) = event_target(&ev.data) else { continue };
-        for (_, mut state) in q.iter_mut().filter(|(n, _)| n.as_str() == target) {
+        for (_, _, mut state) in q.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
             state.script_play = Some(play);
             if let Some(clip) = event_str(&ev.data, "clip") {
                 state.script_clip = Some(clip.to_string());

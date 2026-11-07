@@ -90,12 +90,49 @@ impl Plugin for GameplayPlugin {
 // Small helpers shared by the modules
 // ---------------------------------------------------------------------------
 
-/// Target name of a script event: the data itself if it is a string, else its `"target"` field.
-pub(crate) fn event_target(data: &serde_json::Value) -> Option<&str> {
-    match data {
-        serde_json::Value::String(s) => Some(s.as_str()),
-        serde_json::Value::Object(m) => m.get("target").and_then(|v| v.as_str()),
+/// Which objects a script event is for: every object with a name, or one
+/// entity (a script passed `this` or a `find(..)` result).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum EventTarget<'a> {
+    Name(&'a str),
+    Entity(Entity),
+}
+
+impl EventTarget<'_> {
+    pub fn matches(&self, entity: Entity, name: Option<&Name>) -> bool {
+        match self {
+            EventTarget::Name(n) => name.is_some_and(|x| x.as_str() == *n),
+            EventTarget::Entity(e) => *e == entity,
+        }
+    }
+}
+
+impl std::fmt::Display for EventTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EventTarget::Name(n) => write!(f, "named '{n}'"),
+            EventTarget::Entity(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// A name, or a script entity (`{"entity": id}` in event data).
+fn target_value(v: &serde_json::Value) -> Option<EventTarget<'_>> {
+    match v {
+        serde_json::Value::String(s) => Some(EventTarget::Name(s.as_str())),
+        serde_json::Value::Object(m) => {
+            m.get("entity").and_then(|id| id.as_u64()).and_then(Entity::try_from_bits).map(EventTarget::Entity)
+        }
         _ => None,
+    }
+}
+
+/// Target of a script event: the data itself (`emit("play_audio", "Music")`,
+/// `emit("burst", this)`), else its `"target"` field (`#{ target: this, count: 5 }`).
+pub(crate) fn event_target(data: &serde_json::Value) -> Option<EventTarget<'_>> {
+    match data.as_object().and_then(|m| m.get("target")) {
+        Some(t) => target_value(t),
+        None => target_value(data),
     }
 }
 
@@ -143,5 +180,29 @@ impl Rng {
                 return v;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn events_target_a_name_or_one_entity() {
+        let e = Entity::from_raw_u32(7).unwrap();
+        let other = Entity::from_raw_u32(8).unwrap();
+        let name = Name::new("Goblin");
+        assert_eq!(event_target(&json!("Goblin")), Some(EventTarget::Name("Goblin")));
+        assert_eq!(event_target(&json!({ "target": "Goblin", "count": 5 })), Some(EventTarget::Name("Goblin")));
+        let data = json!({ "target": { "entity": e.to_bits() }, "count": 5 });
+        let by_entity = event_target(&data).unwrap();
+        assert_eq!(by_entity, EventTarget::Entity(e));
+        assert_eq!(event_target(&json!({ "entity": e.to_bits() })), Some(EventTarget::Entity(e)));
+        // A bare number is data, not an entity.
+        assert_eq!(event_target(&json!(7)), None);
+        assert!(by_entity.matches(e, Some(&name)) && !by_entity.matches(other, Some(&name)));
+        assert!(EventTarget::Name("Goblin").matches(other, Some(&name)));
+        assert!(!EventTarget::Name("Goblin").matches(e, None));
     }
 }

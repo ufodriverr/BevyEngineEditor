@@ -23,7 +23,7 @@ pub use bar::HudBar;
 pub use image::HudImage;
 pub use text::HudText;
 
-use crate::GameplaySystems;
+use crate::{GameplaySystems, event_target};
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[reflect(Default, Debug, Clone)]
@@ -311,15 +311,15 @@ fn clear_hud_roots(mut commands: Commands, roots: Query<Entity, With<HudRoot>>) 
 }
 
 /// Script events: `set_text(target, text)` sets a [`HudText`]'s text,
-/// `set_bar(target, value)` a [`HudBar`]'s value (both by entity name).
+/// `set_bar(target, value)` a [`HudBar`]'s value (target: a name or an entity).
 fn handle_hud_events(
     mut events: MessageReader<ScriptEvent>,
-    mut texts: Query<(&Name, &mut HudText)>,
-    mut bars: Query<(&Name, &mut HudBar)>,
+    mut texts: Query<(Entity, Option<&Name>, &mut HudText)>,
+    mut bars: Query<(Entity, Option<&Name>, &mut HudBar)>,
 ) {
     for ev in events.read() {
         let Some(obj) = ev.data.as_object() else { continue };
-        let Some(target) = obj.get("target").and_then(|v| v.as_str()) else { continue };
+        let Some(target) = event_target(&ev.data) else { continue };
         match ev.name.as_str() {
             "set_text" => {
                 let text = match obj.get("text") {
@@ -328,28 +328,28 @@ fn handle_hud_events(
                     None => String::new(),
                 };
                 let mut found = false;
-                for (_, mut hud) in texts.iter_mut().filter(|(n, _)| n.as_str() == target) {
+                for (_, _, mut hud) in texts.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
                     found = true;
                     if hud.text != text {
                         hud.text = text.clone();
                     }
                 }
                 if !found {
-                    warn_once!("set_text: no entity named '{target}' with a HudText component");
+                    warn_once!("set_text: no HudText {target}");
                 }
             }
             "set_bar" => {
                 let value = obj.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                 let value = value.clamp(0.0, 1.0);
                 let mut found = false;
-                for (_, mut bar) in bars.iter_mut().filter(|(n, _)| n.as_str() == target) {
+                for (_, _, mut bar) in bars.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
                     found = true;
                     if bar.value != value {
                         bar.value = value;
                     }
                 }
                 if !found {
-                    warn_once!("set_bar: no entity named '{target}' with a HudBar component");
+                    warn_once!("set_bar: no HudBar {target}");
                 }
             }
             _ => {}

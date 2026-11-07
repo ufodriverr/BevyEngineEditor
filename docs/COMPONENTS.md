@@ -358,6 +358,12 @@ Scripts send events that these components react to:
 | `emit("burst", #{ target: "Name", count: 40 })` | Emit particles at once. |
 | `emit("set_emitting", #{ target: "Name", on: false })` | Turn continuous emission on/off. |
 
+A target is a name (every object with it) or one entity: `this`, a `find(..)`
+or `instantiate(..)` result. `emit("burst", #{ target: this, count: 20 })`
+sparks only the enemy that was hit, `set_bar(this, hp / max_hp)` updates only
+its own health bar, `emit("play_audio", this)` plays its own sound. In the
+event data an entity is `{"entity": id}` (`gameplay::EventTarget` resolves both).
+
 ## Demo
 
 `scenes/gameplay_demo.scn.ron` uses all of the above: a game camera with bloom and

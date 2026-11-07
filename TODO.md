@@ -37,7 +37,6 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    - enum errors and docs show struct-variant fields (ParticleEmitter shape);
    - prefab child order after create_prefab; instance root and prefab root
      share one name (ambiguous `find`);
-   - `emit("burst")` by entity, not only by name;
    - `editor.script_api` lists Rhai built-ins.
 
 Then the owner makes a game with the editor; their feedback comes first.

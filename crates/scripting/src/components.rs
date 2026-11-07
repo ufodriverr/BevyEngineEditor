@@ -54,6 +54,38 @@ impl ComponentOp {
     }
 }
 
+/// Script event data as JSON. Entities (`this`, `find(..)`) become
+/// `{"entity": id}` so other plugins can target exactly that object.
+pub(crate) fn event_json(d: &Dynamic) -> Value {
+    if let Some(e) = d.clone().try_cast::<crate::ScriptEntity>() {
+        return serde_json::json!({ "entity": e.id });
+    }
+    if let Some(m) = d.read_lock::<rhai::Map>() {
+        return Value::Object(m.iter().map(|(k, v)| (k.to_string(), event_json(v))).collect());
+    }
+    if let Some(a) = d.read_lock::<rhai::Array>() {
+        return Value::Array(a.iter().map(event_json).collect());
+    }
+    rhai::serde::from_dynamic::<Value>(d).unwrap_or(Value::Null)
+}
+
+/// An entity a script spawned this frame has a placeholder id in event data
+/// until now: give it the real one.
+pub(crate) fn remap_event_entities(v: &mut Value, spawned: &std::collections::HashMap<u64, Entity>) {
+    match v {
+        Value::Object(m) => {
+            if let Some(id) = m.get("entity").and_then(|i| i.as_u64())
+                && let Some(e) = spawned.get(&id)
+            {
+                m.insert("entity".into(), Value::from(e.to_bits()));
+            }
+            m.values_mut().for_each(|x| remap_event_entities(x, spawned));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| remap_event_entities(x, spawned)),
+        _ => {}
+    }
+}
+
 /// Where a script call is: "scripts/player.rhai:42".
 pub(crate) fn origin(script: &str, pos: rhai::Position) -> String {
     match pos.line() {

@@ -232,6 +232,11 @@ tests (`cargo test --workspace`) and the API smoke test
   floated); it now casts in world space and writes back local values.
 - `editor.spawn`'s schema lists `kind: "prefab"` (it worked, but an LLM
   reading the schema could not know).
+- Script events target one entity as well as a name: `emit("burst",
+  #{ target: this })`, `set_text(this, ..)`, `set_bar(enemy, ..)`,
+  `emit("play_audio", this)`. Before, all enemies of a kind (one name)
+  sparked together. Entities travel as `{"entity": id}` in event data, and
+  every gameplay handler resolves targets through one `EventTarget`.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
