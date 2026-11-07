@@ -246,6 +246,72 @@ pub fn merge_typed(base: &mut Value, patch: &Value, info: Option<&'static TypeIn
     }
 }
 
+/// Every enum field of a type with its variants in JSON form, for error
+/// messages and docs: `shape: "Point" | {"Sphere": {"radius": f32}} | ...`.
+/// (A default value only shows one variant, so the others' fields were
+/// guesswork.) Colors and `Option`s are left out; they have shorthands.
+pub fn enum_hints(info: &'static TypeInfo) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_enums(info, "", 0, &mut out);
+    out
+}
+
+/// `err` plus the type's [`enum_hints`] when the type has enum fields.
+pub fn explain(err: impl std::fmt::Display, info: &'static TypeInfo) -> String {
+    let hints = enum_hints(info);
+    if hints.is_empty() { err.to_string() } else { format!("{err}. Enum fields take one of: {}", hints.join("; ")) }
+}
+
+fn collect_enums(info: &'static TypeInfo, path: &str, depth: u8, out: &mut Vec<String>) {
+    if depth > 3 || info.type_path() == COLOR_PATH {
+        return;
+    }
+    if let Some(inner) = option_inner(info) {
+        if let Some(inner) = inner {
+            collect_enums(inner, path, depth + 1, out);
+        }
+        return;
+    }
+    match info {
+        TypeInfo::Struct(s) => {
+            for f in s.iter() {
+                let p = if path.is_empty() { f.name().to_string() } else { format!("{path}.{}", f.name()) };
+                if let Some(fi) = f.type_info() {
+                    collect_enums(fi, &p, depth + 1, out);
+                }
+            }
+        }
+        TypeInfo::TupleStruct(ts) if ts.field_len() == 1 => {
+            if let Some(fi) = ts.field_at(0).and_then(|f| f.type_info()) {
+                collect_enums(fi, path, depth + 1, out);
+            }
+        }
+        TypeInfo::Enum(en) => {
+            let name = if path.is_empty() { info.type_path_table().short_path().to_string() } else { path.to_string() };
+            let variants: Vec<String> = en.iter().map(variant_form).collect();
+            out.push(format!("{name}: {}", variants.join(" | ")));
+        }
+        _ => {}
+    }
+}
+
+fn variant_form(v: &VariantInfo) -> String {
+    match v {
+        VariantInfo::Unit(u) => format!("\"{}\"", u.name()),
+        VariantInfo::Tuple(t) => {
+            let fields: Vec<&str> = t.iter().map(|f| f.type_path_table().short_path()).collect();
+            match fields.as_slice() {
+                [one] => format!("{{\"{}\": {one}}}", t.name()),
+                many => format!("{{\"{}\": [{}]}}", t.name(), many.join(", ")),
+            }
+        }
+        VariantInfo::Struct(s) => {
+            let fields: Vec<String> = s.iter().map(|f| format!("\"{}\": {}", f.name(), f.type_path_table().short_path())).collect();
+            format!("{{\"{}\": {{{}}}}}", s.name(), fields.join(", "))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +326,30 @@ mod tests {
 
     fn base() -> Value {
         json!({ "color": { "Srgba": { "red": 1.0, "green": 1.0, "blue": 1.0, "alpha": 1.0 } }, "power": 1.0, "tint": null })
+    }
+
+    #[derive(Reflect, Default)]
+    enum Shape {
+        #[default]
+        Point,
+        Sphere {
+            radius: f32,
+        },
+        Line(f32, f32),
+    }
+
+    #[derive(Reflect, Default)]
+    struct Emitter {
+        shape: Shape,
+        color: Color,
+        rate: f32,
+    }
+
+    #[test]
+    fn errors_list_every_variant_with_its_fields() {
+        assert_eq!(enum_hints(Emitter::type_info()), vec![r#"shape: "Point" | {"Sphere": {"radius": f32}} | {"Line": [f32, f32]}"#]);
+        assert!(enum_hints(Light::type_info()).is_empty(), "colors and options have shorthands");
+        assert!(explain("bad", Emitter::type_info()).starts_with("bad. Enum fields take one of: shape: "));
     }
 
     #[test]

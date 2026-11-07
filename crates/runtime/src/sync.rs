@@ -207,15 +207,35 @@ pub fn sync_prefabs(
     }
 }
 
+/// The order `ChildOf` links were written in since the last
+/// [`repair_child_links`]. Bevy's scene spawner writes a file's entities in
+/// file order, but their entity indices are recycled ones (handed out in
+/// reverse after a respawn), so the index order is not the sibling order.
+#[derive(Resource, Default)]
+pub struct ChildLinkOrder {
+    next: u64,
+    written: bevy::ecs::entity::EntityHashMap<u64>,
+}
+
+/// Observer: note when each `ChildOf` was written (observers run even when
+/// the scene spawner skips the relationship hooks).
+pub fn record_child_link(ev: On<Insert, ChildOf>, mut order: ResMut<ChildLinkOrder>) {
+    let n = order.next;
+    order.next += 1;
+    order.written.insert(ev.entity, n);
+}
+
 /// Bevy's scene spawner writes `ChildOf` with relationship hooks off (Bevy
 /// scene files store `Children` too; ours store only `ChildOf`), so entities
 /// spawned from a prefab file are missing from their parent's `Children` and
-/// never get a GlobalTransform. Re-insert `ChildOf` for those (only newly
-/// added ones are checked, so this costs nothing in steady state).
+/// never get a GlobalTransform. Re-insert `ChildOf` for those, in the order
+/// the links were written (the file's sibling order). Only newly added links
+/// are checked, so this costs nothing in steady state.
 pub fn repair_child_links(
     mut commands: Commands,
     added: Query<(Entity, &ChildOf), Added<ChildOf>>,
     children: Query<&Children>,
+    mut order: ResMut<ChildLinkOrder>,
 ) {
     let mut broken: Vec<(Entity, Entity)> = added
         .iter()
@@ -223,10 +243,11 @@ pub fn repair_child_links(
         .map(|(e, c)| (e, c.parent()))
         .collect();
     if broken.is_empty() {
+        order.written.clear();
         return;
     }
-    // Spawn order approximates the file order of siblings.
-    broken.sort_by_key(|(e, _)| e.index());
+    broken.sort_by_key(|(e, _)| (order.written.get(e).copied().unwrap_or(u64::MAX), e.index()));
+    order.written.clear();
     for (e, parent) in broken {
         if let Ok(mut ec) = commands.get_entity(e) {
             ec.insert(ChildOf(parent));

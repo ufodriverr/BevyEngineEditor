@@ -34,9 +34,7 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    script:line / object / component, Rhai notes in SCRIPTING.md, world-space
    rotation / forward / look_at and character controllers under a parent.
    Left (see the FEEDBACK files):
-   - enum errors and docs show struct-variant fields (ParticleEmitter shape);
-   - prefab child order after create_prefab; instance root and prefab root
-     share one name (ambiguous `find`);
+   - prefab instance root and prefab root share one name (ambiguous `find`);
    - `editor.script_api` lists Rhai built-ins.
 
 Then the owner makes a game with the editor; their feedback comes first.

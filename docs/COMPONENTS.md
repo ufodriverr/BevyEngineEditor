@@ -317,7 +317,7 @@ entities). Particles leave along the entity's local +Y.
 | `start_size`, `end_size` | 0.15, 0.02 | World size over the lifetime. |
 | `start_color`, `end_color` | orange → transparent red | Colour (and alpha) over the lifetime. |
 | `intensity` | 1 | Brightness multiplier; > 1 glows with bloom. |
-| `shape` | `Point` | `Point`, `Sphere(radius)`, `Box(size)`, `Disc(radius)` (local XZ). |
+| `shape` | `"Point"` | `"Point"`, `{"Sphere": {"radius": r}}`, `{"Box": {"size": [x, y, z]}}`, `{"Disc": {"radius": r}}` (local XZ). |
 | `blend` | `Additive` | `Additive` (fire, sparks) or `Alpha` (smoke; sorted back to front). |
 | `preview` | false | Also run while editing. |
 

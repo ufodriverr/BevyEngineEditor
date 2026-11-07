@@ -27,6 +27,10 @@ pub(super) fn insert_component_json(world: &mut World, e: Entity, type_id: TypeI
             })
             .map(|s| format!(" Expected format (the default value): {s}"))
             .unwrap_or_default();
+        let err = match type_info_of(world, type_id) {
+            Some(info) => editor_runtime::reflect_json::explain(&err, info),
+            None => err.to_string(),
+        };
         format!("invalid value for {path}: {err}.{template}")
     })?;
     let registry = world.resource::<AppTypeRegistry>().clone();

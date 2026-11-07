@@ -34,7 +34,7 @@ shapes are combined, like Unity compound colliders).
 
 | Field | |
 |-------|--|
-| `shape` | `Auto` (default), `Box(size)`, `Sphere(radius)`, `Capsule(radius, length)`, `Cylinder(radius, height)`, `ConvexFromMesh`, `TrimeshFromMesh` |
+| `shape` | `"Auto"` (default), `{"Box": {"size": [x, y, z]}}`, `{"Sphere": {"radius": r}}`, `{"Capsule": {"radius": r, "length": l}}`, `{"Cylinder": {"radius": r, "height": h}}`, `"ConvexFromMesh"`, `"TrimeshFromMesh"` |
 | `offset` | Shape center relative to the entity |
 | `sensor` | Trigger: reports overlaps (`on_trigger` in scripts) but doesn't collide |
 | `friction` | 0 = ice, 0.5 default, 1+ = rubber |

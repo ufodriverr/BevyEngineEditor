@@ -237,6 +237,16 @@ tests (`cargo test --workspace`) and the API smoke test
   `emit("play_audio", this)`. Before, all enemies of a kind (one name)
   sparked together. Entities travel as `{"entity": id}` in event data, and
   every gameplay handler resolves targets through one `EventTarget`.
+- A bad component value (API or script `set`) lists the type's enum fields
+  with every variant in JSON form (`shape: "Point" | {"Sphere": {"radius":
+  f32}} | ...`); before, only the default variant was shown, so the other
+  variants' fields had to be read from the Rust source. PHYSICS.md and
+  COMPONENTS.md write enum shapes in the same JSON form.
+- Fixed: after Play → Stop, the children inside prefab instances came back in
+  scrambled order (the arena's Props: Brazier 0, Column 6, Ring Stone 8, 7,
+  6…). Re-linking spawned children sorted them by entity index, which Bevy
+  hands out in reverse after a respawn; an observer now notes the order the
+  links were written in (the file's order) and the repair follows it.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
