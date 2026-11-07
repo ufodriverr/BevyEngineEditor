@@ -199,6 +199,8 @@ struct Ctx {
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
     mouse_delta: Vec2,
+    /// The game's window and camera this frame (`mouse_position`, `mouse_ray`..).
+    screen: ScreenSnapshot,
     /// `lock_cursor(..)` this frame.
     cursor_lock: Option<bool>,
     /// `global_set` values: kept across `load_scene` / `reload_scene`,
@@ -228,6 +230,43 @@ struct Ctx {
 }
 
 const PENDING_BASE: u64 = u64::MAX / 2;
+
+/// The game's window and main camera as scripts see them for one frame. In
+/// the editor that is the Game view: scripts run inside the game's screen
+/// (`editor::game_screen`), so the cursor is in the game's own pixels.
+#[derive(Default, Clone)]
+struct ScreenSnapshot {
+    /// Cursor in window pixels from the top left, `None` outside the window.
+    cursor: Option<Vec2>,
+    /// Window size in (logical) pixels.
+    size: Vec2,
+    /// The primary game camera (or the game's only one) and where it is.
+    camera: Option<(Camera, GlobalTransform)>,
+}
+
+impl ScreenSnapshot {
+    /// `#{ origin, direction }` of the ray from the camera through a screen
+    /// point (Unity's `ScreenPointToRay`), or `()` without a camera.
+    fn ray(&self, point: Vec2) -> Dynamic {
+        let Some((camera, at)) = &self.camera else { return Dynamic::UNIT };
+        match camera.viewport_to_world(at, point) {
+            Ok(ray) => {
+                let mut m = Map::new();
+                m.insert("origin".into(), Dynamic::from(ray.origin));
+                m.insert("direction".into(), Dynamic::from(*ray.direction));
+                Dynamic::from_map(m)
+            }
+            Err(_) => Dynamic::UNIT,
+        }
+    }
+
+    /// Where a world point is on the screen (pixels from the top left), or
+    /// `()` behind the camera or without one.
+    fn to_screen(&self, point: Vec3) -> Dynamic {
+        let Some((camera, at)) = &self.camera else { return Dynamic::UNIT };
+        camera.world_to_viewport(at, point).map(|p| Dynamic::from(Vec3::new(p.x, p.y, 0.0))).unwrap_or(Dynamic::UNIT)
+    }
+}
 
 type Shared = Arc<Mutex<Ctx>>;
 

@@ -4,6 +4,20 @@
 use super::*;
 use editor_runtime::scene_switch::SceneSwitch;
 
+/// The game's window (cursor, size) and main camera for this frame's
+/// scripts: the primary `GameCamera`, else the active game camera with the
+/// highest order (the editor's own cameras are `EditorOnly`).
+fn screen_snapshot(world: &mut World) -> ScreenSnapshot {
+    let mut windows = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>();
+    let (cursor, size) = windows.iter(world).next().map(|w| (w.cursor_position(), w.size())).unwrap_or_default();
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform, Option<&editor_runtime::GameCamera>), Without<EditorOnly>>();
+    let camera = cameras
+        .iter(world)
+        .max_by_key(|(c, _, gc)| (gc.is_some_and(|g| g.primary), c.is_active, c.order))
+        .map(|(c, t, _)| (c.clone(), *t));
+    ScreenSnapshot { cursor, size, camera }
+}
+
 pub(super) fn has_fn(ast: &AST, name: &str) -> bool {
     ast.iter_functions().any(|f| f.name == name)
 }
@@ -112,6 +126,7 @@ pub fn run_scripts(world: &mut World) {
                 .get_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
                 .map(|m| m.delta)
                 .unwrap_or_default();
+            ctx.screen = screen_snapshot(world);
             ctx.cursor_lock = None;
             // Per-entity variables live in ScriptInstance: moved in for the
             // frame and back after it (a deep clone each frame cost the most
