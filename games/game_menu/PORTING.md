@@ -1,0 +1,51 @@
+# Porting Game Menu into the editor
+
+Bevy's own `game_menu` showcase example (bevyengine/bevy v0.19.1, MIT OR
+Apache-2.0, see [CREDITS.md](CREDITS.md)) runs inside BevyEngineEditor with
+its own Rust code: port #4, the first game made of bevy_ui screens. A splash
+screen, a main menu, settings screens with selectable options and a "game"
+screen, driven by two state machines (`GameState`, `MenuState`), buttons
+read through `Interaction`, state-scoped despawns (`DespawnOnExit`) and a
+Quit button that writes `AppExit`. How it works in general:
+[docs/GAME_CODE.md](../../docs/GAME_CODE.md).
+
+Run it: `cargo run --bin game-menu-editor` (the editor with the game built
+in) or `cargo run --bin game-menu` (the game alone).
+
+## What changed in the game
+
+All in [crates/game_menu/src/lib.rs](crates/game_menu/src/lib.rs):
+
+1. `main()` became `GameMenuPlugin`: the same calls without `DefaultPlugins`
+   and `run()`.
+2. `Clone` + `Reflect` on its components and resources (`#[reflect(Component)]`
+   / `#[reflect(Resource)]`), `Reflect` on both state types with
+   `.register_type_mutable_state::<..>()`, and the two `Setting<T>` types
+   registered.
+
+The game logic (about 700 lines) is unchanged. Two small binaries:
+`src/bin/editor.rs` and `src/bin/player.rs`.
+
+## Editor gaps the port found (all fixed in the editor, not in the game)
+
+| What happened | Fix in the editor |
+|---|---|
+| Synthetic clicks (`editor.ui_click`) on the game's buttons did nothing: bevy_picking reads only the `WindowEvent` copy of each input event winit writes, and synthetic input wrote only the specific messages | synthetic input writes both, like winit |
+| Still nothing: bevy_ui's `Interaction` reads the `Window` component's cursor position, which only winit sets | while synthetic input is in use the window's cursor is the synthetic pointer for the frame: set after Bevy reads input, with change detection bypassed, and the OS value put back in PostUpdate, before bevy_winit compares the window with its cache (a change there would move the real cursor). The real cursor stayed put across every test |
+| After Stop and a second Play the Bevy logo stayed over the menu: the splash screen, built at start-up, came back without its `DespawnOnExit(GameState::Splash)` (an engine type over the game's state, never registered for reflection, so the Play backup skipped it) | Bevy's state-scoped markers (`DespawnOnExit`, `DisableOnEnter`, `EnableWhen`…) over a game's state type are game data, like `State<S>` |
+| Then the splash came back as an empty node: Bevy's despawn-on-exit system queries with `Allow<Disabled>`, so it despawned the editor's disabled backup of the splash too | the Play backups' `PlayBackup` marker is a disabling component of its own, registered when the editor plugin is built (queries take the default filters when first used), so only the editor's backup code sees them |
+
+Checked through the API with synthetic input only, three rounds of: Play →
+the splash for a second → the menu (without the splash) → Settings → Display
+→ Low → Back → Back → Quit. Quit stops Play and the editor stays; after Stop
+`DisplayQuality` is back to Medium, the splash is there again for editing, no
+undo step was added and the scene is unmodified. New Game shows the game
+screen with the picked quality ("quality: High - volume: Volume(7)") and
+returns to the menu after five seconds.
+
+## Still to do
+
+- The UI screens have no `Transform`, so the Hierarchy lists them with its
+  All toggle only (`editor.find {component: "OnSplashScreen"}` finds them).
+- The sound settings screen was not clicked through (same code path as
+  display quality).
