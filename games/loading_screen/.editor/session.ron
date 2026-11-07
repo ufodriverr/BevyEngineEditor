@@ -1,0 +1,26 @@
+(
+    version: 1,
+    camera: Some((
+        pivot: (0.0, 0.0, 0.0),
+        distance: 14.142136,
+        yaw: 0.67474097,
+        pitch: -0.43814903,
+        fly_speed: 6.0,
+        two_d: true,
+        center_2d: (0.0, 0.0),
+        height_2d: 1.15,
+    )),
+    scene: Some("scenes/main.scn.ron"),
+    window: None,
+    console: Some((
+        clear_on_play: false,
+        error_pause: false,
+    )),
+    game_view: Some((
+        aspect: "Free Aspect",
+        maximize_on_play: false,
+        stats: false,
+    )),
+    breakpoints: [],
+    breakpoint_options: [],
+)
