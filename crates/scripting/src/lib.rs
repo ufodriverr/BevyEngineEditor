@@ -390,6 +390,11 @@ impl ScriptHost {
         let mut ast = self.engine.compile(&source).map_err(|e| format!("{path}: {e}"))?;
         // Breakpoints match by source name.
         ast.set_source(path);
+        // Mistakes that compile: a `\n` in a backtick string, code outside a fn.
+        // (Not "x.rhai: ", so the editor does not take it for an error.)
+        for l in editor_runtime::script_lint::lint(&source) {
+            warn!(target: "script", "{path}:{}:{}: {}", l.line, l.column, l.message);
+        }
         let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).ok();
         #[cfg(feature = "physics")]
         if source.contains("raycast") {
@@ -412,6 +417,41 @@ mod tests {
     use std::path::Path;
 
     use super::ScriptHost;
+
+    /// Every `.rhai` file under `dir`.
+    fn rhai_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rhai_files(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rhai") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// The template, the sample project's and the games' scripts have no
+    /// lint warnings (a `\n` in a backtick string, code outside a fn).
+    #[test]
+    fn project_scripts_lint_clean() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = vec![root.join("crates/editor/src/templates/new_script.rhai")];
+        rhai_files(&root.join("sample_project/assets"), &mut files);
+        for game in std::fs::read_dir(root.join("games")).unwrap().flatten() {
+            rhai_files(&game.path().join("assets"), &mut files);
+        }
+        assert!(files.len() > 10, "scripts not found: {}", files.len());
+        let found: Vec<String> = files
+            .iter()
+            .flat_map(|f| {
+                let source = std::fs::read_to_string(f).unwrap();
+                editor_runtime::script_lint::lint(&source)
+                    .into_iter()
+                    .map(move |l| format!("{}:{}: {}", f.display(), l.line, l.message))
+            })
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
 
     /// Every sample script and the editor's "New script" template must parse.
     #[test]

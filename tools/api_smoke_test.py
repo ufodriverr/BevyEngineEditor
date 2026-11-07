@@ -1061,6 +1061,20 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             wait_for(lambda: call("info")["simulation"] == "Editing")
             call("delete", {"entity": obj})
             os.remove(path)
+        # Lint warnings, without playing: code outside a fn, a \n in a backtick string.
+        rel = "scripts/_smoke_lint.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_lint.rhai")
+        with open(path, "w", newline="\n", encoding="utf-8") as f:
+            f.write("const SPEED = 5.0;\nfn update(dt) {\n    print(`a\\nb`);\n}\n")
+        try:
+            r = call("code_errors")
+            mine = [(w["line"], w["column"]) for w in r.get("warnings", []) if w["path"] == rel]
+            ok("code_errors", mine == [(1, 1), (3, 13)], f"lint warnings listed: {mine}")
+            ok("code_errors", all(e["path"] != rel for e in r["errors"]), "a warning is not an error")
+            src = call("read_source", {"path": rel, "line": 3})
+            ok("read_source", src["total_lines"] == 4, "reads an assets-relative file the index has not seen yet")
+        finally:
+            os.remove(path)
     step("code_errors", code_errors)
 
     def game_quit():

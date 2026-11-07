@@ -35,11 +35,12 @@ Console (once per error).
   functions, it does not run the file top to bottom), so a top-level
   `const SPEED = 5.0;` is not seen inside `fn update`; use `param(..)`,
   `this.speed` set in `start()`, or a small `fn speed() { 5.0 }`. Backtick
-  strings are raw: `` `HP ${hp}
-STA ${sta}` `` shows a literal `
-`; use a
-  real line break inside the backticks or `"HP " + hp + "
-STA " + sta`.
+  strings are raw: `` `HP ${hp}\nSTA ${sta}` `` shows a literal `\n`; write
+  `` `HP ${hp}${"\n"}STA ${sta}` ``, a real line break inside the backticks, or
+  `"HP " + hp + "\nSTA " + sta`. The editor warns about both: the Code tab
+  marks the line as you type, the Console shows `scripts/x.rhai:12:5: ...`
+  when the script compiles, and `editor.code_errors` lists them as
+  `warnings` (`editor_runtime::script_lint`).
 * **Edit:** double-click a script (or a shader) to open it in the Code tab;
   right-click ▸ Open in external editor uses the program your OS associates.
 * **Completion:** the Code tab completes what scripts can call (`this.` methods
