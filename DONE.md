@@ -319,6 +319,12 @@ tests (`cargo test --workspace`) and the API smoke test
 - A game's bevy_ui nodes (menus, HUD) are Hierarchy rows like Unity's
   Canvas objects, not only under All; `editor.tree` and `editor.find` use
   the same rule (`ops::is_scene_object`: a Transform or a UI `Node`).
+- Port #5: Bevy's `loading_screen` (games/loading_screen): one-shot level
+  systems, glTF loaded while playing, a 2D loading camera over the 3D level
+  camera, a render sub-app system; all worked. It found that every game
+  camera's `Camera` (it has a viewport in the Game view) could not be
+  written as JSON (`Range<f32>` lacked serde type data): now registered
+  (`reflect_json::register_serde_gaps`).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
