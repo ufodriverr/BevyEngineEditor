@@ -12,6 +12,30 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 
+/// Where the scripts' time goes each frame (smoothed ms), for the Profiler:
+/// building the world snapshot scripts read, running the Rhai calls, and
+/// applying what they changed.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct ScriptFrameTimes {
+    pub snapshot_ms: f32,
+    pub run_ms: f32,
+    pub apply_ms: f32,
+    /// Entities in the snapshot / scripted entities.
+    pub entities: usize,
+    pub scripts: usize,
+}
+
+impl ScriptFrameTimes {
+    pub fn record(&mut self, snapshot: f32, run: f32, apply: f32, entities: usize, scripts: usize) {
+        let ema = |old: f32, new: f32| if old == 0.0 { new } else { old * 0.9 + new * 0.1 };
+        self.snapshot_ms = ema(self.snapshot_ms, snapshot);
+        self.run_ms = ema(self.run_ms, run);
+        self.apply_ms = ema(self.apply_ms, apply);
+        self.entities = entities;
+        self.scripts = scripts;
+    }
+}
+
 /// What a breakpoint does besides stopping.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BreakpointOptions {

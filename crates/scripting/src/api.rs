@@ -548,7 +548,7 @@ impl ScriptHost {
                 let d = g.entities.get(&e.id).ok_or_else(|| err(format!("entity {} no longer exists", e.id)))?;
                 Ok(d.children
                     .iter()
-                    .filter(|c| g.entities.contains_key(c))
+                    .filter(|c| g.entities.contains_key(*c))
                     .map(|&id| Dynamic::from(ScriptEntity { id }))
                     .collect())
             });

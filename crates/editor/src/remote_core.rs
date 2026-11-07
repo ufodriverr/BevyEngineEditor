@@ -365,6 +365,11 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "waiting_ms": { "avg": round(p.waiting.avg_ms), "peak": round(p.waiting.peak_ms),
                         "meaning": "time outside the main schedule: render world / GPU back-pressure, vsync, window events" },
         "editor_ui_ms": round(ui),
+        "scripts": world.get_resource::<editor_runtime::script_debug::ScriptFrameTimes>().map(|s| json!({
+            "snapshot_ms": round(s.snapshot_ms), "run_ms": round(s.run_ms), "apply_ms": round(s.apply_ms),
+            "snapshot_entities": s.entities, "scripted_entities": s.scripts,
+            "meaning": "Rhai scripts per frame while playing: building the world snapshot they read, running them, applying their changes",
+        })),
         "render_passes": crate::profiler::render_pass_timings(world).iter().take(20).map(|t| json!({
             "pass": t.pass, "gpu_ms": t.gpu_ms.map(|v| (v * 1000.0).round() / 1000.0), "cpu_ms": t.cpu_ms.map(|v| (v * 1000.0).round() / 1000.0),
         })).collect::<Vec<_>>(),

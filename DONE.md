@@ -275,6 +275,11 @@ tests (`cargo test --workspace`) and the API smoke test
   sprite is locked to its plane (z movement, x / y rotation). The collider
   gizmo draws the rectangle. Checked: a tilted crate sprite at z = 5 falls,
   lands flat on a floor sprite at z = 0 and resets on Stop.
+- Scripts' frame cost split (snapshot / run / apply) in `editor.profiler`
+  and the Profiler tab. Measured on the arena and trimmed: variables move
+  instead of being deep-copied each frame, foldhash maps, and the write-back
+  skips untouched objects (run_scripts 1.21 → 1.12 ms there; the rest is
+  the Rhai calls themselves).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

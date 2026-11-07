@@ -16,14 +16,15 @@
 //!
 //! Scripts are reloaded when their file changes. See `docs/SCRIPTING.md`.
 
-use std::collections::HashMap;
+// Per-frame maps keyed by entity ids: Bevy's (foldhash) map, faster than std's SipHash.
+use bevy::platform::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
-use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, ScriptTrace};
+use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, ScriptFrameTimes, ScriptTrace};
 use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, SimulationState};
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Scope};
 

@@ -13,7 +13,7 @@
 //! fn on_trigger(other) { }     // a sensor overlap started
 //! ```
 
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageCursor;

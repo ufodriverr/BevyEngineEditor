@@ -387,6 +387,16 @@ functions and runs the hooked one only while breakpoints are set.
   PreUpdate, Update, PostUpdate, … per frame, the "waiting" time (render
   back-pressure, vsync), the editor UI's own cost, entity/archetype/asset counts
   and process CPU and memory. Use it on attached games to see where frames go.
+  Scripts report their own split (`script_debug::ScriptFrameTimes`): building
+  the world snapshot they read, running the Rhai calls, applying their changes.
+  On the arena (988 entities, 7 scripts) that is about 0.25 + 0.65 + 0.2 ms.
+  Each script's variables move into the snapshot and back (no per-frame deep
+  copy), the per-frame maps use Bevy's foldhash `HashMap`, and only objects a
+  script changed are written back.
+* A profile taken while the editor is in the background is distorted:
+  Windows throttles its frames to ~4 FPS, so `prepare_windows` shows the wait,
+  and the fixed-step systems (physics, `mark_dirty_trees`) run ~16 catch-up
+  steps per frame. Compare per-step costs, or profile with the editor focused.
 
 ## Building
 
