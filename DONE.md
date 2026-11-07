@@ -546,7 +546,11 @@ tests (`cargo test --workspace`) and the API smoke test
     not playing (ui/ui_edit.rs): click selects the topmost, drag moves,
     eight handles resize, whole canvas pixels, one undo step per drag.
     Inspector object fields no longer slide sideways (they sized themselves
-    from last frame's grid column, which they widened). Checked live.
+    from last frame's grid column, which they widened). Event lists like
+    Unity's On Click (): UiButton.on_click and UiToggle / UiSlider
+    .on_value_changed run CallFunction / SetActive / SetInactive /
+    ToggleActive / LoadScene entries while playing (ui/events.rs; script
+    calls go through UiCall -> ScriptCall). Checked live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in
