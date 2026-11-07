@@ -33,8 +33,7 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    script `set()` merge with color shorthands, failed `set()` warnings with
    script:line / object / component, Rhai notes in SCRIPTING.md, world-space
    rotation / forward / look_at and character controllers under a parent.
-   Left (see the FEEDBACK files):
-   - `editor.script_api` lists Rhai built-ins.
+   All logged gaps are done; new ones go here.
 
 Then the owner makes a game with the editor; their feedback comes first.
 

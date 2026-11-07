@@ -195,7 +195,7 @@ as `editor.set_component`; both use `editor_runtime::reflect_json`).
 | `quit()` | Quit the game at the end of the frame (Unity's `Application.Quit`). In the editor it stops Play instead, as any game quitting does |
 | `destroy(entity)` | |
 | `random()`, `random_range(a, b)` | |
-| `lerp(a, b, t)`, `clamp(v, lo, hi)`, `min`, `max`, `deg(rad)`, `rad(deg)`, `sin`, `cos`, `abs`, `sqrt`… | Math |
+| `lerp(a, b, t)`, `clamp(v, lo, hi)`, `min`, `max`, `deg(rad)`, `rad(deg)`, `sin`, `cos`, `abs`, `sqrt`… | Math (Rhai's own functions, including string / array / map methods, are in `editor.script_api` and the Code tab's completion with a "Rhai:" doc) |
 | `print(x)` | Write to the Console |
 
 ## Physics

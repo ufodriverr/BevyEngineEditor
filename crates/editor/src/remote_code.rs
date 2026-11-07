@@ -37,7 +37,7 @@ pub fn m_script_api(world: &mut World, params: Option<Value>) -> Result<Value, S
         "entries": entries,
         "count": entries.len(),
         "callbacks": ["start()", "update(dt)", "on_message(name, data, sender)", "on_collision(other)", "on_trigger(other)"],
-        "note": "Methods and properties are on `this` and on other entities (on: Entity) or on vectors (on: Vec3). See docs/SCRIPTING.md.",
+        "note": "Methods and properties are on `this` and on other entities (on: Entity) or on vectors (on: Vec3). Entries whose doc starts with 'Rhai:' are Rhai's own math / string / array / map functions (on: String / Array / Map). See docs/SCRIPTING.md.",
     }))
 }
 

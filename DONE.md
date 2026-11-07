@@ -254,6 +254,11 @@ tests (`cargo test --workspace`) and the API smoke test
   which made a batch `delete` remove only the prefab's root. Scripts' `find`
   returns the prefab's own root (the shallowest non-wrapper match, where the
   scripts run) and `find_all` lists each instance once.
+- `editor.script_api` and the Code tab's completion / hover list Rhai's own
+  functions worth knowing (sin, sqrt, floor, min / max, parse_int; string
+  contains / split / sub_string / to_upper; array push / filter / map /
+  sort; map keys / values) with Rhai's signatures, only the overloads
+  scripts meet (no i8..u128 / f32 / blob) and a one-line doc each.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
