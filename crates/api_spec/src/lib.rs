@@ -824,8 +824,10 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.script_api",
         help: "What Rhai scripts can call, read from the script engine itself: functions (vec3, find, spawn, send, \
                time…), methods and properties of entities (`this.rotate_y(..)`, `this.position`) and vectors, each \
-               with its signatures and a one-line doc of what it does, plus the callbacks a script can define. Use \
-               it before writing a script. Returns {entries: [{name, kind, on, signatures, doc}], count, callbacks}.",
+               with its signatures and a one-line doc of what it does, plus the callbacks a script can define, and \
+               Rhai's own math / string / array / map functions (sin, floor, parse_int, s.split, a.filter…; doc \
+               starts with 'Rhai:'). Use it before writing a script. Returns {entries: [{name, kind, on, signatures, \
+               doc}], count, callbacks}.",
         params_schema: schema!({
             "filter": string!("Only names containing this (case-insensitive), e.g. 'rotate'."),
         }),

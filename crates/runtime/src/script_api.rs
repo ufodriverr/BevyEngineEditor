@@ -176,6 +176,74 @@ impl ScriptApi {
         missing
     }
 
+    /// Add Rhai's own functions named in `docs` (math, strings, arrays, maps)
+    /// from `Engine::gen_fn_signatures(true)` lines. What the engine's own API
+    /// already has (same name, kind and receiver) is left alone. Only overloads on the types scripts
+    /// meet are kept (Rhai also has i8..u128, f32 and blob ones); functions
+    /// on a string, array or map read as its methods (`s.contains("x")`).
+    pub fn add_builtins(&mut self, lines: &[String], docs: &[(&str, &str)]) {
+        const FRIENDLY: [&str; 9] = ["f64", "i64", "bool", "String", "char", "Array", "Map", "Dynamic", "Fn"];
+        let norm = |t: &str| -> String {
+            match short_type(t).as_str() {
+                "string" | "ImmutableString" => "String".into(),
+                "array" => "Array".into(),
+                "map" => "Map".into(),
+                "FnPtr" => "Fn".into(),
+                other => other.to_string(),
+            }
+        };
+        let own: Vec<(String, ApiKind, String)> = self.entries.iter().map(|e| (e.name.clone(), e.kind, e.receiver.clone())).collect();
+        for line in lines {
+            let line = line.trim();
+            let Some(open) = line.find('(') else { continue };
+            let name = &line[..open];
+            let Some((_, doc)) = docs.iter().find(|(n, _)| *n == name) else { continue };
+            let Some(close) = closing_paren(line, open) else { continue };
+            let args: Vec<(String, String)> = params(&line[open + 1..close])
+                .into_iter()
+                .map(|a| (a.split_once(':').map_or("", |(n, _)| n.trim()).to_string(), norm(param_type(a))))
+                .collect();
+            let ret = line[close + 1..].trim().strip_prefix("->").map(norm).unwrap_or_default();
+            // `_` arguments are Rhai's generic fallbacks; odd types are overloads scripts never see.
+            if args.iter().any(|(n, t)| n.is_empty() || n == "_" || !FRIENDLY.contains(&t.as_str()))
+                || !(ret.is_empty() || FRIENDLY.contains(&ret.as_str()))
+            {
+                continue;
+            }
+            let (kind, receiver, shown) = match args.first() {
+                Some((_, t)) if matches!(t.as_str(), "String" | "Array" | "Map") => (ApiKind::Method, t.clone(), &args[1..]),
+                _ => (ApiKind::Function, String::new(), &args[..]),
+            };
+            if own.iter().any(|(n, k, r)| n == name && *k == kind && *r == receiver) {
+                continue; // the editor's own (e.g. its `find(name)` function)
+            }
+            let shown: Vec<String> = shown.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+            let signature = if ret.is_empty() {
+                format!("{name}({})", shown.join(", "))
+            } else {
+                format!("{name}({}) -> {ret}", shown.join(", "))
+            };
+            match self.entries.iter_mut().find(|e| e.name == name && e.kind == kind && e.receiver == receiver) {
+                Some(e) => {
+                    if !e.signatures.contains(&signature) {
+                        e.signatures.push(signature);
+                    }
+                }
+                None => self.entries.push(ApiEntry {
+                    name: name.to_string(),
+                    kind,
+                    receiver,
+                    signatures: vec![signature],
+                    doc: doc.to_string(),
+                }),
+            }
+        }
+        for e in &mut self.entries {
+            e.signatures.sort();
+        }
+        self.entries.sort_by(|a, b| (a.kind, &a.receiver, &a.name).cmp(&(b.kind, &b.receiver, &b.name)));
+    }
+
     pub fn name_params(&mut self, names: &[(&str, &[&str])]) -> Vec<String> {
         let mut unnamed = Vec::new();
         for e in self.entries.iter_mut().filter(|e| e.kind != ApiKind::Property) {

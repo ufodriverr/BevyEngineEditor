@@ -66,6 +66,71 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("has", &["variable"]),
 ];
 
+/// Rhai's own functions worth knowing in game scripts (listed by
+/// `editor.script_api` and completed in the Code tab with Rhai's signatures).
+pub(crate) const RHAI_BUILTINS: &[(&str, &str)] = &[
+    // Math (degrees are not built in: to_radians / to_degrees convert)
+    ("sin", "Rhai: sine of an angle in radians."),
+    ("cos", "Rhai: cosine of an angle in radians."),
+    ("tan", "Rhai: tangent of an angle in radians."),
+    ("asin", "Rhai: arc sine, in radians."),
+    ("acos", "Rhai: arc cosine, in radians."),
+    ("atan", "Rhai: arc tangent, in radians; atan(y, x) gives the angle of a 2D direction."),
+    ("to_radians", "Rhai: degrees to radians."),
+    ("to_degrees", "Rhai: radians to degrees."),
+    ("sqrt", "Rhai: square root."),
+    ("exp", "Rhai: e to the power of x."),
+    ("ln", "Rhai: natural logarithm."),
+    ("log", "Rhai: base-10 logarithm, or log(x, base)."),
+    ("abs", "Rhai: absolute value."),
+    ("sign", "Rhai: -1, 0 or 1."),
+    ("floor", "Rhai: round down."),
+    ("ceiling", "Rhai: round up."),
+    ("round", "Rhai: round to the nearest whole number."),
+    ("min", "Rhai: the smaller of two numbers (or strings)."),
+    ("max", "Rhai: the larger of two numbers (or strings)."),
+    ("PI", "Rhai: the number pi, PI()."),
+    ("E", "Rhai: Euler's number, E()."),
+    ("to_int", "Rhai: a number as a whole number (cuts off the fraction)."),
+    ("parse_int", "Rhai: a whole number from a string, e.g. parse_int(\"42\")."),
+    ("parse_float", "Rhai: a decimal number from a string."),
+    ("is_nan", "Rhai: whether a number is NaN."),
+    // Strings
+    ("len", "Rhai: number of characters / items / entries."),
+    ("is_empty", "Rhai: whether a string, array or map has nothing in it."),
+    ("contains", "Rhai: whether a string has a substring / character, an array has a value, or a map has a key."),
+    ("starts_with", "Rhai: whether a string starts with another."),
+    ("ends_with", "Rhai: whether a string ends with another."),
+    ("index_of", "Rhai: position of a substring / character / value, or -1."),
+    ("sub_string", "Rhai: part of a string, sub_string(start, length)."),
+    ("split", "Rhai: split a string into an array, e.g. s.split(\",\")."),
+    ("trim", "Rhai: remove spaces at both ends (in place)."),
+    ("to_upper", "Rhai: upper-case copy."),
+    ("to_lower", "Rhai: lower-case copy."),
+    ("replace", "Rhai: replace every occurrence (in place)."),
+    ("pad", "Rhai: pad a string or array to a length with a value (in place)."),
+    ("to_string", "Rhai: any value as text."),
+    // Arrays
+    ("push", "Rhai: add a value to the end of an array."),
+    ("pop", "Rhai: remove and return the last value."),
+    ("shift", "Rhai: remove and return the first value."),
+    ("insert", "Rhai: insert a value at a position."),
+    ("remove", "Rhai: remove the value at a position (arrays) or a key (maps); returns it."),
+    ("clear", "Rhai: remove everything."),
+    ("reverse", "Rhai: reverse an array (in place)."),
+    ("sort", "Rhai: sort an array (in place), optionally with a compare fn."),
+    ("filter", "Rhai: a copy with the items a fn keeps, e.g. a.filter(|x| x > 2)."),
+    ("map", "Rhai: a copy with every item passed through a fn, e.g. a.map(|x| x * 2)."),
+    ("reduce", "Rhai: fold an array into one value with a fn, e.g. a.reduce(|sum, x| sum + x, 0)."),
+    ("some", "Rhai: whether a fn returns true for any item."),
+    ("all", "Rhai: whether a fn returns true for every item."),
+    ("find", "Rhai: the first item a fn returns true for, or ()."),
+    ("extract", "Rhai: a copy of part of an array, extract(start, length)."),
+    // Maps
+    ("keys", "Rhai: a map's keys as an array."),
+    ("values", "Rhai: a map's values as an array."),
+];
+
 /// What each function, method and property does, for the Code tab's hover
 /// card, completion and `editor.script_api` (one line each; the physics ones
 /// are in `physics::DOCS`). A test checks that every API entry has one.

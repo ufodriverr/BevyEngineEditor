@@ -332,6 +332,9 @@ impl ScriptHost {
         }
         let unnamed = api.name_params(&names);
         let undocumented = api.document(&docs);
+        // Rhai's own math / string / array / map functions, after the editor's
+        // (they keep Rhai's argument names).
+        api.add_builtins(&self.engine.gen_fn_signatures(true), api::RHAI_BUILTINS);
         (api, unnamed, undocumented)
     }
 
@@ -469,6 +472,26 @@ mod api_tests {
         assert_eq!(eval(&mut scope, "global_get(\"missing\", 3)"), "3");
         assert_eq!(eval(&mut scope, "global_has(\"class\")"), "true");
         assert!(lock(&host.ctx).globals.contains_key("class"));
+    }
+
+    #[test]
+    fn the_api_lists_rhai_builtins() {
+        let api = ScriptHost::new().api();
+        let get = |n: &str, k: ApiKind, r: &str| api.entries.iter().find(|e| e.name == n && e.kind == k && e.receiver == r);
+        let sin = get("sin", ApiKind::Function, "").expect("sin");
+        assert_eq!(sin.signatures, vec!["sin(x: f64) -> f64"]);
+        assert!(!sin.doc.is_empty());
+        let contains = get("contains", ApiKind::Method, "String").expect("string.contains");
+        assert!(contains.signatures.iter().any(|s| s == "contains(match_string: String) -> bool"), "{:?}", contains.signatures);
+        assert!(get("push", ApiKind::Method, "Array").is_some() && get("keys", ApiKind::Method, "Map").is_some());
+        // Only the overloads scripts meet.
+        let max = get("max", ApiKind::Function, "").expect("max");
+        assert!(max.signatures.iter().all(|s| !s.contains("i8") && !s.contains("f32") && !s.contains("u128")), "{:?}", max.signatures);
+        // The editor's own clamp stays the editor's.
+        assert!(api.entries.iter().filter(|e| e.name == "clamp").all(|e| !e.doc.contains("Rhai")));
+        let missing: Vec<&str> =
+            api::RHAI_BUILTINS.iter().map(|(n, _)| *n).filter(|n| !api.entries.iter().any(|e| e.name == *n)).collect();
+        assert!(missing.is_empty(), "RHAI_BUILTINS rows that match no Rhai function: {missing:?}");
     }
 
     #[test]
