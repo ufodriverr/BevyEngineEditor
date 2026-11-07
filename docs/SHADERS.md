@@ -195,7 +195,8 @@ for object shaders. Drop an effect file on a camera (Hierarchy row or Scene
 view) to put it in the camera's `PostProcessShader` (a file that imports
 `editor::post_process` is an effect; dropped on anything else it says so).
 Assets ▸ + Shader ▸ **Create effect** writes a commented template (grayscale)
-to start from. Errors are listed in `editor.code_errors` and marked on
+to start from. Selecting an effect in Assets previews it in the Inspector on
+the preview camera, over an orange sphere on a blue background. Errors are listed in `editor.code_errors` and marked on
 their line in the Code tab. Samples in `sample_project/assets/shaders/post/`:
 
 | File | Look | Params |

@@ -82,7 +82,11 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
                 code_error_line(ui, s, &path, &err);
             }
             crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Shader(rel.to_string()));
-            ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
+            if crate::asset_preview::shows_effect(world, rel) {
+                ui.weak("A full-screen effect, shown on the preview camera. Drag it onto a camera to give it a PostProcessShader using it.");
+            } else {
+                ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
+            }
         }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {

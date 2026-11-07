@@ -1,6 +1,8 @@
 //! Live 3D preview of a material or shader asset in the Inspector (like
 //! Unity's material preview): a sphere (or cube), a light and a camera on
 //! their own render layer, far below the scene, rendering into a small image.
+//! A full-screen effect (a `.wgsl` importing `editor::post_process`) runs on
+//! the preview camera over a plain colored object instead.
 //!
 //! The Inspector only *requests* a preview every frame it shows one
 //! ([`preview_ui`]); [`update_asset_preview`] runs in `Update` and switches
@@ -27,9 +29,15 @@ const ORIGIN: Vec3 = Vec3::new(0.0, -5000.0, 0.0);
 pub enum PreviewKind {
     /// A `.material.ron` file.
     Material(String),
-    /// A `.wgsl` shader, shown as a `ShaderMaterial` with default parameters.
+    /// A `.wgsl` shader, shown as a `ShaderMaterial` with default parameters,
+    /// or, for a full-screen effect, as the camera's `PostProcessShader`.
     Shader(String),
 }
+
+/// The preview's background, and with an effect (so vignettes and color
+/// changes show).
+const CLEAR: Color = Color::srgb(0.12, 0.12, 0.14);
+const EFFECT_CLEAR: Color = Color::srgb(0.22, 0.34, 0.52);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PreviewShape {
@@ -48,6 +56,16 @@ pub struct AssetPreview {
     subject: Option<Entity>,
     yaw: f32,
     shape: PreviewShape,
+    /// The shown shader is a full-screen effect.
+    effect: bool,
+}
+
+/// Whether the preview shows `rel` as a full-screen effect (known once the
+/// preview of it is up).
+pub fn shows_effect(world: &World, rel: &str) -> bool {
+    world
+        .get_resource::<AssetPreview>()
+        .is_some_and(|p| p.effect && matches!(&p.shown, Some((PreviewKind::Shader(s), _)) if s == rel))
 }
 
 /// Inspector: draw the preview of `kind` (a placeholder until it is ready);
@@ -100,6 +118,7 @@ pub fn update_asset_preview(
     mut egui_textures: ResMut<bevy_egui::EguiUserTextures>,
     mut cameras: Query<&mut Camera>,
     mut transforms: Query<&mut Transform>,
+    state: Res<crate::state::EditorState>,
 ) {
     let Some(mut preview) = preview else { return };
     let p = &mut *preview;
@@ -115,7 +134,7 @@ pub fn update_asset_preview(
                 Camera {
                     order: -20,
                     is_active: false,
-                    clear_color: ClearColorConfig::Custom(Color::srgb(0.12, 0.12, 0.14)),
+                    clear_color: ClearColorConfig::Custom(CLEAR),
                     ..default()
                 },
                 RenderTarget::Image(handle.into()),
@@ -158,13 +177,47 @@ pub fn update_asset_preview(
                 RenderLayers::layer(PREVIEW_LAYER),
                 NotShadowCaster,
             ));
+            // Read once per previewed file: an effect can't draw an object.
+            let effect = match kind {
+                PreviewKind::Shader(path) => state
+                    .mode
+                    .assets_dir()
+                    .and_then(|d| std::fs::read_to_string(d.join(path)).ok())
+                    .is_some_and(|src| editor_shaders::is_post_process_source(&src)),
+                PreviewKind::Material(_) => false,
+            };
             match kind {
                 PreviewKind::Material(path) => subject.insert(SharedMaterial { path: path.clone() }),
+                PreviewKind::Shader(_) if effect => subject.insert(editor_runtime::MaterialSpec {
+                    base_color: Color::srgb(0.95, 0.5, 0.15),
+                    roughness: 0.35,
+                    ..default()
+                }),
                 PreviewKind::Shader(path) => subject.insert(editor_shaders::ShaderMaterial::with_shader(path.clone())),
             };
             p.subject = Some(subject.id());
+            p.effect = effect;
+        } else {
+            p.effect = false;
+        }
+        if let Some(camera) = p.camera {
+            let mut cam = commands.entity(camera);
+            match &wanted {
+                Some((PreviewKind::Shader(path), _)) if p.effect => {
+                    cam.insert(editor_shaders::PostProcessShader { shader: path.clone(), ..default() })
+                }
+                _ => cam.remove::<editor_shaders::PostProcessShader>(),
+            };
         }
         p.shown = wanted;
+    }
+    if let Some(camera) = p.camera
+        && let Ok(mut c) = cameras.get_mut(camera)
+    {
+        let clear = if p.effect { EFFECT_CLEAR } else { CLEAR };
+        if !matches!(c.clear_color, ClearColorConfig::Custom(x) if x == clear) {
+            c.clear_color = ClearColorConfig::Custom(clear);
+        }
     }
     if let Some(subject) = p.subject
         && let Ok(mut t) = transforms.get_mut(subject)
