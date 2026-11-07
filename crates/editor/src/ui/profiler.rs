@@ -25,6 +25,7 @@ pub struct WorldStats {
     mesh_entities: usize,
     visible_meshes: usize,
     lights: usize,
+    shadows: crate::profiler::ShadowCasters,
     active_cameras: usize,
     undo_steps: usize,
     undo_bytes: usize,
@@ -57,6 +58,7 @@ fn refresh_stats(world: &mut World, stats: &mut WorldStats) {
     stats.lights = world.query::<&PointLight>().iter(world).count()
         + world.query::<&SpotLight>().iter(world).count()
         + world.query::<&DirectionalLight>().iter(world).count();
+    stats.shadows = crate::profiler::shadow_casters(world);
     stats.active_cameras = world.query::<&Camera>().iter(world).filter(|c| c.is_active).count();
     if let Some(h) = world.get_resource::<crate::history::History>() {
         stats.undo_steps = h.undo_count() + h.redo_count();
@@ -186,6 +188,23 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
             egui::Grid::new("render_stats").num_columns(2).striped(true).show(&mut cols[1], |ui| {
                 row(ui, "Mesh entities (visible)", format!("{} ({})", stats.mesh_entities, stats.visible_meshes));
                 row(ui, "Lights", stats.lights.to_string());
+                let sh = stats.shadows;
+                ui.label("Shadow maps / frame");
+                // Point lights are where shadow cost hides: 6 maps each.
+                let mut text = egui::RichText::new(format!(
+                    "{} ({} point ×6, {} spot, {} directional)",
+                    sh.maps, sh.point, sh.spot, sh.directional
+                ))
+                .monospace();
+                if sh.point * 6 > 24 {
+                    text = text.color(egui::Color32::from_rgb(240, 180, 80));
+                }
+                ui.label(text).on_hover_text(
+                    "Each shadow-casting point light renders 6 shadow maps a frame (a cube), a spot light 1, a \
+                     directional light one per cascade (at most: lights out of view skip theirs). Turn \
+                     shadow_maps_enabled off on small or decorative lights.",
+                );
+                ui.end_row();
                 row(ui, "Active cameras", stats.active_cameras.to_string());
                 row(ui, "Mesh assets", stats.meshes.to_string());
                 row(ui, "Standard materials", stats.materials.to_string());

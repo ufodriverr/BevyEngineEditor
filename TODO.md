@@ -39,6 +39,13 @@ Then the owner makes a game with the editor; their feedback comes first.
 
 ## Next
 
+Found while playing and profiling the games (2026-11-07):
+- The UI the HUD components build is not reflected, so `editor.find` and
+  the Hierarchy cannot show it while playing; debugging a HUD layout took
+  `world.query` on bevy_ui types. Reflect `HudRoot` / `HudUi` and list them.
+- Script lint: add rules as authors hit new Rhai traps (keep the scanner
+  small; every rule needs a test and must stay quiet on the games' scripts).
+
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`
   (2 jobs, 2 test threads); never `-p` (it rebuilds Bevy with other features).
