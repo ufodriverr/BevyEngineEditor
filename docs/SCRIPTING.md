@@ -172,6 +172,11 @@ whose color is `Srgba`). Colors take Bevy's reflected form, e.g.
 `#{ Srgba: #{ red: 1.0, green: 0.2, blue: 0.2, alpha: 1.0 } }`, or a shorthand:
 `"#ff3333"`, a CSS name (`"red"`) or `[r, g, b]` / `[r, g, b, a]` (the same rules
 as `editor.set_component`; both use `editor_runtime::reflect_json`).
+An entity (`this`, `find(..)`, a value from `find_all`) fills an `Entity`
+field with its id and a text field with the id as text, so a HUD plate can
+follow one object of many with the same name:
+`find("TargetPlate").set("HudText", #{ follow: creature })`. An object
+spawned this frame gets its real id there too.
 `this.color = vec3(..)` is the shortcut for a MaterialSpec base color. See
 `scripts/material_pulse.rhai`.
 

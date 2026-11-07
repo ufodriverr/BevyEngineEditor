@@ -323,7 +323,12 @@ pub fn run_scripts(world: &mut World) {
         physics::apply(world, &mut ctx, &spawned);
         let ops: Vec<(Entity, components::ComponentOp, String)> = std::mem::take(&mut ctx.component_ops)
             .into_iter()
-            .filter_map(|(id, op, at)| spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)).map(|e| (e, op, at)))
+            .filter_map(|(id, mut op, at)| {
+                if let components::ComponentOp::Set { patch, .. } = &mut op {
+                    components::remap_event_entities(patch, &spawned);
+                }
+                spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)).map(|e| (e, op, at))
+            })
             .collect();
         let destroy = std::mem::take(&mut ctx.destroy);
         let events = std::mem::take(&mut ctx.events);

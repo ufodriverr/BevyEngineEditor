@@ -286,6 +286,15 @@ tests (`cargo test --workspace`) and the API smoke test
   elements that counted as "added", which on its first run of a Play
   session is every element. The arena now draws HP / MP as HudBars under
   short numbers, and its backtick strings use real line breaks.
+  The smoke test checks a text set in `start()`.
+- Entity references in data: a script's `set(..)` takes entities (an id
+  for an `Entity` field, its text for a `String` one), and a HUD's
+  `follow` takes an id or "12v0" as well as a name, so a plate can follow
+  one creature of a herd that shares a name. One parser
+  (`reflect_json::parse_entity_ref`) serves the editor API and the HUD.
+  capture_kit_scripted uses it: HP / stamina / EXP bars, and the target
+  readout floats over the aimed creature instead of overlapping the top
+  row.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

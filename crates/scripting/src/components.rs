@@ -55,18 +55,34 @@ impl ComponentOp {
 }
 
 /// Script event data as JSON. Entities (`this`, `find(..)`) become
-/// `{"entity": id}` so other plugins can target exactly that object.
+/// `{"entity": id}` so other plugins can target exactly that object; a value
+/// JSON cannot hold becomes null.
 pub(crate) fn event_json(d: &Dynamic) -> Value {
+    script_json(d, true).unwrap_or(Value::Null)
+}
+
+/// A `set(..)` patch as JSON: entities become `{"entity": id}` (the typed
+/// merge stores the id, or its text in a `String` field such as a HUD's
+/// `follow`); a value JSON cannot hold is an error.
+pub(crate) fn dynamic_to_json(v: &Dynamic) -> Result<Value, String> {
+    script_json(v, false)
+}
+
+fn script_json(d: &Dynamic, lenient: bool) -> Result<Value, String> {
     if let Some(e) = d.clone().try_cast::<crate::ScriptEntity>() {
-        return serde_json::json!({ "entity": e.id });
+        return Ok(serde_json::json!({ "entity": e.id }));
     }
     if let Some(m) = d.read_lock::<rhai::Map>() {
-        return Value::Object(m.iter().map(|(k, v)| (k.to_string(), event_json(v))).collect());
+        return m.iter().map(|(k, v)| Ok((k.to_string(), script_json(v, lenient)?))).collect::<Result<_, String>>().map(Value::Object);
     }
     if let Some(a) = d.read_lock::<rhai::Array>() {
-        return Value::Array(a.iter().map(event_json).collect());
+        return a.iter().map(|v| script_json(v, lenient)).collect::<Result<_, String>>().map(Value::Array);
     }
-    rhai::serde::from_dynamic::<Value>(d).unwrap_or(Value::Null)
+    match rhai::serde::from_dynamic::<Value>(d) {
+        Ok(v) => Ok(v),
+        Err(_) if lenient => Ok(Value::Null),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// An entity a script spawned this frame has a placeholder id in event data
@@ -166,10 +182,6 @@ fn default_json(registry: &TypeRegistry, reg: &TypeRegistration) -> Result<Value
 
 pub(crate) fn json_to_dynamic(v: &Value) -> Dynamic {
     rhai::serde::to_dynamic(v).unwrap_or(Dynamic::UNIT)
-}
-
-pub(crate) fn dynamic_to_json(v: &Dynamic) -> Result<Value, String> {
-    rhai::serde::from_dynamic::<Value>(v).map_err(|e| e.to_string())
 }
 
 /// Type path of a component name (for queuing ops).

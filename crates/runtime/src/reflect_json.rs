@@ -15,6 +15,40 @@ use bevy::reflect::enums::VariantInfo;
 use serde_json::{Map, Value, json};
 
 pub const COLOR_PATH: &str = "bevy_color::color::Color";
+const ENTITY_PATH: &str = "bevy_ecs::entity::Entity";
+const STRING_PATH: &str = "alloc::string::String";
+
+/// An entity written as text: its id number (`Entity::to_bits`, what a
+/// script's `.id` gives) or the "12v0" form the Hierarchy shows. Whether it
+/// still exists is the caller's question. Shared by the editor API's entity
+/// arguments and the HUD's `follow`.
+pub fn parse_entity_ref(s: &str) -> Option<Entity> {
+    let s = s.trim();
+    if let Ok(bits) = s.parse::<u64>() {
+        return Entity::try_from_bits(bits);
+    }
+    let (index, generation) = s.split_once('v')?;
+    let index = bevy::ecs::entity::EntityIndex::from_raw_u32(index.parse().ok()?)?;
+    let generation = bevy::ecs::entity::EntityGeneration::from_bits(generation.parse().ok()?);
+    Some(Entity::from_index_and_generation(index, generation))
+}
+
+/// `{"entity": id}`: how scripts pass an entity (`this`, `find(..)`) in data.
+fn entity_id(patch: &Value) -> Option<u64> {
+    patch.as_object().filter(|o| o.len() == 1)?.get("entity")?.as_u64()
+}
+
+/// A value given in a friendlier form than the reflect format: a color as
+/// "#rrggbb" / "red" / [r, g, b]; an entity (`{"entity": id}`) as the id
+/// for an `Entity` field or its text for a `String` field (a HUD's `follow`).
+fn shorthand(patch: &Value, info: &TypeInfo) -> Option<Value> {
+    match info.type_path() {
+        COLOR_PATH => color_shorthand(patch),
+        ENTITY_PATH => entity_id(patch).map(|id| json!(id)),
+        STRING_PATH => entity_id(patch).map(|id| json!(id.to_string())),
+        _ => None,
+    }
+}
 
 /// Parse a color: "#rrggbb[aa]", a CSS name ("red"), [r, g, b(, a)] in 0..1
 /// (or 0..255), or {"r", "g", "b", "a"}.
@@ -122,10 +156,8 @@ pub fn merge_json(base: &mut Value, patch: &Value) {
 /// Convert friendly shorthands (colors) inside a full value.
 pub fn normalize(patch: &Value, info: Option<&'static TypeInfo>) -> Value {
     let Some(info) = info else { return patch.clone() };
-    if info.type_path() == COLOR_PATH
-        && let Some(c) = color_shorthand(patch)
-    {
-        return c;
+    if let Some(v) = shorthand(patch, info) {
+        return v;
     }
     if let Some(inner) = option_inner(info) {
         return if patch.is_null() { Value::Null } else { normalize(patch, inner) };
@@ -192,10 +224,8 @@ pub fn merge_typed(base: &mut Value, patch: &Value, info: Option<&'static TypeIn
         *base = normalize(patch, Some(info));
         return;
     }
-    if info.type_path() == COLOR_PATH
-        && let Some(c) = color_shorthand(patch)
-    {
-        *base = c;
+    if let Some(v) = shorthand(patch, info) {
+        *base = v;
         return;
     }
     if let Some(inner) = option_inner(info) {
@@ -375,5 +405,37 @@ mod tests {
         assert_eq!(v["tint"]["Srgba"]["blue"], json!(0.0));
         merge_typed(&mut v, &json!({ "tint": null }), Some(Light::type_info()));
         assert!(v["tint"].is_null());
+    }
+
+    #[derive(Reflect)]
+    struct Plate {
+        follow: String,
+        owner: Entity,
+        label: Option<String>,
+    }
+
+    #[test]
+    fn entities_fill_entity_and_text_fields() {
+        let e = Entity::from_raw_u32(42).unwrap();
+        let mut v = json!({ "follow": "", "owner": 0, "label": null });
+        let patch = json!({ "follow": { "entity": e.to_bits() }, "owner": { "entity": e.to_bits() }, "label": { "entity": e.to_bits() } });
+        merge_typed(&mut v, &patch, Some(Plate::type_info()));
+        assert_eq!(v["follow"], json!(e.to_bits().to_string()));
+        assert_eq!(v["owner"], json!(e.to_bits()));
+        assert_eq!(v["label"], json!(e.to_bits().to_string()), "inside an Option too");
+        // A map with more keys is data, not an entity.
+        let mut w = json!({ "follow": "" });
+        merge_typed(&mut w, &json!({ "follow": { "entity": 1, "x": 2 } }), Some(Plate::type_info()));
+        assert!(w["follow"].is_object());
+    }
+
+    #[test]
+    fn entity_refs_parse_both_forms() {
+        let e = Entity::from_raw_u32(7).unwrap();
+        assert_eq!(parse_entity_ref(&e.to_bits().to_string()), Some(e));
+        assert_eq!(parse_entity_ref(&format!(" {e} ")), Some(e), "the Hierarchy's {e}");
+        for not_one in ["", "Hero", "v2", "7v", "Level1v2", "-3"] {
+            assert_eq!(parse_entity_ref(not_one), None, "{not_one:?}");
+        }
     }
 }
