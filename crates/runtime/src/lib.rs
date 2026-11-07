@@ -20,6 +20,7 @@ pub mod play;
 pub mod prefab_overrides;
 pub mod project;
 pub mod reflect_json;
+pub mod script_lint;
 pub mod scene;
 pub mod scene_switch;
 pub mod script_api;

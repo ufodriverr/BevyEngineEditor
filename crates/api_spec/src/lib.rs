@@ -816,7 +816,10 @@ pub static METHODS: &[MethodSpec] = &[
                Bevy compiles a shader when something using it is drawn (an object in view, or its preview in the \
                Inspector); script errors come while playing (compile errors included). An error stays until its file is \
                saved again (the next compile / run reports it again if it is still wrong); script errors also go when \
-               Play starts. Returns {count, errors: [{path, kind, line, column, message, details}]}.",
+               Play starts. `warnings` lists scripts that compile but do something other than written (a `\\n` in a \
+               backtick string stays two characters; code outside a fn never runs), checked now on every script, no \
+               Play needed. Returns {count, errors: [{path, kind, line, column, message, details}], warnings: [{path, \
+               kind, line, column, message}]}.",
         params_schema: schema!(),
         mutates: false,
     },
@@ -886,7 +889,7 @@ pub static METHODS: &[MethodSpec] = &[
                be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. \
                Returns {path, start_line, end_line, total_lines, text}.",
         params_schema: schema!({
-            "path": string!("File path (absolute, relative, unique suffix, or path:line)."),
+            "path": string!("File path (absolute, relative to the assets folder like editor.code_errors gives it, relative to an indexed folder, a unique suffix, or path:line). Assets-relative paths also find files written since the index last looked."),
             "line": integer!("1-based line to center on. Without it the file is read from the top."),
             "context": integer!("Lines before and after the line (default 20, max 400); without line, 2 x context lines from the top."),
             "show": boolean!("Also open the file at that line in the editor's Code tab. Default false."),

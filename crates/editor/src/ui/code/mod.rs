@@ -177,6 +177,8 @@ pub struct CodeState {
     debug_view: Option<DebugView>,
     /// The open shader's or script's error.
     compile_error: Option<crate::code_errors::CodeError>,
+    /// The open script's lint warnings: (path, rev they were made for, warnings).
+    lints: Option<(PathBuf, u64, Vec<editor_runtime::script_lint::Lint>)>,
     /// The open project's folder: its Rust and TOML files (a game's own code)
     /// are editable, other indexed sources (Bevy, other repos) read-only.
     own_code: Option<PathBuf>,
@@ -480,6 +482,14 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         };
         errors.by_file.get(&key).cloned()
     });
+    // Lint the open script again after each edit.
+    match st.open.as_ref().filter(|o| o.lang == Lang::Rhai) {
+        Some(o) if st.lints.as_ref().is_none_or(|(p, rev, _)| *p != o.path || *rev != o.rev) => {
+            st.lints = Some((o.path.clone(), o.rev, editor_runtime::script_lint::lint(&o.text)));
+        }
+        Some(_) => {}
+        None => st.lints = None,
+    }
     st.debug_view = st.open.as_ref().filter(|o| o.lang == Lang::Rhai).and_then(|o| crate::script_debugger::script_rel(world, &o.path)).map(|rel| {
         use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession};
         let b = world.get_resource::<ScriptBreakpoints>();

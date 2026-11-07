@@ -84,6 +84,15 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
             });
         });
     }
+    // Mistakes that compile (editor_runtime::script_lint), checked as you type.
+    for l in st.lints.iter().flat_map(|(_, _, l)| l.iter()).take(3) {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(LINT_WARNING, format!("⚠ line {}: {}", l.line, l.message));
+            if ui.small_button("Go to line").clicked() {
+                acts.push(Act::Goto(l.line as usize));
+            }
+        });
+    }
     if o.changed_on_disk {
         ui.horizontal(|ui| {
             ui.colored_label(egui::Color32::from_rgb(240, 180, 80), "The file changed on disk while you have unsaved edits.");
@@ -152,8 +161,9 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
             edit: &mut st.breakpoint_edit,
         });
         let error_line = st.compile_error.as_ref().map(|e| e.line);
+        let warn_lines: Vec<u32> = st.lints.iter().flat_map(|(_, _, l)| l.iter().map(|l| l.line)).collect();
         let clicked_line = if o.editable {
-            editable_body(ui, o, &matches, current, comp, debug, error_line, &mut st.nav)
+            editable_body(ui, o, &matches, current, comp, debug, error_line, &warn_lines, &mut st.nav)
         } else {
             readonly_body(ui, o, &matches, current, &mut st.nav)
         };
@@ -181,6 +191,8 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
 
 pub(super) const COMPILE_ERROR: egui::Color32 = egui::Color32::from_rgb(235, 100, 90);
 pub(super) const COMPILE_ERROR_LINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(110, 25, 25, 130);
+pub(super) const LINT_WARNING: egui::Color32 = egui::Color32::from_rgb(235, 185, 80);
+pub(super) const LINT_WARNING_LINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(90, 70, 20, 110);
 pub(super) const MARK: egui::Color32 = egui::Color32::from_rgba_premultiplied(110, 95, 30, 160);
 pub(super) const MARK_CURRENT: egui::Color32 = egui::Color32::from_rgba_premultiplied(200, 120, 20, 200);
 pub(super) const LINE_HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(40, 70, 110, 140);
@@ -312,6 +324,7 @@ pub(super) fn editable_body(
     mut comp: Option<(&crate::ui::completion::Source, &mut crate::ui::completion::CompletionState)>,
     debug: Option<DebugIo<'_>>,
     error_line: Option<u32>,
+    warn_lines: &[u32],
     nav: &mut NavIo,
 ) -> Option<usize> {
     let (debug, toggle, shift, mut menu, mut bp_edit) = match debug {
@@ -354,6 +367,7 @@ pub(super) fn editable_body(
             let bg = ui.painter().add(egui::Shape::Noop);
             let exec_bg = ui.painter().add(egui::Shape::Noop);
             let error_bg = ui.painter().add(egui::Shape::Noop);
+            let warn_bg = ui.painter().add(egui::Shape::Noop);
             ui.horizontal_top(|ui| {
                 let w = n.to_string().len();
                 // Scripts get a breakpoint column left of the numbers (click a number to toggle).
@@ -554,6 +568,13 @@ pub(super) fn editable_body(
                     let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));
                     ui.painter().set(exec_bg, egui::Shape::rect_filled(rect, 0.0, EXEC_LINE));
                 }
+                let line_rect = |l: u32| {
+                    let top = resp.rect.top() + (l as f32 - 1.0) * row_h;
+                    egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h))
+                };
+                let warn_rects =
+                    warn_lines.iter().filter(|l| **l as usize <= n).map(|l| egui::Shape::rect_filled(line_rect(*l), 0.0, LINT_WARNING_LINE));
+                ui.painter().set(warn_bg, egui::Shape::Vec(warn_rects.collect()));
                 if let Some(l) = error_line.filter(|l| *l as usize <= n) {
                     let top = resp.rect.top() + (l as f32 - 1.0) * row_h;
                     let rect = egui::Rect::from_min_max(egui::pos2(clip.left(), top), egui::pos2(clip.right(), top + row_h));

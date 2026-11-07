@@ -178,7 +178,34 @@ pub fn collect(
     }
 }
 
-/// `editor.code_errors`: the shaders and scripts with an error.
+/// Lint warnings of every script under `assets` (see `editor_runtime::script_lint`).
+fn script_warnings(assets: &std::path::Path) -> Vec<Value> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rhai") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(assets, &mut files);
+    files.sort();
+    let mut out = Vec::new();
+    for file in files {
+        let Ok(source) = std::fs::read_to_string(&file) else { continue };
+        let rel = file.strip_prefix(assets).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        for l in editor_runtime::script_lint::lint(&source) {
+            out.push(json!({ "path": rel, "kind": "script", "line": l.line, "column": l.column, "message": l.message }));
+        }
+    }
+    out
+}
+
+/// `editor.code_errors`: the shaders and scripts with an error, and scripts'
+/// lint warnings.
 pub fn m_code_errors(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
     let errors: Vec<Value> = world
         .get_resource::<CodeErrors>()
@@ -191,7 +218,12 @@ pub fn m_code_errors(world: &mut World, _params: Option<Value>) -> Result<Value,
                 .collect()
         })
         .unwrap_or_default();
-    Ok(json!({ "count": errors.len(), "errors": errors }))
+    let warnings = world
+        .get_resource::<crate::state::EditorState>()
+        .and_then(|st| st.mode.assets_dir())
+        .map(|assets| script_warnings(&assets))
+        .unwrap_or_default();
+    Ok(json!({ "count": errors.len(), "errors": errors, "warnings": warnings }))
 }
 
 #[cfg(test)]

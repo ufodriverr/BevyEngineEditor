@@ -295,6 +295,12 @@ tests (`cargo test --workspace`) and the API smoke test
   capture_kit_scripted uses it: HP / stamina / EXP bars, and the target
   readout floats over the aimed creature instead of overlapping the top
   row.
+- Script lint (`editor_runtime::script_lint`) for Rhai mistakes that
+  compile: a `\n` in a backtick string (shown as two characters; the arena
+  had ten) and code outside a `fn` (never runs). The Code tab marks the
+  line as you type, the Console warns when a script compiles, and
+  `editor.code_errors` returns `warnings` without playing. A test keeps the
+  template, sample and game scripts clean.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

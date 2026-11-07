@@ -309,8 +309,17 @@ pub fn m_read_source(world: &mut World, params: Option<Value>) -> Result<Value, 
     }
     let context = p(&params, "context").and_then(|v| v.as_u64()).unwrap_or(20).min(400) as usize;
     let index = index(world)?;
-    let resolved = index
-        .resolve_path(&path)
+    // Assets-relative first ("scripts/door.rhai", as editor.code_errors and the
+    // Assets tab name files), which also finds a file written since the index
+    // last looked.
+    let in_assets = world
+        .resource::<crate::state::EditorState>()
+        .mode
+        .assets_dir()
+        .map(|a| a.join(path.trim().trim_start_matches(['/', '\\'])))
+        .filter(|p| p.is_file());
+    let resolved = in_assets
+        .or_else(|| index.resolve_path(&path))
         .ok_or_else(|| format!("'{path}' not found in the indexed folders (or the name is ambiguous); use editor.find_symbol to get paths"))?;
     if !resolved.is_file() {
         return Err(format!("{} does not exist any more (the index catches up within seconds)", resolved.display()));
