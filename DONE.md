@@ -494,6 +494,18 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Post-processing components (Add Component ▸ Post-processing, like Unity's
+  stack): `ColorAdjustments` (exposure, contrast, saturation, hue, white
+  balance; written into Bevy's `ColorGrading`, with HDR turned on while
+  hue / white balance / contrast need Bevy's tonemapping pass and given back
+  on removal) and Bevy's own `Vignette`, `ChromaticAberration`,
+  `DepthOfField`, `MotionBlur`, `Fxaa`, `Smaa`, `ContrastAdaptiveSharpening`
+  as scene components; `PostProcessShader` moved to the same category.
+  Checked live: each renders in the Game view without errors, a scene with
+  them saves and loads. The API's JSON now writes floats JSON can't hold as
+  "inf" / "-inf" / "NaN" and reads them back (`reflect_json`'s processors,
+  used by every JSON path: API, multi-edit, scripts); `DepthOfField` could
+  not be added through the API before (its `max_depth` is infinite).
 - The Scene view keeps the scene's sky (its `Environment`) when game code
   sets `ClearColor` (Breakout's light grey shows only in the Game view), and
   game cameras no longer render under the Scene view during Play: they

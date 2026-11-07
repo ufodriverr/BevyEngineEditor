@@ -8,11 +8,117 @@
 //! reflected type instead: structs merge field by field, enums merge the
 //! payload of the same variant or switch variant, `Option`s accept `null`, and
 //! `Color` fields also accept "#rrggbb", CSS names and [r, g, b(, a)].
+//!
+//! Values cross into JSON with [`JsonSerializeProcessor`] and back with
+//! [`JsonDeserializeProcessor`]: floats JSON can't hold are words, asset
+//! handles their paths.
 
+use std::any::TypeId;
+
+use bevy::asset::{HandleDeserializeProcessor, HandleSerializeProcessor};
 use bevy::prelude::*;
-use bevy::reflect::TypeInfo;
 use bevy::reflect::enums::VariantInfo;
+use bevy::reflect::serde::{ReflectDeserializerProcessor, ReflectSerializerProcessor};
+use bevy::reflect::{PartialReflect, TypeInfo, TypeRegistration, TypeRegistry};
 use serde_json::{Map, Value, json};
+
+/// How a float JSON can't hold is written: "inf", "-inf" or "NaN".
+fn float_word(f: f64) -> &'static str {
+    if f.is_nan() {
+        "NaN"
+    } else if f > 0.0 {
+        "inf"
+    } else {
+        "-inf"
+    }
+}
+
+/// Writes reflected values as the editor's JSON (the API, scripts). A float
+/// JSON can't hold (Bevy's `DepthOfField::max_depth` is infinite by default)
+/// becomes "inf" / "-inf" / "NaN": serde_json would write `null`, which
+/// can't be read back as a number, so such a component could not be added
+/// or set through the API. With `handles`, asset handles are written as
+/// their paths (Bevy's processor).
+pub struct JsonSerializeProcessor {
+    pub handles: Option<HandleSerializeProcessor>,
+}
+
+impl ReflectSerializerProcessor for JsonSerializeProcessor {
+    fn try_serialize<S>(&self, value: &dyn PartialReflect, registry: &TypeRegistry, serializer: S) -> Result<Result<S::Ok, S>, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let float = value.try_downcast_ref::<f32>().map(|f| *f as f64).or_else(|| value.try_downcast_ref::<f64>().copied());
+        if let Some(f) = float.filter(|f| !f.is_finite()) {
+            return Ok(Ok(serializer.serialize_str(float_word(f))?));
+        }
+        match &self.handles {
+            Some(h) => h.try_serialize(value, registry, serializer),
+            None => Ok(Err(serializer)),
+        }
+    }
+}
+
+/// Reads the editor's JSON: floats also as "inf" / "-inf" / "NaN"
+/// (any case, "infinity" too); with `handles`, asset paths are loaded.
+pub struct JsonDeserializeProcessor<'a> {
+    pub handles: Option<HandleDeserializeProcessor<'a>>,
+}
+
+impl ReflectDeserializerProcessor for JsonDeserializeProcessor<'_> {
+    fn try_deserialize<'de, D>(
+        &mut self,
+        registration: &TypeRegistration,
+        registry: &TypeRegistry,
+        deserializer: D,
+    ) -> Result<Result<Box<dyn PartialReflect>, D>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let t = registration.type_id();
+        if t == TypeId::of::<f32>() {
+            return Ok(Ok(Box::new(deserializer.deserialize_any(FloatVisitor)? as f32)));
+        }
+        if t == TypeId::of::<f64>() {
+            return Ok(Ok(Box::new(deserializer.deserialize_any(FloatVisitor)?)));
+        }
+        match &mut self.handles {
+            Some(h) => h.try_deserialize(registration, registry, deserializer),
+            None => Ok(Err(deserializer)),
+        }
+    }
+}
+
+struct FloatVisitor;
+
+impl serde::de::Visitor<'_> for FloatVisitor {
+    type Value = f64;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a number, or \"inf\", \"-inf\" or \"NaN\"")
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<f64, E> {
+        Ok(v)
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<f64, E> {
+        Ok(v as f64)
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<f64, E> {
+        Ok(v as f64)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<f64, E> {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "inf" | "+inf" | "infinity" | "+infinity" => Ok(f64::INFINITY),
+            "-inf" | "-infinity" => Ok(f64::NEG_INFINITY),
+            "nan" => Ok(f64::NAN),
+            _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
+        }
+    }
+}
 
 pub const COLOR_PATH: &str = "bevy_color::color::Color";
 
@@ -456,6 +562,37 @@ mod tests {
         let back = <bevy::camera::Viewport as bevy::reflect::FromReflect>::from_reflect(back.as_ref()).unwrap();
         assert_eq!(back.depth, 0.0..1.0);
         assert_eq!(back.physical_size, UVec2::new(640, 360));
+    }
+
+    #[test]
+    fn floats_json_cant_hold_round_trip_as_words() {
+        use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+        use serde::de::DeserializeSeed;
+        #[derive(Reflect, Debug, PartialEq)]
+        struct Lens {
+            max_depth: f32,
+            near: f64,
+            focus: f32,
+            whole: f32,
+        }
+        let mut registry = TypeRegistry::default();
+        registry.register::<Lens>();
+        let lens = Lens { max_depth: f32::INFINITY, near: f64::NEG_INFINITY, focus: 2.5, whole: 3.0 };
+        let processor = JsonSerializeProcessor { handles: None };
+        let json = serde_json::to_value(TypedReflectSerializer::with_processor(&lens, &registry, &processor)).unwrap();
+        assert_eq!(json, json!({ "max_depth": "inf", "near": "-inf", "focus": 2.5, "whole": 3.0 }));
+        // Back, also from the other spellings and a whole number.
+        let reg = registry.get(TypeId::of::<Lens>()).unwrap();
+        let read = |v: &Value| {
+            let mut p = JsonDeserializeProcessor { handles: None };
+            let b = TypedReflectDeserializer::with_processor(reg, &registry, &mut p).deserialize(v).map_err(|e| e.to_string())?;
+            Ok::<_, String>(<Lens as FromReflect>::from_reflect(b.as_ref()).unwrap())
+        };
+        assert_eq!(read(&json).unwrap(), lens);
+        let other = read(&json!({ "max_depth": "Infinity", "near": 1, "focus": "NaN", "whole": 3 })).unwrap();
+        assert!(other.max_depth.is_infinite() && other.focus.is_nan() && other.near == 1.0);
+        let err = read(&json!({ "max_depth": "far", "near": 0, "focus": 0, "whole": 0 })).unwrap_err();
+        assert!(err.contains("\"inf\""), "{err}");
     }
 
     #[test]

@@ -41,6 +41,13 @@ pub struct CameraEffects {
     pub editor_camera: bool,
 }
 
+impl CameraEffects {
+    /// HDR is on when asked for, and for bloom.
+    pub fn wants_hdr(&self) -> bool {
+        self.hdr || self.bloom_intensity > 0.0
+    }
+}
+
 impl Default for CameraEffects {
     fn default() -> Self {
         Self {
@@ -187,7 +194,7 @@ fn apply_camera_effects(mut commands: Commands, q: Query<(Entity, &CameraEffects
     for (entity, fx) in &q {
         let mut ec = commands.entity(entity);
         let bloom = fx.bloom_intensity > 0.0;
-        if fx.hdr || bloom {
+        if fx.wants_hdr() {
             ec.insert(Hdr);
         } else {
             ec.remove::<Hdr>();

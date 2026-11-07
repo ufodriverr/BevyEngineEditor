@@ -171,6 +171,45 @@ Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.
 
 Becomes Bevy's `Hdr`, `Bloom`, `Tonemapping`, `Exposure`, `Msaa` and `DistanceFog`.
 
+## Post-processing
+
+Unity's post-processing stack, on a camera (Add Component ▸ Post-processing).
+They act in the Game view while editing too; the Scene view is drawn
+without them. Defined in `crates/gameplay/src/post_fx.rs`.
+
+### ColorAdjustments — `editor_gameplay::post_fx::ColorAdjustments`
+Unity's Color Adjustments and White Balance, written into Bevy's
+`ColorGrading` (every 3D camera has one; removing this puts it back to
+neutral). Hue, white balance and contrast are applied only in Bevy's HDR
+tonemapping pass, so the camera gets `Hdr` while they are used (and loses it
+again on removal, unless `CameraEffects` wants it).
+
+| Field | Neutral | Meaning |
+|-------|---------|---------|
+| `exposure` | 0 | Brightness change in stops: +1 = twice as bright. |
+| `contrast` | 1 | 0.5 = flat, 1.5 = punchy. |
+| `saturation` | 1 | 0 = black and white, 1.5 = vivid. |
+| `hue_shift` | 0 | Turns every color around the color wheel, in degrees. |
+| `temperature` | 0 | Below 0 cooler, above 0 warmer; about -0.1 .. 0.1. |
+| `tint` | 0 | Below 0 greener, above 0 more magenta; about -0.1 .. 0.1. |
+
+### Bevy's own effects
+Offered as they are (their fields are Bevy's, documented on docs.rs):
+
+| Component | Look |
+|-----------|------|
+| `Vignette` | darker (or colored) edges |
+| `ChromaticAberration` | color fringes toward the edges |
+| `DepthOfField` | blur away from `focal_distance` (Gaussian or Bokeh) |
+| `MotionBlur` | blur along the camera's and objects' motion (adds a motion-vector prepass) |
+| `Fxaa`, `Smaa` | screen-space anti-aliasing (with SMAA, set `CameraEffects.msaa` to `Off`) |
+| `ContrastAdaptiveSharpening` | sharpens the image |
+
+A custom effect in WGSL is a `PostProcessShader` (docs/SHADERS.md).
+Through the API, a float JSON can't hold is written as "inf" / "-inf" /
+"NaN" (`DepthOfField.max_depth` is "inf" by default) and read back the same
+way.
+
 ## Light
 
 Bevy's own light components, edited directly: `DirectionalLight`
