@@ -1037,6 +1037,31 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("code_errors", err_of("shaders/waves.wgsl") is None, "a vertex-stage shader compiles")
         finally:
             call("delete", {"entity": plane})
+        # Full-screen effects on the game camera (drawn while the Game view shows it): the samples
+        # compile, and a broken one is listed on its line like an object shader.
+        cam = call("find", {"component": "GameCamera"})[0]["id"]
+        rel = "shaders/post/_smoke_err.wgsl"
+        path = os.path.join(assets_dir, "shaders", "post", "_smoke_err.wgsl")
+        call("set_view", {"view": "game"})
+        try:
+            call("add_component", {"entity": cam, "component": "PostProcessShader", "value": {"shader": "shaders/post/vignette.wgsl"}})
+            for s in ("vignette", "pixelate", "crt"):
+                call("set_component", {"entity": cam, "component": "PostProcessShader", "value": {"shader": f"shaders/post/{s}.wgsl"}})
+                time.sleep(1.5)
+                ok("code_errors", err_of(f"shaders/post/{s}.wgsl") is None, f"the {s} effect compiles")
+            good = open(os.path.join(assets_dir, "shaders", "post", "pixelate.wgsl"), encoding="utf-8").read()
+            cut = good.index(";", good.index("@fragment"))
+            with open(path, "w", newline="\n", encoding="utf-8") as f:
+                f.write(good[:cut] + good[cut + 1:])
+            call("set_component", {"entity": cam, "component": "PostProcessShader", "value": {"shader": rel}})
+            ok("code_errors", wait_for(lambda: err_of(rel) is not None, 8), "a broken effect is listed")
+            e = err_of(rel) or {}
+            ok("code_errors", e.get("kind") == "shader" and e.get("line") == good[:cut].count("\n") + 2, f"effect error line {e.get('line')}: {e.get('message')}")
+        finally:
+            call("remove_component", {"entity": cam, "component": "PostProcessShader"})
+            call("set_view", {"view": "scene"})
+            if os.path.exists(path):
+                os.remove(path)
         # A script with a runtime error on line 3.
         rel = "scripts/_smoke_err.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_err.rhai")

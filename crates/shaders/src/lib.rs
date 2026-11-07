@@ -45,6 +45,9 @@ use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{GltfModel, MaterialSpec, MeshPrimitive, ReflectNamedFields, RuntimeSystems, UsesCustomMaterial};
 
 pub mod docs;
+pub mod post_process;
+
+pub use post_process::PostProcessShader;
 
 /// The text of a new, commented shader file (used by the editor's "New shader…").
 pub const SHADER_TEMPLATE: &str = include_str!("template.wgsl");
@@ -246,6 +249,7 @@ impl Plugin for ShadersPlugin {
             missing: load_embedded_asset!(app, "missing.wgsl"),
         };
 
+        post_process::build(app);
         app.add_plugins(MaterialPlugin::<CustomShaderMaterial>::default())
             .insert_resource(builtin)
             .init_resource::<docs::ShaderDocs>()

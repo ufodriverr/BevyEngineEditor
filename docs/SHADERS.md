@@ -156,6 +156,62 @@ it expects and what every param does.
 | `water.wgsl` | scrolling ripples, foam, sun glints (for a Plane) | roughness 0.1, `transparent` + color alpha 0.85 |
 | `waves.wgsl` | the surface really moves (a **vertex** stage), lit along the slopes, light crests | a Plane; `cast_shadows` off, roughness 0.15 |
 
+## Full-screen effects (PostProcessShader)
+
+A `PostProcessShader` component on a camera runs a WGSL file over everything
+that camera rendered: Unity's full-screen pass / custom post-process. It works
+on 2D and 3D cameras (the scene's game camera, or a game's own), in the Game
+view and in the packaged game, and reloads when the file is saved.
+
+| Field | Type | In the shader | Meaning |
+|---|---|---|---|
+| `shader` | String | | WGSL file relative to `assets/`. Empty = no effect. |
+| `color` | Color | `effect.color` | A color for the effect (vignette edge, tint…). Default black. |
+| `params` | Vec4 | `effect.params` | Four free numbers; 1.0 = the shader's tuned default. |
+| `extra_params` | Vec4 | `effect.extra_params` | Four more, 0 by default. |
+| `intensity` | f32 | `effect.intensity`, `finish()` | 0 = off .. 1 = full: blends the result with the original. |
+
+The shader imports the `editor::post_process` prelude: `screen(uv)` (what the
+camera drew, linear color, before tonemapping), `pixel()` (one screen pixel
+in uv units), `time()`, `effect.resolution` (the view's size in physical
+pixels) and `finish(uv, result)` (blends by `intensity`):
+
+```wgsl
+// Grayscale.
+//   params.x  amount   (default 1)
+#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+#import editor::post_process::{effect, screen, finish}
+
+@fragment
+fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let c = screen(in.uv);
+    let gray = vec3(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)));
+    return finish(in.uv, vec4(mix(c.rgb, gray, effect.params.x), c.a));
+}
+```
+
+The header's `params.x  amount` lines become named rows in the Inspector, as
+for object shaders. Errors are listed in `editor.code_errors` and marked on
+their line in the Code tab. Samples in `sample_project/assets/shaders/post/`:
+
+| File | Look | Params |
+|---|---|---|
+| `vignette.wgsl` | the edges fade to `color` | strength, size, softness |
+| `pixelate.wgsl` | big square pixels | pixel size (1 = 6 screen pixels) |
+| `crt.wgsl` | scanlines and color fringes, drifting | scanlines, color fringe, scroll speed |
+
+```sh
+bevy-editor-mcp call add_component '{"entity": "Main Camera", "component": "PostProcessShader",
+  "value": {"shader": "shaders/post/vignette.wgsl", "params": [1.5, 1.2, 1, 1]}}'
+```
+
+How it works (`crates/shaders/src/post_process.rs`): a PostUpdate system keeps
+the shader handle and the uniform data (with the time and view size) on the
+camera; Bevy extracts them; the render world queues one pipeline per
+(shader, target format) and runs a full-screen pass in the 2D and 3D render
+schedules' post-process set, before tonemapping, like Bevy's
+`FullscreenMaterial` but with the shader chosen per camera.
+
 ## Moving vertices (vertex stage)
 
 A shader file can also have a vertex entry point: a function marked `@vertex`
