@@ -465,7 +465,7 @@ fn resolve(world: &mut World, target: &Target2) -> Option<Entity> {
 }
 
 /// Show a file in the Assets panel: its folder, highlighted for a moment.
-fn ping_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
+pub(crate) fn ping_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
     let Some(root) = world.resource::<crate::state::EditorState>().mode.assets_dir() else { return };
     if !root.join(path).is_file() {
         crate::state::set_status(world, format!("{path} is not in the assets folder"));
