@@ -123,19 +123,20 @@ this binary, the game's player binary, this build's profile). Then:
   per pixel shows the same area in the Game view as in the game's window, at
   any Game view size. A game whose cameras are all 2D opens in the 2D Scene
   view, where its sprites can be clicked, moved and framed.
-- **The window is the Game view**, as Unity's `Screen` is. While the game's
-  `Update` (and `FixedUpdate`, state transitions) runs, its `Window` has the
-  Game view's size and the cursor is relative to the view's corner (`None`
-  outside it), and its cameras' viewports start at the corner. So a UI
-  scaled from the window height (`UiScale = height / 1080`), a tooltip at
-  the cursor, a nameplate at `Camera::world_to_viewport` and a world bounded
-  by `window.size()` work as in the game's own window, and
-  `viewport_to_world(cursor)` still aims right. A cursor warp lands on the
-  same spot of the Game view; resizing the window does nothing in the
-  editor. Systems in `Startup`, `PostUpdate` and `Last` still see the editor
-  window. A 2D camera shows the project window's area (see above) while
-  `window.size()` is the Game view's pixels, so code that maps window pixels
-  1:1 to world units works in a smaller area than in the game.
+- **The Game view is the game's window, scaled**, as Unity's Game view at
+  a fixed resolution: the project's window height (`project.ron`; or the
+  aspect menu's fixed resolution) at the view's aspect, scaled to fit. The
+  game's UI is laid out for that window, so it looks as the player will see
+  it at any view size. While the game's `Update` (and `FixedUpdate`, state
+  transitions) runs, its `Window` is that window (720 high for a 1280x720
+  project) and the cursor is in its pixels, relative to the view's corner
+  (`None` outside it). So a UI scaled from the window height
+  (`UiScale = height / 1080`), a tooltip at the cursor, a nameplate at
+  `Camera::world_to_viewport` and a world bounded by `window.size()` work as
+  in the game's own window, and `viewport_to_world(cursor)` still aims
+  right. A cursor warp lands on the same spot of the Game view; resizing the
+  window does nothing in the editor. Systems in `Startup`, `PostUpdate` and
+  `Last` still see the editor window.
 
 ## Porting checklist
 
