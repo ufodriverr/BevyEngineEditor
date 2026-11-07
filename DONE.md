@@ -542,7 +542,11 @@ tests (`cargo test --workspace`) and the API smoke test
     editor.ui_layout lists every UI rectangle on screen. The Inspector's
     Rect Transform card (Pos / Width or Left / Right / Top / Bottom, anchors,
     pivot, Unity's anchor presets with Shift / Alt; edits keep the rect in
-    place); no 3D gizmo on UI objects. Checked live.
+    place); no 3D gizmo on UI objects. Editing UI in the Game view while
+    not playing (ui/ui_edit.rs): click selects the topmost, drag moves,
+    eight handles resize, whole canvas pixels, one undo step per drag.
+    Inspector object fields no longer slide sideways (they sized themselves
+    from last frame's grid column, which they widened). Checked live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

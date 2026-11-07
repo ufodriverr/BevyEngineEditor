@@ -63,7 +63,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider and
   layout groups, saved as scene objects and shown in the Game view while
   editing; scripts get `on_click()` / `on_value_changed(value)`.
-  `editor.ui_layout` gives every UI object's rectangle on screen.
+  `editor.ui_layout` gives every UI object's rectangle on screen. The
+  Inspector shows Unity's Rect Transform card with anchor presets; in the
+  Game view a click selects a UI object, dragging moves it and its handles
+  resize it.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
   Project window: image thumbnails (decoded at 128 px on a background thread),
   a shaded ball per material that follows live edits, and icons for the rest;

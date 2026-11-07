@@ -19,6 +19,7 @@ pub mod project_settings_tab;
 mod profiler;
 mod quick_search;
 pub mod widgets;
+mod ui_edit;
 mod viewport;
 pub mod world_panels;
 
@@ -135,6 +136,8 @@ pub struct EditorUiState {
     /// What the game's plugins add to the Create menu (GameObject ▸ UI…),
     /// copied once at start-up by [`adopt_create_items`].
     pub create_items: Vec<editor_runtime::create_menu::CreateMenuItem>,
+    /// A UI object being moved or resized in the Game view.
+    pub(crate) ui_drag: Option<ui_edit::UiDrag>,
     /// The Project Settings tab's state (category, an edit with a problem).
     pub project_settings: project_settings_tab::ProjectSettingsTab,
     pub profiler_passes: Vec<crate::profiler::RenderPassTiming>,
@@ -176,6 +179,7 @@ impl EditorUiState {
             profiler_stats: Default::default(),
             picker: None,
             create_items: Vec::new(),
+            ui_drag: None,
             project_settings: Default::default(),
             profiler_passes: Vec::new(),
             profiler_passes_time: -1.0,

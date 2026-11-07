@@ -36,9 +36,9 @@ HUD components, games' own bevy_ui code runs and is clickable.
 - ☐ Input Field, Scroll View, Dropdown; a world-space canvas.
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
-- ☐ Editing UI in the Scene view: a 2D UI mode showing the canvas at the
-  Game view's resolution, select / drag / resize with the Rect tool (T),
-  snapping to siblings, the UI objects in the Hierarchy like any object.
+- ◐ Editing UI in the Game view: select / move / resize with handles
+  (done, ui/ui_edit.rs); to do: snapping to the parent's edges and centre
+  and to siblings, rotating, a canvas outline.
 - ☐ Events without code: a Button's On Click list in the Inspector (call a
   script function, show / hide an object, load a scene), plus script
   callbacks (`on_click`, `on_value_changed`).
@@ -131,6 +131,8 @@ Found while playing and profiling the games (2026-11-07):
   moves slower or faster than the pointer in the editor. UiSlider maps
   positions instead; a general fix would scale `Pointer<Drag>` distances
   for game cameras.
+- The Inspector shows field names as written in code (`normal_color`);
+  Unity shows "Normal Color" (ObjectNames.NicifyVariableName).
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
 
