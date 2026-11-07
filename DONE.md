@@ -332,6 +332,16 @@ tests (`cargo test --workspace`) and the API smoke test
   Kit's HUD scale (0.83 -> 0.48, from the view), nameplates and tooltips now
   sit where they do in its own window; Game Menu clicks and Loading Screen
   are unchanged.
+- The Game view shows the game's window scaled (Unity's fixed-resolution
+  Game view): the project's window height at the view's aspect. The game's
+  `Window` reports it with a scale factor and the game cameras' targets get
+  the same scale for its code and for bevy_ui's layout, so Game Menu's
+  fixed-pixel menu has the proportions of its 1280x720 window (it was 1.4x
+  too big) and 2D bounds from `window.size()` match the 2D camera.
+- `editor.ui_find` lists the game's own Bevy UI in the Game view
+  (`game_button`, named by the text under it, and `game_text`), so
+  `ui_click {target: "Settings"}` plays a game's menus by their text; smoke
+  checks a script's HUD text.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

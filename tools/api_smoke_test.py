@@ -1126,7 +1126,18 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 ok("find", owner == obj, f"HudRoot.owner is the HUD object ({owner} vs {obj})")
             names = [r["name"] for r in call("find", {"name": "SmokeHud"})]
             ok("find", "SmokeHud (HUD)" in names, f"UI nodes are scene objects (Hierarchy, find): {names}")
+            # The game's UI in the Game view is listed by ui_find (and so is
+            # a target for ui_click).
+            call("set_view", {"view": "game"})
+
+            def game_texts():
+                try:
+                    return [w for w in call("ui_find", {"text": "set in start"})["widgets"] if w["role"] == "game_text"]
+                except Exception:
+                    return []
+            ok("ui_find", wait_for(lambda: bool(game_texts()), 5), f"ui_find lists the game's HUD text: {game_texts()}")
         finally:
+            call("set_view", {"view": "scene"})
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")
             call("delete", {"entity": obj})
