@@ -1,4 +1,4 @@
-//! Creature stats, elements and damage. The numbers live in content/rules.ron.
+//! Creature stats, elements and damage. The numbers live in assets/content/rules.ron.
 
 use serde::{Deserialize, Serialize};
 

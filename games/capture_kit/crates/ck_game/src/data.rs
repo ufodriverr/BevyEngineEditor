@@ -1,4 +1,4 @@
-//! The game content (`content/*.ron`, docs/CONTENT.md) as a Bevy resource.
+//! The game content (`assets/content/*.ron`, docs/CONTENT.md) as a Bevy resource.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use ck_core::data::{GameData, Rules};
 
 use crate::tuning::MoveTuning;
 
-/// The job ids of content/jobs.ron, in display order (UI columns and task words).
+/// The job ids of assets/content/jobs.ron, in display order (UI columns and task words).
 pub const JOBS: [&str; 12] = ["kindle", "water", "plant", "power", "craft", "gather", "chop", "mine", "brew", "chill", "haul", "ranch"];
 
 #[derive(Resource, Debug, Clone)]

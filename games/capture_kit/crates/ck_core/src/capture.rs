@@ -1,4 +1,4 @@
-//! Capture chance (content/rules.ron explains the knobs):
+//! Capture chance (assets/content/rules.ron explains the knobs):
 //!   hp_factor    = 1 - capture_hp_weight x (hp / max hp)
 //!   level_factor = clamp((orb level - creature level + window) / (2 x window), 0, 1)
 //!   chance       = hp_factor x level_factor x species catch_rate x (1 + status bonus) [x back bonus], 0..1

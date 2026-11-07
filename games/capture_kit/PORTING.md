@@ -40,6 +40,8 @@ workspace.
 | "Quit Game" in its menu would have closed the editor | a game quitting while playing stops Play |
 | The Inspector showed its components by name only | every component and resource derives `Reflect` (+ `#[reflect(Component)]` / `#[reflect(Resource)]`; the field types too, ck_core's behind its `reflect` feature); Bevy's auto-registration does the rest. Health, Stamina, Brain, Inventory… are live-editable while playing and Stop puts them back |
 | Stop serialized the objects the game spawned while playing, only to despawn them (and warned about their run-time material handles) | the partial restore despawns objects the target scene doesn't have first |
+| The packaged game crashed at start: the player loaded its startup scene in `Startup`, which cleared the world the game had just built | the player loads it in `PostStartup` after that world is marked `GameSpawned`, like the editor |
+| The packaged game found its `content/` tables only through its source folder | `content/` moved to `assets/content/`: packaged with the assets, listed in the Assets tab, editable in the Code tab |
 
 ## Still to do
 
@@ -47,10 +49,5 @@ workspace.
   `Step::setup` (a function pointer, `#[reflect(ignore)]`).
 - An object the game despawns while playing (a harvested node) comes back on
   Stop without its avian body and collider.
-- Build Game packages `capture-kit`, but the game finds `content/` through
-  its source folder (`CARGO_MANIFEST_DIR`), so the package only runs on this
-  machine until `content/` moves into `assets/`.
-- `content/` (creatures, items, recipes as RON) sits next to `assets/`; moving
-  it into `assets/content` would show it in the editor's Assets tab.
 - Turn parts of the code-built world into editor scenes / prefabs (the
   importer, `editor.import_project`, can capture them).
