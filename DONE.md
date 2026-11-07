@@ -308,6 +308,14 @@ tests (`cargo test --workspace`) and the API smoke test
   UI root, `owner` = the HUD object), `HudFollow` and `HudUi<T>` are
   reflected, and `editor.find` with a component (or `all: true`, like the
   Hierarchy's All) includes entities without a Transform.
+- Port #4: Bevy's `game_menu` (games/game_menu). It found three gaps:
+  synthetic clicks never reached a game's bevy_ui buttons (bevy_picking
+  reads `WindowEvent`s, `Interaction` reads the `Window` cursor; synthetic
+  input now provides both without moving the OS cursor); start-up UI lost
+  its `DespawnOnExit` on Stop (state-scoped markers over a game's state are
+  game data now); and Bevy's despawn-on-exit (which allows `Disabled`)
+  despawned the editor's Play backups (`PlayBackup` is a disabling
+  component of its own).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
