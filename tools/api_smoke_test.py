@@ -1179,6 +1179,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         names = [p["phase"] for p in r["phases"]]
         ok("profiler", "Update" in names and "PostUpdate" in names, f"phases {names}")
         ok("profiler", r["world"]["entities"] > 0, "world stats")
+        sh = r.get("shadows") or {}
+        ok("profiler", sh.get("shadow_maps", -1) >= 6 * sh.get("point_lights", 0) + sh.get("spot_lights", 0) + sh.get("directional_lights", 0),
+           f"shadow maps counted: {sh}")
     step("profiler", profiler)
 
     def code_navigation():

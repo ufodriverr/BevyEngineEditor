@@ -157,6 +157,40 @@ pub struct RenderPassTiming {
 
 /// Render passes sorted by GPU time (falls back to CPU time when the GPU has
 /// no timestamp queries). Paths look like `render/<pass>/elapsed_gpu`.
+/// The game's lights that render shadow maps, and how many maps a frame
+/// renders for them: a point light 6 (a cube), a spot light 1, a directional
+/// light one per cascade (per camera). Often the biggest render cost of a lit
+/// scene; the Profiler tab and `editor.profiler` show it.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ShadowCasters {
+    pub point: usize,
+    pub spot: usize,
+    pub directional: usize,
+    /// Shadow maps per frame (directional cascades counted once).
+    pub maps: usize,
+}
+
+pub fn shadow_casters(world: &mut World) -> ShadowCasters {
+    use editor_runtime::EditorOnly;
+    let visible = |v: Option<&InheritedVisibility>| v.is_none_or(|v| v.get());
+    let mut s = ShadowCasters::default();
+    let mut q = world.query_filtered::<(&PointLight, Option<&InheritedVisibility>), Without<EditorOnly>>();
+    s.point = q.iter(world).filter(|(l, v)| l.shadow_maps_enabled && visible(*v)).count();
+    let mut q = world.query_filtered::<(&SpotLight, Option<&InheritedVisibility>), Without<EditorOnly>>();
+    s.spot = q.iter(world).filter(|(l, v)| l.shadow_maps_enabled && visible(*v)).count();
+    let mut cascades = 0;
+    let mut q = world.query_filtered::<
+        (&DirectionalLight, Option<&bevy::light::CascadeShadowConfig>, Option<&InheritedVisibility>),
+        Without<EditorOnly>,
+    >();
+    for (_, c, _) in q.iter(world).filter(|(l, _, v)| l.shadow_maps_enabled && visible(*v)) {
+        s.directional += 1;
+        cascades += c.map_or(1, |c| c.bounds.len().max(1));
+    }
+    s.maps = s.point * 6 + s.spot + cascades;
+    s
+}
+
 pub fn render_pass_timings(world: &World) -> Vec<RenderPassTiming> {
     let Some(store) = world.get_resource::<bevy::diagnostic::DiagnosticsStore>() else { return Vec::new() };
     let mut map: std::collections::BTreeMap<String, RenderPassTiming> = std::collections::BTreeMap::new();

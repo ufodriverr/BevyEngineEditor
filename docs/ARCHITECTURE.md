@@ -393,6 +393,11 @@ functions and runs the hooked one only while breakpoints are set.
   Each script's variables move into the snapshot and back (no per-frame deep
   copy), the per-frame maps use Bevy's foldhash `HashMap`, and only objects a
   script changed are written back.
+* Shadow maps: the Profiler counts the game's shadow-casting lights and the
+  maps they render a frame (`profiler::shadow_casters`): 6 per point light,
+  1 per spot light, one per cascade of a directional light. The arena's 7
+  torches with shadows make 42 of its 46; it is the first thing to check
+  when a lit scene renders slowly.
 * A profile taken while the editor is in the background is distorted:
   Windows throttles its frames to ~4 FPS, so `prepare_windows` shows the wait,
   and the fixed-step systems (physics, `mark_dirty_trees`) run ~16 catch-up

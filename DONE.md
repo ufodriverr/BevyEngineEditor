@@ -301,6 +301,9 @@ tests (`cargo test --workspace`) and the API smoke test
   line as you type, the Console warns when a script compiles, and
   `editor.code_errors` returns `warnings` without playing. A test keeps the
   template, sample and game scripts clean.
+- Profiler: shadow maps per frame and the lights that cast them (Profiler
+  tab, `editor.profiler` `shadows`). The arena renders 46: 7 point lights
+  at 6 each plus 4 cascades, about what Bevy's shadow pass ran (44).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

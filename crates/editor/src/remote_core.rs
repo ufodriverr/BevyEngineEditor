@@ -347,6 +347,7 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
     let meshes = world.get_resource::<Assets<Mesh>>().map_or(0, |a| a.len());
     let materials = world.get_resource::<Assets<StandardMaterial>>().map_or(0, |a| a.len());
     let images = world.get_resource::<Assets<Image>>().map_or(0, |a| a.len());
+    let shadows = crate::profiler::shadow_casters(world);
     let p = world.get_resource::<crate::profiler::FrameProfiler>().ok_or("profiler not installed")?;
     let (avg, max, low) = p.frame_stats();
     let round = |v: f32| (v * 100.0).round() / 100.0;
@@ -378,6 +379,11 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "debug_build": cfg!(debug_assertions),
         "window_focused": world.query::<&Window>().iter(world).any(|w| w.focused),
         "world": { "entities": entities, "archetypes": archetypes, "meshes": meshes, "standard_materials": materials, "images": images },
+        "shadows": {
+            "point_lights": shadows.point, "spot_lights": shadows.spot, "directional_lights": shadows.directional,
+            "shadow_maps": shadows.maps,
+            "meaning": "lights that render shadow maps; a point light renders 6 a frame, a spot light 1, a directional light one per cascade (an upper bound: lights out of view skip theirs)",
+        },
         "undo_history": world.get_resource::<crate::history::History>().map(|h| json!({
             "steps": h.undo_count() + h.redo_count(),
             "bytes": h.memory_bytes(),
