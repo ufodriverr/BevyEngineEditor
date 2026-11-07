@@ -29,10 +29,13 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 5. **Loading Screen** (`games/loading_screen`, Bevy's showcase example,
    see its PORTING.md): levels loaded by one-shot systems, glTF loaded
    while playing, two game cameras composited, a render sub-app system.
-6. **2D authoring** (done: `SpriteRenderer`, GameObject ▸ 2D Object, image
+6. **Contributors** (`games/contributors`, Bevy's showcase example, see its
+   PORTING.md): 1000 sprites bouncing off the window bounds, a seeded RNG,
+   `git log` at start-up. No new gaps.
+7. **2D authoring** (done: `SpriteRenderer`, GameObject ▸ 2D Object, image
    drops, the grid behind sprites, sprite sheets + SpriteAnimation, 2D
    physics on sprites).
-7. Fix the gaps the first two script-built games logged
+8. Fix the gaps the first two script-built games logged
    (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md). Done:
    `instantiate`, held keys, children / parent / `child(..)`, `global_set` /
    `global_get`, `mouse_delta` / `lock_cursor`, create_prefab `path`.

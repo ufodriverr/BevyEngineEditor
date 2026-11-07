@@ -342,6 +342,10 @@ tests (`cargo test --workspace`) and the API smoke test
   (`game_button`, named by the text under it, and `game_text`), so
   `ui_click {target: "Settings"}` plays a game's menus by their text; smoke
   checks a script's HUD text.
+- Port #6: Bevy's `contributors` (games/contributors): 1000 bouncing
+  sprites stay inside the game's window bounds in the Game view, Stop puts
+  them all back (and names the RNG it cannot); 5.4 ms main world a frame
+  in the debug build. No new gaps.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

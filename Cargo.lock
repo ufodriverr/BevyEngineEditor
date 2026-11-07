@@ -2547,6 +2547,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "contributors"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "chacha20",
+ "editor_app",
+ "editor_runtime",
+ "player",
+ "rand",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
