@@ -130,6 +130,21 @@ and in the built game.
 | `orthographic` | false | Orthographic projection. |
 | `ortho_height` | 10 | Visible height in world units (orthographic). |
 | `order` | 0 | Render order among cameras. |
+| `two_d` | false | A 2D camera (Bevy's `Camera2d`: draws sprites, always orthographic, looking down -Z). GameObject ▸ 2D Object ▸ Camera 2D makes one sized to the 2D view. |
+
+### SpriteRenderer — `editor_runtime::components::SpriteRenderer`
+A 2D sprite (Unity's Sprite Renderer), drawn as Bevy's `Sprite` by 2D cameras
+(the 2D Scene view and a 2D `GameCamera`). Make one with GameObject ▸ 2D
+Object ▸ Sprite, by dropping an image into the 2D Scene view (at the cursor),
+or `editor.spawn {kind: "sprite", path, color, size}`. Dropping an image on a
+sprite sets its image.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `image` | "" | Image asset path, e.g. `sprites/ship.png` (drop one from the Assets panel). Empty = a plain rectangle. |
+| `color` | white | Tint (the rectangle's colour without an image). |
+| `size` | [0, 0] | Size in world units; [0, 0] = the image's own size in pixels. |
+| `flip_x`, `flip_y` | false | Mirror the image. |
 
 ### CameraEffects — `editor_gameplay::camera_fx::CameraEffects`
 Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.

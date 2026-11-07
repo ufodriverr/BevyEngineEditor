@@ -96,6 +96,13 @@ pub struct PrefabAttachPending;
 #[derive(Component)]
 pub struct PrefabRespawning;
 
+/// Set with [`PrefabRespawning`] when the prefab file changed: Bevy decides in
+/// the same `SpawnScene` run whether to respawn (it doesn't when the instance
+/// was just spawned from the new file), so by `Last` either the instance
+/// spawned or it never will.
+#[derive(Component)]
+pub struct PrefabRespawnCheck;
+
 fn is_removed(removed: &[String], path: &str) -> bool {
     removed.iter().any(|r| r == path || path.strip_prefix(r.as_str()).is_some_and(|rest| rest.starts_with('/')))
 }
@@ -131,6 +138,7 @@ pub fn on_instance_ready(ev: On<WorldInstanceReady>, prefabs: Query<(), With<Pre
     if prefabs.contains(ev.entity)
         && let Ok(mut ec) = commands.get_entity(ev.entity)
     {
+        debug!("prefab instance {} spawned", ev.entity);
         ec.insert(PrefabSpawned);
     }
 }
@@ -345,8 +353,9 @@ fn mark_loaded_added(world: &mut World, state: &mut QueryState<(Entity, Option<&
     }
 }
 
-/// Update: an instance's prefab file was reloaded; Bevy respawns its objects
-/// in `SpawnScene`, so its added objects step aside first.
+/// `SpawnScene`, right before Bevy's spawner (which reads the same events in
+/// the same run): an instance's prefab file was reloaded and Bevy is about to
+/// respawn its objects, so its added objects step aside first.
 pub fn protect_added_on_reload(world: &mut World, mut reader: Local<Option<bevy::ecs::message::MessageCursor<AssetEvent<bevy::world_serialization::DynamicWorld>>>>) {
     let reader = reader.get_or_insert_with(Default::default);
     let modified: Vec<AssetId<bevy::world_serialization::DynamicWorld>> = reader
@@ -366,7 +375,9 @@ pub fn protect_added_on_reload(world: &mut World, mut reader: Local<Option<bevy:
         .map(|(e, _)| e)
         .collect();
     for root in roots {
+        debug!("prefab instance {root}: file modified, waiting for it to respawn (spawned before: {})", world.get::<PrefabBaseline>(root).is_some());
         detach_added(world, root);
+        world.entity_mut(root).insert(PrefabRespawnCheck);
     }
 }
 
@@ -379,6 +390,18 @@ pub fn prefab_override_system(
     mut attach_state: Local<Option<QueryState<(Entity, Option<&ChildOf>), (Changed<PrefabAttach>, Without<PrefabAttachPending>)>>>,
 ) {
     let attach_state = attach_state.get_or_insert_with(|| QueryState::new(world));
+    // 0. A reloaded file Bevy did not respawn from (the instance had just
+    //    spawned from it): nothing is coming, stop waiting.
+    let checked: Vec<(Entity, bool)> =
+        world.query_filtered::<(Entity, Has<PrefabSpawned>), With<PrefabRespawnCheck>>().iter(world).collect();
+    for (root, spawned) in checked {
+        let mut ec = world.entity_mut(root);
+        ec.remove::<PrefabRespawnCheck>();
+        if !spawned {
+            debug!("prefab instance {root}: Bevy kept its objects");
+            ec.remove::<PrefabRespawning>();
+        }
+    }
     mark_loaded_added(world, attach_state);
     let types = component_types(world);
     let registry = world.resource::<AppTypeRegistry>().clone();

@@ -218,11 +218,13 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.spawn",
         help: "Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, \
                torus) get their own StandardMaterial; color sets its base color (or the light color for lights). \
-               kind=model loads a glTF scene from path. environment adds sky/ambient lighting. Returns {id, name}.",
+               kind=model loads a glTF scene from path. environment adds sky/ambient lighting. kind=sprite is a 2D \
+               SpriteRenderer (path = its image, color = its tint, size in world units; drawn by 2D cameras), \
+               camera_2d a 2D game camera. Returns {id, name}.",
         params_schema: schema!({
             "kind": enumeration!("What to spawn.", [
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
-                "directional_light", "point_light", "spot_light", "camera", "environment", "model"
+                "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite"
             ]),
             "name": string!("Entity name (default: derived from kind)."),
             "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),
@@ -230,7 +232,8 @@ pub static METHODS: &[MethodSpec] = &[
             "scale": r#"{"type":["array","number"],"items":{"type":"number"},"description":"[x, y, z], or one number for uniform scale."}"#,
             "parent": entity!("Parent entity (default: scene root)."),
             "color": color!("Base color for meshes, light color for lights."),
-            "path": string!("kind=model only: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'."),
+            "path": string!("kind=model: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'; kind=sprite: its image, e.g. 'sprites/ship.png'."),
+            "size": vec2!("kind=sprite: size in world units [w, h] (default: the image's size in pixels, or a square a fifth of the 2D view)."),
             "select": boolean!("Select the new entity (default true)."),
         }, required: ["kind"]),
         mutates: true,
@@ -246,11 +249,12 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.create_prefab",
-        help: "Save an entity and its children as a prefab file (assets/prefabs/<Name>.scn.ron, a unique name) and \
-               replace it with an instance of that prefab, like dragging it into Unity's Project window. Undoable. \
-               Returns {path, instance: {id, name}}. Place more copies with editor.spawn kind=prefab path=<path>.",
+        help: "Save an entity and its children as a prefab file (path, or assets/prefabs/<Name>.scn.ron with a unique \
+               name) and replace it with an instance of that prefab, like dragging it into Unity's Project window. \
+               Undoable. Returns {path, instance: {id, name}}. Place more copies with editor.spawn kind=prefab path=<path>.",
         params_schema: schema!({
             "entity": entity!("The root of the object tree to turn into a prefab."),
+            "path": string!("File for the prefab, relative to assets/, e.g. 'prefabs/Hero_Warden.scn.ron' (.scn.ron is added when missing; it must not exist yet)."),
         }),
         mutates: true,
     },
@@ -431,7 +435,8 @@ pub static METHODS: &[MethodSpec] = &[
         help: "Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch, two_d, \
                center_2d, height_2d}. In 3D it orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. \
                two_d switches the Scene view to 2D (orthographic, looking down -Z, for sprites), where center and \
-               height (world units shown top to bottom) place it and look_at centres it. Call with no params to read it.",
+               height (world units shown top to bottom) place it and look_at centres it; the 3D-only parameters \
+               (position, pivot, distance, yaw, pitch) switch back to 3D. Call with no params to read it.",
         params_schema: schema!({
             "position": vec3!("Camera position [x, y, z]."),
             "look_at": vec3_or_entity!("Point [x, y, z] or entity to look at (becomes the orbit pivot; in 2D the centre)."),

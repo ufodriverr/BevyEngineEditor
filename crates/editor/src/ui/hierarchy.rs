@@ -479,7 +479,7 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             }
         } else if ui.button("🔷 Save as Prefab").on_hover_text("Save to assets/prefabs and replace with an instance").clicked() {
             s.queue(move |w| {
-                if let Err(err) = crate::prefab_ops::create_prefab(w, e) {
+                if let Err(err) = crate::prefab_ops::create_prefab(w, e, None) {
                     crate::state::set_status(w, err);
                 }
             });

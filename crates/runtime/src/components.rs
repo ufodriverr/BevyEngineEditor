@@ -320,6 +320,30 @@ fn visible_height(mode: &bevy::camera::ScalingMode, resolution: Vec2) -> f32 {
     }
 }
 
+/// A 2D sprite (Unity's Sprite Renderer): becomes Bevy's `Sprite`, which 2D
+/// cameras draw (the 2D Scene view and a 2D game camera).
+#[derive(Component, Reflect, Clone, Debug, PartialEq)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(Transform, Visibility)]
+pub struct SpriteRenderer {
+    /// Asset path of the image, e.g. "sprites/player.png". Empty = a plain
+    /// rectangle of `color`.
+    pub image: String,
+    /// Tint of the image (the rectangle's colour without one).
+    pub color: Color,
+    /// Size in world units; [0, 0] = the image's own size in pixels (1 x 1
+    /// without an image).
+    pub size: Vec2,
+    pub flip_x: bool,
+    pub flip_y: bool,
+}
+
+impl Default for SpriteRenderer {
+    fn default() -> Self {
+        Self { image: String::new(), color: Color::WHITE, size: Vec2::ZERO, flip_x: false, flip_y: false }
+    }
+}
+
 /// Scene-wide settings (background, ambient light). Put one in each scene.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]

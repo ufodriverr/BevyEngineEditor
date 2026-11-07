@@ -130,6 +130,9 @@ impl Plugin for ScriptingPlugin {
 #[derive(Clone, Debug, Default)]
 struct EntityData {
     name: String,
+    /// The parent and the children (ids), for `this.parent`, `this.children`, `this.child(..)`.
+    parent: Option<u64>,
+    children: Vec<u64>,
     transform: Transform,
     world_position: Vec3,
     color: Option<Color>,
@@ -158,6 +161,13 @@ struct Ctx {
     keys_just: Vec<String>,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
+    /// Mouse movement this frame in pixels (zero without the Game view focus).
+    mouse_delta: Vec2,
+    /// `lock_cursor(..)` this frame.
+    cursor_lock: Option<bool>,
+    /// `global_set` values: kept across `load_scene` / `reload_scene`,
+    /// cleared when Play stops.
+    globals: Map,
     time: f64,
     dt: f64,
     rng: u64,
@@ -390,6 +400,41 @@ mod tests {
 mod api_tests {
     use super::*;
     use editor_runtime::script_api::ApiKind;
+
+    #[test]
+    fn scripts_reach_children_parent_and_globals() {
+        let host = ScriptHost::new();
+        {
+            let mut g = lock(&host.ctx);
+            let node = |name: &str, parent: Option<u64>, children: Vec<u64>| EntityData {
+                name: name.into(),
+                parent,
+                children,
+                ..default()
+            };
+            // Body(1) > Arm(2) > Hand(3); Body > Eye(4); Arm > Eye(5) (deeper).
+            g.entities.insert(1, node("Body", None, vec![2, 4]));
+            g.entities.insert(2, node("Arm", Some(1), vec![3, 5]));
+            g.entities.insert(3, node("Hand", Some(2), vec![]));
+            g.entities.insert(4, node("Eye", Some(1), vec![]));
+            g.entities.insert(5, node("Eye", Some(2), vec![]));
+        }
+        let mut scope = Scope::new();
+        scope.push("body", ScriptEntity { id: 1 });
+        scope.push("hand", ScriptEntity { id: 3 });
+        let eval = |scope: &mut Scope, code: &str| host.engine.eval_with_scope::<Dynamic>(scope, code).unwrap().to_string();
+        assert_eq!(eval(&mut scope, "body.child(\"Hand\").name"), "Hand");
+        assert_eq!(eval(&mut scope, "body.child(\"Eye\").id"), "4", "nearest first");
+        assert_eq!(eval(&mut scope, "body.child(\"Arm/Eye\").id"), "5", "a path of child names");
+        assert_eq!(eval(&mut scope, "body.child(\"Nope\") == ()"), "true");
+        assert_eq!(eval(&mut scope, "hand.parent.parent.name"), "Body");
+        assert_eq!(eval(&mut scope, "body.parent == ()"), "true");
+        assert_eq!(eval(&mut scope, "body.children.len()"), "2");
+        assert_eq!(eval(&mut scope, "global_set(\"class\", \"warden\"); global_get(\"class\")"), "warden");
+        assert_eq!(eval(&mut scope, "global_get(\"missing\", 3)"), "3");
+        assert_eq!(eval(&mut scope, "global_has(\"class\")"), "true");
+        assert!(lock(&host.ctx).globals.contains_key("class"));
+    }
 
     #[test]
     fn the_api_lists_what_scripts_call() {

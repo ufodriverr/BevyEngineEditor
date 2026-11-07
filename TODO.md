@@ -22,13 +22,14 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 3. **Breakout** (`games/breakout`, Bevy's showcase example, see its
    PORTING.md): the first 2D game; the editor got a 2D Scene view, 2D game
    cameras and sprite picking for it.
-4. **Next: 2D authoring.** Sprites as scene objects from the editor
-   (GameObject ▸ 2D Sprite, an image picker on `Sprite`, a 2D camera), so a
-   2D game can be built in the editor and not only in code.
+4. **2D authoring** (done: `SpriteRenderer`, GameObject ▸ 2D Object, image
+   drops). Next for 2D: draw the 2D grid behind sprites (Bevy draws 2D
+   gizmos on top), sprite sheets / atlases, 2D physics colliders.
 5. Fix the gaps the first two script-built games logged
-   (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md): children
-   from scripts, data across scenes, HUD bars / images, world-space text,
-   mouse look, create_prefab file name, …
+   (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md). Done:
+   `instantiate`, held keys, children / parent / `child(..)`, `global_set` /
+   `global_get`, `mouse_delta` / `lock_cursor`, create_prefab `path`.
+   Left: HUD bars / images, world-space text, …
 
 Then the owner makes a game with the editor; their feedback comes first.
 

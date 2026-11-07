@@ -143,6 +143,8 @@ fn update(dt) {
 | `rotate_x(deg)`, `rotate_y(deg)`, `rotate_z(deg)` | Rotate |
 | `look_at(point)` | Face a point |
 | `distance_to(other)` | World distance |
+| `parent`, `children` | The parent entity (or `()`), the direct children (an array) |
+| `child("Eye")`, `child("Arm/Hand")` | The nearest entity below with that name, or that path of child names (Unity's `transform.Find`); `()` when missing. Every enemy can have its own "Eye" |
 | `destroy()` | Despawn at the end of the frame |
 | `this.anything = value` | Custom per-entity variables (`has("anything")` checks) |
 | `get("Component")` | Any reflected component as a map (or `()` if missing), e.g. `this.get("PointLight").intensity` |
@@ -167,6 +169,8 @@ Colors use Bevy's reflected form, e.g. `#{ Srgba: #{ red: 1.0, green: 0.2, blue:
 | `key_pressed("W")`, `key_just_pressed("Space")` | Keys: letters, digits, `Space`, `Enter`, `Escape`, `Up/Down/Left/Right`, `Shift`, `Ctrl`, `Alt`, or Bevy `KeyCode` names (`ArrowUp`, `F1`…) |
 | `axis("A", "D")` | -1 / 0 / +1 from two keys |
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |
+| `mouse_delta()`, `lock_cursor(true)` | Mouse-look: this frame's mouse movement in pixels as `vec3(x, y, 0)` (y down), and locking / hiding the cursor. In the editor the game gets the mouse only with the Game view focus: Escape frees the cursor and `mouse_delta()` is zero until you click the game again |
+| `global_set("class", "warden")`, `global_get("class")`, `global_get("score", 0)`, `global_has("class")` | Data for every script that survives `load_scene` / `reload_scene` (a class picked in a menu, a score), like Unity's `DontDestroyOnLoad` state; cleared when Play stops |
 | `find("Name")` | First entity with that name, or `()` |
 | `find_all("Prefix")` | Array of entities whose name starts with the prefix |
 | `instantiate("cube", pos)` | Create (Unity's Instantiate; `spawn` is a reserved word in Rhai) a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`) |

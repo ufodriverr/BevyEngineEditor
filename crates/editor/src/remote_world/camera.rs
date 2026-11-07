@@ -45,8 +45,12 @@ pub fn m_camera(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     let pitch = p_f32(&params, "pitch");
     let center = p(&params, "center").map(json_vec2).transpose()?;
     let height = p_f32(&params, "height");
-    if let Some(on) = p(&params, "two_d").and_then(Value::as_bool) {
-        world.resource_mut::<EditorState>().scene_2d = on;
+    // 3D-only parameters mean the 3D view, unless two_d says otherwise.
+    let three_d_only = position.is_some() || pivot.is_some() || distance.is_some() || yaw.is_some() || pitch.is_some();
+    match p(&params, "two_d").and_then(Value::as_bool) {
+        Some(on) => world.resource_mut::<EditorState>().scene_2d = on,
+        None if three_d_only => world.resource_mut::<EditorState>().scene_2d = false,
+        None => {}
     }
     let two_d = world.resource::<EditorState>().scene_2d;
     let mut q = world.query::<(&mut EditorCamera, &mut Transform)>();
