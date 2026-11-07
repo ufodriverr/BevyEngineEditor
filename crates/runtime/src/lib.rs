@@ -152,7 +152,7 @@ impl Plugin for RuntimePlugin {
         // A ported game's own cameras and UI (only with game code, see game_code.rs).
         .add_systems(
             PostUpdate,
-            (game_code::adopt_game_cameras, game_code::route_game_ui)
+            (game_code::adopt_game_cameras, game_code::remeasure_window_sized_cameras, game_code::route_game_ui)
                 .chain()
                 .before(sync_game_cameras)
                 .run_if(resource_exists::<game_code::GameResources>),

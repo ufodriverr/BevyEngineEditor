@@ -49,6 +49,18 @@ pub const PROJECT_FILE: &str = "project.ron";
 #[derive(bevy::prelude::Resource, Clone, Copy, Debug, PartialEq)]
 pub struct GameResolution(pub bevy::math::UVec2);
 
+/// The game's window as game code sees it right now (logical pixels): the
+/// editor's Game view at the game's scale (the aspect menu's fixed
+/// resolution, else the project's height at the view's aspect), the player's
+/// window. Window-sized game cameras follow it; without it, [`GameResolution`].
+#[derive(bevy::prelude::Resource, Clone, Copy, Debug, PartialEq)]
+pub struct GameScreenSize(pub bevy::math::Vec2);
+
+/// The game's window size right now: [`GameScreenSize`], else the project's.
+pub fn game_screen_size(screen: Option<&GameScreenSize>, resolution: Option<&GameResolution>) -> bevy::math::Vec2 {
+    screen.map(|s| s.0).unwrap_or_else(|| resolution.copied().unwrap_or_default().0.as_vec2())
+}
+
 impl Default for GameResolution {
     fn default() -> Self {
         Self(bevy::math::UVec2::new(1280, 720))

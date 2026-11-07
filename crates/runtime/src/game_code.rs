@@ -27,6 +27,7 @@ use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 use bevy::app::{MainScheduleOrder, Plugins};
+use bevy::camera::ScalingMode;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::schedule::{ConditionWithAccess, InternedScheduleLabel, ScheduleConfigs, SystemKey};
 use bevy::ecs::system::ScheduleSystem;
@@ -112,11 +113,23 @@ pub fn mark_game_spawned(
 #[derive(Component, Debug, Default)]
 pub struct GameOwnedCamera;
 
+/// An adopted orthographic camera whose size depends on the window (Bevy's
+/// 2D default of one unit per pixel, `Auto*`, `FixedHorizontal`): its
+/// [`GameCamera::ortho_height`] is measured again when the game's screen size
+/// changes (the aspect menu's resolution, a resized player window). An edit
+/// in the Inspector holds until then.
+#[derive(Component, Debug, Clone)]
+pub struct WindowSizedCamera {
+    mode: ScalingMode,
+    scale: f32,
+    measured: Vec2,
+}
+
 /// The game's own 2D and 3D cameras become game cameras: they render into the
 /// Game view (full window in the player) and are switched on and off with it.
 /// A 2D camera keeps showing the area the game's window would (see
-/// [`GameCamera::from_camera`]). (Derived data, not an edit: no undo step,
-/// the scene stays unmodified.)
+/// [`GameCamera::from_camera`] and [`WindowSizedCamera`]). (Derived data, not
+/// an edit: no undo step, the scene stays unmodified.)
 #[allow(clippy::type_complexity)]
 pub fn adopt_game_cameras(
     mut commands: Commands,
@@ -124,14 +137,48 @@ pub fn adopt_game_cameras(
         (Entity, &Camera, Option<&Projection>, Has<Camera2d>),
         (Or<(With<Camera3d>, With<Camera2d>)>, Without<GameCamera>, Without<EditorOnly>),
     >,
+    screen: Option<Res<crate::project::GameScreenSize>>,
     resolution: Option<Res<crate::project::GameResolution>>,
     mut derived: ResMut<crate::DerivedDataChanges>,
 ) {
-    let resolution = resolution.map(|r| *r).unwrap_or_default().0.as_vec2();
+    let size = crate::project::game_screen_size(screen.as_deref(), resolution.as_deref());
     for (entity, cam, projection, two_d) in &new {
         derived.0 += 1;
-        let gc = GameCamera { primary: true, ..GameCamera::from_camera(cam, projection, two_d, resolution) };
-        commands.entity(entity).insert((gc, GameOwnedCamera));
+        let gc = GameCamera { primary: true, ..GameCamera::from_camera(cam, projection, two_d, size) };
+        let mut ec = commands.entity(entity);
+        ec.insert((gc, GameOwnedCamera));
+        let sized = match projection {
+            Some(Projection::Orthographic(o)) => Some((o.scaling_mode, o.scale)),
+            None if two_d => Some((ScalingMode::WindowSize, 1.0)),
+            _ => None,
+        };
+        if let Some((mode, scale)) = sized
+            && !matches!(mode, ScalingMode::FixedVertical { .. } | ScalingMode::Fixed { .. })
+        {
+            ec.insert(WindowSizedCamera { mode, scale, measured: size });
+        }
+    }
+}
+
+/// Window-sized game cameras measured again when the game's screen size
+/// changed (see [`WindowSizedCamera`]).
+pub fn remeasure_window_sized_cameras(
+    screen: Option<Res<crate::project::GameScreenSize>>,
+    resolution: Option<Res<crate::project::GameResolution>>,
+    mut cameras: Query<(&mut GameCamera, &mut WindowSizedCamera)>,
+    mut derived: ResMut<crate::DerivedDataChanges>,
+) {
+    let size = crate::project::game_screen_size(screen.as_deref(), resolution.as_deref());
+    for (mut gc, mut sized) in &mut cameras {
+        if sized.measured == size {
+            continue;
+        }
+        sized.measured = size;
+        let height = crate::components::visible_height(&sized.mode, size) * sized.scale;
+        if gc.ortho_height != height {
+            gc.ortho_height = height;
+            derived.0 += 1;
+        }
     }
 }
 
@@ -326,6 +373,43 @@ impl GameAppExt for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game's 2D camera (one unit per pixel) shows the area of the game's
+    /// current screen: the project's window, then the aspect menu's size; an
+    /// edit holds until the size changes again.
+    #[test]
+    fn window_sized_cameras_follow_the_screen() {
+        use crate::project::{GameResolution, GameScreenSize};
+        let mut world = World::new();
+        world.insert_resource(GameResolution(UVec2::new(1280, 720)));
+        world.init_resource::<crate::DerivedDataChanges>();
+        let cam = world.spawn(Camera2d).id();
+        let fixed = world
+            .spawn((
+                Camera2d,
+                Projection::Orthographic(OrthographicProjection {
+                    scaling_mode: ScalingMode::FixedVertical { viewport_height: 20.0 },
+                    ..OrthographicProjection::default_2d()
+                }),
+            ))
+            .id();
+        let mut frame = Schedule::default();
+        frame.add_systems((adopt_game_cameras, remeasure_window_sized_cameras).chain());
+        let height = |world: &World, e: Entity| world.get::<GameCamera>(e).unwrap().ortho_height;
+        frame.run(&mut world);
+        assert_eq!(height(&world, cam), 720.0, "the project's window");
+        assert!(world.get::<WindowSizedCamera>(fixed).is_none(), "a fixed height doesn't depend on the window");
+        world.insert_resource(GameScreenSize(Vec2::new(1920.0, 1080.0)));
+        frame.run(&mut world);
+        assert_eq!(height(&world, cam), 1080.0, "the aspect menu's 1920x1080");
+        assert_eq!(height(&world, fixed), 20.0);
+        world.get_mut::<GameCamera>(cam).unwrap().ortho_height = 500.0;
+        frame.run(&mut world);
+        assert_eq!(height(&world, cam), 500.0, "an Inspector edit holds");
+        world.insert_resource(GameScreenSize(Vec2::new(800.0, 600.0)));
+        frame.run(&mut world);
+        assert_eq!(height(&world, cam), 600.0, "until the screen changes");
+    }
 
     #[derive(Resource, Default)]
     struct Counter(u32);

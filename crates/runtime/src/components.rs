@@ -337,7 +337,7 @@ mod camera_tests {
 
 /// World units an orthographic projection shows vertically in a window of
 /// `resolution` pixels.
-fn visible_height(mode: &bevy::camera::ScalingMode, resolution: Vec2) -> f32 {
+pub(crate) fn visible_height(mode: &bevy::camera::ScalingMode, resolution: Vec2) -> f32 {
     use bevy::camera::ScalingMode;
     // Height per unit of width.
     let tall = resolution.y / resolution.x.max(1.0);

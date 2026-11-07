@@ -1,8 +1,9 @@
 //! The game's screen is the Game view, as Unity's `Screen` and
 //! `Input.mousePosition` are, and the view shows the game's window scaled to
 //! fit, like Unity's Game view at a fixed resolution: the project's window
-//! height (`project.ron`, which a 2D camera's size is measured against too)
-//! or the aspect menu's fixed resolution, at the view's aspect.
+//! height (`project.ron`) or the aspect menu's fixed resolution, at the
+//! view's aspect. That size is published as `GameScreenSize`, which a game's
+//! window-sized 2D camera is measured against.
 //!
 //! - **Game code** (the schedules from `StateTransition` to `Update`,
 //!   playing, standalone mode): the editor window's `Window` reports that
@@ -164,7 +165,8 @@ pub fn install(app: &mut App) {
             PostUpdate,
             scale_game_view.in_set(bevy::camera::CameraUpdateSystems).after(bevy::render::camera::camera_system),
         )
-        .add_systems(Last, unscale_game_view);
+        .add_systems(Last, unscale_game_view)
+        .add_systems(EditorUpdate, publish_game_screen_size);
     let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
     order.insert_after(PreUpdate, EnterGameScreen);
     order.insert_after(Update, LeaveGameScreen);
@@ -250,6 +252,27 @@ pub fn enter_game_screen(
         moved.push((e, position, real));
     }
     screen.swap = Some((entity, swap, moved));
+}
+
+/// The Game view's size at the game's scale, for window-sized game cameras
+/// ([`editor_runtime::project::GameScreenSize`]); kept while the view is hidden.
+pub fn publish_game_screen_size(
+    state: Res<EditorState>,
+    editor_window: Res<crate::EditorWindow>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    resolution: Option<Res<editor_runtime::project::GameResolution>>,
+    windows: Query<&Window>,
+    current: Option<Res<editor_runtime::project::GameScreenSize>>,
+    mut commands: Commands,
+) {
+    let found = game_view(&state, &editor_window, &primary, resolution.as_deref(), |e| {
+        windows.get(e).ok().and_then(|w| crate::camera::game_viewport(&state, w))
+    });
+    let Some((_, view, scale)) = found else { return };
+    let size = (view.physical_size.as_vec2() / scale).round();
+    if size.min_element() >= 1.0 && current.is_none_or(|c| c.0 != size) {
+        commands.insert_resource(editor_runtime::project::GameScreenSize(size));
+    }
 }
 
 /// The editor's window and cameras back (see the module docs).
