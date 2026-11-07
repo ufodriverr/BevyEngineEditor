@@ -27,6 +27,7 @@ pub mod playmode;
 pub mod prefab_ops;
 pub mod profiler;
 pub mod project_ops;
+pub mod project_settings;
 pub mod remote;
 pub mod remote_code;
 pub mod remote_ui;
@@ -207,17 +208,10 @@ impl Plugin for EditorPlugin {
         }
 
         let source_roots = match &self.mode {
-            EditorMode::Standalone { project_dir, .. } => {
-                let mut roots = vec![project_dir.clone()];
-                roots.extend(self.source_dirs.iter().map(|d| editor_runtime::project::absolute(d)));
-                // An imported game's code (project.ron `source_dirs`).
-                for d in editor_runtime::project::load_project(project_dir).source_dirs {
-                    let p = project_dir.join(&d);
-                    if p.is_dir() && !roots.contains(&p) {
-                        roots.push(p);
-                    }
-                }
-                roots
+            // The project, `--source` folders and project.ron's `source_dirs` (an imported game's code).
+            EditorMode::Standalone { project_dir, config } => {
+                app.insert_resource(project_settings::ExtraSourceRoots(self.source_dirs.clone()));
+                project_settings::index_roots(project_dir, &self.source_dirs, config)
             }
             EditorMode::Attached => source_index::attached_roots(&self.source_dirs),
         };
@@ -240,7 +234,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
             .init_schedule(game_screen::EditorUpdate)
-            .add_systems(game_screen::EditorUpdate, session::track_window)
+            .add_systems(game_screen::EditorUpdate, (session::track_window, project_settings::watch_project_file))
             .init_resource::<code_errors::CodeErrors>()
             .add_systems(game_screen::EditorUpdate, code_errors::collect)
             .insert_resource(render_errors::handler());

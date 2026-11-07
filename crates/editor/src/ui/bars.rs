@@ -30,6 +30,10 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             }
             ui.separator();
             menu_item(ui, world, s, Cmd::Search);
+            if standalone {
+                ui.separator();
+                menu_item(ui, world, s, Cmd::ProjectSettings);
+            }
         });
         if standalone {
             ui.menu_button("GameObject", |ui| {

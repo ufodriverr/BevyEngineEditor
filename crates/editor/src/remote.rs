@@ -363,6 +363,8 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.open_scene", crate::remote_core::m_open_scene),
     ("editor.save_scene", crate::remote_core::m_save_scene),
     ("editor.list_scenes", crate::remote_core::m_list_scenes),
+    ("editor.project_settings", crate::project_settings::m_project_settings),
+    ("editor.set_project_settings", crate::project_settings::m_set_project_settings),
     ("editor.play", crate::remote_core::m_play),
     ("editor.pause", crate::remote_core::m_pause),
     ("editor.stop", crate::remote_core::m_stop),

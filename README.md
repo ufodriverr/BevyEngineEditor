@@ -87,6 +87,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
 * **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
   into `<project>/build/<name>/`.
+* **Project Settings** – Edit ▸ Project Settings edits `project.ron` (name,
+  startup scene, the game's window size, transparent window, source folders)
+  and the editor uses it at once; `editor.set_project_settings` for an LLM, and
+  a hand edit of the file is picked up too.
 
 ## Quick start
 
@@ -109,7 +113,7 @@ opens that way. Help ▸ Controls lists them all.
 
 ```
 my_game/
-  project.ron            name, startup scene, window size
+  project.ron            name, startup scene, window size (Edit ▸ Project Settings)
   assets/
     scenes/main.scn.ron  scenes (Bevy dynamic-world RON, small and readable)
     models/*.glb         drag into the Scene view or double-click

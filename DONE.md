@@ -482,3 +482,13 @@ tests (`cargo test --workspace`) and the API smoke test
   the neighbouring games in `docs/ATTACH_YOUR_GAMES.md`.
 - Build Game (File menu / `editor.build`); release package in
   `dist/BevyEngineEditor/` refreshed after each feature.
+- Project Settings (Edit menu): `project.ron` in a window (name, startup
+  scene from the project's scenes, window size with presets, transparent
+  window, source folders), checked before Save (the scene exists, the size
+  is 16..16384, folders exist), with Revert and "Edit project.ron".
+  `project_settings::apply` is the one path (the dialog, Set as Startup
+  Scene, `editor.set_project_settings`): it saves and updates what the
+  editor derived from the file (the Game view's resolution, the window
+  title, the code index's folders). A `project.ron` saved in the Code tab or
+  another program is adopted within a second. `editor.project_settings`
+  reads it; smoke covers both.

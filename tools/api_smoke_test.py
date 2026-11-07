@@ -218,6 +218,31 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("list_scenes", original_scene in lst, f"{original_scene} listed")
     step("list_scenes", scenes)
 
+    # --- project settings (project.ron) --------------------------------------
+    def project_settings():
+        path = os.path.join(project_dir, "project.ron")
+        original = open(path, encoding="utf-8", newline="").read()
+        got = call("project_settings")
+        s = got["settings"]
+        ok("project_settings", os.path.samefile(got["file"], path) and s["startup_scene"] in got["scenes"],
+           f"settings {s}")
+        try:
+            r = call("set_project_settings", {"window_width": s["window_width"] + 16})
+            ok("set_project_settings", r["changed"] == ["window_width"] and r["notes"], f"{r}")
+            ok("set_project_settings", call("project_settings")["settings"]["window_width"] == s["window_width"] + 16,
+               "the new width is used")
+            err = call_err("set_project_settings", {"startup_scene": "scenes/_no_such_scene.scn.ron"})
+            ok("set_project_settings", "startup_scene" in err, f"a missing scene is refused: {err}")
+            err = call_err("set_project_settings", {"window_size": 3})
+            ok("set_project_settings", "unknown setting" in err, f"an unknown key is refused: {err}")
+            r = call("set_project_settings", {"window_width": s["window_width"]})
+            ok("set_project_settings", r["changed"] == ["window_width"], "set back")
+        finally:
+            # The file as it was (the editor picks it up again within a second).
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(original)
+    step("project_settings", project_settings)
+
     def new_scene():
         r = call("new_scene")
         ok("new_scene", r.get("ok") is True, "ok")

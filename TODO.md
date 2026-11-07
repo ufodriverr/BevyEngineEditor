@@ -58,9 +58,6 @@ Found while playing and profiling the games (2026-11-07):
   `Last` that read the `Window` still see the editor window. With a fixed
   resolution other than the project's in the aspect menu, a 2D camera still
   shows the project window's area (it is measured once, when adopted).
-- A Project Settings window (Unity's Player Settings) for `project.ron`:
-  name, startup scene, window size, `transparent_window`, source folders.
-  It is edited by hand or in the Code tab today.
 - A game's `ClearColor` also colors the Scene view (the editor camera
   clears with the global color); Unity's Scene view keeps its own.
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
