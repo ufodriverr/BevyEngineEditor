@@ -28,6 +28,12 @@ The workspace builds `games/*/crates/*` together with the editor, so the game
 shares the editor's compiled Bevy (no second Bevy build). Run the editor with
 `cargo run --bin my-game-editor`, the game with `cargo run --bin my-game`.
 
+Bevy's state types over a game's state type count as the game's own:
+`State<S>` / `NextState<S>` come back on Stop, and so do the state-scoped
+markers (`DespawnOnExit(MyState::Splash)`…) on objects built at start-up.
+The Play backups are hidden from every query, including Bevy's systems that
+look at `Disabled` entities on purpose.
+
 ## Recompile Game Code and Build Game
 
 `game_crate!("my-game")` tells the editor where its code is (this crate,

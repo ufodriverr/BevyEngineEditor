@@ -2,7 +2,10 @@
 //! tests. The events go into the editor's own input stream as the same Bevy
 //! messages winit writes (`CursorMoved`, `MouseButtonInput`, `MouseWheel`,
 //! `KeyboardInput`), so the real cursor never moves and the editor window can
-//! stay in the background, unfocused.
+//! stay in the background, unfocused. Like winit, each one is written twice:
+//! as its own message (bevy_input, bevy_egui) and as a `WindowEvent`
+//! (bevy_picking reads only those, so without them a game's bevy_ui buttons
+//! never saw a synthetic click in the Game view).
 //!
 //! Events are queued in per-frame batches and fed one batch per frame in
 //! `PreUpdate`, before bevy_egui reads input: egui needs a press and its
@@ -17,7 +20,7 @@ use bevy::input::keyboard::{Key, KeyCode, KeyboardInput, NativeKeyCode};
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
-use bevy::window::{CursorMoved, PrimaryWindow, RequestRedraw};
+use bevy::window::{CursorMoved, PrimaryWindow, RequestRedraw, WindowEvent};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Synth {
@@ -50,6 +53,9 @@ pub struct SyntheticInput {
     last_fed: f64,
     /// Real time of the last synthetic button release.
     last_release: f64,
+    /// The editor window's OS cursor (physical pixels) while
+    /// [`show_synthetic_cursor`] has replaced it for this frame.
+    saved_os_cursor: Option<(Entity, Option<Vec2>)>,
 }
 
 impl SyntheticInput {
@@ -275,6 +281,36 @@ pub fn parse_modifier(name: &str) -> Option<(KeyCode, Key)> {
     }
 }
 
+/// PreUpdate, after Bevy reads input and before bevy_ui's focus pass: while
+/// synthetic input is in use, the editor window's `Window` cursor is the
+/// synthetic pointer for this frame, so bevy_ui `Interaction` (a game's
+/// buttons in the Game view) and game code reading `Window::cursor_position`
+/// follow it. Change detection is bypassed, and [`restore_os_cursor`] puts
+/// the OS value back before bevy_winit compares the window with its cache in
+/// `Last` (a changed cursor position there would move the real cursor).
+pub fn show_synthetic_cursor(
+    mut synth: ResMut<SyntheticInput>,
+    time: Res<Time<Real>>,
+    editor_window: Res<crate::EditorWindow>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    mut windows: Query<&mut Window>,
+) {
+    let Some(pointer) = synth.pointer_override(time.elapsed_secs_f64()) else { return };
+    let Some(target) = editor_window.0.or_else(|| primary.iter().next()) else { return };
+    let Ok(mut window) = windows.get_mut(target) else { return };
+    let window = window.bypass_change_detection();
+    synth.saved_os_cursor = Some((target, window.physical_cursor_position()));
+    window.set_cursor_position(Some(pointer));
+}
+
+/// PostUpdate: the OS cursor position back (see [`show_synthetic_cursor`]).
+pub fn restore_os_cursor(mut synth: ResMut<SyntheticInput>, mut windows: Query<&mut Window>) {
+    let Some((target, saved)) = synth.saved_os_cursor.take() else { return };
+    if let Ok(mut window) = windows.get_mut(target) {
+        window.bypass_change_detection().set_physical_cursor_position(saved.map(|p| p.as_dvec2()));
+    }
+}
+
 /// PreUpdate, before bevy_egui reads input: write the next batch of events.
 pub fn feed_synthetic_input(world: &mut World) {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
@@ -298,30 +334,31 @@ pub fn feed_synthetic_input(world: &mut World) {
     for event in batch {
         match event {
             Synth::Move(position) => {
-                world.write_message(CursorMoved { window, position, delta: None });
+                let e = CursorMoved { window, position, delta: None };
+                world.write_message(WindowEvent::CursorMoved(e.clone()));
+                world.write_message(e);
                 world.resource_mut::<SyntheticInput>().pointer = Some(position);
             }
             Synth::Button(button, pressed) => {
                 let state = if pressed { ButtonState::Pressed } else { ButtonState::Released };
-                world.write_message(MouseButtonInput { button, state, window });
+                let e = MouseButtonInput { button, state, window };
+                world.write_message(WindowEvent::MouseButtonInput(e));
+                world.write_message(e);
                 if !pressed {
                     world.resource_mut::<SyntheticInput>().last_release = now;
                 }
             }
             Synth::Gap(_) => {}
             Synth::Wheel(lines) => {
-                world.write_message(MouseWheel { unit: MouseScrollUnit::Line, x: lines.x, y: lines.y, window, phase: TouchPhase::Moved });
+                let e = MouseWheel { unit: MouseScrollUnit::Line, x: lines.x, y: lines.y, window, phase: TouchPhase::Moved };
+                world.write_message(WindowEvent::MouseWheel(e));
+                world.write_message(e);
             }
             Synth::Key { code, key, text, pressed } => {
                 let state = if pressed { ButtonState::Pressed } else { ButtonState::Released };
-                world.write_message(KeyboardInput {
-                    key_code: code,
-                    logical_key: key,
-                    state,
-                    text: text.map(Into::into),
-                    repeat: false,
-                    window,
-                });
+                let e = KeyboardInput { key_code: code, logical_key: key, state, text: text.map(Into::into), repeat: false, window };
+                world.write_message(WindowEvent::KeyboardInput(e.clone()));
+                world.write_message(e);
             }
         }
     }

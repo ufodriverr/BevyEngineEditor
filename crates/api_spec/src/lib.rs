@@ -489,7 +489,8 @@ pub static METHODS: &[MethodSpec] = &[
                the background). x/y are pixels of an editor.screenshot region=window image. Returns {queued_frames, \
                pending_frames}: the events play over the next frames (one press or release per frame); wait until \
                editor.info ui_input_pending is 0 before the next screenshot. Prefer the dedicated editor.* methods; use \
-               this to test the UI itself.",
+               this to test the UI itself. While playing, a click on the Game view reaches the game too: its bevy_ui \
+               buttons (Interaction), Bevy picking and mouse input, as a real click would.",
         params_schema: schema!({
             "target": string!("Click this widget instead of x/y: its text, as editor.ui_find matches it (e.g. 'Play', 'Ball', 'Add Component'). Several equally good matches are an error listing them; add role or index."),
             "role": string!("With target: only widgets of this role (button, text_input, checkbox ...)."),

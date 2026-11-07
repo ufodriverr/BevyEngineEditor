@@ -24,8 +24,12 @@
 //! components and plain values, but without their physics body and collider
 //! (avian's `Collider` is not reflected and its body hooks can't be copied).
 //!
-//! Backups carry Bevy's [`Disabled`], so no query (game, editor or engine)
-//! sees them. Bevy keeps one entity per resource, so a resource's copy can't
+//! Backups carry Bevy's [`Disabled`] and [`PlayBackup`], which is a
+//! disabling component too, so no query (game, editor or engine) sees them:
+//! some of Bevy's systems reach `Disabled` entities on purpose (state-scoped
+//! despawns use `Allow<Disabled>`, and despawned the backup of a splash
+//! screen marked `DespawnOnExit`), but nothing outside this module names
+//! `PlayBackup`. Bevy keeps one entity per resource, so a resource's copy can't
 //! sit on another entity as the same resource: its backup carries an
 //! [`IsResource`] for a placeholder component of its own, which keeps Bevy's
 //! one-resource check out of the way.
@@ -42,9 +46,23 @@ use bevy::reflect::{ReflectMut, ReflectRef};
 use editor_runtime::EditorOnly;
 use editor_runtime::game_code::{GameResources, GameSpawned, is_editor_type, is_engine_or_editor_type};
 
-/// A backup copy made at Play (disabled, so nothing sees it).
+/// A backup copy made at Play. A disabling component (see the module docs):
+/// only queries that name it see backups.
 #[derive(Component)]
 struct PlayBackup;
+
+/// Make [`PlayBackup`] a disabling component. At app build: a query takes
+/// the default filters when it is first used, so systems that already ran
+/// before the first Play would still see backups.
+pub fn register_backup_filter(world: &mut World) {
+    let id = world.register_component::<PlayBackup>();
+    let registered = world
+        .get_resource::<bevy::ecs::entity_disabling::DefaultQueryFilters>()
+        .is_some_and(|f| f.disabling_ids().any(|d| d == id));
+    if !registered {
+        world.register_disabling_component::<PlayBackup>();
+    }
+}
 
 /// The placeholder resource of a resource's backup (one id per resource).
 #[derive(Component)]
@@ -84,15 +102,21 @@ pub struct GameBackup {
 /// neither `Clone` nor `Reflect`. (Short type name, how many objects.)
 pub type NotReset = Vec<(String, usize)>;
 
-/// A game's own type, or Bevy's state resources of a game's state type
-/// (`State<MyState>`, `NextState<MyState>`: Stop puts the game's state back).
+/// A game's own type, or one of Bevy's state types over a game's state type:
+/// the `State<MyState>` / `NextState<MyState>` resources (Stop puts the
+/// game's state back) and the state-scoped markers (`DespawnOnExit`,
+/// `DisableOnEnter`, `EnableWhen`…). A start-up object restored on Stop
+/// must keep its `DespawnOnExit(MyState::Splash)`, or the next Play leaves
+/// it on screen (game_menu's splash logo stayed over the menu).
 fn is_game_type(type_path: &str) -> bool {
-    const STATE_RESOURCES: [&str; 2] =
-        ["bevy_state::state::resources::State<", "bevy_state::state::resources::NextState<"];
+    const STATE_TYPES: [&str; 3] =
+        ["bevy_state::state::resources::State<", "bevy_state::state::resources::NextState<", "bevy_state::state_scoped::"];
+    let state_arg = |prefix: &str| {
+        let rest = type_path.strip_prefix(prefix)?;
+        Some(rest.split_once('<').map_or(rest, |(_, arg)| arg))
+    };
     !is_engine_or_editor_type(type_path)
-        || STATE_RESOURCES
-            .iter()
-            .any(|p| type_path.strip_prefix(p).is_some_and(|inner| !is_engine_or_editor_type(inner)))
+        || STATE_TYPES.iter().any(|p| state_arg(p).is_some_and(|arg| !is_engine_or_editor_type(arg)))
 }
 
 /// Copy the game's state (`None` without game code).
@@ -472,6 +496,43 @@ mod tests {
     use super::*;
     use bevy::ecs::query::Allow;
 
+    /// Bevy's state-scoped despawn reaches `Disabled` entities; a backup of an
+    /// object marked `DespawnOnExit` must survive the state change it is
+    /// scoped to (the original goes, the backup puts it back on Stop).
+    #[test]
+    fn backups_survive_state_scoped_despawns() {
+        #[derive(States, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+        enum Screen {
+            #[default]
+            Splash,
+            Menu,
+        }
+        let mut app = App::new();
+        register_backup_filter(app.world_mut());
+        app.add_plugins(bevy::state::app::StatesPlugin).init_state::<Screen>();
+        let splash = app.world_mut().spawn((GameSpawned, DespawnOnExit(Screen::Splash))).id();
+        app.update();
+        let backup = save_with(app.world_mut(), |p| p.contains("DespawnOnExit"));
+        let copy = backup.objects[0].backup;
+        assert!(app.world().entity(copy).contains::<DespawnOnExit<Screen>>(), "the marker is copied");
+        app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Menu);
+        app.update();
+        assert!(app.world().get_entity(splash).is_err(), "the splash goes when its state ends");
+        assert!(app.world().get_entity(copy).is_ok(), "its backup stays");
+    }
+
+    #[test]
+    fn state_types_over_a_game_state_are_game_data() {
+        assert!(is_game_type("my_game::Player"));
+        assert!(is_game_type("bevy_state::state::resources::State<my_game::GameState>"));
+        assert!(is_game_type("bevy_state::state::resources::NextState<my_game::menu::MenuState>"));
+        assert!(is_game_type("bevy_state::state_scoped::DespawnOnExit<my_game::GameState>"));
+        assert!(is_game_type("bevy_state::state_scoped::DisableOnEnter<my_game::GameState>"));
+        assert!(!is_game_type("bevy_state::state_scoped::DespawnOnExit<editor_runtime::SimulationState>"));
+        assert!(!is_game_type("bevy_state::state::resources::State<editor_runtime::SimulationState>"));
+        assert!(!is_game_type("bevy_transform::components::transform::Transform"));
+    }
+
     #[derive(Reflect, Default)]
     struct Holder {
         player: Option<Entity>,
@@ -551,7 +612,7 @@ mod tests {
         let new_tree = hps.iter().find(|h| h.1 == 5).expect("the despawned tree is back").0;
         assert!(hps.iter().any(|h| h.1 == 1 && h.2 == Some(new_tree)), "with its child under it: {hps:?}");
         assert_eq!(not_reset, vec![("Log".to_string(), 1), ("Rig".to_string(), 1)]);
-        let mut backups = world.query_filtered::<(), (With<PlayBackup>, Allow<Disabled>)>();
+        let mut backups = world.query_filtered::<(), (With<PlayBackup>, Allow<Disabled>, Allow<PlayBackup>)>();
         assert_eq!(backups.iter(&world).count(), 0, "no backups left");
         // The resource registry is intact: placeholders are gone, resources work.
         assert_eq!(world.resource::<Log>().0, 9);
