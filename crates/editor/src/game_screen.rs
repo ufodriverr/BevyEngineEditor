@@ -22,10 +22,13 @@
 //!   see the real values.
 //!
 //! Every write bypasses change detection, so nothing reaches the OS window
-//! (bevy_winit compares the window with its cache in `Last`). What the game
-//! changed itself carries over: a cursor warp lands on the same spot of the
-//! Game view; a resize is dropped with a warning (the editor window is not
-//! the game's to resize).
+//! (bevy_winit compares the window with its cache in `Last`). Of what the
+//! game changes on its `Window`, IME carries over and a cursor warp lands on
+//! the same spot of the Game view; the rest (resolution, fullscreen, title,
+//! decorations, minimize…) is dropped with a warning naming the fields, as
+//! Unity ignores `Screen.fullScreen` in the editor: the editor window is not
+//! the game's. (The cursor's lock and visibility are `CursorOptions`, which
+//! the Game view focus gates.)
 //!
 //! Not covered: game systems in `Startup`, `PostUpdate` and `Last` see the
 //! editor window.
@@ -34,7 +37,8 @@ use bevy::app::MainScheduleOrder;
 use bevy::camera::Viewport;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
-use bevy::window::{PrimaryWindow, WindowResolution};
+use bevy::reflect::structs::Struct;
+use bevy::window::PrimaryWindow;
 
 use crate::state::{EditorState, GameAspect};
 
@@ -53,7 +57,8 @@ pub struct GameScreen {
     swap: Option<(Entity, WindowSwap, Vec<(Entity, UVec2, f32)>)>,
     /// The game cameras' target scales during the UI passes.
     scaled: Vec<(Entity, f32)>,
-    resize_warned: bool,
+    /// Window fields already warned about.
+    warned: bevy::platform::collections::HashSet<String>,
 }
 
 impl GameScreen {
@@ -61,21 +66,26 @@ impl GameScreen {
     /// screen is in; `None` when it is not (read the `Window`).
     pub fn editor_cursor(&self, window: Entity) -> Option<Option<Vec2>> {
         let (_, swap, _) = self.swap.as_ref().filter(|(w, ..)| *w == window)?;
-        Some(swap.cursor.map(|p| p / swap.resolution.scale_factor()))
+        Some(swap.editor.cursor_position())
     }
 }
 
-/// The editor window's values the game's screen replaced.
+/// The editor's window the game's screen replaced.
 #[derive(Clone, Debug)]
 pub struct WindowSwap {
-    resolution: WindowResolution,
-    /// Physical pixels.
-    cursor: Option<Vec2>,
+    /// The editor's window before the swap.
+    editor: Window,
+    /// The game's window as [`swap_in`] wrote it (what the game changed
+    /// is the difference).
+    written: Window,
     /// The Game view's corner, physical pixels.
     origin: Vec2,
-    written_resolution: WindowResolution,
-    written_cursor: Option<Vec2>,
 }
+
+/// What game code may change on the editor's window too: IME. (`internal`
+/// holds the cursor position, carried as a warp, and minimize / maximize /
+/// drag requests, dropped.)
+const GAME_OWNED: &[&str] = &["ime_enabled", "ime_position", "internal"];
 
 /// Physical pixels per pixel of the game's window in the Game view `view`:
 /// the aspect menu's fixed resolution, else the project's window height
@@ -96,23 +106,42 @@ pub fn swap_in(window: &mut Window, view: &Viewport, scale: f32) -> WindowSwap {
     let size = view.physical_size.as_vec2();
     let cursor = window.physical_cursor_position();
     let inside = cursor.map(|c| c - origin).filter(|c| c.x >= 0.0 && c.y >= 0.0 && c.x < size.x && c.y < size.y);
-    let resolution = window.resolution.clone();
+    let editor = window.clone();
     window.resolution.set_physical_resolution(view.physical_size.x, view.physical_size.y);
     window.resolution.set_scale_factor_override(Some(scale));
     window.set_physical_cursor_position(inside.map(|c| c.as_dvec2()));
-    WindowSwap { resolution, cursor, origin, written_resolution: window.resolution.clone(), written_cursor: inside }
+    WindowSwap { editor, written: window.clone(), origin }
 }
 
-/// Put the editor window's values back. A cursor the game moved is kept, on
-/// the same spot of the Game view. Returns whether the game resized the
-/// window (dropped).
-pub fn swap_out(window: &mut Window, swap: &WindowSwap) -> bool {
-    let resized = window.resolution != swap.written_resolution;
+/// Put the editor's window back (see the module docs): what game code
+/// changed is dropped except [`GAME_OWNED`] and a cursor warp, which lands
+/// on the same spot of the Game view. Returns the dropped fields the game
+/// changed.
+pub fn swap_out(window: &mut Window, swap: &WindowSwap) -> Vec<String> {
+    let dropped: Vec<String> = (0..swap.written.field_len())
+        .filter_map(|i| {
+            let name = swap.written.name_at(i)?;
+            let changed = swap.written.field_at(i)?.reflect_partial_eq(window.field_at(i)?) == Some(false);
+            (changed && !GAME_OWNED.contains(&name)).then(|| name.to_string())
+        })
+        .collect();
     let now = window.physical_cursor_position();
-    let cursor = if now != swap.written_cursor { now.map(|c| c + swap.origin) } else { swap.cursor };
-    window.resolution = swap.resolution.clone();
+    let cursor = if now != swap.written.physical_cursor_position() {
+        now.map(|c| c + swap.origin)
+    } else {
+        swap.editor.physical_cursor_position()
+    };
+    // An IME box the game placed, from its window's pixels to the editor's.
+    let ime_position = if window.ime_position != swap.written.ime_position {
+        (window.ime_position * window.scale_factor() + swap.origin) / swap.editor.scale_factor()
+    } else {
+        swap.editor.ime_position
+    };
+    let game = std::mem::replace(window, swap.editor.clone());
+    window.ime_enabled = game.ime_enabled;
+    window.ime_position = ime_position;
     window.set_physical_cursor_position(cursor.map(|c| c.as_dvec2()));
-    resized
+    dropped
 }
 
 /// Add the two schedules around the game's per-frame code and the scale of
@@ -191,12 +220,15 @@ pub fn enter_game_screen(
 /// The editor's window and cameras back (see the module docs).
 pub fn leave_game_screen(mut screen: ResMut<GameScreen>, mut windows: Query<&mut Window>, mut cameras: Query<&mut Camera>) {
     let Some((entity, swap, moved)) = screen.swap.take() else { return };
-    if let Ok(mut window) = windows.get_mut(entity)
-        && swap_out(window.bypass_change_detection(), &swap)
-        && !screen.resize_warned
-    {
-        screen.resize_warned = true;
-        warn!("Game code resized the window: ignored in the editor (the Game view is the game's screen)");
+    if let Ok(mut window) = windows.get_mut(entity) {
+        let dropped = swap_out(window.bypass_change_detection(), &swap);
+        let new: Vec<String> = dropped.into_iter().filter(|f| screen.warned.insert(f.clone())).collect();
+        if !new.is_empty() {
+            warn!(
+                "Game code changed the window's {}: ignored in the editor (the Game view is the game's window; the player applies it)",
+                new.join(", ")
+            );
+        }
     }
     for (e, position, real) in moved {
         let Ok(mut cam) = cameras.get_mut(e) else { continue };
@@ -249,6 +281,7 @@ pub fn unscale_game_view(mut screen: ResMut<GameScreen>, mut cameras: Query<&mut
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::window::{WindowMode, WindowResolution};
 
     fn editor_window(cursor: Option<Vec2>) -> Window {
         let mut w = Window { resolution: WindowResolution::new(1600, 900), ..default() };
@@ -266,7 +299,7 @@ mod tests {
         let swap = swap_in(&mut w, &game_view(), 1.0);
         assert_eq!(w.size(), Vec2::new(928.0, 527.0));
         assert_eq!(w.cursor_position(), Some(Vec2::new(100.0, 103.0)));
-        assert!(!swap_out(&mut w, &swap));
+        assert!(swap_out(&mut w, &swap).is_empty());
         assert_eq!(w.size(), Vec2::new(1600.0, 900.0));
         assert_eq!(w.cursor_position(), Some(Vec2::new(400.0, 200.0)));
     }
@@ -287,9 +320,29 @@ mod tests {
         // The game centres the cursor in its screen and asks for 1920x1080.
         w.set_cursor_position(Some(Vec2::new(464.0, 263.0)));
         w.resolution.set_physical_resolution(1920, 1080);
-        assert!(swap_out(&mut w, &swap));
+        assert_eq!(swap_out(&mut w, &swap), vec!["resolution".to_string()]);
         assert_eq!(w.cursor_position(), Some(Vec2::new(764.0, 360.0)));
         assert_eq!(w.size(), Vec2::new(1600.0, 900.0));
+    }
+
+    #[test]
+    fn fullscreen_and_decorations_are_dropped_and_ime_kept() {
+        let mut w = editor_window(Some(Vec2::new(400.0, 200.0)));
+        let swap = swap_in(&mut w, &game_view(), 1.0);
+        // Dungeonborne's settings: borderless fullscreen; a chat box with IME.
+        w.mode = WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current);
+        w.decorations = false;
+        w.title = "My Game".into();
+        w.ime_enabled = true;
+        w.ime_position = Vec2::new(10.0, 20.0);
+        let mut dropped = swap_out(&mut w, &swap);
+        dropped.sort();
+        assert_eq!(dropped, vec!["decorations".to_string(), "mode".into(), "title".into()]);
+        assert_eq!(w.mode, WindowMode::Windowed);
+        assert!(w.decorations);
+        assert_eq!(w.title, Window::default().title);
+        assert!(w.ime_enabled);
+        assert_eq!(w.ime_position, Vec2::new(310.0, 117.0));
     }
 
     #[test]
@@ -302,7 +355,7 @@ mod tests {
         assert!((w.width() - 928.0 * 720.0 / 527.0).abs() < 1e-2);
         let c = w.cursor_position().unwrap();
         assert!((c - Vec2::new(100.0, 103.0) / scale).length() < 1e-3);
-        assert!(!swap_out(&mut w, &swap));
+        assert!(swap_out(&mut w, &swap).is_empty());
         assert_eq!(w.scale_factor(), 1.0);
         assert_eq!(w.size(), Vec2::new(1600.0, 900.0));
     }

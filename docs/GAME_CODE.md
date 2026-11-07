@@ -134,9 +134,12 @@ this binary, the game's player binary, this build's profile). Then:
   (`UiScale = height / 1080`), a tooltip at the cursor, a nameplate at
   `Camera::world_to_viewport` and a world bounded by `window.size()` work as
   in the game's own window, and `viewport_to_world(cursor)` still aims
-  right. A cursor warp lands on the same spot of the Game view; resizing the
-  window does nothing in the editor. Systems in `Startup`, `PostUpdate` and
-  `Last` still see the editor window.
+  right. A cursor warp lands on the same spot of the Game view and IME
+  works; other changes to the `Window` (resolution, fullscreen, title,
+  decorations, minimize) do nothing in the editor, with a warning naming
+  them, as Unity ignores `Screen.fullScreen` there; the player applies
+  them. Systems in `Startup`, `PostUpdate` and `Last` still see the editor
+  window.
 
 ## Porting checklist
 

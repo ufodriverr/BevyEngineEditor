@@ -346,6 +346,11 @@ tests (`cargo test --workspace`) and the API smoke test
   sprites stay inside the game's window bounds in the Game view, Stop puts
   them all back (and names the RNG it cannot); 5.4 ms main world a frame
   in the debug build. No new gaps.
+- Game code can't take over the editor's window: after the game's code the
+  editor's whole `Window` is put back, keeping only a cursor warp and IME;
+  fullscreen (Dungeonborne's borderless setting runs on Play's first frame),
+  resolution, title, decorations and minimize requests are dropped with one
+  warning per field (reflected-field diff).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

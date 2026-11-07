@@ -289,8 +289,11 @@ stay around 50 ms).
   and the HUD, and `Last` puts it back. So a fixed-pixel UI, `UiScale` from
   the window, `world_to_viewport` / `viewport_to_world` and the 2D camera
   (measured against the same height) all agree, at any view size. Writes
-  bypass change detection, so bevy_winit never sees them; a cursor warp by
-  the game is carried over, a resize is dropped. bevy_ui focus and picking
+  bypass change detection, so bevy_winit never sees them. `swap_out` puts
+  the editor's whole `Window` back: a cursor warp and IME carry over, the
+  rest the game changed (resolution, fullscreen, title, decorations,
+  minimize requests; found by diffing the reflected fields) is dropped with
+  one warning per field. bevy_ui focus and picking
   (`PreUpdate`), `camera_system`, rendering and the editor UI see the real
   values; the editor's own cursor reads (`synthetic_input::cursor`) take
   the saved value meanwhile.
