@@ -70,6 +70,44 @@ pub struct ScriptInstance {
     pub vars: Map,
     pub loaded_path: String,
     pub last_error: Option<String>,
+    /// Pending `after` / `every` calls.
+    pub timers: Vec<ScriptTimer>,
+}
+
+/// A script function to call later: `after(2.0, "explode")` (once) or
+/// `every(1.0, "tick")` (repeating), Unity's Invoke / InvokeRepeating.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptTimer {
+    pub function: String,
+    /// `play_time()` at which it is due.
+    pub due: f64,
+    /// The interval of an `every` timer.
+    pub every: Option<f64>,
+}
+
+impl ScriptTimer {
+    /// Take the timers due at `now` from `timers` (their functions, in order):
+    /// one-shots go, repeating ones move to their next time (at most one
+    /// call a frame, however far behind).
+    pub fn take_due(timers: &mut Vec<ScriptTimer>, now: f64) -> Vec<String> {
+        let mut due = Vec::new();
+        timers.retain_mut(|t| {
+            if t.due > now {
+                return true;
+            }
+            due.push(t.function.clone());
+            match t.every {
+                Some(step) => {
+                    while t.due <= now {
+                        t.due += step;
+                    }
+                    true
+                }
+                None => false,
+            }
+        });
+        due
+    }
 }
 
 /// Sent when a script calls `emit(name, data)` (or a helper such as
@@ -201,6 +239,9 @@ struct Ctx {
     mouse_delta: Vec2,
     /// The game's window and camera this frame (`mouse_position`, `mouse_ray`..).
     screen: ScreenSnapshot,
+    /// Each scripted entity's pending `after` / `every` calls (moved in from
+    /// its `ScriptInstance` for the frame, like `vars`).
+    timers: HashMap<u64, Vec<ScriptTimer>>,
     /// `lock_cursor(..)` this frame.
     cursor_lock: Option<bool>,
     /// `global_set` values: kept across `load_scene` / `reload_scene`,
@@ -552,6 +593,34 @@ mod api_tests {
         assert_eq!(eval(&mut scope, "global_get(\"missing\", 3)"), "3");
         assert_eq!(eval(&mut scope, "global_has(\"class\")"), "true");
         assert!(lock(&host.ctx).globals.contains_key("class"));
+    }
+
+    #[test]
+    fn timers_fall_due_once_a_frame() {
+        let mut timers = vec![
+            ScriptTimer { function: "boom".into(), due: 2.0, every: None },
+            ScriptTimer { function: "tick".into(), due: 1.0, every: Some(0.25) },
+        ];
+        assert_eq!(ScriptTimer::take_due(&mut timers, 0.5), Vec::<String>::new());
+        assert_eq!(ScriptTimer::take_due(&mut timers, 1.0), vec!["tick"]);
+        assert_eq!(timers[1].due, 1.25);
+        // Far behind: one call, then the next time after now.
+        assert_eq!(ScriptTimer::take_due(&mut timers, 2.1), vec!["boom", "tick"]);
+        assert_eq!(timers, vec![ScriptTimer { function: "tick".into(), due: 2.25, every: Some(0.25) }]);
+    }
+
+    #[test]
+    fn after_every_and_cancel_queue_on_the_calling_entity() {
+        let host = ScriptHost::new();
+        {
+            let mut g = lock(&host.ctx);
+            g.current_entity = 7;
+            g.play_time = 10.0;
+        }
+        host.engine.run(r#"after(2, "boom"); every(0.5, "tick"); after(1.5, "beep"); cancel("boom"); every(0, "spin")"#).unwrap();
+        let g = lock(&host.ctx);
+        let got: Vec<(&str, f64, Option<f64>)> = g.timers[&7].iter().map(|t| (t.function.as_str(), t.due, t.every)).collect();
+        assert_eq!(got, vec![("tick", 10.5, Some(0.5)), ("beep", 11.5, None), ("spin", 10.0, Some(0.001))]);
     }
 
     #[test]

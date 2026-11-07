@@ -28,6 +28,9 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("mouse_just_pressed", &["button"]),
     ("axis", &["negative_key", "positive_key"]),
     ("lock_cursor", &["locked"]),
+    ("after", &["seconds", "function"]),
+    ("every", &["seconds", "function"]),
+    ("cancel", &["function"]),
     ("screen_ray", &["screen_point"]),
     ("world_to_screen", &["world_point"]),
     // Data kept across scenes
@@ -161,6 +164,9 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("time", "Seconds since the app started."),
     ("delta_time", "Seconds since the previous frame: multiply speeds by it for frame-rate-independent movement."),
     ("play_time", "Seconds since Play started."),
+    ("after", "Call one of this script's functions (no arguments) once, this many seconds from now (Unity's Invoke), e.g. after(2.0, \"explode\"). after(0, ..) calls it at the end of this frame."),
+    ("every", "Call one of this script's functions (no arguments) every N seconds (Unity's InvokeRepeating), e.g. every(1.0, \"tick\"); the first call is N seconds from now."),
+    ("cancel", "Stop this script's pending after / every calls of that function (Unity's CancelInvoke)."),
     // Input
     ("key_pressed", "True while a key is held: letters, digits, Space, Enter, Escape, Up/Down/Left/Right, Shift, Ctrl, Alt, or Bevy KeyCode names (F1, ArrowUp...)."),
     ("key_just_pressed", "True on the frame a key went down (key names as for key_pressed)."),
@@ -336,6 +342,26 @@ impl ScriptHost {
                 let n = g.keys_down.contains(&normalize_key(neg)) as i32;
                 let p = g.keys_down.contains(&normalize_key(pos)) as i32;
                 (p - n) as f64
+            });
+        }
+
+        // ---- timers (Unity's Invoke / InvokeRepeating / CancelInvoke) ---------
+        {
+            let c = ctx.clone();
+            engine.register_fn("after", move |seconds: f64, f: &str| add_timer(&c, seconds, f, false));
+            let c = ctx.clone();
+            engine.register_fn("after", move |seconds: i64, f: &str| add_timer(&c, seconds as f64, f, false));
+            let c = ctx.clone();
+            engine.register_fn("every", move |seconds: f64, f: &str| add_timer(&c, seconds, f, true));
+            let c = ctx.clone();
+            engine.register_fn("every", move |seconds: i64, f: &str| add_timer(&c, seconds as f64, f, true));
+            let c = ctx.clone();
+            engine.register_fn("cancel", move |f: &str| {
+                let mut g = lock(&c);
+                let id = g.current_entity;
+                if let Some(list) = g.timers.get_mut(&id) {
+                    list.retain(|t| t.function != f);
+                }
             });
         }
 
@@ -812,4 +838,14 @@ impl ScriptHost {
 
         engine
     }
+}
+
+/// `after` / `every`: queue a call of this script's function `f`.
+fn add_timer(ctx: &Shared, seconds: f64, f: &str, repeat: bool) {
+    let mut g = lock(ctx);
+    let (id, now) = (g.current_entity, g.play_time);
+    let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+    // A repeating timer needs a step, or it would never move past `now`.
+    let every = repeat.then_some(seconds.max(0.001));
+    g.timers.entry(id).or_default().push(ScriptTimer { function: f.to_string(), due: now + seconds, every });
 }

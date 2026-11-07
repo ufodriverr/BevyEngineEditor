@@ -22,6 +22,34 @@ pub(super) fn has_fn(ast: &AST, name: &str) -> bool {
     ast.iter_functions().any(|f| f.name == name)
 }
 
+/// Call `f` (`start`, `update`, `on_message`, a collision callback, a timer's
+/// function) if the script defines it, with the debugger's stops; an error
+/// goes to the Console once and into `error` for the entity.
+#[allow(clippy::too_many_arguments)]
+fn call_hook(
+    host: &mut ScriptHost,
+    ast: &AST,
+    scope: &mut Scope,
+    this: &mut Dynamic,
+    path: &str,
+    f: &str,
+    args: impl rhai::FuncArgs,
+    error: &mut Option<String>,
+    hit: &mut Option<ScriptTrace>,
+) {
+    if !has_fn(ast, f) {
+        return;
+    }
+    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(this);
+    host.begin_call(f);
+    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, scope, ast, f, args) {
+        let msg = format!("{path}: {f}(): {er}");
+        host.log_error_once(&format!("{path}#{f}"), msg.clone());
+        *error = Some(msg);
+    }
+    host.end_call(hit);
+}
+
 /// Exclusive system: run every script once per frame.
 pub fn run_scripts(world: &mut World) {
     let root = world.resource::<ScriptRoot>().0.clone();
@@ -132,10 +160,14 @@ pub fn run_scripts(world: &mut World) {
             // frame and back after it (a deep clone each frame cost the most
             // for scripts with big state).
             ctx.vars.clear();
+            ctx.timers.clear();
             for (e, _, _) in &scripted {
                 if let Some(mut inst) = world.get_mut::<ScriptInstance>(*e) {
-                    let vars = std::mem::take(&mut inst.bypass_change_detection().vars);
-                    ctx.vars.insert(e.to_bits(), vars);
+                    let inst = inst.bypass_change_detection();
+                    ctx.vars.insert(e.to_bits(), std::mem::take(&mut inst.vars));
+                    if !inst.timers.is_empty() {
+                        ctx.timers.insert(e.to_bits(), std::mem::take(&mut inst.timers));
+                    }
                 }
             }
             #[cfg(feature = "physics")]
@@ -175,63 +207,47 @@ pub fn run_scripts(world: &mut World) {
             let mut scope = Scope::new();
             // Scripts may read components through this while they run.
             lock(&host.ctx).world = Some(components::WorldPtr(&*world as *const World));
+            let mut error = None;
             // Messages sent to this entity last frame.
-            if let Some(inbox) = host.inbox.remove(&e.to_bits())
-                && has_fn(&ast, "on_message")
-            {
+            if let Some(inbox) = host.inbox.remove(&e.to_bits()) {
                 for (name, data, sender) in inbox {
-                    let sender = Dynamic::from(ScriptEntity { id: sender });
-                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                    let args = (Dynamic::from(ImmutableString::from(name)), data, sender);
-                    host.begin_call("on_message");
-                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "on_message", args) {
-                        let msg = format!("{path}: on_message(): {er}");
-                        frame_errors.insert(*e, msg.clone());
-                        host.log_error_once(&format!("{path}#on_message"), msg);
-                    }
-                    host.end_call(&mut hit);
+                    let args = (Dynamic::from(ImmutableString::from(name)), data, Dynamic::from(ScriptEntity { id: sender }));
+                    call_hook(&mut host, &ast, &mut scope, &mut this, path, "on_message", args, &mut error, &mut hit);
                 }
             }
             if !started {
                 started_now.push(*e);
-                if has_fn(&ast, "start") {
-                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                    host.begin_call("start");
-                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "start", ()) {
-                        let msg = format!("{path}: start(): {er}");
-                        frame_errors.insert(*e, msg.clone());
-                        host.log_error_once(&format!("{path}#start"), msg);
-                    }
-                    host.end_call(&mut hit);
-                }
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, "start", (), &mut error, &mut hit);
             }
-            if has_fn(&ast, "update") {
-                let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                host.begin_call("update");
-                if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, "update", (dt,)) {
-                    let msg = format!("{path}: update(): {er}");
-                    frame_errors.insert(*e, msg.clone());
-                    host.log_error_once(&format!("{path}#update"), msg);
-                }
-                host.end_call(&mut hit);
-            }
+            call_hook(&mut host, &ast, &mut scope, &mut this, path, "update", (dt,), &mut error, &mut hit);
             #[cfg(feature = "physics")]
-            if let Some(list) = collisions.get(e) {
-                for (other, trigger) in list {
-                    let f = if *trigger { "on_trigger" } else { "on_collision" };
-                    if !has_fn(&ast, f) {
-                        continue;
-                    }
-                    let other = Dynamic::from(ScriptEntity { id: other.to_bits() });
-                    let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut this);
-                    host.begin_call(f);
-                    if let Err(er) = host.runner().call_fn_with_options::<Dynamic>(opts, &mut scope, &ast, f, (other,)) {
-                        let msg = format!("{path}: {f}(): {er}");
-                        frame_errors.insert(*e, msg.clone());
-                        host.log_error_once(&format!("{path}#{f}"), msg);
-                    }
-                    host.end_call(&mut hit);
+            for touch in collisions.get(e).into_iter().flatten() {
+                let f = match (touch.trigger, touch.ended) {
+                    (false, false) => "on_collision",
+                    (true, false) => "on_trigger",
+                    (false, true) => "on_collision_exit",
+                    (true, true) => "on_trigger_exit",
+                };
+                let other = Dynamic::from(ScriptEntity { id: touch.other.to_bits() });
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, f, (other,), &mut error, &mut hit);
+            }
+            // `after` / `every` calls that are due (also ones set this frame).
+            let due = {
+                let mut g = lock(&host.ctx);
+                let now = g.play_time;
+                g.timers.get_mut(&e.to_bits()).map(|t| ScriptTimer::take_due(t, now)).unwrap_or_default()
+            };
+            for f in due {
+                if has_fn(&ast, &f) {
+                    call_hook(&mut host, &ast, &mut scope, &mut this, path, &f, (), &mut error, &mut hit);
+                } else {
+                    let msg = format!("{path}: after / every: this script has no fn {f}()");
+                    host.log_error_once(&format!("{path}#timer#{f}"), msg.clone());
+                    error = Some(msg);
                 }
+            }
+            if let Some(msg) = error {
+                frame_errors.insert(*e, msg);
             }
             frame_costs.insert(*e, timer.elapsed().as_secs_f32() * 1000.0);
         }
@@ -257,6 +273,7 @@ pub fn run_scripts(world: &mut World) {
                 if let Some(vars) = ctx.vars.remove(&e.to_bits()) {
                     inst.vars = vars;
                 }
+                inst.timers = ctx.timers.remove(&e.to_bits()).unwrap_or_default();
                 if started_now.contains(e) {
                     inst.started = true;
                     inst.loaded_path = path.clone();

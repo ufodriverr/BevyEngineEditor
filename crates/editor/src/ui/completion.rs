@@ -101,6 +101,8 @@ const CALLBACKS: &[(&str, &str)] = &[
     ("on_message", "fn on_message(name, data, sender) — send / broadcast from other scripts"),
     ("on_collision", "fn on_collision(other) — physics contact began"),
     ("on_trigger", "fn on_trigger(other) — entered a trigger collider"),
+    ("on_collision_exit", "fn on_collision_exit(other) — physics contact ended"),
+    ("on_trigger_exit", "fn on_trigger_exit(other) — left a trigger collider"),
 ];
 
 impl Source {

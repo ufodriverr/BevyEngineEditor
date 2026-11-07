@@ -11,6 +11,7 @@
 //! this.move(dir); this.jump(); this.grounded            // CharacterController3d
 //! fn on_collision(other) { }   // a collision started
 //! fn on_trigger(other) { }     // a sensor overlap started
+//! fn on_collision_exit(other) { } / fn on_trigger_exit(other) { }  // ... ended
 //! ```
 
 use bevy::platform::collections::HashMap;
@@ -70,9 +71,24 @@ pub(crate) struct PhysCtx {
     pub colliders: Vec<(u64, Collider, Position, Rotation)>,
 }
 
-/// Collision messages not yet delivered to scripts.
+/// Collision messages not yet delivered to scripts, and the touching pairs
+/// that are triggers (an exit is one too, though its sensor may be gone).
 #[derive(Resource, Default)]
-pub(crate) struct CollisionCursor(MessageCursor<CollisionStart>);
+pub(crate) struct CollisionCursor {
+    start: MessageCursor<CollisionStart>,
+    end: MessageCursor<CollisionEnd>,
+    trigger_pairs: bevy::platform::collections::HashSet<(Entity, Entity)>,
+}
+
+/// One entity's collision news for its script.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Touch {
+    pub other: Entity,
+    /// One of the two is a sensor (`on_trigger` / `on_trigger_exit`).
+    pub trigger: bool,
+    /// They stopped touching (`on_..._exit`).
+    pub ended: bool,
+}
 
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<CollisionCursor>();
@@ -291,20 +307,36 @@ pub(crate) fn apply(world: &mut World, ctx: &mut crate::Ctx, spawned: &HashMap<u
     }
 }
 
-/// New collision-start events: entity → [(other entity, is_trigger)], for both sides.
-pub(crate) fn collect_collisions(world: &mut World) -> HashMap<Entity, Vec<(Entity, bool)>> {
-    let mut out: HashMap<Entity, Vec<(Entity, bool)>> = HashMap::new();
+/// New collision starts and ends: entity → what touched it, for both sides
+/// (the body and, when it is another entity, the collider).
+pub(crate) fn collect_collisions(world: &mut World) -> HashMap<Entity, Vec<Touch>> {
+    let mut out: HashMap<Entity, Vec<Touch>> = HashMap::new();
     world.resource_scope::<CollisionCursor, _>(|world, mut cursor| {
-        let Some(messages) = world.get_resource::<Messages<CollisionStart>>() else { return };
-        let events: Vec<CollisionStart> = cursor.0.read(messages).copied().collect();
-        for ev in events {
-            let trigger = world.get::<Sensor>(ev.collider1).is_some() || world.get::<Sensor>(ev.collider2).is_some();
-            let a = ev.body1.unwrap_or(ev.collider1);
-            let b = ev.body2.unwrap_or(ev.collider2);
-            for (me, my_collider, other) in [(a, ev.collider1, b), (b, ev.collider2, a)] {
-                out.entry(me).or_default().push((other, trigger));
+        let cursor = &mut *cursor;
+        let mut news: Vec<(Entity, Entity, Option<Entity>, Option<Entity>, bool)> = Vec::new();
+        if let Some(messages) = world.get_resource::<Messages<CollisionStart>>() {
+            news.extend(cursor.start.read(messages).map(|e| (e.collider1, e.collider2, e.body1, e.body2, false)));
+        }
+        if let Some(messages) = world.get_resource::<Messages<CollisionEnd>>() {
+            news.extend(cursor.end.read(messages).map(|e| (e.collider1, e.collider2, e.body1, e.body2, true)));
+        }
+        for (c1, c2, b1, b2, ended) in news {
+            let pair = if c1 < c2 { (c1, c2) } else { (c2, c1) };
+            let trigger = if ended {
+                cursor.trigger_pairs.remove(&pair) || world.get::<Sensor>(c1).is_some() || world.get::<Sensor>(c2).is_some()
+            } else {
+                let t = world.get::<Sensor>(c1).is_some() || world.get::<Sensor>(c2).is_some();
+                if t {
+                    cursor.trigger_pairs.insert(pair);
+                }
+                t
+            };
+            let (a, b) = (b1.unwrap_or(c1), b2.unwrap_or(c2));
+            for (me, my_collider, other) in [(a, c1, b), (b, c2, a)] {
+                let touch = Touch { other, trigger, ended };
+                out.entry(me).or_default().push(touch);
                 if my_collider != me {
-                    out.entry(my_collider).or_default().push((other, trigger));
+                    out.entry(my_collider).or_default().push(touch);
                 }
             }
         }
