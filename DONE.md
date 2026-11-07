@@ -192,6 +192,28 @@ tests (`cargo test --workspace`) and the API smoke test
   the "Collider" every brick and wall has). The Game view's play state and
   focus hint moved into its bar, off the game's own UI.
   `editor.camera` takes `two_d`, `center`, `height`.
+- 2D authoring: `SpriteRenderer` (image path, tint, size, flips; saved in
+  scenes, synced to Bevy's `Sprite`); GameObject ▸ 2D Object ▸ Sprite /
+  Camera 2D (sized to the 2D view); an image dropped into the 2D Scene view
+  becomes a sprite at the cursor, dropped on a sprite sets its image;
+  `editor.spawn` kinds `sprite` (path, color, size) and `camera_2d`. A scene
+  with sprites and no cameras or 3D content opens in 2D; an empty one keeps
+  the mode.
+- The Assets search covers the whole project (a flat list with folders).
+- Scripts: `this.parent`, `this.children`, `this.child("Eye")` /
+  `child("Arm/Hand")` (Unity's transform.Find); `global_set` / `global_get` /
+  `global_has` keep data across `load_scene` (cleared at Stop);
+  `mouse_delta()` and `lock_cursor(..)` for mouse-look (the Game view focus
+  still frees the cursor). Gaps logged by the script-built games.
+- `editor.camera`: 3D-only parameters switch the Scene view back to 3D.
+- `editor.create_prefab` takes a `path` (inside assets only, never over an
+  existing file).
+- Fixed: a new prefab instance could stop tracking overrides for good. When
+  the prefab file's reload landed in the frame the instance first spawned,
+  Bevy (rightly) did not respawn it, but the editor kept waiting for a
+  respawn. The reload watcher now runs right before Bevy's spawner, and by
+  `Last` an instance that did not respawn stops waiting. Showed up at low
+  frame rates (the smoke test's prefab_overrides step).
 - Importer for Bevy games made outside the editor: attach the editor and
   call editor.import_project; the live world becomes an editor project (names,
   transforms, hierarchy, lights, cameras, environment; code-built meshes

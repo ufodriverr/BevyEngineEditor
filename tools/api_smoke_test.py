@@ -207,6 +207,9 @@ def main():
 
 
 def run_checks(args, project_dir, assets_dir, original_scene):
+    # The 3D checks below expect the 3D Scene view (a session may have kept 2D).
+    call("camera", {"two_d": False})
+
     # --- scenes -----------------------------------------------------------
     def scenes():
         lst = call("list_scenes")
@@ -429,11 +432,20 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("unpack_prefab", comp(info, "Prefab") is None, "no Prefab component")
             ok("unpack_prefab", any(c["name"].startswith("SmokeCylinder") for c in info["children"]), "original children, no extra level")
             ok("unpack_prefab", "not a prefab" in call_err("unpack_prefab", {"entity": unpacked["id"]}), "error when not an instance")
-            call("delete", {"entity": unpacked["id"]})
+            # A file name of the caller's choice, inside the assets folder only.
+            ok("create_prefab", "inside the assets" in call_err("create_prefab", {"entity": unpacked["id"], "path": "../SmokeEscape"}),
+               "a path outside assets is refused")
+            named = call("create_prefab", {"entity": unpacked["id"], "path": "prefabs/SmokeNamed"})
+            named_path = named["path"]
+            ok("create_prefab", named_path == "prefabs/SmokeNamed.scn.ron" and os.path.isfile(os.path.join(assets_dir, "prefabs", "SmokeNamed.scn.ron")),
+               f"named prefab {named_path}")
+            call("delete", {"entity": named["instance"]["id"]})
         finally:
-            # The test's own prefab file (never anything else).
-            if path.startswith("prefabs/Smoke") and os.path.isfile(file):
-                os.remove(file)
+            # The test's own prefab files (never anything else).
+            for p in (path, "prefabs/SmokeNamed.scn.ron"):
+                f = os.path.join(assets_dir, *p.split("/"))
+                if p.startswith("prefabs/Smoke") and os.path.isfile(f):
+                    os.remove(f)
     step("create_prefab", prefabs)
 
     def prefab_overrides():
@@ -457,7 +469,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     return next((c for c in entity(kids[0]["id"])["children"] if c["name"].startswith("SmokeCylinder")), None)
                 except RpcError:
                     return None  # respawning right now
-            ok("prefab_overrides", wait_for(lambda: cylinder() is not None), "instance spawned")
+            # Spawned, and not respawned again by a late hot reload (slow frames):
+            # the same cylinder a second apart.
+            def settled():
+                a = cylinder()
+                time.sleep(1.0)
+                b = cylinder()
+                return a is not None and b is not None and a["id"] == b["id"]
+            ok("prefab_overrides", wait_for(settled, 20), "instance spawned")
             time.sleep(0.3)  # let the baseline settle
             r = call("prefab_overrides", {"entity": inst})
             ok("prefab_overrides", r["overrides"] == [] and r["prefab"] == path, f"fresh instance has none {r}")
@@ -603,6 +622,26 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("camera", not r["two_d"] and r["yaw"] == 30, f"back to 3D, pose kept {r}")
         call("camera", {"position": [5, 4, 7], "look_at": [0, 0.5, 0]})
     step("camera", camera)
+
+    def sprite():
+        # A 2D sprite far from the rest of the scene: saved as SpriteRenderer, drawn
+        # as Bevy's Sprite, picked by a click in the 2D Scene view.
+        sid = call("spawn", {"kind": "sprite", "name": "SmokeSprite", "color": "red", "size": [2, 1],
+                             "position": [500, 500, 0]})["id"]
+        try:
+            e = entity(sid)
+            sr = comp(e, "SpriteRenderer")
+            ok("spawn", sr is not None and sr["value"]["size"] == [2, 1] and sr["saved"], f"SpriteRenderer {sr}")
+            ok("spawn", wait_for(lambda: comp(entity(sid), "Sprite") is not None), "synced to Bevy's Sprite")
+            call("camera", {"two_d": True, "center": [500, 500], "height": 10})
+            call("select", {"entities": []})
+            x, y, w, h = call("info")["scene_view_rect"]
+            call("ui_click", {"x": x + w / 2, "y": y + h / 2})
+            ok("spawn", wait_for(lambda: [s["id"] for s in call("info")["selection"]] == [sid]), "a click in the 2D view picks it")
+        finally:
+            call("delete", {"entity": sid})
+            call("camera", {"two_d": False})
+    step("spawn", sprite)
 
     def set_view():
         call("set_view", {"view": "game"})

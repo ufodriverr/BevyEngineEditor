@@ -151,17 +151,37 @@ pub fn apply_pending_frame_scene(world: &mut World) {
     frame_scene_now(world);
 }
 
-fn frame_scene_now(world: &mut World) {
-    // Like Unity's 2D project mode: a scene whose primary cameras are all 2D
-    // opens in the 2D Scene view.
+/// Whether a freshly opened scene is a 2D one (Unity's 2D mode): its primary
+/// cameras are all 2D; without cameras, it has sprites and no 3D meshes or
+/// models. `None` (nothing either way, e.g. an empty scene) keeps the mode.
+fn scene_wants_2d(world: &mut World) -> Option<bool> {
     let cams: Vec<bool> = world
         .query::<&editor_runtime::GameCamera>()
         .iter(world)
         .filter(|c| c.primary)
         .map(|c| c.two_d)
         .collect();
-    let two_d = !cams.is_empty() && cams.iter().all(|t| *t);
-    world.resource_mut::<EditorState>().scene_2d = two_d;
+    if !cams.is_empty() {
+        return Some(cams.iter().all(|t| *t));
+    }
+    let flat = world.query_filtered::<(), (With<Sprite>, Without<EditorOnly>)>().iter(world).next().is_some();
+    let solid = world
+        .query_filtered::<(), (Or<(With<Mesh3d>, With<MeshPrimitive>, With<GltfModel>)>, Without<EditorOnly>)>()
+        .iter(world)
+        .next()
+        .is_some();
+    match (flat, solid) {
+        (_, true) => Some(false),
+        (true, false) => Some(true),
+        (false, false) => None,
+    }
+}
+
+fn frame_scene_now(world: &mut World) {
+    if let Some(two_d) = scene_wants_2d(world) {
+        world.resource_mut::<EditorState>().scene_2d = two_d;
+    }
+    let two_d = world.resource::<EditorState>().scene_2d;
     let roots: Vec<Entity> = editor_runtime::scene::collect_scene_entities(world)
         .into_iter()
         .filter(|e| {
@@ -374,6 +394,13 @@ pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
             Some(target) => drop_asset_on(world, target, rel),
             None if lower.ends_with(".rhai") => set_status(world, "Drop the script onto an object"),
             None if material_asset::is_material_file(&lower) => crate::material_ops::assign_to_selection(world, rel),
+            None if is_image_path(&lower) && world.resource::<EditorState>().scene_2d => {
+                let at = cursor_ground_point(world).map(Transform::from_translation);
+                let e = ops::spawn_object(world, SpawnKind::Sprite(rel.to_string()), None, at, None);
+                world.resource_mut::<Selection>().set(e);
+                crate::history::commit(world, "Add Sprite");
+                set_status(world, format!("Added sprite {rel}"));
+            }
             None if is_image_path(&lower) => apply_texture_to_selection(world, rel),
             None => apply_shader_to_selection(world, rel),
         }
@@ -396,8 +423,13 @@ pub fn cursor_ground_point(world: &mut World) -> Option<Vec3> {
         .iter(world)
         .next()?;
     let ray = camera.viewport_to_world(cam_t, cursor).ok()?;
-    let t = ray.intersect_plane(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y))?;
-    let p = ray.get_point(t);
+    // 2D: the point under the cursor at z = 0; 3D: on the ground plane.
+    let p = if world.resource::<EditorState>().scene_2d {
+        ray.origin.truncate().extend(0.0)
+    } else {
+        let t = ray.intersect_plane(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y))?;
+        ray.get_point(t)
+    };
     Some((p * 2.0).round() / 2.0)
 }
 
@@ -581,13 +613,19 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
             set_status(world, format!("Applied shader {rel} to {label}"));
         }
     } else if is_image_path(&lower) {
+        if let Some(mut sprite) = world.get_mut::<editor_runtime::SpriteRenderer>(target) {
+            sprite.image = rel.to_string();
+            crate::history::commit(world, "Set Sprite Image");
+            set_status(world, format!("Set the image of {label} to {rel}"));
+            return;
+        }
         match world.get_mut::<MaterialSpec>(target) {
             Some(mut m) => {
                 m.texture = rel.to_string();
                 crate::history::commit(world, "Set Texture");
                 set_status(world, format!("Applied {rel} to {label}"));
             }
-            None => set_status(world, format!("{label} has no MaterialSpec to put the texture on")),
+            None => set_status(world, format!("{label} has no MaterialSpec or SpriteRenderer to put the image on")),
         }
     } else if lower.ends_with(".glb") || lower.ends_with(".gltf") {
         let e = ops::spawn_object(world, SpawnKind::Model(rel.to_string()), None, None, Some(target));

@@ -112,6 +112,10 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
             item(ui, s, name, kind);
         }
     });
+    ui.menu_button("2D Object", |ui| {
+        item(ui, s, "Sprite", SpawnKind::Sprite(String::new()));
+        item(ui, s, "Camera 2D", SpawnKind::Camera2d);
+    });
     ui.menu_button("Light", |ui| {
         item(ui, s, "Directional Light", SpawnKind::DirectionalLight);
         item(ui, s, "Point Light", SpawnKind::PointLight);

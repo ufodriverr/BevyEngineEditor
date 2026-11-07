@@ -21,7 +21,11 @@ pub enum SpawnKind {
     PointLight,
     SpotLight,
     Camera,
+    /// A 2D game camera (`GameCamera::two_d`).
+    Camera2d,
     Model(String),
+    /// A 2D sprite with this image (asset path; empty = a plain rectangle).
+    Sprite(String),
     Environment,
 }
 
@@ -38,6 +42,8 @@ impl SpawnKind {
             "point_light" | "pointlight" | "light" | "lamp" => SpawnKind::PointLight,
             "spot_light" | "spotlight" => SpawnKind::SpotLight,
             "camera" | "game_camera" => SpawnKind::Camera,
+            "camera_2d" | "camera2d" | "2d_camera" => SpawnKind::Camera2d,
+            "sprite" | "2d_sprite" | "square" => SpawnKind::Sprite(String::new()),
             "environment" => SpawnKind::Environment,
             _ => return None,
         })
@@ -50,14 +56,25 @@ impl SpawnKind {
             SpawnKind::DirectionalLight => "Directional Light".into(),
             SpawnKind::PointLight => "Point Light".into(),
             SpawnKind::SpotLight => "Spot Light".into(),
-            SpawnKind::Camera => "Camera".into(),
+            SpawnKind::Camera | SpawnKind::Camera2d => "Camera".into(),
             SpawnKind::Model(path) => std::path::Path::new(path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().trim_end_matches(".gltf").to_string())
                 .unwrap_or_else(|| "Model".into()),
+            SpawnKind::Sprite(path) => std::path::Path::new(path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Sprite".into()),
             SpawnKind::Environment => "Environment".into(),
         }
     }
+}
+
+/// `v` rounded to 1, 2 or 5 × 10ⁿ (tidy sizes for new objects).
+fn nice_size(v: f32) -> f32 {
+    let v = v.max(1e-3);
+    let pow = 10f32.powf(v.log10().floor());
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * pow).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
 /// Make a name unique among scene entities ("Cube", "Cube (1)", …).
@@ -73,6 +90,18 @@ pub fn unique_name(world: &mut World, base: &str) -> String {
         .map(|i| format!("{stem} ({i})"))
         .find(|n| !names.contains(n))
         .unwrap()
+}
+
+/// What a new 2D object is sized against: the 2D Scene view's height (or
+/// the game's window height outside the 2D view, Bevy's pixel units).
+fn view_height_2d(world: &mut World) -> f32 {
+    if world.resource::<EditorState>().scene_2d {
+        let mut q = world.query::<&EditorCamera>();
+        if let Some(cam) = q.iter(world).next() {
+            return cam.view_2d.height;
+        }
+    }
+    world.get_resource::<editor_runtime::project::GameResolution>().copied().unwrap_or_default().0.y as f32
 }
 
 /// A good default spawn position: in front of the editor camera, on the ground plane if visible.
@@ -94,6 +123,7 @@ pub fn spawn_object(
     parent: Option<Entity>,
 ) -> Entity {
     let name = unique_name(world, &name.unwrap_or_else(|| kind.default_name()));
+    let view_height = view_height_2d(world);
     let transform = transform.unwrap_or_else(|| {
         let pos = if parent.is_some() { Vec3::ZERO } else { default_spawn_position(world) };
         match kind {
@@ -101,6 +131,7 @@ pub fn spawn_object(
                 Transform::from_translation(pos + Vec3::Y * 5.0).looking_at(pos + Vec3::new(-0.5, 0.0, -0.8), Vec3::Y)
             }
             SpawnKind::Camera => Transform::from_translation(pos + Vec3::new(0.0, 3.0, 8.0)).looking_at(pos, Vec3::Y),
+            SpawnKind::Camera2d | SpawnKind::Sprite(_) => Transform::from_xyz(pos.x, pos.y, 0.0),
             SpawnKind::PointLight | SpawnKind::SpotLight => {
                 let t = Transform::from_translation(pos + Vec3::Y * 3.0);
                 if matches!(kind, SpawnKind::SpotLight) { t.looking_at(pos, Vec3::Z) } else { t }
@@ -124,6 +155,15 @@ pub fn spawn_object(
         }
         SpawnKind::SpotLight => {
             ec.insert(SpotLight { shadow_maps_enabled: true, intensity: 800_000.0, range: 30.0, ..default() });
+        }
+        SpawnKind::Camera2d => {
+            ec.insert(GameCamera::new_2d(view_height));
+        }
+        SpawnKind::Sprite(image) => {
+            // Without an image: a square a fifth of the view tall; an image
+            // keeps its own size in pixels.
+            let size = if image.is_empty() { Vec2::splat(nice_size(view_height / 5.0)) } else { Vec2::ZERO };
+            ec.insert(editor_runtime::SpriteRenderer { image, size, ..default() });
         }
         SpawnKind::Camera => {
             ec.insert(GameCamera::default());

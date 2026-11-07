@@ -134,6 +134,37 @@ pub fn sync_materials(
     }
 }
 
+/// `SpriteRenderer` → Bevy's `Sprite`.
+pub fn sync_sprites(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    changed: Query<(Entity, &SpriteRenderer), Changed<SpriteRenderer>>,
+    mut removed: RemovedComponents<SpriteRenderer>,
+    still_has: Query<(), With<SpriteRenderer>>,
+) {
+    for (entity, spec) in &changed {
+        let path = spec.image.trim();
+        // The default handle is Bevy's white pixel: a plain rectangle.
+        let image = if path.is_empty() { Handle::default() } else { asset_server.load(path.to_string()) };
+        commands.entity(entity).insert(Sprite {
+            image,
+            color: spec.color,
+            custom_size: (spec.size != Vec2::ZERO).then_some(spec.size),
+            flip_x: spec.flip_x,
+            flip_y: spec.flip_y,
+            ..default()
+        });
+    }
+    for entity in removed.read() {
+        if still_has.contains(entity) {
+            continue;
+        }
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<Sprite>();
+        }
+    }
+}
+
 /// `Prefab` → `DynamicWorldRoot` (Bevy spawns the file's entities as children
 /// and respawns them when the file changes on disk).
 pub fn sync_prefabs(

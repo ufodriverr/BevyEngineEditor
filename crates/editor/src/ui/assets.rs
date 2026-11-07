@@ -25,6 +25,9 @@ pub struct AssetBrowserState {
     cache: Vec<FileEntry>,
     cache_dir: Option<PathBuf>,
     cache_time: f64,
+    /// Every file and folder under the assets folder, for a search.
+    tree: Vec<FileEntry>,
+    tree_time: Option<f64>,
     pub new_folder_name: Option<String>,
     pub new_shader_name: Option<String>,
     pub new_script_name: Option<String>,
@@ -84,6 +87,26 @@ fn read_dir(dir: &Path) -> Vec<FileEntry> {
         .collect();
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     entries
+}
+
+/// Every folder and file under `root` (not hidden ones), for the search.
+fn read_tree(root: &Path) -> Vec<FileEntry> {
+    const MAX: usize = 50_000;
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in read_dir(&dir) {
+            if e.is_dir {
+                stack.push(e.path.clone());
+            }
+            out.push(e);
+            if out.len() >= MAX {
+                return out;
+            }
+        }
+    }
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.path.cmp(&b.path)));
+    out
 }
 
 pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
@@ -240,15 +263,23 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     ui.separator();
 
+    // A search covers the whole project (like Unity's Project search) and
+    // lists its results with their folders, without thumbnails.
     let search = s.assets.search.to_lowercase();
-    let entries: Vec<FileEntry> = s
-        .assets
-        .cache
+    let searching = !search.trim().is_empty();
+    if searching && s.assets.tree_time.is_none_or(|t| now - t > 2.0) {
+        s.assets.tree = read_tree(&assets_root);
+        s.assets.tree_time = Some(now);
+    } else if !searching {
+        s.assets.tree_time = None;
+    }
+    let source = if searching { &s.assets.tree } else { &s.assets.cache };
+    let entries: Vec<FileEntry> = source
         .iter()
-        .filter(|e| search.is_empty() || e.name.to_lowercase().contains(&search))
+        .filter(|e| search.is_empty() || e.name.to_lowercase().contains(search.trim()))
         .cloned()
         .collect();
-    let grid = s.assets.grid;
+    let grid = s.assets.grid && !searching;
     let tile = s.assets.tile_size;
     if grid {
         crate::thumbnails::begin_frame(world, &dir);
@@ -257,7 +288,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         if !s.assets.current.as_os_str().is_empty() && ui.selectable_label(false, "🗀 ..").double_clicked() {
             s.assets.current.pop();
         }
-        if entries.is_empty() {
+        if entries.is_empty() && searching {
+            ui.weak(format!("Nothing in the project's assets matches \"{}\".", s.assets.search.trim()));
+        } else if entries.is_empty() {
             ui.weak("Empty folder. Drop .glb/.gltf models, textures and scenes into the project's assets folder.");
         }
         let layout = if grid { egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true) } else { *ui.layout() };
@@ -275,7 +308,8 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 let resp = if grid {
                     asset_tile(ui, world, &entry, &rel, inspected, tile)
                 } else {
-                    let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), entry.name);
+                    let shown = if searching { rel.as_str() } else { entry.name.as_str() };
+                    let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), shown);
                     ui.add(egui::Button::selectable(inspected, label).sense(egui::Sense::click_and_drag()))
                 };
                 // Click a file: show it in the Inspector (like Unity's Project window).
@@ -294,6 +328,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 if resp.double_clicked() {
                     if entry.is_dir {
                         s.assets.current = PathBuf::from(&rel);
+                        s.assets.search.clear();
                     } else {
                         let path = entry.path.clone();
                         let rel2 = rel.clone();

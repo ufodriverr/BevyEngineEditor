@@ -31,7 +31,10 @@ fn file_stem(name: &str) -> String {
 /// replace it in the scene with an instance of that prefab (like dragging an
 /// object into Unity's Project window). Returns the instance and the path
 /// relative to the assets folder.
-pub fn create_prefab(world: &mut World, root: Entity) -> Result<(Entity, String), String> {
+/// `path` (relative to assets, e.g. "prefabs/Hero_Warden.scn.ron") names the
+/// file; without it the file is `prefabs/<object name>.scn.ron`, numbered when
+/// taken.
+pub fn create_prefab(world: &mut World, root: Entity, path: Option<&str>) -> Result<(Entity, String), String> {
     if world.get_entity(root).is_err() {
         return Err(format!("entity {root} does not exist"));
     }
@@ -39,14 +42,34 @@ pub fn create_prefab(world: &mut World, root: Entity) -> Result<(Entity, String)
         return Err("this is already a prefab instance (unpack it first to make a new prefab)".into());
     }
     let assets = assets_dir(world)?;
-    let stem = file_stem(&ops::entity_label(world, root));
-    let dir = assets.join("prefabs");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut file = dir.join(format!("{stem}.scn.ron"));
-    let mut n = 1;
-    while file.exists() {
-        file = dir.join(format!("{stem} {n}.scn.ron"));
-        n += 1;
+    let file = match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let p = p.replace('\\', "/");
+            let p = p.trim_start_matches('/');
+            if p.split('/').any(|s| s == "..") || std::path::Path::new(p).is_absolute() || p.contains(':') {
+                return Err(format!("'{p}' must be a path inside the assets folder, e.g. prefabs/Hero.scn.ron"));
+            }
+            let p = if p.ends_with(".scn.ron") { p.to_string() } else { format!("{}.scn.ron", p.trim_end_matches(".ron")) };
+            let file = assets.join(&p);
+            if file.exists() {
+                return Err(format!("{p} already exists"));
+            }
+            file
+        }
+        None => {
+            let stem = file_stem(&ops::entity_label(world, root));
+            let dir = assets.join("prefabs");
+            let mut file = dir.join(format!("{stem}.scn.ron"));
+            let mut n = 1;
+            while file.exists() {
+                file = dir.join(format!("{stem} {n}.scn.ron"));
+                n += 1;
+            }
+            file
+        }
+    };
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let text = editor_runtime::scene::serialize_prefab(world, root)?;
     std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;

@@ -27,6 +27,12 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("mouse_pressed", &["button"]),
     ("mouse_just_pressed", &["button"]),
     ("axis", &["negative_key", "positive_key"]),
+    ("lock_cursor", &["locked"]),
+    // Data kept across scenes
+    ("global_set", &["name", "value"]),
+    ("global_get", &["name"]),
+    ("global_get", &["name", "default"]),
+    ("global_has", &["name"]),
     // Scene
     ("find", &["name"]),
     ("find_all", &["name_prefix"]),
@@ -50,6 +56,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("rotate_z", &["degrees"]),
     ("look_at", &["point"]),
     ("distance_to", &["other"]),
+    ("child", &["path"]),
     ("get", &["component"]),
     ("set", &["component", "fields"]),
     ("add", &["component"]),
@@ -92,6 +99,12 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("mouse_pressed", "True while a mouse button is held: Left, Right or Middle."),
     ("mouse_just_pressed", "True on the frame a mouse button went down: Left, Right or Middle."),
     ("axis", "-1, 0 or +1 from two keys, e.g. axis(\"A\", \"D\") for left / right."),
+    ("mouse_delta", "How far the mouse moved this frame in pixels, as vec3(x, y, 0) with y down; for mouse-look. Zero while the game doesn't have the input focus."),
+    ("lock_cursor", "Lock and hide the cursor for mouse-look (true) or free it (false). In the editor the cursor is freed whenever the game loses the input focus (Escape)."),
+    // Data kept across scenes
+    ("global_set", "Store a value under a name for every script, kept across load_scene and reload_scene (cleared when Play stops), e.g. global_set(\"class\", \"warden\")."),
+    ("global_get", "A value stored with global_set, or the default (or ()) when there is none."),
+    ("global_has", "Whether a value is stored under that name with global_set."),
     // Scene
     ("find", "The first entity with this name, or () when there is none."),
     ("find_all", "An array of the entities whose name starts with the prefix."),
@@ -129,6 +142,9 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("rotate_z", "Rotate around the local Z axis (roll) by degrees."),
     ("look_at", "Turn to face a point."),
     ("distance_to", "World distance to another entity."),
+    ("parent", "The parent entity, or () at the top of the hierarchy."),
+    ("children", "The entity's direct children as an array of entities."),
+    ("child", "The entity below this one with that name (nearest first), or a path of child names like \"Arm/Hand\"; () when there is none (Unity's transform.Find)."),
     ("get", "A component as a map, or () when missing, e.g. this.get(\"PointLight\").intensity."),
     ("set", "Merge fields into a component (added from its defaults when missing), e.g. this.set(\"MaterialSpec\", #{ metallic: 1.0 })."),
     ("add", "Add a component with its default values, by name (\"PointLight\")."),
@@ -246,6 +262,29 @@ impl ScriptHost {
                 let p = g.keys_down.contains(&normalize_key(pos)) as i32;
                 (p - n) as f64
             });
+        }
+
+        // ---- mouse-look and data kept across scenes --------------------------
+        {
+            let c = ctx.clone();
+            engine.register_fn("mouse_delta", move || {
+                let d = lock(&c).mouse_delta;
+                Vec3::new(d.x, d.y, 0.0)
+            });
+            let c = ctx.clone();
+            engine.register_fn("lock_cursor", move |on: bool| lock(&c).cursor_lock = Some(on));
+            let c = ctx.clone();
+            engine.register_fn("global_set", move |name: &str, value: Dynamic| {
+                lock(&c).globals.insert(name.into(), value);
+            });
+            let c = ctx.clone();
+            engine.register_fn("global_get", move |name: &str| lock(&c).globals.get(name).cloned().unwrap_or(Dynamic::UNIT));
+            let c = ctx.clone();
+            engine.register_fn("global_get", move |name: &str, default: Dynamic| {
+                lock(&c).globals.get(name).cloned().unwrap_or(default)
+            });
+            let c = ctx.clone();
+            engine.register_fn("global_has", move |name: &str| lock(&c).globals.contains_key(name));
         }
 
         // ---- entities ------------------------------------------------------
@@ -411,6 +450,33 @@ impl ScriptHost {
                 let a = g.entities.get(&e.id).ok_or_else(|| err("entity no longer exists"))?;
                 let b = g.entities.get(&o.id).ok_or_else(|| err("other entity no longer exists"))?;
                 Ok(a.world_position.distance(b.world_position) as f64)
+            });
+            // Hierarchy: parent / children / child("Name" or "A/B").
+            let c2 = c.clone();
+            engine.register_get("parent", move |e: &mut ScriptEntity| -> Result<Dynamic, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let d = g.entities.get(&e.id).ok_or_else(|| err(format!("entity {} no longer exists", e.id)))?;
+                Ok(d.parent
+                    .filter(|p| g.entities.contains_key(p))
+                    .map_or(Dynamic::UNIT, |id| Dynamic::from(ScriptEntity { id })))
+            });
+            let c2 = c.clone();
+            engine.register_get("children", move |e: &mut ScriptEntity| -> Result<rhai::Array, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                let d = g.entities.get(&e.id).ok_or_else(|| err(format!("entity {} no longer exists", e.id)))?;
+                Ok(d.children
+                    .iter()
+                    .filter(|c| g.entities.contains_key(c))
+                    .map(|&id| Dynamic::from(ScriptEntity { id }))
+                    .collect())
+            });
+            let c2 = c.clone();
+            engine.register_fn("child", move |e: &mut ScriptEntity, path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+                let g = lock(&c2);
+                if !g.entities.contains_key(&e.id) {
+                    return Err(err(format!("entity {} no longer exists", e.id)));
+                }
+                Ok(runner::find_below(&g.entities, e.id, path).map_or(Dynamic::UNIT, |id| Dynamic::from(ScriptEntity { id })))
             });
             let c2 = c.clone();
             engine.register_fn("destroy", move |e: &mut ScriptEntity| {

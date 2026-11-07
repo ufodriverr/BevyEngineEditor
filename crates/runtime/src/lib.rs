@@ -99,6 +99,7 @@ impl Plugin for RuntimePlugin {
             .register_hidden_scene_component::<prefab_overrides::PrefabOverrides>("Scene")
             .register_hidden_scene_component::<prefab_overrides::PrefabAttach>("Scene")
             .register_scene_component::<GameCamera>("Rendering")
+            .register_scene_component::<SpriteRenderer>("Rendering")
             .register_scene_component::<Environment>("Scene")
             .register_scene_component::<Rotator>("Behaviour")
             .register_scene_component::<Oscillator>("Behaviour")
@@ -118,6 +119,7 @@ impl Plugin for RuntimePlugin {
                 sync_primitives,
                 sync_mesh_assets,
                 sync_materials,
+                sync_sprites,
                 material_asset::sync_shared_materials,
                 sync_models,
                 sync_prefabs,
@@ -131,7 +133,10 @@ impl Plugin for RuntimePlugin {
         // Prefab overrides: baseline on spawn, re-applied when they change.
         .add_observer(prefab_overrides::on_instance_ready)
         .add_systems(Last, prefab_overrides::prefab_override_system)
-        .add_systems(Update, prefab_overrides::protect_added_on_reload)
+        .add_systems(
+            bevy::app::SpawnScene,
+            prefab_overrides::protect_added_on_reload.before(bevy::app::SceneSpawnerSystems::WorldInstanceSpawn),
+        )
         // Camera activity must change before PostUpdate (see update_game_camera_activity).
         .add_systems(Update, update_game_camera_activity.in_set(RuntimeSystems::Sync))
         // A ported game's own cameras and UI (only with game code, see game_code.rs).

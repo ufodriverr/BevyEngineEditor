@@ -70,14 +70,25 @@ pub fn run_scripts(world: &mut World) {
             ctx.scene_request = None;
             ctx.quit = false;
             let mut q = world.query_filtered::<
-                (Entity, Option<&Name>, &Transform, Option<&GlobalTransform>, Option<&MaterialSpec>, Option<&Visibility>),
+                (
+                    Entity,
+                    Option<&Name>,
+                    &Transform,
+                    Option<&GlobalTransform>,
+                    Option<&MaterialSpec>,
+                    Option<&Visibility>,
+                    Option<&ChildOf>,
+                    Option<&Children>,
+                ),
                 Without<EditorOnly>,
             >();
-            for (e, name, t, gt, mat, vis) in q.iter(world) {
+            for (e, name, t, gt, mat, vis, parent, children) in q.iter(world) {
                 ctx.entities.insert(
                     e.to_bits(),
                     EntityData {
                         name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
+                        parent: parent.map(|p| p.parent().to_bits()),
+                        children: children.map(|c| c.iter().map(|c| c.to_bits()).collect()).unwrap_or_default(),
                         transform: *t,
                         world_position: gt.map(|g| g.translation()).unwrap_or(t.translation),
                         color: mat.map(|m| m.base_color),
@@ -92,6 +103,11 @@ pub fn run_scripts(world: &mut World) {
             let mouse = world.resource::<ButtonInput<MouseButton>>();
             ctx.mouse_down = mouse.get_pressed().map(|b| format!("{b:?}")).collect();
             ctx.mouse_just = mouse.get_just_pressed().map(|b| format!("{b:?}")).collect();
+            ctx.mouse_delta = world
+                .get_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+                .map(|m| m.delta)
+                .unwrap_or_default();
+            ctx.cursor_lock = None;
             // Per-entity variables live in ScriptInstance.
             ctx.vars.clear();
             for (e, _, _) in &scripted {
@@ -301,7 +317,18 @@ pub fn run_scripts(world: &mut World) {
         let events = std::mem::take(&mut ctx.events);
         let scene_request = ctx.scene_request.take();
         let quit = std::mem::take(&mut ctx.quit);
+        let cursor_lock = ctx.cursor_lock.take();
         drop(ctx);
+        // `lock_cursor(..)`: in the editor the lock only holds while the game
+        // has the Game view focus (see the editor's free_cursor_without_game_focus).
+        if let Some(on) = cursor_lock {
+            use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+            let mut q = world.query_filtered::<&mut CursorOptions, With<PrimaryWindow>>();
+            for mut c in q.iter_mut(world) {
+                c.grab_mode = if on { CursorGrabMode::Locked } else { CursorGrabMode::None };
+                c.visible = !on;
+            }
+        }
         if quit {
             // The player exits; the editor turns it into Stop.
             world.write_message(AppExit::Success);
@@ -348,6 +375,30 @@ pub(super) fn reset_scripts(
     host.state_refreshed = f64::NEG_INFINITY;
     host.inbox.clear();
     host.play_start = None;
+    lock(&host.ctx).globals.clear();
+}
+
+/// The entity below `root` that `path` names: a name finds the first
+/// descendant with it (breadth first, nearest first), "Arm/Hand" follows
+/// child names step by step (Unity's `transform.Find`).
+pub(super) fn find_below(entities: &HashMap<u64, EntityData>, root: u64, path: &str) -> Option<u64> {
+    let children = |id: u64| entities.get(&id).map(|d| d.children.as_slice()).unwrap_or_default();
+    let named = |id: &u64, name: &str| entities.get(id).is_some_and(|d| d.name == name);
+    if path.contains('/') {
+        let mut cur = root;
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            cur = *children(cur).iter().find(|c| named(c, part))?;
+        }
+        return Some(cur);
+    }
+    let mut queue: std::collections::VecDeque<u64> = children(root).iter().copied().collect();
+    while let Some(id) = queue.pop_front() {
+        if named(&id, path) {
+            return Some(id);
+        }
+        queue.extend(children(id).iter().copied());
+    }
+    None
 }
 
 /// `name = value` lines for the Inspector (sorted by name).

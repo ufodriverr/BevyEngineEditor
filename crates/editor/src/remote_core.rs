@@ -53,6 +53,8 @@ pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String
     }
     let kind = if kind_name.eq_ignore_ascii_case("model") {
         SpawnKind::Model(p_str(&params, "path").ok_or("kind=model needs 'path' (e.g. models/tree.glb)")?)
+    } else if kind_name.eq_ignore_ascii_case("sprite") {
+        SpawnKind::Sprite(p_str(&params, "path").unwrap_or_default())
     } else {
         SpawnKind::from_name(&kind_name).ok_or_else(|| format!("unknown kind '{kind_name}'"))?
     };
@@ -86,6 +88,15 @@ pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String
             }
         } else if let Some(mut m) = world.get_mut::<MaterialSpec>(e) {
             m.base_color = color;
+        } else if let Some(mut s) = world.get_mut::<editor_runtime::SpriteRenderer>(e) {
+            s.color = color;
+        }
+    }
+    if let Some(v) = p(&params, "size") {
+        let size = crate::remote::json_vec2(v)?;
+        match world.get_mut::<editor_runtime::SpriteRenderer>(e) {
+            Some(mut s) => s.size = size,
+            None => return Err("'size' is for kind=sprite".into()),
         }
     }
     if p_bool(&params, "select").unwrap_or(true) {
@@ -140,7 +151,7 @@ pub fn m_delete(world: &mut World, params: Option<Value>) -> Result<Value, Strin
 pub fn m_create_prefab(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
     let root = resolve_entity(world, &v)?;
-    let (instance, path) = crate::prefab_ops::create_prefab(world, root)?;
+    let (instance, path) = crate::prefab_ops::create_prefab(world, root, p_str(&params, "path").as_deref())?;
     Ok(json!({ "path": path, "instance": entity_ref_json(world, instance) }))
 }
 
