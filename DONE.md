@@ -366,7 +366,12 @@ tests (`cargo test --workspace`) and the API smoke test
   the `editor::post_process` prelude (`screen`, `pixel`, `time`, `finish`),
   named params in the Inspector, hot reload and errors on their line.
   Samples: vignette, pixelate, CRT. Smoke compiles all three and lists a
-  broken one with its line.
+  broken one with its line. An effect file dropped on a camera becomes its
+  `PostProcessShader` (dropped on another object it says it belongs on a
+  camera); Assets ▸ + Shader has **Create effect** (a grayscale template).
+- The Assets "New folder / shader / script / material" rows are one helper
+  that focuses the name with its text selected when the row opens, so
+  typing replaces the default name (it went nowhere before).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

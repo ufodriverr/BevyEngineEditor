@@ -165,83 +165,26 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 .on_hover_text("Show the folder as tiles with thumbnails (images, materials)");
         });
     });
-    if let Some(name) = &mut s.assets.new_folder_name {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            ui.label("New folder:");
-            let r = ui.text_edit_singleline(name);
-            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                let _ = std::fs::create_dir_all(dir.join(name.trim()));
-                s.assets.cache_time = -10.0;
-                done = true;
-            }
-            if ui.button("Cancel").clicked() {
-                done = true;
-            }
-        });
-        if done {
-            s.assets.new_folder_name = None;
-        }
-    }
-    let mut create_shader = None;
-    if let Some(name) = &mut s.assets.new_shader_name {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            ui.label("New shader:");
-            let r = ui.text_edit_singleline(name);
-            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                create_shader = Some(name.clone());
-                done = true;
-            }
-            if ui.button("Cancel").clicked() {
-                done = true;
-            }
-        });
-        if done {
-            s.assets.new_shader_name = None;
-        }
-    }
-    if let Some(name) = create_shader {
-        let dir2 = dir.clone();
-        s.queue(move |w| crate::project_ops::new_shader_file(w, &dir2, &name));
+    if let Some((name, _)) = prompt_row(ui, "New folder:", &mut s.assets.new_folder_name, &[("Create", "")]) {
+        let _ = std::fs::create_dir_all(dir.join(name.trim()));
         s.assets.cache_time = -10.0;
     }
-    let mut create_script = None;
-    if let Some(name) = &mut s.assets.new_script_name {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            ui.label("New script:");
-            let r = ui.text_edit_singleline(name);
-            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                create_script = Some(name.clone());
-                done = true;
-            }
-            if ui.button("Cancel").clicked() {
-                done = true;
-            }
-        });
-        if done {
-            s.assets.new_script_name = None;
-        }
+    let create_shader = prompt_row(
+        ui,
+        "New shader:",
+        &mut s.assets.new_shader_name,
+        &[
+            ("Create", "An object shader (ShaderMaterial)"),
+            ("Create effect", "A full-screen effect for a camera (PostProcessShader): drop the file on a camera"),
+        ],
+    );
+    if let Some((name, button)) = create_shader {
+        let dir2 = dir.clone();
+        s.queue(move |w| crate::project_ops::new_shader_file(w, &dir2, &name, button == 1));
+        s.assets.cache_time = -10.0;
     }
-    let mut create_material = None;
-    if let Some(name) = &mut s.assets.new_material_name {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            ui.label("New material:");
-            let r = ui.text_edit_singleline(name);
-            if ui.button("Create").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                create_material = Some(name.clone());
-                done = true;
-            }
-            if ui.button("Cancel").clicked() {
-                done = true;
-            }
-        });
-        if done {
-            s.assets.new_material_name = None;
-        }
-    }
+    let create_script = prompt_row(ui, "New script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
+    let create_material = prompt_row(ui, "New material:", &mut s.assets.new_material_name, &[("Create", "")]).map(|(n, _)| n);
     if let Some(name) = create_material {
         let dir2 = dir.clone();
         s.queue(move |w| {
@@ -611,4 +554,41 @@ fn loaded_assets_ui(ui: &mut egui::Ui, world: &mut World) {
             });
         }
     });
+}
+
+/// A "New …:" row under the Assets toolbar while `slot` holds a name: the
+/// name field (focused with its text selected when the row opens, so typing
+/// replaces the default, like Unity), one button per `creates` entry (text,
+/// hover; Enter is the first) and Cancel. Returns the name and the button
+/// pressed; Create and Cancel close the row.
+fn prompt_row(ui: &mut egui::Ui, label: &str, slot: &mut Option<String>, creates: &[(&str, &str)]) -> Option<(String, usize)> {
+    let name = slot.as_mut()?;
+    let id = egui::Id::new(("assets_name_prompt", label));
+    let mut choice: Option<Option<usize>> = None;
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut field = egui::TextEdit::singleline(name).id(id).show(ui);
+        let opened = ui.data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(id), true));
+        if opened {
+            field.response.request_focus();
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()));
+            field.state.cursor.set_char_range(Some(all));
+            field.state.store(ui.ctx(), id);
+        }
+        let enter = field.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        for (i, (text, hover)) in creates.iter().enumerate() {
+            let button = ui.button(*text);
+            let button = if hover.is_empty() { button } else { button.on_hover_text(*hover) };
+            if button.clicked() || (i == 0 && enter) {
+                choice = Some(Some(i));
+            }
+        }
+        if ui.button("Cancel").clicked() {
+            choice = Some(None);
+        }
+    });
+    let choice = choice?;
+    ui.data_mut(|d| d.remove::<bool>(id));
+    let name = slot.take()?;
+    choice.map(|i| (name, i))
 }

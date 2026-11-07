@@ -51,6 +51,8 @@ pub use post_process::PostProcessShader;
 
 /// The text of a new, commented shader file (used by the editor's "New shader…").
 pub const SHADER_TEMPLATE: &str = include_str!("template.wgsl");
+/// What "Create effect" writes: a full-screen effect for a camera.
+pub const POST_PROCESS_TEMPLATE: &str = include_str!("post_template.wgsl");
 
 // ---------------------------------------------------------------------------
 // Authoring component
@@ -530,6 +532,30 @@ pub fn is_shader_file(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".wgsl")
 }
 
+/// Whether a WGSL source is a full-screen effect (it imports the
+/// `editor::post_process` prelude) rather than an object shader.
+pub fn is_post_process_source(source: &str) -> bool {
+    source.contains("editor::post_process")
+}
+
+/// Use the full-screen effect at `shader_path` (relative to assets) on a
+/// camera: sets `PostProcessShader::shader`, or adds one. Returns false if
+/// the entity is gone or is not a camera.
+pub fn apply_post_process(world: &mut World, entity: Entity, shader_path: &str) -> bool {
+    let path = shader_path.trim().replace('\\', "/");
+    let Ok(mut e) = world.get_entity_mut(entity) else { return false };
+    if !e.contains::<Camera>() {
+        return false;
+    }
+    match e.get_mut::<PostProcessShader>() {
+        Some(mut pp) => pp.shader = path,
+        None => {
+            e.insert(PostProcessShader { shader: path, ..default() });
+        }
+    }
+    true
+}
+
 /// Use the shader at `shader_path` (relative to assets) on `entity`: sets
 /// `ShaderMaterial::shader`, or adds a `ShaderMaterial` that starts from the
 /// object's `MaterialSpec` color/texture. Returns false if the entity is gone.
@@ -552,9 +578,11 @@ pub fn apply_shader(world: &mut World, entity: Entity, shader_path: &str) -> boo
     true
 }
 
-/// Write a new shader file from [`SHADER_TEMPLATE`] into `dir`. `name` may omit
-/// ".wgsl"; an existing file is never overwritten (a number is appended).
-pub fn create_shader_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+/// Write a new shader file into `dir`: an object shader ([`SHADER_TEMPLATE`]),
+/// or a full-screen effect ([`POST_PROCESS_TEMPLATE`]) with `effect`. `name`
+/// may omit ".wgsl"; an existing file is never overwritten (a number is
+/// appended).
+pub fn create_shader_file(dir: &Path, name: &str, effect: bool) -> Result<PathBuf, String> {
     let stem: String = name
         .trim()
         .trim_end_matches(".wgsl")
@@ -569,6 +597,7 @@ pub fn create_shader_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
         path = dir.join(format!("{stem}_{n}.wgsl"));
         n += 1;
     }
-    std::fs::write(&path, SHADER_TEMPLATE).map_err(|e| format!("{}: {e}", path.display()))?;
+    let template = if effect { POST_PROCESS_TEMPLATE } else { SHADER_TEMPLATE };
+    std::fs::write(&path, template).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }

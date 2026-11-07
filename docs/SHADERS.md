@@ -191,7 +191,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 ```
 
 The header's `params.x  amount` lines become named rows in the Inspector, as
-for object shaders. Errors are listed in `editor.code_errors` and marked on
+for object shaders. Drop an effect file on a camera (Hierarchy row or Scene
+view) to put it in the camera's `PostProcessShader` (a file that imports
+`editor::post_process` is an effect; dropped on anything else it says so).
+Assets ▸ + Shader ▸ **Create effect** writes a commented template (grayscale)
+to start from. Errors are listed in `editor.code_errors` and marked on
 their line in the Code tab. Samples in `sample_project/assets/shaders/post/`:
 
 | File | Look | Params |
