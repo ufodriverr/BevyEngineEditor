@@ -188,8 +188,8 @@ as `editor.set_component`; both use `editor_runtime::reflect_json`).
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |
 | `mouse_delta()`, `lock_cursor(true)` | Mouse-look: this frame's mouse movement in pixels as `vec3(x, y, 0)` (y down), and locking / hiding the cursor. In the editor the game gets the mouse only with the Game view focus: Escape frees the cursor and `mouse_delta()` is zero until you click the game again |
 | `global_set("class", "warden")`, `global_get("class")`, `global_get("score", 0)`, `global_has("class")` | Data for every script that survives `load_scene` / `reload_scene` (a class picked in a menu, a score), like Unity's `DontDestroyOnLoad` state; cleared when Play stops |
-| `find("Name")` | First entity with that name, or `()` |
-| `find_all("Prefix")` | Array of entities whose name starts with the prefix |
+| `find("Name")` | The entity with that name nearest the top of the hierarchy, or `()`. For a prefab instance it is the prefab's own root (where its scripts run), not the instance wrapper of the same name |
+| `find_all("Prefix")` | Array of entities whose name starts with the prefix (each prefab instance once, as its prefab's root) |
 | `instantiate("cube", pos)` | Create (Unity's Instantiate; `spawn` is a reserved word in Rhai) a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`) |
 | `load_scene("scenes/level2.scn.ron")`, `reload_scene()`, `current_scene()` | Switch scenes like Unity's `SceneManager.LoadScene`: the new scene replaces the current one at the start of the next frame (once its file is loaded). `reload_scene()` starts the current scene over; in the editor that is the scene as it was when you pressed Play, unsaved edits included. Stop returns to the scene you were editing; `editor.info` shows `running_scene` while playing |
 | `quit()` | Quit the game at the end of the frame (Unity's `Application.Quit`). In the editor it stops Play instead, as any game quitting does |

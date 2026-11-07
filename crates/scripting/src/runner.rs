@@ -95,6 +95,8 @@ pub fn run_scripts(world: &mut World) {
                             .unwrap_or_default(),
                         color: mat.map(|m| m.base_color),
                         visible: vis.is_none_or(|v| *v != Visibility::Hidden),
+                        instance_wrapper: world.get::<editor_runtime::Prefab>(e).is_some()
+                            && name.is_some_and(|n| children.is_some_and(|ch| ch.iter().any(|c| world.get::<Name>(c) == Some(n)))),
                         ..default()
                     },
                 );

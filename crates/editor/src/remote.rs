@@ -178,6 +178,24 @@ pub fn resolve_entity(world: &mut World, v: &Value) -> Result<Entity, String> {
             true
         });
     }
+    // A prefab instance and its prefab's own root share a name, and a model's
+    // nodes often repeat it too ("Rock" > "Rock" > Scene > "Rock"): a name
+    // means the outermost instance, as in the Hierarchy. Matches inside another
+    // matching instance (prefab or model) drop out; a path still reaches them.
+    if candidates.len() > 1 {
+        let ids: Vec<Entity> = candidates.iter().map(|c| c.0).collect();
+        let inside_match = |e: Entity| {
+            let mut cur = world.get::<ChildOf>(e).map(|c| c.parent());
+            while let Some(a) = cur {
+                if ids.contains(&a) && editor_runtime::components::is_instance_root(world, a) {
+                    return true;
+                }
+                cur = world.get::<ChildOf>(a).map(|c| c.parent());
+            }
+            false
+        };
+        candidates.retain(|(e, _, _)| !inside_match(*e));
+    }
     match candidates.len() {
         0 => Err(format!("no entity named '{s}'")),
         1 => Ok(candidates[0].0),
@@ -400,3 +418,25 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.read_source", crate::remote_code::m_read_source),
     ("editor.import_project", crate::import::m_import_project),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instance_name_means_the_instance() {
+        let mut world = World::new();
+        let inst = world.spawn((Name::new("Rock"), editor_runtime::Prefab { path: "prefabs/Rock.scn.ron".into() })).id();
+        let inner = world.spawn((Name::new("Rock"), ChildOf(inst))).id();
+        // The prefab's model has a node with the same name, deeper down.
+        let scene = world.spawn((Name::new("Scene"), ChildOf(inner))).id();
+        world.entity_mut(inner).insert(editor_runtime::GltfModel::default());
+        world.spawn((Name::new("Rock"), ChildOf(scene)));
+        assert_eq!(resolve_entity(&mut world, &json!("Rock")), Ok(inst));
+        assert_eq!(resolve_entity(&mut world, &json!("Rock/Rock")), Ok(inner), "a path still reaches the prefab's root");
+        // Two unrelated objects with one name stay ambiguous (the first is used, with a warning).
+        let other = world.spawn(Name::new("Rock")).id();
+        assert!(inst.index() < other.index());
+        assert_eq!(resolve_entity(&mut world, &json!("Rock")), Ok(inst));
+    }
+}

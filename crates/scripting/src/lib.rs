@@ -140,6 +140,9 @@ struct EntityData {
     parent_world: Transform,
     color: Option<Color>,
     visible: bool,
+    /// A prefab instance whose own child (the prefab's root) has the same
+    /// name: `find` / `find_all` return that root, where the scripts are.
+    instance_wrapper: bool,
     dirty_transform: bool,
     dirty_color: bool,
     dirty_visible: bool,
@@ -466,6 +469,23 @@ mod api_tests {
         assert_eq!(eval(&mut scope, "global_get(\"missing\", 3)"), "3");
         assert_eq!(eval(&mut scope, "global_has(\"class\")"), "true");
         assert!(lock(&host.ctx).globals.contains_key("class"));
+    }
+
+    #[test]
+    fn find_returns_the_prefab_root_not_its_instance() {
+        let host = ScriptHost::new();
+        {
+            let mut g = lock(&host.ctx);
+            g.entities.insert(1, EntityData { name: "Rock".into(), children: vec![2], instance_wrapper: true, ..default() });
+            g.entities.insert(2, EntityData { name: "Rock".into(), parent: Some(1), children: vec![0], ..default() });
+            // A node of the rock's model with the same name, deeper down (lower id).
+            g.entities.insert(0, EntityData { name: "Rock".into(), parent: Some(2), ..default() });
+            g.entities.insert(3, EntityData { name: "Rocket".into(), ..default() });
+        }
+        let eval = |code: &str| host.engine.eval::<Dynamic>(code).unwrap().to_string();
+        assert_eq!(eval("find(\"Rock\").id"), "2");
+        assert_eq!(eval("find_all(\"Rock\").map(|e| e.id)"), "[0, 2, 3]");
+        assert_eq!(eval("find(\"Rock\").parent.id"), "1", "the instance is still its parent");
     }
 
     #[test]

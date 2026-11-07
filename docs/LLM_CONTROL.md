@@ -122,7 +122,7 @@ Parameters of `editor.*` methods:
 
 | What | Format |
 |---|---|
-| Entity reference | numeric id (Bevy `Entity::to_bits`, a u64, as returned by `spawn`, `find`, `scene_tree`), a name `"Cube"`, or a path `"Parent/Child"` |
+| Entity reference | numeric id (Bevy `Entity::to_bits`, a u64, as returned by `spawn`, `find`, `scene_tree`), a name `"Cube"`, or a path `"Parent/Child"`. A prefab instance and its prefab's own root share a name (`"Rock"` > `"Rock"`): the name means the instance; the path `"Rock/Rock"` reaches the root inside. Other same-named objects: the first is used, with a warning (use ids in batches) |
 | Vector | `[x, y, z]` (`scale` also accepts one number for uniform scale) |
 | Rotation | Euler degrees `[x, y, z]` = (pitch, yaw, roll), applied in YXZ order |
 | Color | `"#rrggbb"`, a CSS name (`"red"`, `"skyblue"`), or `[r, g, b]` / `[r, g, b, a]` in 0..1 |
