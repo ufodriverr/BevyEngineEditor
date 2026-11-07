@@ -47,6 +47,13 @@ Then the owner makes a game with the editor; their feedback comes first.
 ## Next
 
 Found while playing and profiling the games (2026-11-07):
+- The game's screen (`game_screen.rs`) covers state transitions,
+  `FixedUpdate` and `Update`: game systems in `Startup`, `PostUpdate` or
+  `Last` that read the `Window` still see the editor window. A 2D game
+  camera shows the project window's area while `window.size()` is the Game
+  view's pixels (code mapping window pixels 1:1 to world units, like Bevy's
+  contributors example, works in a smaller area). A Game view showing a
+  fixed resolution scaled (Unity's) would close both.
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
 

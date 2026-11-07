@@ -273,6 +273,20 @@ stay around 50 ms).
   (`EditorUiState::toggle_maximize`, applied after the dock pass) and opening
   any other panel restores the layout. While editing, the game camera renders
   whenever the Game view is shown (`GameCamerasActive`), like Unity's.
+* **The game's screen is the Game view** (`game_screen.rs`, Unity's
+  `Screen` / `Input.mousePosition`): two one-system schedules around the
+  game's per-frame code (`EnterGameScreen` after `PreUpdate`,
+  `LeaveGameScreen` after `Update`, installed inside the profiler's phases)
+  make the editor window's `Window` report the Game view's size
+  (`camera.rs::game_viewport`, the rect the game cameras render into) and a
+  cursor relative to its corner, and move the game cameras' viewports to the
+  window's corner, then put everything back. `world_to_viewport` /
+  `viewport_to_world` stay consistent because the cursor and the viewport
+  move together. Writes bypass change detection, so bevy_winit never sees
+  them in `Last`; a cursor warp by the game is carried over, a resize is
+  dropped. bevy_ui focus and picking (`PreUpdate`), layout and cameras
+  (`PostUpdate`) and the editor UI see the real window; the editor's own
+  cursor reads (`synthetic_input::cursor`) take the saved value meanwhile.
 * **Derived data is not an edit**: systems that fill scene data from files
   (a Script's parameter list from its `param(..)` calls) bump
   `editor_runtime::DerivedDataChanges`; `history::absorb_derived_changes`

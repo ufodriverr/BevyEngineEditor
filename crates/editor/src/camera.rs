@@ -522,6 +522,31 @@ fn same_viewport(a: &Option<Viewport>, b: &Option<Viewport>) -> bool {
     }
 }
 
+/// An egui rect (points) as a camera viewport in `window` (physical pixels,
+/// clamped to the window); `None` when it is under 2 pixels.
+fn to_viewport(r: Rect, pixels_per_point: f32, window: &Window) -> Option<Viewport> {
+    let min = (r.min * pixels_per_point).max(Vec2::ZERO);
+    let max = (r.max * pixels_per_point).min(Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
+    let size = (max - min).max(Vec2::ZERO);
+    if size.x < 2.0 || size.y < 2.0 {
+        return None;
+    }
+    Some(Viewport {
+        physical_position: UVec2::new(min.x as u32, min.y as u32),
+        physical_size: UVec2::new(size.x as u32, size.y as u32),
+        ..default()
+    })
+}
+
+/// Where the game cameras render in standalone mode: the letterboxed rect
+/// under the Game view toolbar (the Scene view's rect before the Game view
+/// was shown); `None` while the editor is hidden. Also the game's screen
+/// (see [`crate::game_screen`]).
+pub fn game_viewport(state: &EditorState, window: &Window) -> Option<Viewport> {
+    let rect = state.game_rect.or(state.viewport_rect).filter(|_| !state.hidden)?;
+    to_viewport(rect, state.pixels_per_point, window)
+}
+
 /// Keep the active cameras' viewports in sync with the Scene tab rect.
 pub fn update_viewports(
     state: Res<EditorState>,
@@ -533,23 +558,8 @@ pub fn update_viewports(
 ) {
     let window_entity = ui_window.0.or_else(|| primary.single().ok());
     let Some(window) = window_entity.and_then(|w| windows.get(w).ok()) else { return };
-    let scale = state.pixels_per_point;
-    let to_viewport = |r: Rect| {
-        let min = (r.min * scale).max(Vec2::ZERO);
-        let max = (r.max * scale).min(Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
-        let size = (max - min).max(Vec2::ZERO);
-        if size.x < 2.0 || size.y < 2.0 {
-            return None;
-        }
-        Some(Viewport {
-            physical_position: UVec2::new(min.x as u32, min.y as u32),
-            physical_size: UVec2::new(size.x as u32, size.y as u32),
-            ..default()
-        })
-    };
-    let viewport = state.viewport_rect.filter(|_| !state.hidden).and_then(to_viewport);
-    // Game view: the letterboxed rect under the Game view toolbar.
-    let game_viewport = state.game_rect.filter(|_| !state.hidden).and_then(to_viewport).or_else(|| viewport.clone());
+    let viewport = state.viewport_rect.filter(|_| !state.hidden).and_then(|r| to_viewport(r, state.pixels_per_point, window));
+    let game_viewport = game_viewport(&state, window);
 
     for (mut cam, _) in &mut editor_cams {
         if viewport.is_some() && !same_viewport(&cam.viewport, &viewport) {
