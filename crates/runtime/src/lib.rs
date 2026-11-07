@@ -13,6 +13,8 @@
 //! ```
 
 pub mod asset_field;
+pub mod create_menu;
+pub mod ui_rect;
 pub mod components;
 pub mod game_code;
 pub mod material_asset;

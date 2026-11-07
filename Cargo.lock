@@ -2996,6 +2996,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "editor_game_ui"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "editor_runtime",
+]
+
+[[package]]
 name = "editor_gameplay"
 version = "0.1.0"
 dependencies = [
@@ -3499,11 +3507,13 @@ name = "game_plugins"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "editor_game_ui",
  "editor_gameplay",
  "editor_physics",
  "editor_runtime",
  "editor_scripting",
  "editor_shaders",
+ "serde_json",
 ]
 
 [[package]]

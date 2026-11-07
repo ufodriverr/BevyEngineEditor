@@ -117,6 +117,14 @@ pub fn run_scripts(world: &mut World) {
         .filter(|(_, s, _)| !s.params.0.is_empty())
         .map(|(e, s, _)| (e.to_bits(), s.params.clone()))
         .collect();
+    // Functions engine code asked for (UI controls…), per entity, in order.
+    let mut calls: HashMap<Entity, Vec<(String, Vec<serde_json::Value>)>> = HashMap::new();
+    // (Worlds built without the scripting plugin, such as unit tests, have no queue.)
+    if let Some(mut queue) = world.get_resource_mut::<Messages<crate::ScriptCall>>() {
+        for c in queue.drain() {
+            calls.entry(c.entity).or_default().push((c.function, c.args));
+        }
+    }
     if scripted.is_empty() {
         // This run still advances the change ticks: rebuild the snapshot whole next time.
         world.resource_mut::<ScriptHost>().snapshot_full_at = f64::NEG_INFINITY;
@@ -266,6 +274,10 @@ pub fn run_scripts(world: &mut World) {
             if !started {
                 started_now.push(*e);
                 call_hook(&mut host, &ast, &mut scope, &mut this, path, "start", (), &mut error, &mut hit);
+            }
+            for (f, args) in calls.remove(e).into_iter().flatten() {
+                let args: Vec<Dynamic> = args.iter().map(components::json_to_dynamic).collect();
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, &f, args, &mut error, &mut hit);
             }
             call_hook(&mut host, &ast, &mut scope, &mut this, path, "update", (dt,), &mut error, &mut hit);
             #[cfg(feature = "physics")]

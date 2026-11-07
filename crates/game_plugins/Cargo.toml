@@ -10,4 +10,6 @@ editor_runtime = { workspace = true }
 editor_scripting = { workspace = true, features = ["physics"] }
 editor_shaders = { workspace = true }
 editor_gameplay = { workspace = true }
+editor_game_ui = { workspace = true }
+serde_json = { workspace = true }
 editor_physics = { workspace = true }

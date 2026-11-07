@@ -85,6 +85,17 @@ fn nice_size(v: f32) -> f32 {
     [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * pow).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
+/// Spawn a Create menu entry a runtime crate registered (GameObject ▸ UI…)
+/// and give its root a unique name. `context`: the selected or
+/// right-clicked object, which the entry may put the new one under.
+pub fn spawn_menu_item(world: &mut World, item: editor_runtime::create_menu::CreateMenuItem, context: Option<Entity>) -> Entity {
+    let e = (item.spawn)(world, context);
+    let base = world.entity_mut(e).take::<Name>().map(|n| n.as_str().to_string()).unwrap_or_else(|| item.label.to_string());
+    let name = unique_name(world, &base);
+    world.entity_mut(e).insert(Name::new(name));
+    e
+}
+
 /// Make a name unique among scene entities ("Cube", "Cube (1)", …).
 pub fn unique_name(world: &mut World, base: &str) -> String {
     let mut q = world.query_filtered::<&Name, Without<EditorOnly>>();

@@ -225,12 +225,15 @@ pub static METHODS: &[MethodSpec] = &[
                kind=model loads a glTF scene from path. environment adds sky/ambient lighting. kind=sprite is a 2D \
                SpriteRenderer (path = its image, color = its tint, size in world units; drawn by 2D cameras), \
                camera_2d a 2D game camera. kind=prefab places an instance of the prefab file at path (its overrides \
-               are tracked; see editor.prefab_overrides). Returns {id, name}.",
+               are tracked; see editor.prefab_overrides). UI kinds (GameObject ▸ UI) make ready-made UI objects: \
+               ui_canvas, ui_panel, ui_image, ui_text, ui_button, ui_toggle, ui_slider; they go under parent when it \
+               is a canvas or inside one, else under the first canvas (one is made when there is none). \
+               Returns {id, name}.",
         params_schema: schema!({
             "kind": enumeration!("What to spawn.", [
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
                 "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite",
-                "prefab"
+                "prefab", "ui_canvas", "ui_panel", "ui_image", "ui_text", "ui_button", "ui_toggle", "ui_slider"
             ]),
             "name": string!("Entity name (default: derived from kind)."),
             "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),
@@ -746,6 +749,19 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
         params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code", "code_map", "project_settings"]) }, required: ["tab"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.ui_layout",
+        help: "Where the game's UI is on screen: every laid-out UI object (GameObject > UI objects, and with all=true \
+               a game's own code-built bevy_ui nodes) back to front, as {id, name, rect: [x, y, w, h] in the game's \
+               pixels from its top-left, window_rect: the same in pixels of a window screenshot while the Game view \
+               shows (else null; editor.ui_click takes these), visible, stack}. Show the Game view first \
+               (editor.set_view {view: game}) to click UI.",
+        params_schema: schema!({
+            "name": string!("Only objects whose name contains this (any case)."),
+            "all": boolean!("Also UI nodes that are not scene objects (a game's code-built UI)."),
+        }),
         mutates: false,
     },
     MethodSpec {

@@ -132,6 +132,9 @@ pub struct EditorUiState {
     pub profiler_stats: profiler::WorldStats,
     /// An object field's picker ("Select Script"), when open.
     pub picker: Option<object_field::Picker>,
+    /// What the game's plugins add to the Create menu (GameObject ▸ UI…),
+    /// copied once at start-up by [`adopt_create_items`].
+    pub create_items: Vec<editor_runtime::create_menu::CreateMenuItem>,
     /// The Project Settings tab's state (category, an edit with a problem).
     pub project_settings: project_settings_tab::ProjectSettingsTab,
     pub profiler_passes: Vec<crate::profiler::RenderPassTiming>,
@@ -172,6 +175,7 @@ impl EditorUiState {
             inspector: Default::default(),
             profiler_stats: Default::default(),
             picker: None,
+            create_items: Vec::new(),
             project_settings: Default::default(),
             profiler_passes: Vec::new(),
             profiler_passes_time: -1.0,
@@ -522,3 +526,9 @@ impl TabViewer for EditorTabViewer<'_> {
     }
 }
 
+/// Startup: take the Create menu entries the game's plugins registered (they
+/// are all added while the app is built).
+pub fn adopt_create_items(world: &mut World) {
+    let items = world.get_resource::<editor_runtime::create_menu::CreateMenuItems>().map(|m| m.0.clone()).unwrap_or_default();
+    world.resource_mut::<EditorUiState>().create_items = items;
+}

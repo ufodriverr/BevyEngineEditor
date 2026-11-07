@@ -5,7 +5,13 @@ widgets (`bevy_ui_widgets`: button, checkbox, radio, slider, text input,
 scroll area, menu, popover), edited visually in the editor. The owner's
 reason: "making UI via code is a huge pain".
 
-Status: design. The HUD components (`HudText`, `HudBar`, `HudImage`, see
+Status: phases 1 and 2 done (the runtime components, GameObject ▸ UI and
+the Inspector's Rect Transform card, see COMPONENTS.md "UI objects"); next:
+editing in the Game view (phase 3), then Input Field, Scroll View,
+Dropdown. `RectTransform` and `CanvasScale` are plain data in
+`editor_runtime::ui_rect` (the editor's card and Game view tools use them);
+everything that builds Bevy UI is in `crates/game_ui`. The
+HUD components (`HudText`, `HudBar`, `HudImage`, see
 COMPONENTS.md) stay as the quick way to show a value on screen; the UI
 system is for menus, panels and real interfaces.
 

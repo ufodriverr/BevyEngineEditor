@@ -51,6 +51,21 @@ pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String
         world.resource_mut::<Selection>().set(e);
         return Ok(entity_ref_json(world, e));
     }
+    let registered = world.get_resource::<editor_runtime::create_menu::CreateMenuItems>().and_then(|m| m.by_kind(&kind_name));
+    if let Some(item) = registered {
+        let parent = match p(&params, "parent") {
+            Some(v) => Some(resolve_entity(world, &v.clone())?),
+            None => None,
+        };
+        let e = ops::spawn_menu_item(world, item, parent);
+        if let Some(name) = p_str(&params, "name") {
+            world.entity_mut(e).insert(Name::new(name));
+        }
+        if p(&params, "select").and_then(|v| v.as_bool()).unwrap_or(true) {
+            world.resource_mut::<Selection>().set(e);
+        }
+        return Ok(entity_ref_json(world, e));
+    }
     let kind = if kind_name.eq_ignore_ascii_case("model") {
         SpawnKind::Model(p_str(&params, "path").ok_or("kind=model needs 'path' (e.g. models/tree.glb)")?)
     } else if kind_name.eq_ignore_ascii_case("sprite") {

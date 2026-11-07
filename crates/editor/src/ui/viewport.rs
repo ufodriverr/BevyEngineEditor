@@ -531,7 +531,10 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         .entities
         .iter()
         .copied()
-        .filter(|e| world.get::<Transform>(*e).is_some() && world.get::<EditorOnly>(*e).is_none())
+        // UI objects (Bevy UI nodes) live on the screen, not in 3D.
+        .filter(|e| {
+            world.get::<Transform>(*e).is_some() && world.get::<EditorOnly>(*e).is_none() && world.get::<bevy::ui::Node>(*e).is_none()
+        })
         .collect();
     let cam = world
         .query_filtered::<(&Camera, &GlobalTransform), With<EditorCamera>>()

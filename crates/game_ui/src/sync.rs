@@ -1,0 +1,111 @@
+//! Turning the saved UI components into Bevy UI nodes. Each system reacts
+//! to what changed (Bevy's change detection on the saved components, a
+//! canvas's new scale, a new parent), never to a timer.
+
+use bevy::ecs::entity::EntityHashSet;
+use bevy::prelude::*;
+
+use crate::canvas::{CanvasScale, UiCanvas};
+use crate::graphic::{UiText, UiTextContent, UiTextParts, apply_text};
+use crate::layout::UiLayoutGroup;
+use crate::rect::{Content, RectTransform, node_for, pivot_translation};
+
+/// Logical pixels per canvas pixel for `e`: its nearest canvas's scale (1
+/// outside a canvas).
+fn scale_of(e: Entity, parents: &Query<&ChildOf>, canvases: &Query<&CanvasScale, With<UiCanvas>>) -> f32 {
+    let mut at = Some(e);
+    while let Some(x) = at {
+        if let Ok(s) = canvases.get(x) {
+            return s.0;
+        }
+        at = parents.get(x).ok().map(|c| c.parent());
+    }
+    1.0
+}
+
+fn descendants(root: Entity, children: &Query<&Children>, out: &mut EntityHashSet) {
+    let mut stack: Vec<Entity> = children.get(root).into_iter().flatten().copied().collect();
+    while let Some(e) = stack.pop() {
+        if out.insert(e) {
+            stack.extend(children.get(e).into_iter().flatten().copied());
+        }
+    }
+}
+
+/// The node (and text look) of every UI object whose placement inputs
+/// changed: its RectTransform, layout group or text, its parent or the
+/// parent's layout group, or its canvas's scale.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub(crate) fn sync_nodes(
+    changed: Query<
+        Entity,
+        (
+            With<RectTransform>,
+            Or<(
+                Changed<RectTransform>,
+                Changed<UiLayoutGroup>,
+                Changed<UiText>,
+                Added<UiTextParts>,
+                Changed<ChildOf>,
+            )>,
+        ),
+    >,
+    rescaled: Query<Entity, (With<UiCanvas>, Changed<CanvasScale>)>,
+    regrouped: Query<Entity, Changed<UiLayoutGroup>>,
+    mut ungrouped: RemovedComponents<UiLayoutGroup>,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    canvases: Query<&CanvasScale, With<UiCanvas>>,
+    objects: Query<(&RectTransform, Option<&UiLayoutGroup>, Option<&UiText>, Option<&UiTextParts>), Without<UiCanvas>>,
+    groups: Query<&UiLayoutGroup>,
+    mut nodes: Query<&mut Node>,
+    mut text_nodes: Query<(&mut Text, &mut TextFont, &mut TextColor, &mut TextLayout), With<UiTextContent>>,
+    assets: Res<AssetServer>,
+) {
+    let mut dirty: EntityHashSet = changed.iter().collect();
+    for canvas in &rescaled {
+        descendants(canvas, &children, &mut dirty);
+    }
+    // A group's children are placed by it: they change with it.
+    for group in regrouped.iter().chain(ungrouped.read()) {
+        dirty.insert(group);
+        dirty.extend(children.get(group).into_iter().flatten().copied());
+    }
+    for e in dirty {
+        let Ok((rect, group, text, parts)) = objects.get(e) else { continue };
+        let scale = scale_of(e, &parents, &canvases);
+        let in_group = parents.get(e).ok().and_then(|p| groups.get(p.parent()).ok());
+        let content = match (group, text) {
+            (Some(g), _) => Content::Group(g),
+            (None, Some(t)) => Content::Text(t.alignment),
+            (None, None) => Content::Free,
+        };
+        if let Ok(mut node) = nodes.get_mut(e) {
+            node.set_if_neq(node_for(rect, in_group, content, scale));
+        }
+        if let (Some(text), Some(parts)) = (text, parts)
+            && let Ok((mut t, mut font, mut color, mut layout)) = text_nodes.get_mut(parts.content)
+        {
+            apply_text(text, scale, &assets, (&mut t, &mut font, &mut color, &mut layout));
+        }
+    }
+}
+
+/// Rotation and scale turn around the pivot: Bevy turns a node around its
+/// centre, so the node is shifted by what that moves the pivot. Needs the
+/// laid-out size, so it runs after layout when the rect or the size changed
+/// (the shift shows from the next frame).
+#[allow(clippy::type_complexity)]
+pub(crate) fn pivot_transforms(
+    mut q: Query<(&RectTransform, &ComputedNode, &mut UiTransform), Or<(Changed<RectTransform>, Changed<ComputedNode>)>>,
+) {
+    for (rect, computed, mut transform) in &mut q {
+        let size = computed.size() * computed.inverse_scale_factor();
+        let t = pivot_translation(rect, size);
+        transform.set_if_neq(UiTransform {
+            translation: Val2::px(t.x, t.y),
+            scale: rect.scale,
+            rotation: Rot2::degrees(-rect.rotation),
+        });
+    }
+}
