@@ -117,8 +117,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("broadcast", "Send a message to every script; they get it next frame in fn on_message(name, data, sender)."),
     ("emit", "Trigger a built-in game event, e.g. emit(\"play_animation\", \"Door\") or emit(\"burst\", #{ target: \"Sparkle\", count: 40 })."),
     ("play_sound", "Play a sound file once, e.g. play_sound(\"audio/coin.ogg\")."),
-    ("set_text", "Set the text of the HudText entity with this name."),
-    ("set_bar", "Set how full the HudBar entity with this name is, 0..1, e.g. set_bar(\"HpBar\", hp / max_hp)."),
+    ("set_text", "Set the text of the HudText on the object with this name, or on an entity: set_text(this, \"HP 3\")."),
+    ("set_bar", "Set how full the HudBar on the object with this name (or on an entity) is, 0..1, e.g. set_bar(\"HpBar\", hp / max_hp)."),
     // Scenes
     ("load_scene", "Switch to another scene file at the start of the next frame, e.g. load_scene(\"scenes/level2.scn.ron\"). In the editor, Stop returns to the scene you were editing."),
     ("reload_scene", "Start the current scene over (e.g. after game over), as it was when it was loaded."),
@@ -653,7 +653,7 @@ impl ScriptHost {
         {
             let c = ctx.clone();
             let emit = move |name: &str, data: Dynamic| {
-                let value = rhai::serde::from_dynamic::<serde_json::Value>(&data).unwrap_or(serde_json::Value::Null);
+                let value = components::event_json(&data);
                 let mut g = lock(&c);
                 let sender = g.current_entity;
                 g.events.push((sender, name.to_string(), value));
@@ -665,18 +665,28 @@ impl ScriptHost {
             let e2 = emit.clone();
             engine.register_fn("play_sound", move |path: &str| e2("play_sound", Dynamic::from(path.to_string())));
             let e2 = emit.clone();
+            // The target is an object's name or an entity (`this`, `find(..)`).
+            let hud = move |event: &str, target: Dynamic, key: &str, value: Dynamic| {
+                let mut m = Map::new();
+                m.insert("target".into(), target);
+                m.insert(key.into(), value);
+                e2(event, Dynamic::from_map(m))
+            };
+            let h = hud.clone();
             engine.register_fn("set_text", move |target: &str, text: Dynamic| {
-                let mut m = Map::new();
-                m.insert("target".into(), Dynamic::from(target.to_string()));
-                m.insert("text".into(), Dynamic::from(text.to_string()));
-                e2("set_text", Dynamic::from_map(m))
+                h("set_text", Dynamic::from(target.to_string()), "text", Dynamic::from(text.to_string()))
             });
-            let e2 = emit.clone();
+            let h = hud.clone();
+            engine.register_fn("set_text", move |target: ScriptEntity, text: Dynamic| {
+                h("set_text", Dynamic::from(target), "text", Dynamic::from(text.to_string()))
+            });
+            let h = hud.clone();
             engine.register_fn("set_bar", move |target: &str, value: f64| {
-                let mut m = Map::new();
-                m.insert("target".into(), Dynamic::from(target.to_string()));
-                m.insert("value".into(), Dynamic::from(value));
-                e2("set_bar", Dynamic::from_map(m))
+                h("set_bar", Dynamic::from(target.to_string()), "value", Dynamic::from(value))
+            });
+            let h = hud.clone();
+            engine.register_fn("set_bar", move |target: ScriptEntity, value: f64| {
+                h("set_bar", Dynamic::from(target), "value", Dynamic::from(value))
             });
         }
 

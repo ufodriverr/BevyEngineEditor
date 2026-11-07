@@ -342,7 +342,8 @@ pub fn run_scripts(world: &mut World) {
             world.resource_mut::<ScriptDebugSession>().start(trace);
             world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Paused);
         }
-        for (sender, name, data) in events {
+        for (sender, name, mut data) in events {
+            components::remap_event_entities(&mut data, &spawned);
             if let Some(entity) = Entity::try_from_bits(sender) {
                 world.write_message(ScriptEvent { entity, name, data });
             }

@@ -435,16 +435,17 @@ fn simulate_particles(
 }
 
 /// Script events: `emit("burst", #{ target: "Name", count: 50 })`, `emit("set_emitting", #{ target: "Name", on: false })`.
+/// The target can also be one entity: `emit("burst", #{ target: this, count: 20 })`.
 fn handle_particle_events(
     mut events: MessageReader<ScriptEvent>,
-    mut q: Query<(&Name, &mut ParticleEmitter, Option<&mut ParticleEmitterState>)>,
+    mut q: Query<(Entity, Option<&Name>, &mut ParticleEmitter, Option<&mut ParticleEmitterState>)>,
 ) {
     for ev in events.read() {
         let Some(target) = event_target(&ev.data) else { continue };
         match ev.name.as_str() {
             "burst" => {
                 let count = event_f32(&ev.data, "count").unwrap_or(30.0).max(0.0) as u32;
-                for (_, _, state) in q.iter_mut().filter(|(n, _, _)| n.as_str() == target) {
+                for (_, _, _, state) in q.iter_mut().filter(|(e, n, _, _)| target.matches(*e, *n)) {
                     if let Some(mut state) = state {
                         state.pending_burst += count;
                     }
@@ -452,7 +453,7 @@ fn handle_particle_events(
             }
             "set_emitting" => {
                 let on = ev.data.as_object().and_then(|m| m.get("on")).and_then(|v| v.as_bool()).unwrap_or(true);
-                for (_, mut emitter, _) in q.iter_mut().filter(|(n, _, _)| n.as_str() == target) {
+                for (_, _, mut emitter, _) in q.iter_mut().filter(|(e, n, _, _)| target.matches(*e, *n)) {
                     emitter.emitting = on;
                 }
             }

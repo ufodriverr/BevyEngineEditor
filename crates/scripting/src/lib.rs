@@ -497,6 +497,22 @@ mod api_tests {
     }
 
     #[test]
+    fn event_data_carries_entities() {
+        let host = ScriptHost::new();
+        let mut scope = Scope::new();
+        scope.push("me", ScriptEntity { id: 42 });
+        scope.push("fresh", ScriptEntity { id: PENDING_BASE });
+        let d = host.engine.eval_with_scope::<Dynamic>(&mut scope, "#{ target: me, count: 5, list: [fresh] }").unwrap();
+        let mut v = components::event_json(&d);
+        assert_eq!(v, serde_json::json!({ "target": { "entity": 42 }, "count": 5, "list": [{ "entity": PENDING_BASE }] }));
+        // An object instantiated this frame gets its real id.
+        let real = Entity::from_raw_u32(9).unwrap();
+        components::remap_event_entities(&mut v, &HashMap::from([(PENDING_BASE, real)]));
+        assert_eq!(v["list"][0]["entity"], serde_json::json!(real.to_bits()));
+        assert_eq!(components::event_json(&Dynamic::from("Goblin")), serde_json::json!("Goblin"));
+    }
+
+    #[test]
     fn the_api_lists_what_scripts_call() {
         let api = ScriptHost::new().api();
         let find = |n: &str, k: ApiKind| api.entries.iter().find(|e| e.name == n && e.kind == k);

@@ -175,7 +175,7 @@ fn handle_audio_events(
             }
             "play_audio" | "stop_audio" => {
                 let Some(target) = event_target(&ev.data) else { continue };
-                for (entity, _, src) in sources.iter().filter(|(_, n, _)| n.as_str() == target) {
+                for (entity, _, src) in sources.iter().filter(|(e, n, _)| target.matches(*e, Some(*n))) {
                     if ev.name == "play_audio" {
                         start_source(&mut commands, &asset_server, entity, src);
                     } else {
