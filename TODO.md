@@ -32,10 +32,13 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 6. **Contributors** (`games/contributors`, Bevy's showcase example, see its
    PORTING.md): 1000 sprites bouncing off the window bounds, a seeded RNG,
    `git log` at start-up. No new gaps.
-7. **2D authoring** (done: `SpriteRenderer`, GameObject ▸ 2D Object, image
+7. **Desk Toy** (`games/desk_toy`, Bevy's showcase example, see its
+   PORTING.md): a draggable logo with googly eyes on a transparent,
+   undecorated, always-on-top window.
+8. **2D authoring** (done: `SpriteRenderer`, GameObject ▸ 2D Object, image
    drops, the grid behind sprites, sprite sheets + SpriteAnimation, 2D
    physics on sprites).
-8. Fix the gaps the first two script-built games logged
+9. Fix the gaps the first two script-built games logged
    (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md). Done:
    `instantiate`, held keys, children / parent / `child(..)`, `global_set` /
    `global_get`, `mouse_delta` / `lock_cursor`, create_prefab `path`.
@@ -55,6 +58,11 @@ Found while playing and profiling the games (2026-11-07):
   `Last` that read the `Window` still see the editor window. With a fixed
   resolution other than the project's in the aspect menu, a 2D camera still
   shows the project window's area (it is measured once, when adopted).
+- A Project Settings window (Unity's Player Settings) for `project.ron`:
+  name, startup scene, window size, `transparent_window`, source folders.
+  It is edited by hand or in the Code tab today.
+- A game's `ClearColor` also colors the Scene view (the editor camera
+  clears with the global color); Unity's Scene view keeps its own.
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
 

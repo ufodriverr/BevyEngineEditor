@@ -46,6 +46,13 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                 primary_window: Some(Window {
                     title: config.name.clone(),
                     resolution: WindowResolution::new(config.window_width, config.window_height),
+                    transparent: config.transparent_window,
+                    #[cfg(target_os = "macos")]
+                    composite_alpha_mode: if config.transparent_window {
+                        bevy::window::CompositeAlphaMode::PostMultiplied
+                    } else {
+                        default()
+                    },
                     focused: !background,
                     window_level: if background { bevy::window::WindowLevel::AlwaysOnBottom } else { default() },
                     ..default()

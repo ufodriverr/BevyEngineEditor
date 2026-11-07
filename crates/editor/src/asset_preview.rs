@@ -15,7 +15,7 @@ use bevy::light::{AmbientLight, NotShadowCaster};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy_egui::egui;
-use editor_runtime::{EditorOnly, MeshPrimitive, SharedMaterial};
+use editor_runtime::{MeshPrimitive, SharedMaterial};
 
 /// Render layer of the preview stage (the editor's overlays use 31).
 pub const PREVIEW_LAYER: usize = 29;
@@ -110,7 +110,7 @@ pub fn update_asset_preview(
         let camera = commands
             .spawn((
                 Name::new("Asset Preview Camera"),
-                EditorOnly,
+                editor_runtime::EditorView,
                 Camera3d::default(),
                 Camera {
                     order: -20,
@@ -126,7 +126,7 @@ pub fn update_asset_preview(
             .id();
         commands.spawn((
             Name::new("Asset Preview Light"),
-            EditorOnly,
+            editor_runtime::EditorView,
             DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: false, ..default() },
             Transform::from_translation(ORIGIN).looking_to(Vec3::new(-0.5, -0.6, -0.6), Vec3::Y),
             RenderLayers::layer(PREVIEW_LAYER),
@@ -152,7 +152,7 @@ pub fn update_asset_preview(
             };
             let mut subject = commands.spawn((
                 Name::new("Asset Preview Subject"),
-                EditorOnly,
+                editor_runtime::EditorView,
                 mesh,
                 Transform::from_translation(ORIGIN),
                 RenderLayers::layer(PREVIEW_LAYER),

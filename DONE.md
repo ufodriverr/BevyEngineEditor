@@ -351,6 +351,16 @@ tests (`cargo test --workspace`) and the API smoke test
   fullscreen (Dungeonborne's borderless setting runs on Play's first frame),
   resolution, title, decorations and minimize requests are dropped with one
   warning per field (reflected-field diff).
+- Port #7: Bevy's `desk_toy` (games/desk_toy). It found that game code saw
+  the editor's cameras: its `Single<(&Camera, &GlobalTransform)>` matched
+  several, so the cursor never reached the world and the logo could not be
+  dragged, and Alien Cake Addict's camera system turned the Scene camera.
+  The editor's own entities (`EditorView`) carry a disabling component
+  (`HiddenFromGame`) while game code runs, also on Play's first frame, and
+  the editor's per-frame systems moved to `EditorUpdate` after it. Also: a
+  game can't make the editor click-through (`hit_test`), and
+  `project.ron`'s `transparent_window` makes the player's window
+  transparent.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

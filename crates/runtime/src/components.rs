@@ -15,6 +15,37 @@ use serde::{Deserialize, Serialize};
 #[reflect(Component, Default)]
 pub struct EditorOnly;
 
+/// The editor's own view of the world: its cameras, Scene view grid and axes,
+/// asset preview and (attached) window. While game code runs they carry
+/// [`HiddenFromGame`], so a game's `Single<&Camera>`, its loop over
+/// `With<Camera3d>` or its despawn of `With<Camera>` finds only its own, as
+/// a Unity game never sees the Scene view camera. (Plain [`EditorOnly`]
+/// entities, such as particle meshes, are part of what the game shows.)
+#[derive(Component, Reflect, Default, Clone, Copy, Debug)]
+#[reflect(Component, Default)]
+#[require(EditorOnly)]
+pub struct EditorView;
+
+/// A disabling component (Bevy's default query filters, registered by the
+/// runtime plugin): queries skip entities that carry it unless they ask with
+/// `Allow<HiddenFromGame>`. The editor puts it on [`EditorView`] entities
+/// while game code runs (from after `PreUpdate` to the end of `Update`).
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct HiddenFromGame;
+
+/// Register [`HiddenFromGame`] as a disabling component once. Queries take
+/// the default filters when they are first used, so this runs while the app
+/// is built, before any system.
+pub fn register_hidden_from_game(world: &mut World) {
+    let id = world.register_component::<HiddenFromGame>();
+    let registered = world
+        .get_resource::<bevy::ecs::entity_disabling::DefaultQueryFilters>()
+        .is_some_and(|f| f.disabling_ids().any(|d| d == id));
+    if !registered {
+        world.register_disabling_component::<HiddenFromGame>();
+    }
+}
+
 /// Marker: the entity's material comes from another plugin (e.g. a custom
 /// shader), so the runtime must not add or manage a `StandardMaterial` for it.
 #[derive(Component, Reflect, Default, Clone, Copy, Debug)]

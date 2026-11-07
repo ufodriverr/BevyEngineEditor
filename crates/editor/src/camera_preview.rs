@@ -28,7 +28,7 @@ const MARGIN: f32 = 10.0;
 pub fn spawn_preview_camera(commands: &mut Commands, window: Option<Entity>) {
     let mut ec = commands.spawn((
         Name::new("Camera Preview"),
-        EditorOnly,
+        editor_runtime::EditorView,
         CameraPreview { source: None },
         Camera3d::default(),
         Camera { order: 60, is_active: false, ..default() },

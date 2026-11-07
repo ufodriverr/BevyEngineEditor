@@ -413,18 +413,11 @@ pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
 pub fn cursor_ground_point(world: &mut World) -> Option<Vec3> {
     let window_entity = world.resource::<crate::EditorWindow>().0;
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    let entity = match window_entity {
-        Some(w) => w,
-        None => world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next()?,
-    };
-    let window = world.get::<Window>(entity)?;
-    let cursor = crate::synthetic_input::cursor(
-        world.get_resource::<crate::synthetic_input::SyntheticInput>(),
-        world.get_resource::<crate::game_screen::GameScreen>(),
-        now,
-        entity,
-        window,
-    )?;
+    let window = match window_entity {
+        Some(w) => world.get::<Window>(w),
+        None => world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next(),
+    }?;
+    let cursor = crate::synthetic_input::cursor(world.get_resource::<crate::synthetic_input::SyntheticInput>(), now, window)?;
     let (camera, cam_t) = world
         .query_filtered::<(&Camera, &GlobalTransform), With<EditorCamera>>()
         .iter(world)

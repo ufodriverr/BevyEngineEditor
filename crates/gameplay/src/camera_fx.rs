@@ -141,8 +141,13 @@ fn sync_editor_camera_look(
     mut commands: Commands,
     mut applied: ResMut<EditorLook>,
     fx: Query<(&CameraEffects, &GameCamera)>,
-    editor_cams: Query<(Entity, Has<Hdr>), (With<Camera3d>, With<EditorOnly>, Without<GameCamera>)>,
-    new_cams: Query<(), (Added<Camera3d>, With<EditorOnly>, Without<GameCamera>)>,
+    // The editor's cameras are hidden from game code during Update (see
+    // `editor_runtime::HiddenFromGame`); this is editor code.
+    editor_cams: Query<
+        (Entity, Has<Hdr>),
+        (With<Camera3d>, With<EditorOnly>, Without<GameCamera>, bevy::ecs::query::Allow<editor_runtime::HiddenFromGame>),
+    >,
+    new_cams: Query<(), (Added<Camera3d>, With<EditorOnly>, Without<GameCamera>, bevy::ecs::query::Allow<editor_runtime::HiddenFromGame>)>,
 ) {
     let want = fx
         .iter()

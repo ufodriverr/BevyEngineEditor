@@ -63,6 +63,9 @@ impl Plugin for RuntimePlugin {
         use play::*;
         use sync::*;
 
+        // Before any system's queries are initialized.
+        register_hidden_from_game(app.world_mut());
+
         if !app.is_plugin_added::<bevy::state::app::StatesPlugin>() {
             app.add_plugins(bevy::state::app::StatesPlugin);
         }
@@ -92,6 +95,7 @@ impl Plugin for RuntimePlugin {
 
         // Editor authoring components.
         app.register_type::<EditorOnly>()
+            .register_type::<EditorView>()
             .register_type::<UsesCustomMaterial>()
             .register_scene_component::<MeshPrimitive>("Rendering")
             .register_scene_component::<MaterialSpec>("Rendering")

@@ -19,6 +19,10 @@ pub struct ProjectConfig {
     pub startup_scene: String,
     pub window_width: u32,
     pub window_height: u32,
+    /// The player's window is transparent where the game clears to a
+    /// transparent color (Bevy's `Window::transparent`, which only applies
+    /// when the window is created). The editor's window never is.
+    pub transparent_window: bool,
     /// More source folders the editor indexes with the project (absolute or
     /// relative to the project folder): an imported game's own code.
     pub source_dirs: Vec<String>,
@@ -31,6 +35,7 @@ impl Default for ProjectConfig {
             startup_scene: "scenes/main.scn.ron".into(),
             window_width: 1280,
             window_height: 720,
+            transparent_window: false,
             source_dirs: Vec::new(),
         }
     }
