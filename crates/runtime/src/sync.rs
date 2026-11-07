@@ -12,7 +12,6 @@ use bevy::render::camera::CameraRenderGraph;
 use bevy::world_serialization::{DynamicWorldRoot, WorldAssetRoot};
 
 use crate::components::*;
-use crate::play::SimulationState;
 
 /// Shared meshes for identical primitives (keyed by their debug string).
 #[derive(Resource, Default)]
@@ -433,8 +432,10 @@ pub fn sync_game_cameras(
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct DerivedDataChanges(pub u64);
 
-/// Whether game cameras should render. The editor turns this off while editing;
-/// a standalone game leaves it on.
+/// Whether game cameras render. The editor turns it on only while its Game
+/// view shows (editing or playing, like Unity: in the Scene view the game's
+/// image would be covered, and Bevy blends cameras after the first one on a
+/// window over it); a standalone game leaves it on.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct GameCamerasActive(pub bool);
 
@@ -444,14 +445,9 @@ impl Default for GameCamerasActive {
     }
 }
 
-pub fn update_game_camera_activity(
-    active: Res<GameCamerasActive>,
-    state: Res<State<SimulationState>>,
-    mut cams: Query<(&GameCamera, &mut Camera)>,
-) {
-    let should_render = active.0 || *state.get() != SimulationState::Editing;
+pub fn update_game_camera_activity(active: Res<GameCamerasActive>, mut cams: Query<(&GameCamera, &mut Camera)>) {
     for (gc, mut cam) in &mut cams {
-        let want = should_render && gc.primary;
+        let want = active.0 && gc.primary;
         if cam.is_active != want {
             cam.is_active = want;
         }

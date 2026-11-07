@@ -10,7 +10,7 @@
 //! camera entity becomes a `Camera2d` looking down -Z: right / middle mouse
 //! (or Alt + left) drag pans, scroll zooms toward the cursor.
 
-use bevy::camera::{RenderTarget, ScalingMode, Viewport};
+use bevy::camera::{ClearColorConfig, RenderTarget, ScalingMode, Viewport};
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::core_pipeline::{Core2d, Core3d};
@@ -53,6 +53,31 @@ impl Default for View2d {
 
 /// How far in front of and behind the 2D Scene view things are drawn.
 const DEPTH_2D: f32 = 10_000.0;
+
+#[cfg(test)]
+mod scene_sky_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn the_scene_view_keeps_the_scenes_sky() {
+        let mut world = World::new();
+        // A game made the global clear color transparent black (desk toy).
+        world.insert_resource(ClearColor(Color::NONE));
+        let editor = world.spawn((EditorCamera::default(), Camera::default())).id();
+        let game = world.spawn(Camera::default()).id();
+        let default_sky = editor_runtime::Environment::default().clear_color;
+        world.run_system_once(scene_view_background).unwrap();
+        let clear = |w: &World, e: Entity| w.get::<Camera>(e).unwrap().clear_color;
+        assert!(matches!(clear(&world, editor), ClearColorConfig::Custom(c) if c == default_sky));
+        assert!(matches!(clear(&world, game), ClearColorConfig::Default), "the game's camera keeps the global color");
+        // The scene's Environment, made opaque.
+        let red = Color::srgba(0.8, 0.1, 0.1, 0.0);
+        world.spawn(editor_runtime::Environment { clear_color: red, ..default() });
+        world.run_system_once(scene_view_background).unwrap();
+        assert!(matches!(clear(&world, editor), ClearColorConfig::Custom(c) if c == red.with_alpha(1.0)));
+    }
+}
 
 #[cfg(test)]
 mod view_2d_tests {
@@ -300,6 +325,32 @@ pub fn free_cursor_without_game_focus(state: Res<EditorState>, mut cursors: Quer
     }
 }
 
+/// The color the Scene view clears with: the scene's sky (its `Environment`,
+/// else the default one), opaque since the editor's window is.
+pub fn scene_sky(environments: impl IntoIterator<Item = Color>) -> Color {
+    environments
+        .into_iter()
+        .next()
+        .unwrap_or(editor_runtime::Environment::default().clear_color)
+        .with_alpha(1.0)
+}
+
+/// EditorUpdate: the Scene view clears with the scene's own sky, like
+/// Unity's Scene view. A game's code writing `ClearColor` (a menu's black, a
+/// desk toy's transparency) shows only in the Game view, whose cameras clear
+/// with the global color.
+pub fn scene_view_background(
+    environments: Query<&editor_runtime::Environment>,
+    mut cams: Query<&mut Camera, With<EditorCamera>>,
+) {
+    let sky = scene_sky(environments.iter().map(|e| e.clear_color));
+    for mut cam in &mut cams {
+        if !matches!(cam.clear_color, ClearColorConfig::Custom(c) if c == sky) {
+            cam.clear_color = ClearColorConfig::Custom(sky);
+        }
+    }
+}
+
 /// Update, before the controls: the editor camera is a `Camera2d` in the 2D
 /// Scene view and a `Camera3d` in the 3D one (sprites and 2D meshes only
 /// draw through Bevy's 2D render path). The same entity stays "the editor
@@ -511,8 +562,8 @@ pub fn editor_camera_activity(
             cam.is_active = active;
         }
     }
-    // Standalone: the game camera also renders while editing when the Game
-    // view is shown (like Unity), not only in Play mode.
+    // Standalone: the game cameras render while the Game view shows, editing
+    // or playing (like Unity), and not under the Scene view.
     if state.mode.is_standalone() {
         let game = state.view == ViewMode::Game && state.viewport_rect.is_some() && !state.hidden;
         if game_cameras.0 != game {
