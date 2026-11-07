@@ -1084,6 +1084,33 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             os.remove(path)
     step("game_quit", game_quit)
 
+    def hud_first_frame():
+        # A HUD text a script sets in start() (Play's first frame) and never
+        # changes again must show; it used to stay blank.
+        rel = "scripts/_smoke_hud.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_hud.rhai")
+        with open(path, "w", newline="\n", encoding="utf-8") as f:
+            f.write('fn start() {\n    set_text("SmokeHud", "set in start");\n}\n')
+        obj = call("spawn", {"kind": "empty", "name": "SmokeHud"})["id"]
+
+        def shown():
+            rows = rpc("world.query", {"data": {"components": ["bevy_ecs::name::Name", "bevy_ui::widget::text::Text"]}, "filter": {}})
+            return [r["components"]["bevy_ui::widget::text::Text"] for r in rows
+                    if r["components"]["bevy_ecs::name::Name"].startswith("SmokeHud")]
+
+        try:
+            call("add_component", {"entity": obj, "component": "HudText"})
+            call("add_component", {"entity": obj, "component": "Script", "value": {"path": rel}})
+            call("play")
+            wait_for(lambda: call("info")["simulation"] == "Playing")
+            ok("play", wait_for(lambda: shown() == ["set in start"], 5), f"HUD text set in start() shows: {shown()}")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            call("delete", {"entity": obj})
+            os.remove(path)
+    step("hud_first_frame", hud_first_frame)
+
     def logs():
         r = call("logs", {"limit": 5})
         ok("logs", isinstance(r["entries"], list) and len(r["entries"]) <= 5 and "next_seq" in r, "entries + next_seq")
