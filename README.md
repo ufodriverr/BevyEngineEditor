@@ -46,6 +46,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   over / into / out; drag it onto an object
   to attach it). Any reflected
   Bevy component can also be added from the inspector.
+* **Project window like Unity's** – the Assets panel has the folder tree on the
+  left and the folder's contents on the right (one column when the panel is
+  narrow); showing a folder from anywhere (the path, a double-click, an object
+  field's click) opens its parents in the tree.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
   Project window: image thumbnails (decoded at 128 px on a background thread),
   a shaded ball per material that follows live edits, and icons for the rest;

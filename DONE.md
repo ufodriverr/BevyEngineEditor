@@ -529,6 +529,11 @@ tests (`cargo test --workspace`) and the API smoke test
     as the perspective view at the pivot, so zoom and frame still work),
     Shift+click the centre for a free view, right-click lists the views;
     kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - Unity's two-column Project window: the Assets panel shows the folder
+    tree on the left (from 420 px wide; one column when narrower), the
+    shown folder highlighted; every way of showing a folder goes through
+    `show_folder`, which opens its parents. The tree's subfolders are read
+    when a folder opens and after files change (the file watcher).
   - The editor knows which files changed: one OS watch on the project folder
     (`file_watch.rs`, notify-debouncer-full as Bevy builds it) replaces the
     Assets panel's 2 s folder re-read, scene_watch's twice-a-second check and

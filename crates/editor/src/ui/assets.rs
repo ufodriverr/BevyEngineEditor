@@ -29,6 +29,11 @@ pub struct AssetBrowserState {
     /// Every file and folder under the assets folder, for a search (read on
     /// the first search after a change).
     tree: Option<Vec<FileEntry>>,
+    /// The folder tree (left column): each shown folder's subfolders, read
+    /// when it opens and after files changed.
+    folders: std::collections::HashMap<PathBuf, Vec<String>>,
+    /// Folders open in the tree (relative to assets/).
+    open_folders: std::collections::HashSet<PathBuf>,
     pub new_folder_name: Option<String>,
     pub new_shader_name: Option<String>,
     pub new_script_name: Option<String>,
@@ -44,10 +49,27 @@ pub struct AssetBrowserState {
 }
 
 impl AssetBrowserState {
-    /// Files changed: read the folder (and a search's list) again.
+    /// Files changed: read the folder (and a search's list, the tree) again.
     pub fn invalidate(&mut self) {
         self.cache = None;
         self.tree = None;
+        self.folders.clear();
+    }
+
+    /// Show folder `rel` (relative to assets/), its parents open in the tree.
+    pub fn show_folder(&mut self, rel: PathBuf) {
+        let mut parent = rel.clone();
+        while parent.pop() && !parent.as_os_str().is_empty() {
+            self.open_folders.insert(parent.clone());
+        }
+        self.current = rel;
+    }
+
+    /// The subfolders of `rel` (read once, until files change).
+    fn subfolders(&mut self, root: &Path, rel: &Path) -> &[String] {
+        self.folders
+            .entry(rel.to_path_buf())
+            .or_insert_with(|| read_dir(&root.join(rel)).into_iter().filter(|e| e.is_dir).map(|e| e.name).collect())
     }
 
     /// A new ping scrolls its file into view once.
@@ -163,14 +185,14 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     });
     ui.horizontal_wrapped(|ui| {
         if ui.button("assets").clicked() {
-            s.assets.current = PathBuf::new();
+            s.assets.show_folder(PathBuf::new());
         }
         let mut acc = PathBuf::new();
         for comp in s.assets.current.clone().components() {
             acc.push(comp);
             ui.label("›");
             if ui.button(comp.as_os_str().to_string_lossy()).clicked() {
-                s.assets.current = acc.clone();
+                s.assets.show_folder(acc.clone());
             }
         }
     });
@@ -236,9 +258,21 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if grid {
         crate::thumbnails::begin_frame(world, &dir);
     }
+    // Unity's two-column Project window: the folder tree on the left when the
+    // panel is wide enough (one column when narrow, as Unity does).
+    if ui.available_width() >= TWO_COLUMNS_MIN {
+        let side = (ui.available_width() * 0.3).clamp(140.0, 260.0);
+        egui::Panel::left("assets_folder_tree").resizable(false).exact_size(side).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_tree_scroll").show(ui, |ui| {
+                folder_node(ui, &mut s.assets, &assets_root, PathBuf::new(), "Assets", 0);
+            });
+        });
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_scroll").show(ui, |ui| {
         if !s.assets.current.as_os_str().is_empty() && ui.selectable_label(false, "🗀 ..").double_clicked() {
-            s.assets.current.pop();
+            let mut up = s.assets.current.clone();
+            up.pop();
+            s.assets.show_folder(up);
         }
         if entries.is_empty() && searching {
             ui.weak(format!("Nothing in the project's assets matches \"{}\".", s.assets.search.trim()));
@@ -289,7 +323,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 }
                 if resp.double_clicked() {
                     if entry.is_dir {
-                        s.assets.current = PathBuf::from(&rel);
+                        s.assets.show_folder(PathBuf::from(&rel));
                         s.assets.search.clear();
                     } else {
                         let path = entry.path.clone();
@@ -362,6 +396,48 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             }
         });
     });
+}
+
+/// The Assets panel shows the folder tree beside the listing from this width on.
+const TWO_COLUMNS_MIN: f32 = 420.0;
+
+/// One folder of the tree (and its open subfolders): click to show it, the
+/// arrow opens it. The shown folder is highlighted.
+fn folder_node(ui: &mut egui::Ui, st: &mut AssetBrowserState, root: &Path, rel: PathBuf, name: &str, depth: usize) {
+    let subfolders = st.subfolders(root, &rel).to_vec();
+    let is_root = rel.as_os_str().is_empty();
+    let open = is_root || st.open_folders.contains(&rel);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_space(depth as f32 * 12.0);
+        if subfolders.is_empty() || is_root {
+            ui.add_space(16.0);
+        } else if ui.add(egui::Button::new(if open { "⏷" } else { "⏵" }).frame(false).min_size(egui::vec2(14.0, 0.0))).clicked() {
+            if open {
+                st.open_folders.remove(&rel);
+            } else {
+                st.open_folders.insert(rel.clone());
+            }
+        }
+        let icon = if open && !subfolders.is_empty() { "🗁" } else { "🗀" };
+        let resp = ui.add(egui::Button::selectable(st.current == rel, format!("{icon} {name}")));
+        if resp.clicked() {
+            st.search.clear();
+            st.show_folder(rel.clone());
+        }
+        if resp.double_clicked() && !subfolders.is_empty() && !is_root {
+            if open {
+                st.open_folders.remove(&rel);
+            } else {
+                st.open_folders.insert(rel.clone());
+            }
+        }
+    });
+    if open {
+        for sub in subfolders {
+            folder_node(ui, st, root, rel.join(&sub), &sub, depth + 1);
+        }
+    }
 }
 
 /// One tile of the grid view: thumbnail (image, material ball or icon) and name.
