@@ -33,12 +33,25 @@ pub(super) fn link_button(ui: &mut egui::Ui, icon: &str, index: &SourceIndex, sy
         .clicked()
 }
 
-/// "📄" button opening the definition of a component / resource / state type (nothing if not indexed).
+/// "📄" button opening the definition of a component / resource / state type:
+/// from the indexed code, else from its crate's folder (Bevy's and other
+/// dependencies' in Cargo's registry, the editor's own crates), read-only.
 pub fn type_link(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
-    let Some(index) = current_index(world) else { return };
-    let Some(sym) = lookup_type(&index, type_path) else { return };
-    if link_button(ui, "📄", &index, sym, "Definition — click to open in the Code tab") {
-        request_open(world, index.file(sym).path.clone(), sym.line as usize);
+    if let Some(index) = current_index(world)
+        && let Some(sym) = lookup_type(&index, type_path)
+    {
+        if link_button(ui, "📄", &index, sym, "Definition — click to open in the Code tab") {
+            request_open(world, index.file(sym).path.clone(), sym.line as usize);
+        }
+        return;
+    }
+    let Some((file, line)) = world.get_resource_mut::<crate::type_source::TypeSources>().and_then(|mut s| s.locate(type_path)) else {
+        return;
+    };
+    let krate = type_path.split("::").next().unwrap_or_default();
+    let tip = format!("Definition in {krate} (read-only) — click to open in the Code tab\n{}:{line}", file.display());
+    if ui.small_button("📄").on_hover_text(tip).clicked() {
+        request_open(world, file, line);
     }
 }
 

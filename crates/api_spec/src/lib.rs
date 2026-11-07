@@ -915,8 +915,17 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.type_source",
+        help: "Where a type is defined: a component / resource type path, or the short name of a registered type \
+               (e.g. 'Vignette', 'GameCamera'). The indexed code first (the project, a game's crates), else the \
+               crate's own folder: Bevy's and other dependencies' source in Cargo's registry, or the editor's \
+               workspace. Returns {type, path, line, origin: indexed|crate}; read it with editor.read_source.",
+        params_schema: schema!({ "type": string!("Type path or short name.") }, required: ["type"]),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.read_source",
-        help: "Read a source file from the indexed folders with line numbers ('>' marks the requested line). path can \
+        help: "Read a source file from the indexed folders (or a crate source file editor.type_source named) with line numbers ('>' marks the requested line). path can \
                be absolute, relative to the project / workspace, a unique file name like 'player.rs', or 'file.rs:42'. \
                Returns {path, start_line, end_line, total_lines, text}.",
         params_schema: schema!({

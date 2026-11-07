@@ -155,9 +155,13 @@ come from the editor's command table (`ui/commands.rs`).
 
 ## Jump-to-source buttons
 
-- **Inspector:** a 📄 button on a component card's header when the index has a struct / enum
-  with that type's name in the same crate (types from crates outside the index, such as Bevy's,
-  get no button). Hover for the doc comment; click to open the Code tab at the definition.
+- **Inspector:** a 📄 button on a component card's header opens the type's definition in the Code
+  tab. A type in the index (the project, a game's crates) opens there, with its doc comment on
+  hover; any other one opens from its crate's folder, read-only: Bevy's and other dependencies'
+  source in Cargo's registry (the version in the editor's Cargo.lock), and the editor's own
+  components (`GameCamera`, `ColorAdjustments`…) in its workspace when it runs from its source
+  checkout (`type_source.rs`: the reflected type path names the module, so
+  `bevy_post_process::effect_stack::vignette::Vignette` is `src/effect_stack/vignette.rs`).
 - **Systems:** each system row gets 📄 (the system fn) and ⚙ (the `add_systems` line that
   registers it; the tooltip names the schedule). System names are full paths
   (`my_game::player::move_player`); the module path disambiguates fns with the same name.
@@ -190,7 +194,11 @@ come from the editor's command table (`ui/commands.rs`).
 - `editor.read_source {path, line?, context?, show?}` → `{path, start_line, end_line, total_lines, text}`;
   `text` has line numbers and `>` on the requested line. `path` may be absolute, relative to an
   indexed folder, a unique file name (`player.rs`) or `file.rs:42`. Only files inside the indexed
-  folders can be read. `show: true` also opens the file in the Code tab.
+  folders can be read, plus the crate source files `editor.type_source` names. `show: true` also
+  opens the file in the Code tab.
+- `editor.type_source {type}` → `{type, path, line, origin: indexed|crate}`: where a type is
+  defined, by type path or the short name of a registered type (`Vignette`, `GameCamera`); the
+  Inspector's 📄 lookup. Follow up with `editor.read_source`.
 
 ## Limits
 
