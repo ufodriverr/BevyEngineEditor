@@ -117,6 +117,8 @@ pub(crate) fn build(app: &mut App) {
         PostUpdate,
         follow_world_objects
             .after(bevy::transform::TransformSystems::Propagate)
+            // This frame's camera values (and the editor's Game view scale).
+            .after(bevy::camera::CameraUpdateSystems)
             .before(bevy::ui::UiSystems::Layout)
             .run_if(not(in_state(SimulationState::Editing))),
     )

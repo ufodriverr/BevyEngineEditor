@@ -273,20 +273,27 @@ stay around 50 ms).
   (`EditorUiState::toggle_maximize`, applied after the dock pass) and opening
   any other panel restores the layout. While editing, the game camera renders
   whenever the Game view is shown (`GameCamerasActive`), like Unity's.
-* **The game's screen is the Game view** (`game_screen.rs`, Unity's
-  `Screen` / `Input.mousePosition`): two one-system schedules around the
-  game's per-frame code (`EnterGameScreen` after `PreUpdate`,
-  `LeaveGameScreen` after `Update`, installed inside the profiler's phases)
-  make the editor window's `Window` report the Game view's size
-  (`camera.rs::game_viewport`, the rect the game cameras render into) and a
-  cursor relative to its corner, and move the game cameras' viewports to the
-  window's corner, then put everything back. `world_to_viewport` /
-  `viewport_to_world` stay consistent because the cursor and the viewport
-  move together. Writes bypass change detection, so bevy_winit never sees
-  them in `Last`; a cursor warp by the game is carried over, a resize is
-  dropped. bevy_ui focus and picking (`PreUpdate`), layout and cameras
-  (`PostUpdate`) and the editor UI see the real window; the editor's own
-  cursor reads (`synthetic_input::cursor`) take the saved value meanwhile.
+* **The game's screen is the Game view, showing the game's window scaled**
+  (`game_screen.rs`; Unity's `Screen` / `Input.mousePosition` and its Game
+  view at a fixed resolution). The game's window is the project's window
+  height (or the aspect menu's fixed resolution) at the view's aspect;
+  `game_screen::game_scale` is view pixels per window pixel. Two one-system
+  schedules around the game's per-frame code (`EnterGameScreen` after
+  `PreUpdate`, `LeaveGameScreen` after `Update`, installed inside the
+  profiler's phases) make the editor window's `Window` report that window
+  (the Game view's pixels, `camera.rs::game_viewport`, with the scale as
+  its scale factor) and a cursor relative to the view's corner, move the
+  game cameras' viewports to the window's corner and give their targets the
+  scale; `scale_game_view` (in `CameraUpdateSystems`, after Bevy's
+  `camera_system`) gives the targets the scale again for bevy_ui's layout
+  and the HUD, and `Last` puts it back. So a fixed-pixel UI, `UiScale` from
+  the window, `world_to_viewport` / `viewport_to_world` and the 2D camera
+  (measured against the same height) all agree, at any view size. Writes
+  bypass change detection, so bevy_winit never sees them; a cursor warp by
+  the game is carried over, a resize is dropped. bevy_ui focus and picking
+  (`PreUpdate`), `camera_system`, rendering and the editor UI see the real
+  values; the editor's own cursor reads (`synthetic_input::cursor`) take
+  the saved value meanwhile.
 * **Derived data is not an edit**: systems that fill scene data from files
   (a Script's parameter list from its `param(..)` calls) bump
   `editor_runtime::DerivedDataChanges`; `history::absorb_derived_changes`
