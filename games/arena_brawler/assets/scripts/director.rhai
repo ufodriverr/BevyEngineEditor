@@ -64,7 +64,7 @@ fn start_wave() {
     this.state = "fight";
     this.surge = 1.0;
     play_sound("audio/summon.ogg");
-    this.banner(if this.wave == this.waves { `FINAL WAVE\nThe Ember Tyrant wakes` } else { `WAVE ${this.wave}` }, 2.0);
+    this.banner(if this.wave == this.waves { `FINAL WAVE${"\n"}The Ember Tyrant wakes` } else { `WAVE ${this.wave}` }, 2.0);
 }
 
 fn update(dt) {
@@ -124,7 +124,7 @@ fn update(dt) {
             if this.wave >= this.waves {
                 this.state = "victory";
                 play_sound("audio/levelup.ogg");
-                this.banner(`VICTORY\nThe Ember Tyrant is ash.  kills: ${this.kills}\n[R] fight again   [M] back to the Hall`, 999.0);
+                this.banner(`VICTORY${"\n"}The Ember Tyrant is ash.  kills: ${this.kills}${"\n"}[R] fight again   [M] back to the Hall`, 999.0);
                 this.red = 0.0;
                 this.surge = 1.0;
             } else {
@@ -144,7 +144,7 @@ fn on_message(name, data, sender) {
     } else if name == "player_died" {
         this.state = "over";
         play_sound("audio/creature_cry.ogg");
-        this.banner(`YOU FELL ON WAVE ${this.wave}\nkills: ${this.kills}\n[R] rise again   [M] back to the Hall`, 999.0);
+        this.banner(`YOU FELL ON WAVE ${this.wave}${"\n"}kills: ${this.kills}${"\n"}[R] rise again   [M] back to the Hall`, 999.0);
         set_text("HUD Boss", "");
     } else if name == "player_hurt" {
         this.damage_t = 0.6;
@@ -156,7 +156,7 @@ fn on_message(name, data, sender) {
         let filled = clamp((data.hp / data.max * n.to_float()).round(), 0.0, n.to_float()).to_int();
         let s = "";
         for i in 0..n { s += if i < filled { "|" } else { "." }; }
-        set_text("HUD Boss", if data.hp > 0.0 { `${data.name}\n[${s}]` } else { "" });
+        set_text("HUD Boss", if data.hp > 0.0 { `${data.name}${"\n"}[${s}]` } else { "" });
     } else if name == "boss_phase" {
         this.shake = 0.8;
         this.red = if data >= 3 { 1.0 } else { 0.5 };

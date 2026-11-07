@@ -1,7 +1,7 @@
 (
   resources: {},
   entities: {
-    4294966533: (
+    8589933772: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Arena",
@@ -12,10 +12,10 @@
         ),
       },
     ),
-    8589933846: (
+    8589933773: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Environment",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -39,10 +39,10 @@
         ),
       },
     ),
-    8589933844: (
+    8589933774: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Sun",
         "bevy_light::directional_light::DirectionalLight": (
           color: LinearRgba((
@@ -65,10 +65,10 @@
         ),
       },
     ),
-    8589933845: (
+    8589933775: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Main Camera",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 13.0, 9.0),
@@ -113,13 +113,14 @@
           orthographic: false,
           ortho_height: 10.0,
           order: 0,
+          two_d: false,
         ),
       },
     ),
-    4294966534: (
+    8589933776: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Rune Floor",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -183,10 +184,10 @@
         ),
       },
     ),
-    4294966535: (
+    8589933777: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Outer Ground",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, -0.05, 0.0),
@@ -219,10 +220,10 @@
         ),
       },
     ),
-    4294966536: (
+    8589933778: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Walls",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -231,10 +232,10 @@
         ),
       },
     ),
-    4294966537: (
+    8589933779: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Na",
         "bevy_transform::components::transform::Transform": (
           translation: (-9.1, 1.8, -15.5),
@@ -256,10 +257,10 @@
         ),
       },
     ),
-    4294966538: (
+    8589933780: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Na0",
         "bevy_transform::components::transform::Transform": (
           translation: (-14.62, 3.9, -15.5),
@@ -274,10 +275,10 @@
         ),
       },
     ),
-    4294966539: (
+    8589933781: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Na1",
         "bevy_transform::components::transform::Transform": (
           translation: (-11.86, 3.9, -15.5),
@@ -292,10 +293,10 @@
         ),
       },
     ),
-    4294966540: (
+    8589933782: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Na2",
         "bevy_transform::components::transform::Transform": (
           translation: (-9.1, 3.9, -15.5),
@@ -310,10 +311,10 @@
         ),
       },
     ),
-    4294966541: (
+    8589933783: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Na3",
         "bevy_transform::components::transform::Transform": (
           translation: (-6.34, 3.9, -15.5),
@@ -328,10 +329,10 @@
         ),
       },
     ),
-    4294966542: (
+    8589933784: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Na4",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.58, 3.9, -15.5),
@@ -346,10 +347,10 @@
         ),
       },
     ),
-    4294966543: (
+    8589933785: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Nb",
         "bevy_transform::components::transform::Transform": (
           translation: (9.1, 1.8, -15.5),
@@ -371,10 +372,10 @@
         ),
       },
     ),
-    4294966544: (
+    8589933786: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Nb0",
         "bevy_transform::components::transform::Transform": (
           translation: (3.58, 3.9, -15.5),
@@ -389,10 +390,10 @@
         ),
       },
     ),
-    4294966545: (
+    8589933787: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Nb1",
         "bevy_transform::components::transform::Transform": (
           translation: (6.34, 3.9, -15.5),
@@ -407,10 +408,10 @@
         ),
       },
     ),
-    4294966546: (
+    8589933788: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Nb2",
         "bevy_transform::components::transform::Transform": (
           translation: (9.1, 3.9, -15.5),
@@ -425,10 +426,10 @@
         ),
       },
     ),
-    4294966547: (
+    8589933789: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Nb3",
         "bevy_transform::components::transform::Transform": (
           translation: (11.86, 3.9, -15.5),
@@ -443,10 +444,10 @@
         ),
       },
     ),
-    8589933850: (
+    8589933790: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Nb4",
         "bevy_transform::components::transform::Transform": (
           translation: (14.62, 3.9, -15.5),
@@ -461,10 +462,10 @@
         ),
       },
     ),
-    8589933848: (
+    8589933791: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Lintel N",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 4.0, -15.5),
@@ -479,10 +480,10 @@
         ),
       },
     ),
-    8589933849: (
+    8589933792: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal N",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 1.8, -16.7),
@@ -497,10 +498,10 @@
         ),
       },
     ),
-    8589933851: (
+    8589933793: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk N0",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.1, 0.0, -14.4),
@@ -522,10 +523,10 @@
         ),
       },
     ),
-    8589933854: (
+    8589933794: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk N1",
         "bevy_transform::components::transform::Transform": (
           translation: (3.1, 0.0, -14.4),
@@ -547,10 +548,10 @@
         ),
       },
     ),
-    8589933853: (
+    8589933795: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal Light N",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -576,10 +577,10 @@
         ),
       },
     ),
-    8589933855: (
+    8589933796: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Sa",
         "bevy_transform::components::transform::Transform": (
           translation: (-9.1, 1.8, 15.5),
@@ -601,10 +602,10 @@
         ),
       },
     ),
-    8589933858: (
+    8589933797: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sa0",
         "bevy_transform::components::transform::Transform": (
           translation: (-14.62, 3.9, 15.5),
@@ -619,10 +620,10 @@
         ),
       },
     ),
-    8589933856: (
+    8589933798: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sa1",
         "bevy_transform::components::transform::Transform": (
           translation: (-11.86, 3.9, 15.5),
@@ -637,10 +638,10 @@
         ),
       },
     ),
-    8589933857: (
+    8589933799: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sa2",
         "bevy_transform::components::transform::Transform": (
           translation: (-9.1, 3.9, 15.5),
@@ -655,10 +656,10 @@
         ),
       },
     ),
-    8589933859: (
+    8589933800: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sa3",
         "bevy_transform::components::transform::Transform": (
           translation: (-6.34, 3.9, 15.5),
@@ -673,10 +674,10 @@
         ),
       },
     ),
-    8589933862: (
+    8589933544: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sa4",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.58, 3.9, 15.5),
@@ -691,10 +692,10 @@
         ),
       },
     ),
-    8589933860: (
+    8589933547: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Sb",
         "bevy_transform::components::transform::Transform": (
           translation: (9.1, 1.8, 15.5),
@@ -716,10 +717,10 @@
         ),
       },
     ),
-    8589933861: (
+    8589933545: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sb0",
         "bevy_transform::components::transform::Transform": (
           translation: (3.58, 3.9, 15.5),
@@ -734,10 +735,10 @@
         ),
       },
     ),
-    8589933881: (
+    8589933546: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sb1",
         "bevy_transform::components::transform::Transform": (
           translation: (6.34, 3.9, 15.5),
@@ -752,10 +753,10 @@
         ),
       },
     ),
-    8589933880: (
+    8589933801: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sb2",
         "bevy_transform::components::transform::Transform": (
           translation: (9.1, 3.9, 15.5),
@@ -770,10 +771,10 @@
         ),
       },
     ),
-    8589933878: (
+    8589933802: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sb3",
         "bevy_transform::components::transform::Transform": (
           translation: (11.86, 3.9, 15.5),
@@ -788,10 +789,10 @@
         ),
       },
     ),
-    8589933879: (
+    8589933803: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Sb4",
         "bevy_transform::components::transform::Transform": (
           translation: (14.62, 3.9, 15.5),
@@ -806,10 +807,10 @@
         ),
       },
     ),
-    4294966567: (
+    8589933804: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Lintel S",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 4.0, 15.5),
@@ -824,10 +825,10 @@
         ),
       },
     ),
-    4294966568: (
+    8589933638: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal S",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 1.8, 16.7),
@@ -842,10 +843,10 @@
         ),
       },
     ),
-    4294966569: (
+    8589933641: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk S0",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.1, 0.0, 14.4),
@@ -867,10 +868,10 @@
         ),
       },
     ),
-    4294966570: (
+    8589933639: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk S1",
         "bevy_transform::components::transform::Transform": (
           translation: (3.1, 0.0, 14.4),
@@ -892,10 +893,10 @@
         ),
       },
     ),
-    4294966572: (
+    8589933640: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal Light S",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -921,10 +922,10 @@
         ),
       },
     ),
-    4294966573: (
+    8589933805: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Ea",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 1.8, -9.1),
@@ -946,10 +947,10 @@
         ),
       },
     ),
-    4294966574: (
+    8589933806: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Ea0",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, -14.62),
@@ -964,10 +965,10 @@
         ),
       },
     ),
-    4294966575: (
+    8589933807: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Ea1",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, -11.86),
@@ -982,10 +983,10 @@
         ),
       },
     ),
-    4294966576: (
+    8589933808: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Ea2",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, -9.1),
@@ -1000,10 +1001,10 @@
         ),
       },
     ),
-    4294966577: (
+    8589933712: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Ea3",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, -6.34),
@@ -1018,10 +1019,10 @@
         ),
       },
     ),
-    4294966578: (
+    8589933715: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Ea4",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, -3.58),
@@ -1036,10 +1037,10 @@
         ),
       },
     ),
-    4294966579: (
+    8589933713: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Eb",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 1.8, 9.1),
@@ -1061,10 +1062,10 @@
         ),
       },
     ),
-    4294966580: (
+    8589933714: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Eb0",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, 3.58),
@@ -1079,10 +1080,10 @@
         ),
       },
     ),
-    4294966581: (
+    8589933809: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Eb1",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, 6.34),
@@ -1097,10 +1098,10 @@
         ),
       },
     ),
-    8589933884: (
+    8589933810: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Eb2",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, 9.1),
@@ -1115,10 +1116,10 @@
         ),
       },
     ),
-    8589933882: (
+    8589933811: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Eb3",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, 11.86),
@@ -1133,10 +1134,10 @@
         ),
       },
     ),
-    8589933883: (
+    8589933812: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Eb4",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 3.9, 14.62),
@@ -1151,10 +1152,10 @@
         ),
       },
     ),
-    8589933885: (
+    8589933592: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Lintel E",
         "bevy_transform::components::transform::Transform": (
           translation: (15.5, 4.0, 0.0),
@@ -1169,10 +1170,10 @@
         ),
       },
     ),
-    8589933888: (
+    8589933585: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal E",
         "bevy_transform::components::transform::Transform": (
           translation: (16.7, 1.8, 0.0),
@@ -1187,10 +1188,10 @@
         ),
       },
     ),
-    8589933886: (
+    8589933591: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk E0",
         "bevy_transform::components::transform::Transform": (
           translation: (14.4, 0.0, -3.1),
@@ -1212,10 +1213,10 @@
         ),
       },
     ),
-    8589933887: (
+    8589933586: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk E1",
         "bevy_transform::components::transform::Transform": (
           translation: (14.4, 0.0, 3.1),
@@ -1237,10 +1238,10 @@
         ),
       },
     ),
-    8589933930: (
+    8589933813: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal Light E",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -1266,10 +1267,10 @@
         ),
       },
     ),
-    8589933929: (
+    8589933616: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Wa",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 1.8, -9.1),
@@ -1291,10 +1292,10 @@
         ),
       },
     ),
-    8589933928: (
+    8589933917: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wa0",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, -14.62),
@@ -1309,10 +1310,10 @@
         ),
       },
     ),
-    8589933916: (
+    8589933617: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wa1",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, -11.86),
@@ -1327,10 +1328,10 @@
         ),
       },
     ),
-    8589933899: (
+    8589933918: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wa2",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, -9.1),
@@ -1345,10 +1346,10 @@
         ),
       },
     ),
-    8589933915: (
+    8589933814: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wa3",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, -6.34),
@@ -1363,10 +1364,10 @@
         ),
       },
     ),
-    4294966597: (
+    8589933704: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wa4",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, -3.58),
@@ -1381,10 +1382,10 @@
         ),
       },
     ),
-    4294966598: (
+    8589933701: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Wall Wb",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 1.8, 9.1),
@@ -1406,10 +1407,10 @@
         ),
       },
     ),
-    4294966599: (
+    8589933703: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wb0",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, 3.58),
@@ -1424,10 +1425,10 @@
         ),
       },
     ),
-    4294966600: (
+    8589933702: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wb1",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, 6.34),
@@ -1442,10 +1443,10 @@
         ),
       },
     ),
-    4294966601: (
+    8589933815: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wb2",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, 9.1),
@@ -1460,10 +1461,10 @@
         ),
       },
     ),
-    4294966602: (
+    8589933630: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wb3",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, 11.86),
@@ -1478,10 +1479,10 @@
         ),
       },
     ),
-    8589933907: (
+    8589933623: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Merlon Wb4",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 3.9, 14.62),
@@ -1496,10 +1497,10 @@
         ),
       },
     ),
-    4294966605: (
+    8589933629: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Lintel W",
         "bevy_transform::components::transform::Transform": (
           translation: (-15.5, 4.0, 0.0),
@@ -1514,10 +1515,10 @@
         ),
       },
     ),
-    4294966606: (
+    8589933624: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal W",
         "bevy_transform::components::transform::Transform": (
           translation: (-16.7, 1.8, 0.0),
@@ -1532,10 +1533,10 @@
         ),
       },
     ),
-    4294966607: (
+    8589933816: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk W0",
         "bevy_transform::components::transform::Transform": (
           translation: (-14.4, 0.0, -3.1),
@@ -1557,10 +1558,10 @@
         ),
       },
     ),
-    4294966608: (
+    8589933582: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Obelisk W1",
         "bevy_transform::components::transform::Transform": (
           translation: (-14.4, 0.0, 3.1),
@@ -1582,10 +1583,10 @@
         ),
       },
     ),
-    4294966610: (
+    8589933597: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966536),
+        "bevy_ecs::hierarchy::ChildOf": (8589933778),
         "bevy_ecs::name::Name": "Portal Light W",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -1611,10 +1612,10 @@
         ),
       },
     ),
-    8589933852: (
+    8589933583: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Gate N",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 1.6, -13.7),
@@ -1640,10 +1641,10 @@
         ),
       },
     ),
-    4294966571: (
+    8589933584: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Gate S",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 1.6, 13.7),
@@ -1669,10 +1670,10 @@
         ),
       },
     ),
-    8589933931: (
+    8589933817: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Gate E",
         "bevy_transform::components::transform::Transform": (
           translation: (13.7, 1.6, 0.0),
@@ -1698,10 +1699,10 @@
         ),
       },
     ),
-    4294966609: (
+    8589933668: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Gate W",
         "bevy_transform::components::transform::Transform": (
           translation: (-13.7, 1.6, 0.0),
@@ -1727,10 +1728,10 @@
         ),
       },
     ),
-    8589933914: (
+    8589933671: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Props",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -1739,10 +1740,10 @@
         ),
       },
     ),
-    4294966612: (
+    8589933669: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 0",
         "bevy_transform::components::transform::Transform": (
           translation: (8.776855, 0.0, 3.6354926),
@@ -1765,10 +1766,10 @@
         ),
       },
     ),
-    4294966613: (
+    8589933670: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 1",
         "bevy_transform::components::transform::Transform": (
           translation: (3.6354926, 0.0, 8.776855),
@@ -1791,10 +1792,10 @@
         ),
       },
     ),
-    4294966614: (
+    8589933818: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 2",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.6354926, 0.0, 8.776855),
@@ -1817,10 +1818,10 @@
         ),
       },
     ),
-    4294966615: (
+    8589933726: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 3",
         "bevy_transform::components::transform::Transform": (
           translation: (-8.776855, 0.0, 3.6354926),
@@ -1843,10 +1844,10 @@
         ),
       },
     ),
-    4294966616: (
+    8589933729: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 4",
         "bevy_transform::components::transform::Transform": (
           translation: (-8.776855, 0.0, -3.6354926),
@@ -1869,10 +1870,10 @@
         ),
       },
     ),
-    4294966617: (
+    8589933727: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 5",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.6354926, 0.0, -8.776855),
@@ -1895,10 +1896,10 @@
         ),
       },
     ),
-    8589933917: (
+    8589933728: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 6",
         "bevy_transform::components::transform::Transform": (
           translation: (3.6354926, 0.0, -8.776855),
@@ -1921,10 +1922,10 @@
         ),
       },
     ),
-    4294966481: (
+    8589933819: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Column 7",
         "bevy_transform::components::transform::Transform": (
           translation: (8.776855, 0.0, -3.6354926),
@@ -1947,10 +1948,10 @@
         ),
       },
     ),
-    4294966480: (
+    8589933590: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Brazier 0",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.5, 0.0, -12.5),
@@ -1973,10 +1974,10 @@
         ),
       },
     ),
-    4294966479: (
+    8589933587: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire 0",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.5, 1.6, -12.5),
@@ -2018,10 +2019,10 @@
         ),
       },
     ),
-    4294966478: (
+    8589933589: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Smoke 0",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.5, 2.4, -12.5),
@@ -2061,10 +2062,10 @@
         ),
       },
     ),
-    4294966477: (
+    8589933588: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire Light 0",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -2090,10 +2091,10 @@
         ),
       },
     ),
-    4294966476: (
+    8589933820: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Brazier 1",
         "bevy_transform::components::transform::Transform": (
           translation: (12.5, 0.0, -12.5),
@@ -2116,10 +2117,10 @@
         ),
       },
     ),
-    4294966475: (
+    8589933744: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire 1",
         "bevy_transform::components::transform::Transform": (
           translation: (12.5, 1.6, -12.5),
@@ -2161,10 +2162,10 @@
         ),
       },
     ),
-    4294966474: (
+    8589933741: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Smoke 1",
         "bevy_transform::components::transform::Transform": (
           translation: (12.5, 2.4, -12.5),
@@ -2204,10 +2205,10 @@
         ),
       },
     ),
-    4294966473: (
+    8589933743: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire Light 1",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -2233,10 +2234,10 @@
         ),
       },
     ),
-    4294966472: (
+    8589933742: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Brazier 2",
         "bevy_transform::components::transform::Transform": (
           translation: (12.5, 0.0, 12.5),
@@ -2259,10 +2260,10 @@
         ),
       },
     ),
-    4294966471: (
+    8589933822: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire 2",
         "bevy_transform::components::transform::Transform": (
           translation: (12.5, 1.6, 12.5),
@@ -2304,10 +2305,10 @@
         ),
       },
     ),
-    4294966470: (
+    8589933823: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Smoke 2",
         "bevy_transform::components::transform::Transform": (
           translation: (12.5, 2.4, 12.5),
@@ -2347,10 +2348,10 @@
         ),
       },
     ),
-    4294966469: (
+    8589933824: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire Light 2",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -2376,10 +2377,10 @@
         ),
       },
     ),
-    4294966468: (
+    8589933825: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Brazier 3",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.5, 0.0, 12.5),
@@ -2402,10 +2403,10 @@
         ),
       },
     ),
-    4294966467: (
+    8589933894: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire 3",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.5, 1.6, 12.5),
@@ -2447,10 +2448,10 @@
         ),
       },
     ),
-    4294966466: (
+    8589933826: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Smoke 3",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.5, 2.4, 12.5),
@@ -2490,10 +2491,10 @@
         ),
       },
     ),
-    4294966465: (
+    8589933827: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Fire Light 3",
         "bevy_light::point_light::PointLight": (
           color: LinearRgba((
@@ -2519,10 +2520,10 @@
         ),
       },
     ),
-    4294966464: (
+    8589933694: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 0",
         "bevy_transform::components::transform::Transform": (
           translation: (-13.2, 0.45, -6.0),
@@ -2556,10 +2557,10 @@
         ),
       },
     ),
-    4294966463: (
+    8589933687: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 1",
         "bevy_transform::components::transform::Transform": (
           translation: (-13.0, 0.45, -4.8),
@@ -2593,10 +2594,10 @@
         ),
       },
     ),
-    4294966462: (
+    8589933689: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 2",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.0, 0.45, -5.6),
@@ -2630,10 +2631,10 @@
         ),
       },
     ),
-    4294966461: (
+    8589933688: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 3",
         "bevy_transform::components::transform::Transform": (
           translation: (13.0, 0.45, 5.0),
@@ -2667,10 +2668,10 @@
         ),
       },
     ),
-    4294966460: (
+    8589933828: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 4",
         "bevy_transform::components::transform::Transform": (
           translation: (12.9, 0.45, 6.2),
@@ -2704,10 +2705,10 @@
         ),
       },
     ),
-    4294966459: (
+    8589933628: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 5",
         "bevy_transform::components::transform::Transform": (
           translation: (6.0, 0.45, 13.2),
@@ -2741,10 +2742,10 @@
         ),
       },
     ),
-    4294966458: (
+    8589933625: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Crate 6",
         "bevy_transform::components::transform::Transform": (
           translation: (-6.5, 0.45, 13.0),
@@ -2778,10 +2779,10 @@
         ),
       },
     ),
-    4294966457: (
+    8589933627: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 0",
         "bevy_transform::components::transform::Transform": (
           translation: (13.6, 0.15, 0.0),
@@ -2796,10 +2797,10 @@
         ),
       },
     ),
-    4294966456: (
+    8589933626: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 1",
         "bevy_transform::components::transform::Transform": (
           translation: (-9.659504, 0.15, 8.848954),
@@ -2814,10 +2815,10 @@
         ),
       },
     ),
-    4294966455: (
+    8589933829: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 2",
         "bevy_transform::components::transform::Transform": (
           translation: (1.1014831, 0.15, -12.551763),
@@ -2832,10 +2833,10 @@
         ),
       },
     ),
-    4294966454: (
+    8589933830: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 3",
         "bevy_transform::components::transform::Transform": (
           translation: (8.274873, 0.15, 10.79289),
@@ -2850,10 +2851,10 @@
         ),
       },
     ),
-    4294966453: (
+    8589933831: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 4",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.899776, 0.15, -2.281617),
@@ -2868,10 +2869,10 @@
         ),
       },
     ),
-    4294966452: (
+    8589933832: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 5",
         "bevy_transform::components::transform::Transform": (
           translation: (10.631207, 0.15, -6.762945),
@@ -2886,10 +2887,10 @@
         ),
       },
     ),
-    4294966451: (
+    8589933833: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 6",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.530364, 0.15, 13.133794),
@@ -2904,10 +2905,10 @@
         ),
       },
     ),
-    4294966450: (
+    8589933834: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 7",
         "bevy_transform::components::transform::Transform": (
           translation: (-6.038145, 0.15, -11.625438),
@@ -2922,10 +2923,10 @@
         ),
       },
     ),
-    4294966449: (
+    8589933835: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 8",
         "bevy_transform::components::transform::Transform": (
           translation: (11.83556, 0.15, 4.321981),
@@ -2940,10 +2941,10 @@
         ),
       },
     ),
-    4294966448: (
+    8589933836: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Rubble 9",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.570949, 0.15, 5.1895328),
@@ -2958,10 +2959,10 @@
         ),
       },
     ),
-    4294966447: (
+    8589933837: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 0",
         "bevy_transform::components::transform::Transform": (
           translation: (6.6, 0.08, 0.0),
@@ -2995,10 +2996,10 @@
         ),
       },
     ),
-    4294966446: (
+    8589933838: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 1",
         "bevy_transform::components::transform::Transform": (
           translation: (5.715768, 0.08, 3.3),
@@ -3032,10 +3033,10 @@
         ),
       },
     ),
-    4294966445: (
+    8589933839: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 2",
         "bevy_transform::components::transform::Transform": (
           translation: (3.3, 0.08, 5.715768),
@@ -3069,10 +3070,10 @@
         ),
       },
     ),
-    4294966444: (
+    8589933840: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 3",
         "bevy_transform::components::transform::Transform": (
           translation: (4.0413345e-16, 0.08, 6.6),
@@ -3106,10 +3107,10 @@
         ),
       },
     ),
-    4294966443: (
+    8589933841: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 4",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.3, 0.08, 5.715768),
@@ -3143,10 +3144,10 @@
         ),
       },
     ),
-    4294966442: (
+    8589933842: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 5",
         "bevy_transform::components::transform::Transform": (
           translation: (-5.715768, 0.08, 3.3),
@@ -3180,10 +3181,10 @@
         ),
       },
     ),
-    4294966441: (
+    8589933843: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 6",
         "bevy_transform::components::transform::Transform": (
           translation: (-6.6, 0.08, 8.082669e-16),
@@ -3217,10 +3218,10 @@
         ),
       },
     ),
-    4294966440: (
+    8589933844: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 7",
         "bevy_transform::components::transform::Transform": (
           translation: (-5.715768, 0.08, -3.3),
@@ -3254,10 +3255,10 @@
         ),
       },
     ),
-    4294966439: (
+    8589933632: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 8",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.3, 0.08, -5.715768),
@@ -3291,10 +3292,10 @@
         ),
       },
     ),
-    4294966438: (
+    8589933635: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 9",
         "bevy_transform::components::transform::Transform": (
           translation: (-1.2124003e-15, 0.08, -6.6),
@@ -3328,10 +3329,10 @@
         ),
       },
     ),
-    4294966437: (
+    8589933633: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 10",
         "bevy_transform::components::transform::Transform": (
           translation: (3.3, 0.08, -5.715768),
@@ -3365,10 +3366,10 @@
         ),
       },
     ),
-    4294966436: (
+    8589933634: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933914),
+        "bevy_ecs::hierarchy::ChildOf": (8589933671),
         "bevy_ecs::name::Name": "Ring Stone 11",
         "bevy_transform::components::transform::Transform": (
           translation: (5.715768, 0.08, -3.3),
@@ -3402,10 +3403,10 @@
         ),
       },
     ),
-    4294966375: (
+    8589933845: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "HUD",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3414,15 +3415,35 @@
         ),
       },
     ),
-    4294966374: (
+    8589933690: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD HP",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudBar": (
+          value: 1.0,
+          size: (150.0, 8.0),
+          fill: Srgba((
+            red: 1.0,
+            green: 0.45,
+            blue: 0.4,
+            alpha: 1.0,
+          )),
+          background: Srgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.6,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 40.0),
+          camera: "",
+          follow: "",
         ),
         "editor_gameplay::hud::HudText": (
           text: "",
@@ -3437,18 +3458,39 @@
           offset: (16.0, 14.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966373: (
+    8589933693: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD MP",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudBar": (
+          value: 1.0,
+          size: (150.0, 8.0),
+          fill: Srgba((
+            red: 0.45,
+            green: 0.65,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          background: Srgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.6,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 80.0),
+          camera: "",
+          follow: "",
         ),
         "editor_gameplay::hud::HudText": (
           text: "",
@@ -3460,16 +3502,17 @@
             alpha: 1.0,
           )),
           anchor: TopLeft,
-          offset: (16.0, 42.0),
+          offset: (16.0, 54.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966372: (
+    8589933691: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Class",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3486,16 +3529,17 @@
             alpha: 1.0,
           )),
           anchor: TopLeft,
-          offset: (16.0, 72.0),
+          offset: (16.0, 94.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966371: (
+    8589933692: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Wave",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3515,13 +3559,14 @@
           offset: (0.0, 14.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966370: (
+    8589933846: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Boss",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3541,13 +3586,14 @@
           offset: (0.0, 48.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966369: (
+    8589933847: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Banner",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3567,13 +3613,14 @@
           offset: (0.0, -60.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966368: (
+    8589933848: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Damage",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3593,13 +3640,14 @@
           offset: (0.0, 60.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966367: (
+    8589933849: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Abilities",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3619,13 +3667,14 @@
           offset: (0.0, 46.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966366: (
+    8589933850: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Gear",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3645,13 +3694,14 @@
           offset: (16.0, 14.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966365: (
+    8589933851: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Bag",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3671,13 +3721,14 @@
           offset: (16.0, 140.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966364: (
+    8589933852: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966375),
+        "bevy_ecs::hierarchy::ChildOf": (8589933845),
         "bevy_ecs::name::Name": "HUD Hint",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3697,13 +3748,14 @@
           offset: (16.0, 14.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966363: (
+    8589933853: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Director",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -3725,10 +3777,10 @@
         ),
       },
     ),
-    4294966358: (
+    8589933854: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966533),
+        "bevy_ecs::hierarchy::ChildOf": (8589933772),
         "bevy_ecs::name::Name": "Ambience",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
