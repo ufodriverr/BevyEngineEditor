@@ -276,11 +276,17 @@ pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
 
         // Transform.
         if world.get::<Transform>(e).is_some() && others.iter().all(|o| world.get::<Transform>(*o).is_some()) {
-            egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
-                .default_open(true)
-                .id_salt(("transform", e))
-                .show(ui, |ui| {
+            // The same header as other components: 📄 (Bevy's source) and 🔗 (who uses it).
+            let type_path = <Transform as bevy::reflect::TypePath>::type_path();
+            let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), egui::Id::new(("transform", e)), true);
+            state
+                .show_header(ui, |ui| {
+                    ui.label(egui::RichText::new("Transform").strong());
                     mixed_badge(ui, world, e, &others, Some(TypeId::of::<Transform>()));
+                    super::code::type_link(ui, world, type_path);
+                    uses_button(ui, world, type_path);
+                })
+                .body(|ui| {
                     let before = (!others.is_empty())
                         .then(|| crate::multi_edit::clone_component(world, e, TypeId::of::<Transform>()))
                         .flatten();

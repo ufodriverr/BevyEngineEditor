@@ -494,6 +494,9 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Sample: `scripts/click_push.rhai` on physics_demo's camera: clicking an
+  object in the Game view knocks it away (`mouse_ray()` + `raycast`) and
+  flashes it (`after(..)`). The Inspector's Transform card got 📄 / 🔗 too.
 - Any component's source from the Inspector: 📄 opens a type outside the
   index from its crate's folder, read-only: Bevy's (Cargo's registry, the
   locked version) and the editor's own components (its workspace).
