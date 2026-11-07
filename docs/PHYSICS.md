@@ -113,6 +113,7 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
 | `fn on_collision(other)` | Called when this entity's collider starts touching another |
 | `fn on_trigger(other)` | Same, when one of the two is a sensor |
+| `fn on_collision_exit(other)`, `fn on_trigger_exit(other)` | They stopped touching (Unity's OnCollisionExit / OnTriggerExit); `other.exists` is false when it was destroyed |
 
 Colliders are created on the first frame of play and get their first position
 in the next physics step, so raycasts done in `start()` hit nothing.

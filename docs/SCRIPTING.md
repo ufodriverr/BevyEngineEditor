@@ -8,6 +8,9 @@ While the game is playing (▶ Play in the editor, or in a built game):
 
 * `fn start()` runs once,
 * `fn update(dt)` runs every frame (`dt` = seconds since the last frame),
+* `fn on_message(name, data, sender)`, `fn on_collision(other)` /
+  `on_trigger` and their `_exit` versions run when those happen, and
+  functions named in `after(..)` / `every(..)` when they are due,
 * `this` is the entity the script is attached to.
 
 Scripts reload automatically when you save the file. Errors appear in the
@@ -188,6 +191,7 @@ spawned this frame gets its real id there too.
 | `vec3(x, y, z)`, `vec3(s)` | Vectors: `+ - * /`, `.x .y .z`, `length()`, `normalized()`, `dot`, `cross`, `lerp`, `distance` |
 | `time()`, `delta_time()` | Seconds since start / this frame |
 | `play_time()` | Seconds since Play started |
+| `after(2.0, "explode")`, `every(1.0, "tick")`, `cancel("tick")` | Call one of this script's functions (no arguments) once after a delay / repeatedly (Unity's `Invoke`, `InvokeRepeating`, `CancelInvoke`). Timers belong to the object: they go with it, with a scene switch and with Stop |
 | `send(entity_or_name, "msg", data)`, `broadcast("msg", data)` | Message other scripts; they receive it next frame in `fn on_message(name, data, sender)` |
 | `key_pressed("W")`, `key_just_pressed("Space")` | Keys: letters, digits, `Space`, `Enter`, `Escape`, `Up/Down/Left/Right`, `Shift`, `Ctrl`, `Alt`, or Bevy `KeyCode` names (`ArrowUp`, `F1`…) |
 | `axis("A", "D")` | -1 / 0 / +1 from two keys |

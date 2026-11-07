@@ -494,6 +494,15 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Scripts: `after(2.0, "explode")`, `every(1.0, "tick")`, `cancel("tick")`
+  (Unity's Invoke / InvokeRepeating / CancelInvoke; timers live on the
+  object's `ScriptInstance`, so they go with it, a scene switch and Stop)
+  and `on_collision_exit` / `on_trigger_exit` (an exit stays a trigger
+  exit when its sensor is already gone). The runner's hook calls are one
+  `call_hook` (four copies before). Checked live: a ball falling through a
+  sensor box logs enter 0.67 s / exit 0.97 s, `after(0.5)` at 0.52 s, four
+  `every(0.25)` ticks then `cancel`, and a timer naming a missing function
+  says so.
 - Scripts: `mouse_position()`, `screen_size()`, `mouse_ray()`,
   `screen_ray(p)` (Unity's `ScreenPointToRay`) and `world_to_screen(p)`,
   from a per-frame snapshot of the game's window and main camera (scripts
