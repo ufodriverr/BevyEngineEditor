@@ -362,6 +362,17 @@ closures that run after the UI pass with full world access; scene operations
 live in `ops.rs` / `project_ops.rs` / `prefab_ops.rs` and are shared by the UI
 and the remote API.
 
+The other way round, code outside the UI asks the UI through
+`ui::UiRequests` (`ui::request`, drained first thing in the UI pass, since the
+UI state is checked out of the world while the UI runs): Play started / Play
+stopped (`playmode::play` / `stop`: show the Game view, Maximize On Play),
+show a tab (`ui::set_view` for every Scene / Game switch), re-check the Code
+tab's open file. The rule (owner's): code knows that something happened, it
+doesn't remember the last value and compare it each frame to guess.
+`refresh.rs` re-reads what other programs may have changed (project.ron, the
+Code tab's file) when the editor window gets focus back, on Stop and on
+`editor.refresh`, instead of a timer.
+
 Files: `ui/mod.rs` holds the UI state, dock layout and the UI system;
 `bars.rs` (menu bar, toolbar, status bar), `dialogs.rs`, `actions.rs` (shared
 selection / scene actions) and `commands.rs` sit next to one module per panel.

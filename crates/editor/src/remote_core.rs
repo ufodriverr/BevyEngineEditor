@@ -426,8 +426,8 @@ pub fn m_set_view(world: &mut World, params: Option<Value>) -> Result<Value, Str
         ),
         None => None,
     };
+    crate::ui::set_view(world, v);
     let mut st = world.resource_mut::<EditorState>();
-    st.view = v;
     if let Some(a) = aspect {
         st.game_aspect = a;
     }

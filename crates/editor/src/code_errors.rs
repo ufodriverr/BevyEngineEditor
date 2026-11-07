@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use bevy::prelude::*;
-use editor_runtime::SimulationState;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,20 +138,19 @@ fn mtime(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// Play started (`playmode::play`): the run reports its script errors again.
+pub fn forget_script_errors(world: &mut World) {
+    if let Some(mut errs) = world.get_resource_mut::<CodeErrors>() {
+        errs.by_file.retain(|_, e| e.kind != ErrorKind::Script);
+    }
+}
+
 /// Read new log entries for errors and drop stale ones (4 times a second).
 pub fn collect(
     mut errs: ResMut<CodeErrors>,
     st: Res<crate::state::EditorState>,
     time: Res<Time<Real>>,
-    sim: Option<Res<State<SimulationState>>>,
-    mut was: Local<Option<SimulationState>>,
 ) {
-    // Play started: the run reports its script errors again.
-    let now_sim = sim.map(|s| *s.get());
-    if *was == Some(SimulationState::Editing) && now_sim == Some(SimulationState::Playing) {
-        errs.by_file.retain(|_, e| e.kind != ErrorKind::Script);
-    }
-    *was = now_sim;
     let now = time.elapsed_secs_f64();
     if now - errs.checked < 0.25 {
         return;

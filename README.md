@@ -23,8 +23,16 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   always do.
 * **Scene view like Unity's** – its bar has Pivot / Center (Z) and Global / Local
   (X) for the handles, Snap with the move / rotate / scale increments, and 2D;
-  the Select / Move / Rotate / Scale tools sit in its corner. Right-click the
-  Hierarchy to create objects (on a row: under it).
+  the Select / Move / Rotate / Scale tools sit in its corner, and the
+  orientation gizmo in the other: click an axis to look from that side (Top,
+  Right, Front…), the centre or the label for Persp / Iso, Shift+click the
+  centre for a free perspective view, right-click for the list of views.
+  Right-click the Hierarchy to create objects (on a row: under it).
+* **Changes from other programs** – like Unity, the editor re-reads
+  `project.ron` and the file open in the Code tab when its window gets focus
+  back, and on Stop (not while playing); `editor.refresh` does it for an LLM
+  that wrote a file with its own tools. Assets reload through Bevy's file
+  watcher.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.

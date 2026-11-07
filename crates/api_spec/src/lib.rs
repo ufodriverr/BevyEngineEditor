@@ -442,7 +442,9 @@ pub static METHODS: &[MethodSpec] = &[
                center_2d, height_2d}. In 3D it orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. \
                two_d switches the Scene view to 2D (orthographic, looking down -Z, for sprites), where center and \
                height (world units shown top to bottom) place it and look_at centres it; the 3D-only parameters \
-               (position, pivot, distance, yaw, pitch) switch back to 3D. Call with no params to read it.",
+               (position, pivot, distance, yaw, pitch, view, ortho) switch back to 3D. view looks at the pivot from \
+               one side like the orientation gizmo's arms (top, right, front... ; free = perspective from above \
+               and aside); ortho is Unity's Iso (orthographic 3D). Call with no params to read it.",
         params_schema: schema!({
             "position": vec3!("Camera position [x, y, z]."),
             "look_at": vec3_or_entity!("Point [x, y, z] or entity to look at (becomes the orbit pivot; in 2D the centre)."),
@@ -451,6 +453,8 @@ pub static METHODS: &[MethodSpec] = &[
             "yaw": number!("Yaw in degrees around +Y (0 = looking toward -Z)."),
             "pitch": number!("Pitch in degrees (negative = looking down)."),
             "two_d": boolean!("The 2D Scene view on or off (the toolbar's 2D button)."),
+            "view": enumeration!("Look at the pivot from this side (the orientation gizmo).", ["top", "bottom", "left", "right", "front", "back", "free"]),
+            "ortho": boolean!("Iso (orthographic) 3D view on or off (click the orientation gizmo's centre)."),
             "center": vec2!("2D view centre [x, y]."),
             "height": number!("2D view height in world units."),
         }),
@@ -742,6 +746,15 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
         params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code", "code_map"]) }, required: ["tab"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.refresh",
+        help: "Re-read files changed outside the editor, like Unity's Assets > Refresh: project.ron (its changes \
+               are adopted) and the file open in the Code tab. The editor does it by itself when its window gets \
+               focus back and on Stop; call it after writing such a file with your own tools. (Assets that Bevy \
+               loads reload by themselves.) Returns {project_settings_changed}.",
+        params_schema: schema!(),
         mutates: false,
     },
     MethodSpec {

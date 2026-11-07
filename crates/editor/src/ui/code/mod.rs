@@ -169,7 +169,9 @@ pub struct CodeState {
     find_matches: Vec<(usize, usize, usize)>,
     find_current: usize,
     find_key: (String, u64),
-    last_disk_check: f64,
+    /// Files this tab saved, handed on after it drew (a saved project.ron is
+    /// adopted at once).
+    saved: Vec<std::path::PathBuf>,
     /// Rhai completion: what can be completed (built on first use) and the popup.
     completion_source: Option<super::completion::Source>,
     completion: super::completion::CompletionState,
@@ -297,6 +299,7 @@ impl CodeState {
         let o = self.open.as_mut().ok_or("no file open")?;
         let text = if o.crlf { o.text.replace('\n', "\r\n") } else { o.text.clone() };
         std::fs::write(&o.path, text).map_err(|e| format!("Save failed: {e}"))?;
+        self.saved.push(o.path.clone());
         o.dirty = false;
         o.changed_on_disk = false;
         o.mtime = mtime(&o.path);
@@ -319,12 +322,9 @@ impl CodeState {
         Ok(())
     }
 
-    /// Once a second: reload the open file if it changed on disk (or flag it when it has edits).
-    fn check_disk(&mut self, now: f64) {
-        if now - self.last_disk_check < 1.0 {
-            return;
-        }
-        self.last_disk_check = now;
+    /// Reload the open file if it changed on disk (or flag it when it has
+    /// edits). Asked for when another program may have changed it (`refresh.rs`).
+    pub fn check_disk(&mut self) {
         let Some(o) = &mut self.open else { return };
         let m = mtime(&o.path);
         if m.is_some() && m != o.mtime {
@@ -468,8 +468,6 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let index = indexer.as_ref().and_then(|i| i.index());
     let st = &mut s.code;
     st.sync_project(world);
-    let now = ui.input(|i| i.time);
-    st.check_disk(now);
     let mut status: Option<String> = None;
     let mut debug_action = None;
     // Breakpoints and the debugger's line for the open script.
@@ -569,6 +567,11 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     if let Some(a) = debug_action {
         status = Some(crate::script_debugger::act(world, a).unwrap_or_else(|e| e));
+    }
+    for path in std::mem::take(&mut st.saved) {
+        if path.file_name().is_some_and(|n| n == editor_runtime::project::PROJECT_FILE) {
+            crate::project_settings::reload_from_disk(world);
+        }
     }
     if let Some(msg) = status {
         crate::state::set_status(world, msg);

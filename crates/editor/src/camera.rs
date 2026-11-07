@@ -36,6 +36,31 @@ pub struct EditorCamera {
     pub drag: Option<CameraDrag>,
     /// The 2D Scene view (used while `EditorState::scene_2d` is on).
     pub view_2d: View2d,
+    /// Unity's Iso: an orthographic 3D view, as tall as the perspective view
+    /// is at the pivot (so zooming and framing work the same).
+    pub ortho: bool,
+    /// Turning toward (yaw, pitch) over a few frames (the orientation gizmo).
+    #[reflect(ignore)]
+    pub turn_to: Option<(f32, f32)>,
+}
+
+/// Bevy's default perspective field of view (the editor camera's).
+pub const PERSPECTIVE_FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// How far the 3D camera looks up or down (straight, for Top / Bottom).
+const PITCH_LIMIT: f32 = std::f32::consts::FRAC_PI_2;
+
+/// Yaw and pitch that look at the pivot from the side `dir` points to
+/// (`Vec3::Y`: from above, the Top view).
+pub fn side_angles(dir: Vec3) -> (f32, f32) {
+    let d = dir.normalize_or(Vec3::Z);
+    (d.x.atan2(d.z), (-d.y).clamp(-1.0, 1.0).asin())
+}
+
+/// `a` wrapped into -π..π (the short way round).
+fn shortest_angle(a: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let a = a.rem_euclid(tau);
+    if a > tau / 2.0 { a - tau } else { a }
 }
 
 /// The 2D Scene view: looking down -Z at `center`, `height` world units tall.
@@ -156,6 +181,8 @@ impl Default for EditorCamera {
             fly_speed: 6.0,
             drag: None,
             view_2d: View2d::default(),
+            ortho: false,
+            turn_to: None,
         };
         cam.look_from(Vec3::new(8.0, 6.0, 10.0), Vec3::ZERO);
         cam
@@ -189,6 +216,12 @@ impl EditorCamera {
         self.pitch = d.y.clamp(-1.0, 1.0).asin();
         self.pivot = target;
         self.distance = dist;
+    }
+
+    /// The orthographic (Iso) view's height: what the perspective view shows
+    /// at the pivot.
+    pub fn ortho_height(&self) -> f32 {
+        2.0 * self.distance * (PERSPECTIVE_FOV * 0.5).tan()
     }
 
     /// Frame a bounding sphere.
@@ -411,7 +444,6 @@ pub fn editor_camera_controls(
         }
         return;
     }
-    let projection = projection.as_ref();
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
 
@@ -441,7 +473,7 @@ pub fn editor_camera_controls(
             // Rotate in place: keep the camera position, move the pivot.
             let pos = cam.position();
             cam.yaw -= delta.x * sensitivity;
-            cam.pitch = (cam.pitch - delta.y * sensitivity).clamp(-1.55, 1.55);
+            cam.pitch = (cam.pitch - delta.y * sensitivity).clamp(-PITCH_LIMIT, PITCH_LIMIT);
             let fwd = cam.rotation() * Vec3::NEG_Z;
             cam.pivot = pos + fwd * cam.distance;
 
@@ -478,10 +510,10 @@ pub fn editor_camera_controls(
         }
         Some(CameraDrag::Orbit) => {
             cam.yaw -= delta.x * sensitivity;
-            cam.pitch = (cam.pitch - delta.y * sensitivity).clamp(-1.55, 1.55);
+            cam.pitch = (cam.pitch - delta.y * sensitivity).clamp(-PITCH_LIMIT, PITCH_LIMIT);
         }
         Some(CameraDrag::Pan) => {
-            let scale = pan_scale(&cam, projection, state.viewport_rect);
+            let scale = pan_scale(&cam, &projection, state.viewport_rect);
             let rot = cam.rotation();
             cam.pivot += rot * Vec3::new(-delta.x * scale, delta.y * scale, 0.0);
         }
@@ -494,9 +526,58 @@ pub fn editor_camera_controls(
             }
         }
     }
+    // The orientation gizmo's turn (a drag takes over).
+    if cam.drag.is_some() {
+        cam.turn_to = None;
+    } else if let Some((yaw, pitch)) = cam.turn_to {
+        let k = 1.0 - (-dt * 14.0).exp();
+        let dyaw = shortest_angle(yaw - cam.yaw);
+        let dpitch = pitch - cam.pitch;
+        if dyaw.abs() < 1e-3 && dpitch.abs() < 1e-3 {
+            cam.yaw = yaw;
+            cam.pitch = pitch;
+            cam.turn_to = None;
+        } else {
+            cam.yaw += dyaw * k;
+            cam.pitch += dpitch * k;
+        }
+    }
     let new_t = cam.transform();
     if *transform != new_t {
         *transform = new_t;
+    }
+    sync_projection_3d(&cam, &mut projection);
+}
+
+/// Perspective, or Unity's Iso (orthographic, [`EditorCamera::ortho_height`]
+/// tall). Writes only when something changed (no change detection otherwise).
+fn sync_projection_3d(cam: &EditorCamera, projection: &mut Mut<Projection>) {
+    let height = cam.ortho_height();
+    let current = match projection.as_ref() {
+        Projection::Orthographic(o) => Some(match o.scaling_mode {
+            ScalingMode::FixedVertical { viewport_height } => viewport_height,
+            _ => -1.0,
+        }),
+        _ => None,
+    };
+    match (cam.ortho, current) {
+        (true, Some(h)) if (h - height).abs() <= height * 1e-5 => {}
+        (true, Some(_)) => {
+            if let Projection::Orthographic(o) = projection.as_mut() {
+                o.scaling_mode = ScalingMode::FixedVertical { viewport_height: height };
+            }
+        }
+        (true, None) => {
+            // Everything along the view, also behind the camera's position.
+            *projection.as_mut() = Projection::Orthographic(OrthographicProjection {
+                near: -DEPTH_2D,
+                far: DEPTH_2D,
+                scaling_mode: ScalingMode::FixedVertical { viewport_height: height },
+                ..OrthographicProjection::default_3d()
+            });
+        }
+        (false, Some(_)) => *projection.as_mut() = Projection::Perspective(default()),
+        (false, None) => {}
     }
 }
 

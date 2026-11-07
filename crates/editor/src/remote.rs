@@ -376,6 +376,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.redo", crate::remote_core::m_redo),
     ("editor.set_view", crate::remote_core::m_set_view),
     ("editor.show_tab", crate::remote_core::m_show_tab),
+    ("editor.refresh", crate::refresh::m_refresh),
     ("editor.profiler", crate::remote_core::m_profiler),
     ("editor.screenshot", crate::remote_core::m_screenshot),
     ("editor.ui_find", crate::remote_ui::m_ui_find),

@@ -11,6 +11,7 @@ pub(super) fn camera_pose(cam: &EditorCamera, two_d: bool) -> Value {
         "pitch": round4(cam.pitch.to_degrees()),
         "forward": vec3_json(cam.rotation() * Vec3::NEG_Z),
         "two_d": two_d,
+        "ortho": cam.ortho,
         "center_2d": [round4(cam.view_2d.center.x), round4(cam.view_2d.center.y)],
         "height_2d": round4(cam.view_2d.height),
     })
@@ -46,7 +47,15 @@ pub fn m_camera(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     let center = p(&params, "center").map(json_vec2).transpose()?;
     let height = p_f32(&params, "height");
     // 3D-only parameters mean the 3D view, unless two_d says otherwise.
-    let three_d_only = position.is_some() || pivot.is_some() || distance.is_some() || yaw.is_some() || pitch.is_some();
+    let view = p(&params, "view").and_then(Value::as_str).map(str::to_string);
+    let ortho = p(&params, "ortho").and_then(Value::as_bool);
+    let three_d_only = position.is_some()
+        || pivot.is_some()
+        || distance.is_some()
+        || yaw.is_some()
+        || pitch.is_some()
+        || view.is_some()
+        || ortho.is_some();
     match p(&params, "two_d").and_then(Value::as_bool) {
         Some(on) => world.resource_mut::<EditorState>().scene_2d = on,
         None if three_d_only => world.resource_mut::<EditorState>().scene_2d = false,
@@ -105,6 +114,29 @@ pub fn m_camera(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     }
     if let Some(p) = pitch {
         cam.pitch = p.clamp(-89.0, 89.0).to_radians();
+    }
+    // The orientation gizmo's views (at once, not eased).
+    if let Some(v) = view {
+        let dir = match v.as_str() {
+            "top" => Vec3::Y,
+            "bottom" => Vec3::NEG_Y,
+            "left" => Vec3::NEG_X,
+            "right" => Vec3::X,
+            "front" => Vec3::Z,
+            "back" => Vec3::NEG_Z,
+            "free" => Vec3::new(8.0, 6.0, 10.0),
+            other => return Err(format!("unknown view '{other}'; views: top, bottom, left, right, front, back, free")),
+        };
+        let (y, p) = crate::camera::side_angles(dir);
+        cam.yaw = y;
+        cam.pitch = p;
+        cam.turn_to = None;
+        if v == "free" {
+            cam.ortho = false;
+        }
+    }
+    if let Some(o) = ortho {
+        cam.ortho = o;
     }
     let t = cam.transform();
     if *transform != t {
