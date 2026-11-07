@@ -303,7 +303,7 @@ impl Plugin for EditorPlugin {
             game_screen::EditorUpdate,
             (
                 (camera::apply_scene_mode, camera::editor_camera_controls).chain(),
-                camera::editor_camera_activity,
+                (camera::editor_camera_activity, camera::scene_view_background),
                 camera_preview::preview_activity,
                 asset_preview::update_asset_preview,
                 picking::process_pick,

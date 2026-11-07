@@ -310,6 +310,15 @@ stay around 50 ms).
   that must run in `Update` asks with `Allow<HiddenFromGame>` (gameplay's
   `camera_fx::sync_editor_camera_look`). Particle meshes are plain
   `EditorOnly` (not saved) and stay visible: they are what the game shows.
+* **One view renders at a time**: game cameras render only while the Game
+  view shows, editing or playing (`GameCamerasActive`, set by
+  `camera::editor_camera_activity`; the player leaves it on), the editor
+  camera only in the Scene view. Bevy 0.19 alpha-blends every camera after
+  the first one on a window over it, so a game camera left on under the
+  Scene view showed through it, and drew the game for nothing. The Scene
+  view clears with the scene's own sky (`camera::scene_view_background`:
+  its `Environment`, opaque), so a `ClearColor` set by game code shows only
+  in the Game view, as in Unity.
 * **Derived data is not an edit**: systems that fill scene data from files
   (a Script's parameter list from its `param(..)` calls) bump
   `editor_runtime::DerivedDataChanges`; `history::absorb_derived_changes`

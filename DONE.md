@@ -492,3 +492,8 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- The Scene view keeps the scene's sky (its `Environment`) when game code
+  sets `ClearColor` (Breakout's light grey shows only in the Game view), and
+  game cameras no longer render under the Scene view during Play: they
+  were blended through it (faint doubled bricks) and cost a full extra
+  render of the game.
