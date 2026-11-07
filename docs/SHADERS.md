@@ -158,6 +158,9 @@ it expects and what every param does.
 
 ## Full-screen effects (PostProcessShader)
 
+(Bevy's built-in effects, such as vignette, depth of field and color
+adjustments, are components too: docs/COMPONENTS.md, Post-processing.)
+
 A `PostProcessShader` component on a camera runs a WGSL file over everything
 that camera rendered: Unity's full-screen pass / custom post-process. It works
 on 2D and 3D cameras (the scene's game camera, or a game's own), in the Game

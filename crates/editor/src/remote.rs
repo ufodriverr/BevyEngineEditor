@@ -12,6 +12,7 @@ use std::any::TypeId;
 use bevy::prelude::*;
 use bevy::asset::{EphemeralHandleBehavior, HandleDeserializeProcessor, HandleSerializeProcessor};
 use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+use editor_runtime::reflect_json::{JsonDeserializeProcessor, JsonSerializeProcessor};
 use bevy::reflect::{PartialReflect, ReflectFromPtr, TypeRegistry};
 use bevy::remote::{BrpError, BrpResult, RemotePlugin};
 use serde::de::DeserializeSeed;
@@ -220,13 +221,15 @@ pub fn entity_ref_json(world: &World, e: Entity) -> Value {
 
 /// Reflect JSON of a value. Asset handles are written as their asset path (or uuid).
 pub fn reflect_to_json(value: &dyn PartialReflect, registry: &TypeRegistry) -> Result<Value, String> {
-    let processor = HandleSerializeProcessor { ephemeral_handle_behavior: EphemeralHandleBehavior::Silent };
+    let handles = HandleSerializeProcessor { ephemeral_handle_behavior: EphemeralHandleBehavior::Silent };
+    let processor = JsonSerializeProcessor { handles: Some(handles) };
     serde_json::to_value(TypedReflectSerializer::with_processor(value, registry, &processor)).map_err(|e| e.to_string())
 }
 
 pub fn json_to_reflect(type_id: TypeId, value: &Value, registry: &TypeRegistry) -> Result<Box<dyn PartialReflect>, String> {
     let reg = registry.get(type_id).ok_or("type not registered")?;
-    TypedReflectDeserializer::new(reg, registry).deserialize(value).map_err(|e| e.to_string())
+    let mut processor = JsonDeserializeProcessor { handles: None };
+    TypedReflectDeserializer::with_processor(reg, registry, &mut processor).deserialize(value).map_err(|e| e.to_string())
 }
 
 /// Deserialize reflect JSON into a value of `type_id`; asset paths in handle fields are loaded.
@@ -235,7 +238,7 @@ pub fn json_to_reflect_world(world: &World, type_id: TypeId, value: &Value) -> R
     let registry = registry.read();
     let reg = registry.get(type_id).ok_or("type not registered")?;
     let mut server = world.resource::<AssetServer>().clone();
-    let mut processor = HandleDeserializeProcessor { load_from_path: &mut server };
+    let mut processor = JsonDeserializeProcessor { handles: Some(HandleDeserializeProcessor { load_from_path: &mut server }) };
     TypedReflectDeserializer::with_processor(reg, &registry, &mut processor)
         .deserialize(value)
         .map_err(|e| e.to_string())

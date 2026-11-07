@@ -107,7 +107,7 @@ pub(crate) fn build(app: &mut App) {
             UniformComponentPlugin::<PostProcessUniform>::default(),
         ))
         .add_systems(PostUpdate, sync_post_process.in_set(crate::ShaderSystems));
-    editor_runtime::SceneAppExt::register_scene_component::<PostProcessShader>(app, "Rendering");
+    editor_runtime::SceneAppExt::register_scene_component::<PostProcessShader>(app, "Post-processing");
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app

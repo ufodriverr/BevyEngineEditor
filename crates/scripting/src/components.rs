@@ -17,6 +17,7 @@
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::prelude::*;
 use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+use editor_runtime::reflect_json::{JsonDeserializeProcessor, JsonSerializeProcessor};
 use bevy::reflect::{PartialReflect, TypeRegistration, TypeRegistry};
 use rhai::Dynamic;
 use serde::de::DeserializeSeed;
@@ -138,11 +139,13 @@ pub(crate) fn find_registration<'a>(registry: &'a TypeRegistry, name: &str) -> R
 }
 
 fn to_json(value: &dyn PartialReflect, registry: &TypeRegistry) -> Result<Value, String> {
-    serde_json::to_value(TypedReflectSerializer::new(value, registry)).map_err(|e| e.to_string())
+    let processor = JsonSerializeProcessor { handles: None };
+    serde_json::to_value(TypedReflectSerializer::with_processor(value, registry, &processor)).map_err(|e| e.to_string())
 }
 
 fn from_json(value: &Value, reg: &TypeRegistration, registry: &TypeRegistry) -> Result<Box<dyn PartialReflect>, String> {
-    TypedReflectDeserializer::new(reg, registry).deserialize(value).map_err(|e| e.to_string())
+    let mut processor = JsonDeserializeProcessor { handles: None };
+    TypedReflectDeserializer::with_processor(reg, registry, &mut processor).deserialize(value).map_err(|e| e.to_string())
 }
 
 /// Deep-merge `patch` into `base` (objects merge key by key, everything else replaces).

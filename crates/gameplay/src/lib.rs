@@ -6,6 +6,8 @@
 //! | Audio     | [`AudioSource3d`]  | plays an `.ogg` sound (looped / one-shot, 2D or spatial) |
 //! | Animation | [`ModelAnimation`] | plays a clip of the entity's glTF model                  |
 //! | Rendering | [`CameraEffects`]  | HDR, bloom, tonemapping, exposure, MSAA, distance fog    |
+//! | Post-processing | [`ColorAdjustments`] | exposure, contrast, saturation, hue, white balance |
+//! | Post-processing | Bevy's `Vignette`, `ChromaticAberration`, `DepthOfField`, `MotionBlur`, `Fxaa`, `Smaa`, `ContrastAdaptiveSharpening` | as they are |
 //! | UI        | [`HudText`]        | screen-space text on the game camera's view              |
 //! | UI        | [`HudBar`]         | a health / progress bar on the screen                    |
 //! | UI        | [`HudImage`]       | an icon / crosshair / portrait on the screen             |
@@ -25,6 +27,7 @@
 mod animation;
 mod audio;
 mod camera_fx;
+mod post_fx;
 mod hud;
 mod particles;
 mod spawning;
@@ -40,6 +43,7 @@ use editor_scripting::ScriptEvent;
 pub use animation::{ModelAnimation, ModelAnimationState};
 pub use audio::{AudioSource3d, GameplayAudio, OneShotSound};
 pub use camera_fx::{CameraEffects, CameraMsaa, CameraTonemapping, FogMode};
+pub use post_fx::ColorAdjustments;
 pub use hud::{HudAnchor, HudBar, HudElement, HudFollow, HudImage, HudRoot, HudText, HudTextUi, HudUi};
 pub use particles::{EmitterShape, ParticleBlend, ParticleEmitter, ParticleEmitterState, ParticleRenderMesh};
 pub use spawning::{Lifetime, Spawner};
@@ -83,6 +87,7 @@ impl Plugin for GameplayPlugin {
         audio::build(app);
         animation::build(app);
         camera_fx::build(app);
+        post_fx::build(app);
         hud::build(app);
         particles::build(app);
         spawning::build(app, self.assets_dir.clone());
