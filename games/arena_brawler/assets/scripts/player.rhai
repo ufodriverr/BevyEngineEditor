@@ -115,8 +115,11 @@ fn bar(v, maxv, n) {
 }
 
 fn hud() {
-    set_text("HUD HP", `HP  [${this.bar(this.hp, this.max_hp, 30.0)}] ${this.hp.round().to_int()}/${this.max_hp.to_int()}`);
-    set_text("HUD MP", `MP  [${this.bar(this.mp, this.max_mp, 30.0)}] ${this.mp.round().to_int()}/${this.max_mp.to_int()}`);
+    // Numbers as text, the fill as a HudBar under them (one object each).
+    set_text("HUD HP", `HP ${this.hp.round().to_int()}/${this.max_hp.to_int()}`);
+    set_bar("HUD HP", this.hp / this.max_hp);
+    set_text("HUD MP", `MP ${this.mp.round().to_int()}/${this.max_mp.to_int()}`);
+    set_bar("HUD MP", this.mp / this.max_mp);
     let keys = ["Space", "Q", "E"];
     let names = [this.k.a0.name, this.k.a1.name, this.k.a2.name];
     let costs = [this.k.a0.cost, this.k.a1.cost, this.k.a2.cost];
@@ -129,7 +132,7 @@ fn hud() {
     let g = "GEAR\n";
     for slot in ["weapon", "armor", "boots", "charm"] {
         let id = this.equip[slot];
-        g += if id == "" { `${slot}: -\n` } else { `${slot}: ${item_info(id).label} (${item_info(id).desc})\n` };
+        g += if id == "" { `${slot}: -${"\n"}` } else { `${slot}: ${item_info(id).label} (${item_info(id).desc})${"\n"}` };
     }
     g += `power x${(this.power * 100.0).round() / 100.0}  cd x${(this.cd_mult * 100.0).round() / 100.0}  kills ${this.kills}`;
     set_text("HUD Gear", g);
@@ -137,7 +140,7 @@ fn hud() {
         let b = "BAG (press 1-4 to equip)\n";
         if this.bag.len() == 0 { b += "(empty)"; }
         let i = 1;
-        for id in this.bag { b += `${i}. ${item_info(id).label} [${item_info(id).slot}] ${item_info(id).desc}\n`; i += 1; }
+        for id in this.bag { b += `${i}. ${item_info(id).label} [${item_info(id).slot}] ${item_info(id).desc}${"\n"}`; i += 1; }
         set_text("HUD Bag", b);
     } else {
         set_text("HUD Bag", `[I] bag (${this.bag.len()})`);
@@ -380,7 +383,7 @@ fn on_message(name, data, sender) {
                 this.bag.push(id);
             }
             play_sound("audio/levelup.ogg");
-            set_text("HUD Banner", `Found: ${item_info(id).label}\n${item_info(id).desc}`);
+            set_text("HUD Banner", `Found: ${item_info(id).label}${"\n"}${item_info(id).desc}`);
             send("Director", "banner", 2.0);
         }
     } else if name == "kill" {
