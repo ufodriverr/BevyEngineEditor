@@ -15,6 +15,17 @@ use bevy::reflect::enums::VariantInfo;
 use serde_json::{Map, Value, json};
 
 pub const COLOR_PATH: &str = "bevy_color::color::Color";
+
+/// Serde type data Bevy leaves out. `Range<f32>` (a camera `Viewport`'s
+/// `depth`) is registered without it, so a camera with a viewport (every
+/// game camera the Game view shows) could not be written as JSON:
+/// `editor.entity` showed it as null, `set_component` on it failed, and BRP
+/// `world.query` skipped it.
+pub fn register_serde_gaps(app: &mut App) {
+    app.register_type::<std::ops::Range<f32>>()
+        .register_type_data::<std::ops::Range<f32>, bevy::reflect::ReflectSerialize>()
+        .register_type_data::<std::ops::Range<f32>, bevy::reflect::ReflectDeserialize>();
+}
 const ENTITY_PATH: &str = "bevy_ecs::entity::Entity";
 const STRING_PATH: &str = "alloc::string::String";
 
@@ -427,6 +438,24 @@ mod tests {
         let mut w = json!({ "follow": "" });
         merge_typed(&mut w, &json!({ "follow": { "entity": 1, "x": 2 } }), Some(Plate::type_info()));
         assert!(w["follow"].is_object());
+    }
+
+    #[test]
+    fn camera_viewports_round_trip() {
+        use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+        use serde::de::DeserializeSeed;
+        let mut app = App::new();
+        app.register_type::<bevy::camera::Viewport>();
+        register_serde_gaps(&mut app);
+        let registry = app.world().resource::<AppTypeRegistry>().read();
+        let v = bevy::camera::Viewport { physical_position: UVec2::new(4, 8), physical_size: UVec2::new(640, 360), depth: 0.0..1.0 };
+        let json = serde_json::to_value(TypedReflectSerializer::new(&v, &registry)).expect("serializes");
+        assert_eq!(json["depth"], json!({ "start": 0.0, "end": 1.0 }));
+        let reg = registry.get(std::any::TypeId::of::<bevy::camera::Viewport>()).unwrap();
+        let back = TypedReflectDeserializer::new(reg, &registry).deserialize(&json).expect("deserializes");
+        let back = <bevy::camera::Viewport as bevy::reflect::FromReflect>::from_reflect(back.as_ref()).unwrap();
+        assert_eq!(back.depth, 0.0..1.0);
+        assert_eq!(back.physical_size, UVec2::new(640, 360));
     }
 
     #[test]

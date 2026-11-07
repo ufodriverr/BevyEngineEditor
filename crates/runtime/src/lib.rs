@@ -88,6 +88,8 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<PointLight>("Light")
             .register_scene_component::<SpotLight>("Light");
 
+        reflect_json::register_serde_gaps(app);
+
         // Editor authoring components.
         app.register_type::<EditorOnly>()
             .register_type::<UsesCustomMaterial>()
