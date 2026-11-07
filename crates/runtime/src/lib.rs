@@ -130,6 +130,8 @@ impl Plugin for RuntimePlugin {
                 .chain()
                 .in_set(RuntimeSystems::Sync),
         )
+        .init_resource::<sync::ChildLinkOrder>()
+        .add_observer(sync::record_child_link)
         .add_systems(PostUpdate, repair_child_links.before(bevy::transform::TransformSystems::Propagate))
         // Prefab overrides: baseline on spawn, re-applied when they change.
         .add_observer(prefab_overrides::on_instance_ready)

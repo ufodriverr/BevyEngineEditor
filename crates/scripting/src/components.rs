@@ -199,7 +199,8 @@ pub(crate) fn apply_ops(world: &mut World, ops: Vec<(Entity, ComponentOp, String
                     None => (default_json(&registry, reg)?, false),
                 };
                 merge(&mut value, patch, reg.type_info());
-                let new_value = from_json(&value, reg, &registry)?;
+                let new_value = from_json(&value, reg, &registry)
+                    .map_err(|e| editor_runtime::reflect_json::explain(e, reg.type_info()))?;
                 let mut ec = world.entity_mut(entity);
                 if present {
                     reflect.apply(&mut ec, new_value.as_ref());
