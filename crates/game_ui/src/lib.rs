@@ -18,6 +18,7 @@
 //!   state) and text (a runtime child lines it up in the rectangle).
 //! - [`controls`]: buttons, toggles, sliders on `bevy_ui_widgets`; while
 //!   playing they send [`UiEvent`]s.
+//! - [`input`]: input fields on Bevy's `EditableText`.
 //! - [`events`]: their `on_click` / `on_value_changed` lists (Unity's
 //!   UnityEvent): call a script function, show / hide, load a scene.
 //!
@@ -31,6 +32,7 @@ pub mod canvas;
 pub mod controls;
 pub mod events;
 pub mod graphic;
+pub mod input;
 pub mod layout;
 pub mod rect;
 mod sync;
@@ -45,6 +47,7 @@ pub use canvas::{CanvasScale, CanvasScaleMode, UiCanvas};
 pub use controls::{UiButton, UiEvent, UiSlider, UiToggle};
 pub use events::{UiAction, UiActionKind, UiCall, UiValue};
 pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
+pub use input::{InputContentType, UiInputField};
 pub use layout::{LayoutKind, UiLayoutGroup, UiPadding};
 pub use rect::{RectTransform, UiAlignment};
 
@@ -73,6 +76,7 @@ impl Plugin for GameUiPlugin {
             .register_scene_component::<UiButton>(CATEGORY)
             .register_scene_component::<UiToggle>(CATEGORY)
             .register_scene_component::<UiSlider>(CATEGORY)
+            .register_scene_component::<UiInputField>(CATEGORY)
             .register_scene_component::<UiLayoutGroup>(CATEGORY)
             .register_type::<CanvasScale>()
             .register_type::<UiAction>()
@@ -83,6 +87,7 @@ impl Plugin for GameUiPlugin {
             .register_required_components::<RectTransform, Node>();
         graphic::build(app);
         controls::build(app);
+        input::build(app);
         templates::build(app);
         app.configure_sets(
             PostUpdate,
@@ -98,6 +103,7 @@ impl Plugin for GameUiPlugin {
                 canvas::update_canvas_scale,
                 controls::sync_controls,
                 sync::sync_nodes,
+                input::sync_inputs,
                 graphic::sync_pickable,
                 graphic::paint,
                 graphic::unpaint,
@@ -106,6 +112,6 @@ impl Plugin for GameUiPlugin {
                 .in_set(GameUiSystems::Sync),
         )
         .add_systems(PostUpdate, sync::pivot_transforms.in_set(UiSystems::PostLayout))
-        .add_systems(Update, events::run_event_lists.in_set(GameUiSystems::Events));
+        .add_systems(Update, (input::read_inputs, events::run_event_lists).chain().in_set(GameUiSystems::Events));
     }
 }

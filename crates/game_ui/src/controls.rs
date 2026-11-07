@@ -137,6 +137,10 @@ pub enum UiEvent {
     Clicked { entity: Entity },
     Toggled { entity: Entity, is_on: bool },
     ValueChanged { entity: Entity, value: f32 },
+    /// An input field's text changed by typing.
+    TextChanged { entity: Entity, text: String },
+    /// An input field lost the focus.
+    EndEdit { entity: Entity, text: String },
 }
 
 pub(crate) fn build(app: &mut App) {

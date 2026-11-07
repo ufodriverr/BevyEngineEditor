@@ -8,6 +8,7 @@ use editor_runtime::EditorOnly;
 use editor_runtime::scene_switch::SceneSwitch;
 
 use crate::controls::{UiButton, UiEvent, UiSlider, UiToggle};
+use crate::input::UiInputField;
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[reflect(Default, Debug, Clone)]
@@ -53,10 +54,11 @@ pub struct UiCall {
     pub value: Option<UiValue>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum UiValue {
     Bool(bool),
     Number(f32),
+    Text(String),
 }
 
 /// Run the event lists of the controls that sent events this frame.
@@ -66,6 +68,7 @@ pub(crate) fn run_event_lists(
     buttons: Query<&UiButton>,
     toggles: Query<&UiToggle>,
     sliders: Query<&UiSlider>,
+    inputs: Query<&UiInputField>,
     names: Query<(Entity, &Name), Without<EditorOnly>>,
     mut visibility: Query<&mut Visibility>,
     mut calls: MessageWriter<UiCall>,
@@ -73,11 +76,19 @@ pub(crate) fn run_event_lists(
 ) {
     let mut switch = switch;
     for ev in events.read() {
-        let (source, list, value) = match *ev {
-            UiEvent::Clicked { entity } => (entity, buttons.get(entity).map(|b| b.on_click.clone()), None),
-            UiEvent::Toggled { entity, is_on } => (entity, toggles.get(entity).map(|t| t.on_value_changed.clone()), Some(UiValue::Bool(is_on))),
+        let (source, list, value) = match ev {
+            UiEvent::Clicked { entity } => (*entity, buttons.get(*entity).map(|b| b.on_click.clone()), None),
+            UiEvent::Toggled { entity, is_on } => {
+                (*entity, toggles.get(*entity).map(|t| t.on_value_changed.clone()), Some(UiValue::Bool(*is_on)))
+            }
             UiEvent::ValueChanged { entity, value } => {
-                (entity, sliders.get(entity).map(|s| s.on_value_changed.clone()), Some(UiValue::Number(value)))
+                (*entity, sliders.get(*entity).map(|s| s.on_value_changed.clone()), Some(UiValue::Number(*value)))
+            }
+            UiEvent::TextChanged { entity, text } => {
+                (*entity, inputs.get(*entity).map(|i| i.on_value_changed.clone()), Some(UiValue::Text(text.clone())))
+            }
+            UiEvent::EndEdit { entity, text } => {
+                (*entity, inputs.get(*entity).map(|i| i.on_end_edit.clone()), Some(UiValue::Text(text.clone())))
             }
         };
         for action in list.into_iter().flatten() {
@@ -93,7 +104,7 @@ pub(crate) fn run_event_lists(
             };
             match action.action {
                 UiActionKind::CallFunction if !action.function.trim().is_empty() => {
-                    calls.write(UiCall { entity: target, function: action.function.trim().to_string(), value });
+                    calls.write(UiCall { entity: target, function: action.function.trim().to_string(), value: value.clone() });
                 }
                 UiActionKind::CallFunction => warn!("UI event list: CallFunction without a function name"),
                 UiActionKind::SetActive | UiActionKind::SetInactive | UiActionKind::ToggleActive => {
