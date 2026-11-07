@@ -38,6 +38,7 @@ use bevy::ecs::entity::{EntityCloner, EntityHashMap, EntityHashSet};
 use bevy::ecs::entity_disabling::Disabled;
 use bevy::ecs::resource::IsResource;
 use bevy::prelude::*;
+use bevy::reflect::{ReflectMut, ReflectRef};
 use editor_runtime::EditorOnly;
 use editor_runtime::game_code::{GameResources, GameSpawned, is_editor_type, is_engine_or_editor_type};
 
@@ -83,8 +84,15 @@ pub struct GameBackup {
 /// neither `Clone` nor `Reflect`. (Short type name, how many objects.)
 pub type NotReset = Vec<(String, usize)>;
 
+/// A game's own type, or Bevy's state resources of a game's state type
+/// (`State<MyState>`, `NextState<MyState>`: Stop puts the game's state back).
 fn is_game_type(type_path: &str) -> bool {
+    const STATE_RESOURCES: [&str; 2] =
+        ["bevy_state::state::resources::State<", "bevy_state::state::resources::NextState<"];
     !is_engine_or_editor_type(type_path)
+        || STATE_RESOURCES
+            .iter()
+            .any(|p| type_path.strip_prefix(p).is_some_and(|inner| !is_engine_or_editor_type(inner)))
 }
 
 /// Copy the game's state (`None` without game code).
@@ -275,7 +283,86 @@ fn restore_with(
             entity.despawn();
         }
     }
+    // Objects that came back with new ids: point the game's references at them.
+    let mut moved: EntityHashMap<Entity> = scene_map.iter().filter(|(old, new)| old != new).map(|(o, n)| (*o, *n)).collect();
+    moved.extend(live.iter().filter(|(old, new)| old != new).map(|(o, n)| (*o, *n)));
+    remap_game_references(world, &moved, is_game);
     not_reset.into_iter().collect()
+}
+
+/// Stop re-created objects the game despawned, with new ids: the game's
+/// reflected components and resources that hold their old ids (a resource
+/// remembering the player's `Entity`, a map keyed by entity) get the new ones.
+fn remap_game_references(world: &mut World, moved: &EntityHashMap<Entity>, is_game: fn(&str) -> bool) {
+    if moved.is_empty() {
+        return;
+    }
+    // (No registry, nothing is reflected: a bare test world.)
+    let Some(registry) = world.get_resource::<AppTypeRegistry>().cloned() else { return };
+    let registry = registry.read();
+    // Resources are components of resource entities: one pass covers both.
+    let entities: Vec<Entity> = world.query::<Entity>().iter(world).collect();
+    for e in entities {
+        for c in component_ids(world, e) {
+            let Some(info) = world.components().get_info(c) else { continue };
+            if !is_game(&info.name().to_string()) {
+                continue;
+            }
+            let Some(rc) = info.type_id().and_then(|t| registry.get_type_data::<ReflectComponent>(t)) else { continue };
+            // Look first, so unaffected components aren't marked changed.
+            if !rc.reflect(world.entity(e)).is_some_and(|v| refers_to_moved(v.as_partial_reflect(), moved)) {
+                continue;
+            }
+            if let Some(mut v) = rc.reflect_mut(world.entity_mut(e)) {
+                remap_entities(v.as_partial_reflect_mut(), moved);
+            }
+        }
+    }
+}
+
+/// `value` holds an entity that `moved` maps elsewhere (reflection walk).
+fn refers_to_moved(value: &dyn PartialReflect, moved: &EntityHashMap<Entity>) -> bool {
+    if let Some(e) = value.try_downcast_ref::<Entity>() {
+        return moved.contains_key(e);
+    }
+    match value.reflect_ref() {
+        ReflectRef::Struct(s) => s.iter_fields().any(|(_, f)| refers_to_moved(f, moved)),
+        ReflectRef::TupleStruct(s) => s.iter_fields().any(|f| refers_to_moved(f, moved)),
+        ReflectRef::Tuple(t) => t.iter_fields().any(|f| refers_to_moved(f, moved)),
+        ReflectRef::List(l) => l.iter().any(|f| refers_to_moved(f, moved)),
+        ReflectRef::Array(a) => a.iter().any(|f| refers_to_moved(f, moved)),
+        ReflectRef::Enum(e) => e.iter_fields().any(|f| refers_to_moved(f.value(), moved)),
+        ReflectRef::Map(m) => m.iter().any(|(k, v)| refers_to_moved(k, moved) || refers_to_moved(v, moved)),
+        _ => false,
+    }
+}
+
+/// Replace the entities in `value` that `moved` maps elsewhere: in fields,
+/// tuples, lists, arrays, enum variants, and map keys and values.
+fn remap_entities(value: &mut dyn PartialReflect, moved: &EntityHashMap<Entity>) {
+    if let Some(e) = value.try_downcast_mut::<Entity>() {
+        if let Some(new) = moved.get(e) {
+            *e = *new;
+        }
+        return;
+    }
+    match value.reflect_mut() {
+        ReflectMut::Struct(s) => (0..s.field_len()).for_each(|i| s.field_at_mut(i).into_iter().for_each(|f| remap_entities(f, moved))),
+        ReflectMut::TupleStruct(s) => (0..s.field_len()).for_each(|i| s.field_mut(i).into_iter().for_each(|f| remap_entities(f, moved))),
+        ReflectMut::Tuple(t) => (0..t.field_len()).for_each(|i| t.field_mut(i).into_iter().for_each(|f| remap_entities(f, moved))),
+        ReflectMut::List(l) => (0..l.len()).for_each(|i| l.get_mut(i).into_iter().for_each(|f| remap_entities(f, moved))),
+        ReflectMut::Array(a) => (0..a.len()).for_each(|i| a.get_mut(i).into_iter().for_each(|f| remap_entities(f, moved))),
+        ReflectMut::Enum(e) => (0..e.field_len()).for_each(|i| e.field_at_mut(i).into_iter().for_each(|f| remap_entities(f, moved))),
+        // Keys can't change in place: take the entries out and put them back.
+        ReflectMut::Map(m) => {
+            for (mut k, mut v) in m.drain() {
+                remap_entities(k.as_mut(), moved);
+                remap_entities(v.as_mut(), moved);
+                m.insert_boxed(k, v);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The physics components that are a body's state rather than avian's
@@ -384,6 +471,31 @@ impl TypeNames {
 mod tests {
     use super::*;
     use bevy::ecs::query::Allow;
+
+    #[derive(Reflect, Default)]
+    struct Holder {
+        player: Option<Entity>,
+        by_entity: std::collections::HashMap<Entity, u32>,
+        list: Vec<(u8, Entity)>,
+    }
+
+    #[test]
+    fn entity_references_follow_re_created_objects() {
+        let mut world = World::new();
+        let old = world.spawn_empty().id();
+        let new = world.spawn_empty().id();
+        let other = world.spawn_empty().id();
+        let moved: EntityHashMap<Entity> = [(old, new)].into_iter().collect();
+        let mut h = Holder { player: Some(old), by_entity: [(old, 7), (other, 1)].into_iter().collect(), list: vec![(1, old), (2, other)] };
+        assert!(refers_to_moved(&h, &moved));
+        remap_entities(&mut h, &moved);
+        assert_eq!(h.player, Some(new));
+        assert_eq!(h.by_entity.get(&new), Some(&7));
+        assert_eq!(h.by_entity.get(&other), Some(&1));
+        assert!(!h.by_entity.contains_key(&old));
+        assert_eq!(h.list, vec![(1, new), (2, other)]);
+        assert!(!refers_to_moved(&h, &moved));
+    }
 
     #[derive(Component, Clone, PartialEq, Debug)]
     struct Hp(i32);

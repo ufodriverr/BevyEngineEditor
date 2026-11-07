@@ -15,11 +15,15 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    recompiles its code (edited in the Code tab, errors marked on their
    line); every component is reflected (Inspector, live edits); the packaged
    build runs; its herds show as Scene gizmos. Its world stays code-built
-   (its content checks need the data in world.ron); next is the second game.
-2. Then the next game the same way (dmon / dungeonborne / s4league read
-   their original game data from the owner's installs; port their code and
-   keep that data outside the repository).
-3. Fix the gaps the first two script-built games logged
+   (its content checks need the data in world.ron).
+2. **Alien Cake Addict** (`games/alien_cake_addict`, Bevy's showcase example,
+   see its PORTING.md): runs with its own code, its state-built world shows
+   while editing, game over → Stop → Play works with entity ids remapped.
+3. **Next: 2D.** Bevy's `breakout` showcase as port #3, which needs the editor
+   to handle 2D games: a game's `Camera2d` adopted as a game camera (2D
+   render graph), a 2D Scene view mode (orthographic, pan / zoom, XY grid),
+   sprite picking by bounds.
+4. Fix the gaps the first two script-built games logged
    (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md): children
    from scripts, data across scenes, HUD bars / images, world-space text,
    mouse look, create_prefab file name, …

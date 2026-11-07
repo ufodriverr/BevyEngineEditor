@@ -58,7 +58,11 @@ this binary, the game's player binary, this build's profile). Then:
 - **Game code runs only in Play mode.** Every per-frame system the plugins add
   (First … Last and the fixed schedules) gets a "playing" run condition; the
   game's own ordering and sets stay as written. Startup systems still run
-  once, so the world the game builds shows up in the Scene view.
+  once, so the world the game builds shows up in the Scene view. So do the
+  game's states (`init_state`): their first entry happens at start-up, and a
+  world built in `OnEnter(MyState::Default)` shows up while editing too.
+  Nothing changes the state again until Play (the systems that would are
+  waiting for it).
 - **The game's start-up world is part of the editor.** What its Startup systems
   spawn is marked `GameSpawned`: it shows in the Hierarchy and Inspector, takes
   part in undo, is put back on Stop, and is kept when another scene opens, but
@@ -75,7 +79,10 @@ this binary, the game's player binary, this build's profile). Then:
   Stop stays fast. Physics: a body's motion (position, rotation, velocities)
   is put back; avian's own bookkeeping (collider-tree keys, island links) is
   never copied. An object the game despawned while playing comes back
-  without its avian body and collider.
+  without its avian body and collider. It comes back with a new id: the
+  game's reflected components and resources that remember it (a
+  `Game { player: Option<Entity> }`, a map keyed by entity) are pointed at
+  the new one. The game's state (`State<MyState>`) is put back as well.
 - **Input and the cursor, like Unity's Game view.** Play gives the game the
   keyboard and mouse; Escape (the game sees it too, e.g. for its pause menu)
   or a click on an editor panel takes them back, and a click on the game
@@ -98,6 +105,10 @@ this binary, the game's player binary, this build's profile). Then:
   editor's camera only: not in the Game view, not in the packaged game.
   Capture Kit draws its herds (world.ron `spawns`) as rings on the ground
   this way.
+- **glTF scenes the game spawns** (`WorldAssetRoot`, the old `SceneRoot`)
+  are one object each, like an imported model: the Hierarchy names it after
+  its file ("tile", "alien"), a click on any part selects it, and the parts
+  Bevy builds from the file are not saved or restored as scene data.
 - **Its camera and UI.** A 3D camera the game spawns becomes a game camera:
   it renders in the Game view (full window in the player) and the game's Bevy
   UI goes to it, so the HUD lives inside the Game view and hides in the Scene
@@ -116,6 +127,9 @@ this binary, the game's player binary, this build's profile). Then:
 4. Press Play, play a little, press Stop: the Console lists the game types
    that changed but can't be copied. Add `Clone` to their derive (and to the
    types of their fields). For editing them in the Inspector, derive
-   `Reflect` with `#[reflect(Component)]`.
+   `Reflect` with `#[reflect(Component)]`. A state type: derive `Reflect` and
+   add `.register_type_mutable_state::<MyState>()` (the Resources tab then
+   shows the state, and an `Entity` a resource remembers is remapped on Stop
+   only when that resource is reflected).
 5. Nothing to do for the cursor or quitting: the editor's Game view focus
    keeps a cursor lock inside Play, and quitting stops Play.

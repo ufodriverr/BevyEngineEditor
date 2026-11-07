@@ -238,8 +238,18 @@ pub fn absorb_derived_changes(world: &mut World, mut seen: Local<u64>) {
         return;
     }
     *seen = count;
+    rebase(world);
+}
+
+/// The live scene becomes the current state without an undo step, and an
+/// unmodified scene stays unmodified: derived data was filled in, or Stop
+/// re-created objects the game despawned (the same scene, with new ids).
+pub fn rebase(world: &mut World) {
     let Ok(snap) = snapshot(world) else { return };
     let mut h = world.resource_mut::<History>();
+    if snap == h.current {
+        return;
+    }
     let was_clean = !h.dirty;
     h.current = snap.clone();
     if was_clean {

@@ -424,6 +424,14 @@ pub fn entity_label(world: &World, e: Entity) -> String {
     if let Some(name) = world.get::<Name>(e) {
         return name.as_str().to_string();
     }
+    // A glTF scene a game spawned without a name: its file ("tile", "alien").
+    if let Some(stem) = world
+        .get::<bevy::world_serialization::WorldAssetRoot>(e)
+        .and_then(|r| r.0.path())
+        .and_then(|p| p.path().file_stem().map(|s| s.to_string_lossy().to_string()))
+    {
+        return stem;
+    }
     let Ok(infos) = world.inspect_entity(e) else { return format!("{e}") };
     let infos: Vec<_> = infos.collect();
     let names: Vec<String> = infos.iter().map(|i| i.name().to_string()).collect();

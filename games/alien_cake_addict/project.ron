@@ -1,0 +1,6 @@
+(
+    name: "Alien Cake Addict",
+    startup_scene: "scenes/main.scn.ron",
+    window_width: 1280,
+    window_height: 720,
+)
