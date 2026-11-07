@@ -232,7 +232,7 @@ pub fn draw_selection(
     mut gizmos: Gizmos<EditorGizmos>,
     state: Res<EditorState>,
     selection: Res<Selection>,
-    q: Query<(&GlobalTransform, Option<&Aabb>, Option<&Children>)>,
+    q: Query<(&GlobalTransform, Option<&Aabb>, Option<&Children>, Has<bevy::ui::Node>)>,
 ) {
     if !state.show_helpers || state.hidden {
         return;
@@ -241,7 +241,8 @@ pub fn draw_selection(
         let mut stack = vec![(e, 0)];
         let mut drawn = 0;
         while let Some((cur, depth)) = stack.pop() {
-            let Ok((gt, aabb, children)) = q.get(cur) else { continue };
+            // UI objects live on the screen (the Game view outlines them).
+            let Ok((gt, aabb, children, false)) = q.get(cur) else { continue };
             if let Some(aabb) = aabb {
                 let center = Vec3::from(aabb.center);
                 let size = Vec3::from(aabb.half_extents) * 2.0;

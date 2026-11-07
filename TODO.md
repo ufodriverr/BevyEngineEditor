@@ -132,8 +132,6 @@ Found while playing and profiling the games (2026-11-07):
   moves slower or faster than the pointer in the editor. UiSlider maps
   positions instead; a general fix would scale `Pointer<Drag>` distances
   for game cameras.
-- The Inspector shows field names as written in code (`normal_color`);
-  Unity shows "Normal Color" (ObjectNames.NicifyVariableName).
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
 

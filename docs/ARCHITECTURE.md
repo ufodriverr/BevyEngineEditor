@@ -40,6 +40,10 @@ crates/
   attach_demo/   attach-demo       Example "existing game" for attached mode.
 ```
 
+`vendor/bevy-inspector-egui` is the crates.io release with one patch
+(Unity-style field names, see its VENDORED.md), used through
+`[patch.crates-io]` and excluded from the workspace members.
+
 Dependency direction: feature crates depend on `editor_runtime` only;
 `game_plugins` depends on the feature crates; the editor depends on the runtime
 (and on feature crates only for small editor integrations such as "Apply

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "games/*/crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,3 +42,7 @@ debug = false
 
 [profile.release]
 opt-level = 3
+
+# Unity-style field names in the Inspector (see vendor/bevy-inspector-egui/VENDORED.md).
+[patch.crates-io]
+bevy-inspector-egui = { path = "vendor/bevy-inspector-egui" }

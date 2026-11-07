@@ -551,6 +551,10 @@ tests (`cargo test --workspace`) and the API smoke test
     .on_value_changed run CallFunction / SetActive / SetInactive /
     ToggleActive / LoadScene entries while playing (ui/events.rs; script
     calls go through UiCall -> ScriptCall). Checked live.
+  - Inspector field and enum names like Unity's ("Normal Color", "Toggle
+    Active"; the code name on hover): bevy-inspector-egui 0.37.0 vendored
+    with that one patch (vendor/bevy-inspector-egui/VENDORED.md,
+    [patch.crates-io]). UI objects get no 3D selection outline.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in
