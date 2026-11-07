@@ -529,6 +529,15 @@ tests (`cargo test --workspace`) and the API smoke test
     as the perspective view at the pivot, so zoom and frame still work),
     Shift+click the centre for a free view, right-click lists the views;
     kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - Project Settings is a dock tab next to the Inspector (as the owner keeps
+    Unity's), not a modal; no Save button: an edit applies when finished (a
+    drag let go, a field left, a click), one with a problem stays with the
+    problem in red until fixed or reverted; between edits the tab shows the
+    saved settings (an API change shows at once). Checked live.
+  - Fixed: a tab asking for another tab (the Resources panel's Project
+    Settings link, an object field's ping) changed egui_dock's placeholder
+    while the dock was drawing; open_tab is now queued and applied around the
+    dock pass.
   - Owner's rule "code knows, it doesn't guess": Play / Stop / view switches
     send `ui::UiRequests` (no more `was_playing` / last-view comparisons;
     code_errors learns Play started from `playmode::play`). project.ron and

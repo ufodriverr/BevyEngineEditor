@@ -10,8 +10,6 @@ it work like Unity, so Unity users can work in Bevy. In order:
 
 Done: all of session 1 (see DONE.md). Next, while waiting for session 2
 (from the owner's Unity screenshots in FeedbackSession1):
-2. Project Settings as a dock tab (the owner keeps Unity's next to the
-   Inspector), not a modal window.
 3. Unity's two-column Project window: folder tree left, contents right.
 4. Hierarchy: the open scene as the top node (Unity's "Main" row).
 5. Quality / Graphics settings (MSAA, shadows).
@@ -19,9 +17,14 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
    editor for "remember the last value and compare" and interval re-checks:
    give each an explicit event, or a comment why none exists (another
    program's files). Done: Play / Stop / view switch (UiRequests), project.ron
-   and the Code tab's file (refresh.rs). Left: scene_watch (the open scene's
-   file), the Hierarchy search refresh, the scripts' snapshot rebuild every
-   0.5 s, the Systems list capture every 2 s, code_errors' log read.
+   and the Code tab's file (refresh.rs). Next: one OS file watcher
+   (notify-debouncer-full 0.7, already built for Bevy's file_watcher) on the
+   project folder, so the editor knows which files changed (also files an
+   LLM writes): replaces the Assets panel's 2 s folder re-read, scene_watch's
+   poll, and the focus re-read of project.ron / the Code tab's file (held
+   during Play until Stop; editor.refresh stays as a manual fallback). Then:
+   the Hierarchy search refresh, the scripts' snapshot rebuild every 0.5 s,
+   the Systems list capture every 2 s, code_errors' log read.
 
 Port the owner's Rust games into the editor **by adapting their code** (not
 rewriting them in scripts); whatever is hard to port is an editor gap to fix.

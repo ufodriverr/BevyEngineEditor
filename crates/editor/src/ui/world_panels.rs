@@ -28,10 +28,10 @@ impl Default for WorldPanelsState {
 
 /// Resources that are set in Project Settings (they show a link there): the
 /// type path's start and the category.
-const SETTINGS_RESOURCES: &[(&str, super::dialogs::SettingsCategory)] = &[
-    ("avian3d::dynamics::integrator::Gravity", super::dialogs::SettingsCategory::Physics),
-    ("bevy_time::time::Time<bevy_time::fixed::Fixed>", super::dialogs::SettingsCategory::Time),
-    ("bevy_audio::volume::GlobalVolume", super::dialogs::SettingsCategory::Audio),
+const SETTINGS_RESOURCES: &[(&str, super::project_settings_tab::SettingsCategory)] = &[
+    ("avian3d::dynamics::integrator::Gravity", super::project_settings_tab::SettingsCategory::Physics),
+    ("bevy_time::time::Time<bevy_time::fixed::Fixed>", super::project_settings_tab::SettingsCategory::Time),
+    ("bevy_audio::volume::GlobalVolume", super::project_settings_tab::SettingsCategory::Audio),
 ];
 
 /// Snapshot of every schedule's systems, refreshed periodically from `First`
@@ -153,14 +153,14 @@ pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
 
 pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let st = &mut s.world_panels;
-    let mut open_settings: Option<super::dialogs::SettingsCategory> = None;
+    let mut open_settings: Option<super::project_settings_tab::SettingsCategory> = None;
     ui.horizontal_wrapped(|ui| {
         ui.weak(
             "Resources are the world's global data, one of each (the game's score, the engine's clock and gravity). \
              These are live values: an edit works at once and is not saved. Project-wide settings are kept in",
         );
         if ui.link("Project Settings").clicked() {
-            open_settings = Some(super::dialogs::SettingsCategory::Player);
+            open_settings = Some(super::project_settings_tab::SettingsCategory::Player);
         }
     });
     ui.horizontal(|ui| {
@@ -240,10 +240,8 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         ui.separator();
         component_stats(ui, world, hide_engine, &search);
     });
-    if let Some(category) = open_settings
-        && let Some(draft) = super::dialogs::SettingsDraft::open_at(world, category)
-    {
-        s.dialog = super::Dialog::ProjectSettings(Box::new(draft));
+    if let Some(category) = open_settings {
+        super::project_settings_tab::open(s, world, Some(category));
     }
 }
 

@@ -20,7 +20,7 @@ pub enum LayoutNode {
     Column { fraction: f32, top: Box<LayoutNode>, bottom: Box<LayoutNode> },
 }
 
-const TABS: [(EditorTab, &str); 10] = [
+const TABS: [(EditorTab, &str); 11] = [
     (EditorTab::Scene, "Scene"),
     (EditorTab::Hierarchy, "Hierarchy"),
     (EditorTab::Inspector, "Inspector"),
@@ -31,6 +31,7 @@ const TABS: [(EditorTab, &str); 10] = [
     (EditorTab::Profiler, "Profiler"),
     (EditorTab::Code, "Code"),
     (EditorTab::CodeMap, "CodeMap"),
+    (EditorTab::ProjectSettings, "ProjectSettings"),
 ];
 
 fn key(tab: EditorTab) -> &'static str {
