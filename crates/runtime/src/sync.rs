@@ -134,26 +134,74 @@ pub fn sync_materials(
     }
 }
 
-/// `SpriteRenderer` → Bevy's `Sprite`.
+/// A sprite sheet whose image is still loading (its frame grid needs the
+/// image's size); [`sync_sprites`] tries again each frame.
+#[derive(Component)]
+pub struct SpriteSheetPending;
+
+/// `SpriteRenderer` → Bevy's `Sprite`. A sheet (columns x rows) gets a
+/// `TextureAtlasLayout` once its image has loaded, shared by every sprite
+/// with the same image size and grid.
+#[allow(clippy::type_complexity)]
 pub fn sync_sprites(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    changed: Query<(Entity, &SpriteRenderer), Changed<SpriteRenderer>>,
+    images: Res<Assets<Image>>,
+    mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    mut grids: Local<HashMap<(UVec2, UVec2), Handle<TextureAtlasLayout>>>,
+    mut changed: Query<
+        (Entity, &SpriteRenderer, Option<&mut Sprite>, Has<SpriteSheetPending>),
+        Or<(Changed<SpriteRenderer>, With<SpriteSheetPending>)>,
+    >,
     mut removed: RemovedComponents<SpriteRenderer>,
     still_has: Query<(), With<SpriteRenderer>>,
 ) {
-    for (entity, spec) in &changed {
+    for (entity, spec, sprite, pending) in &mut changed {
         let path = spec.image.trim();
         // The default handle is Bevy's white pixel: a plain rectangle.
-        let image = if path.is_empty() { Handle::default() } else { asset_server.load(path.to_string()) };
-        commands.entity(entity).insert(Sprite {
+        let image: Handle<Image> = if path.is_empty() { Handle::default() } else { asset_server.load(path.to_string()) };
+        let cells = spec.cells();
+        let texture_atlas = if cells == UVec2::ONE {
+            None
+        } else if let Some(size) = images.get(&image).map(|i| i.size()) {
+            let layout = grids
+                .entry((size, cells))
+                .or_insert_with(|| layouts.add(TextureAtlasLayout::from_grid(size / cells, cells.x, cells.y, None, None)))
+                .clone();
+            Some(TextureAtlas { layout, index: (spec.frame % (cells.x * cells.y)) as usize })
+        } else {
+            // Not loaded yet: wait (the whole sheet would flash first). A
+            // failed load stops waiting; the error is in the log.
+            let failed = asset_server.load_state(&image).is_failed();
+            match (pending, failed) {
+                (false, false) => {
+                    commands.entity(entity).insert(SpriteSheetPending);
+                }
+                (true, true) => {
+                    commands.entity(entity).remove::<SpriteSheetPending>();
+                }
+                _ => {}
+            }
+            continue;
+        };
+        if pending {
+            commands.entity(entity).remove::<SpriteSheetPending>();
+        }
+        let want = Sprite {
             image,
             color: spec.color,
             custom_size: (spec.size != Vec2::ZERO).then_some(spec.size),
             flip_x: spec.flip_x,
             flip_y: spec.flip_y,
+            texture_atlas,
             ..default()
-        });
+        };
+        match sprite {
+            Some(mut s) => *s = want,
+            None => {
+                commands.entity(entity).insert(want);
+            }
+        }
     }
     for entity in removed.read() {
         if still_has.contains(entity) {

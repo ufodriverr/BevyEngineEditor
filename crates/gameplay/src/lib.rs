@@ -28,6 +28,7 @@ mod camera_fx;
 mod hud;
 mod particles;
 mod spawning;
+mod sprite_animation;
 
 use std::path::PathBuf;
 
@@ -42,6 +43,7 @@ pub use camera_fx::{CameraEffects, CameraMsaa, CameraTonemapping, FogMode};
 pub use hud::{HudAnchor, HudBar, HudElement, HudFollow, HudImage, HudRoot, HudText, HudTextUi, HudUi};
 pub use particles::{EmitterShape, ParticleBlend, ParticleEmitter, ParticleEmitterState, ParticleRenderMesh};
 pub use spawning::{Lifetime, Spawner};
+pub use sprite_animation::{SpriteAnimation, SpriteAnimationClock};
 
 /// System sets of the gameplay plugin.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -62,6 +64,7 @@ impl Plugin for GameplayPlugin {
         }
         app.register_scene_component::<AudioSource3d>("Audio")
             .register_scene_component::<ModelAnimation>("Animation")
+            .register_scene_component::<SpriteAnimation>("Animation")
             .register_scene_component::<CameraEffects>("Rendering")
             .register_scene_component::<HudText>("UI")
             .register_scene_component::<HudBar>("UI")
@@ -83,6 +86,7 @@ impl Plugin for GameplayPlugin {
         hud::build(app);
         particles::build(app);
         spawning::build(app, self.assets_dir.clone());
+        sprite_animation::build(app);
     }
 }
 

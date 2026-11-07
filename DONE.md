@@ -263,6 +263,12 @@ tests (`cargo test --workspace`) and the API smoke test
   sprites. A 2D camera draws gizmos after everything else, so they are
   line-list meshes at the far end of the 2D view instead (the 3D view keeps
   its retained gizmo grid).
+- Sprite sheets: `SpriteRenderer.sheet` (columns x rows) and `frame`; the
+  frame grid is built when the image has loaded and shared per image size
+  and grid. `SpriteAnimation` (fps, first, count, looping) plays a clip of
+  frames while the game plays; it moves only the drawn frame, so the scene
+  is unchanged after Stop, and a script switches clips with
+  `set("SpriteAnimation", #{ first, count })`.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
