@@ -6,8 +6,9 @@ use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, Ra
 use bevy::prelude::*;
 use editor_runtime::{EditorOnly, GltfModel, Prefab};
 
-/// Entities whose parts select the whole thing (imported models, prefab instances).
-pub type InstanceRoots = (Or<(With<GltfModel>, With<Prefab>)>,);
+/// Entities whose parts select the whole thing (imported models, prefab instances,
+/// glTF scenes a game spawns).
+pub type InstanceRoots = (Or<(With<GltfModel>, With<Prefab>, With<bevy::world_serialization::WorldAssetRoot>)>,);
 
 use crate::camera::EditorCamera;
 use crate::state::{EditorState, Selection, ViewMode};

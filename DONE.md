@@ -171,6 +171,15 @@ tests (`cargo test --workspace`) and the API smoke test
 - Capture Kit ported with its real code (games/capture_kit, PORTING.md):
   main() became CaptureKitPlugin, two small bins; 14k lines and its tests
   unchanged. Plays in the Game view with its HUD, Stop puts the player back.
+- Alien Cake Addict (Bevy's showcase example) ported with its real code
+  (games/alien_cake_addict, PORTING.md); the editor gaps it found are fixed:
+  a game's states make their first entry at start-up (StateTransition is not
+  gated), so a world built in OnEnter shows while editing; `State<S>` /
+  `NextState<S>` of a game's state go back on Stop; a game's glTF scenes
+  (`WorldAssetRoot`) are one object named after their file whose parts are
+  not scene data (no doubled models after Stop); Stop remaps entity ids in
+  the game's reflected components and resources to re-created objects (no
+  crash on the next Play) and rebases the undo history (no "modified").
 - Importer for Bevy games made outside the editor: attach the editor and
   call editor.import_project; the live world becomes an editor project (names,
   transforms, hierarchy, lights, cameras, environment; code-built meshes

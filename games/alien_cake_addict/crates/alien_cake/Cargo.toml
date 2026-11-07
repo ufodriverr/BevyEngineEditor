@@ -1,0 +1,28 @@
+[package]
+name = "alien_cake"
+description = "Bevy's alien_cake_addict example as a game project of the Bevy Engine Editor."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The editor with this game's code built in.
+[[bin]]
+name = "alien-cake-addict-editor"
+path = "src/bin/editor.rs"
+
+# The game on its own.
+[[bin]]
+name = "alien-cake-addict"
+path = "src/bin/player.rs"
+
+[dependencies]
+bevy = { workspace = true, features = ["default"] }
+rand = "0.10.0"
+chacha20 = { version = "0.10.0", default-features = false, features = ["rng"] }
+editor_runtime = { workspace = true }
+editor_app = { path = "../../../../crates/editor_app" }
+player = { path = "../../../../crates/player" }

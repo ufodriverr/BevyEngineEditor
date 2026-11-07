@@ -208,6 +208,11 @@ pub fn stop(world: &mut World) -> Result<(), String> {
         let mut sel = world.resource::<Selection>().clone();
         sel.entities = sel.entities.iter().filter_map(|e| map.get(e).copied()).collect();
         *world.resource_mut::<Selection>() = sel;
+        // Objects the game despawned came back with new ids: the same scene,
+        // so no undo step and no "modified" marker on the next commit.
+        if map.iter().any(|(old, new)| old != new) {
+            crate::history::rebase(world);
+        }
     }
     set_status(world, status);
     Ok(())

@@ -198,7 +198,11 @@ impl<T> bevy::reflect::FromType<T> for ReflectLiveState {
 }
 
 pub fn is_instance_root(world: &World, e: Entity) -> bool {
-    world.get::<GltfModel>(e).is_some() || world.get::<Prefab>(e).is_some()
+    world.get::<GltfModel>(e).is_some()
+        || world.get::<Prefab>(e).is_some()
+        // A game's `WorldAssetRoot` (a glTF scene it spawns): Bevy builds the
+        // children from the asset, so they are not scene data of their own.
+        || world.get::<bevy::world_serialization::WorldAssetRoot>(e).is_some()
 }
 
 /// A camera that belongs to the scene (the "game" camera). In the editor it

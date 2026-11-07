@@ -161,7 +161,11 @@ pub fn route_game_ui(mut commands: Commands, cams: Query<(Entity, &GameCamera, H
     }
 }
 
-/// The main-loop schedules whose game systems wait for Play.
+/// The main-loop schedules whose game systems wait for Play. Not
+/// `StateTransition`: a game's states (`init_state`) must make their first
+/// entry at start-up like `Startup` does, so a world built in
+/// `OnEnter(MyState::Default)` shows up while editing too; nothing changes
+/// the state again before Play, since the systems that would are gated.
 fn frame_schedules(app: &App) -> Vec<InternedScheduleLabel> {
     let mut labels: Vec<InternedScheduleLabel> = Vec::new();
     if let Some(order) = app.world().get_resource::<MainScheduleOrder>() {
@@ -170,6 +174,8 @@ fn frame_schedules(app: &App) -> Vec<InternedScheduleLabel> {
     if let Some(order) = app.world().get_resource::<bevy::app::FixedMainScheduleOrder>() {
         labels.extend(order.labels.iter().copied());
     }
+    let transitions = bevy::ecs::schedule::ScheduleLabel::intern(&bevy::state::state::StateTransition);
+    labels.retain(|l| *l != transitions);
     labels
 }
 
@@ -369,6 +375,41 @@ mod tests {
         assert_eq!(app.world().resource::<Drawn>().0, 2, "not gated");
         let store = app.world().resource::<GizmoConfigStore>();
         assert!(!store.config::<SceneGizmos>().0.enabled, "off until the editor turns it on");
+    }
+
+    #[derive(States, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+    enum Level {
+        #[default]
+        Running,
+        Over,
+    }
+
+    #[derive(Component)]
+    struct Board;
+
+    struct StateGame;
+    impl Plugin for StateGame {
+        fn build(&self, app: &mut App) {
+            app.init_state::<Level>()
+                .add_systems(OnEnter(Level::Running), |mut commands: Commands| {
+                    commands.spawn(Board);
+                })
+                .add_systems(Update, |mut next: ResMut<NextState<Level>>| next.set(Level::Over));
+        }
+    }
+
+    #[test]
+    fn default_state_enters_while_editing() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(SimulationState::Editing)
+            .init_resource::<SceneComponentRegistry>()
+            .add_game_plugins(StateGame);
+        app.update();
+        app.update();
+        let boards = app.world_mut().query::<&Board>().iter(app.world()).count();
+        assert_eq!(boards, 1, "OnEnter(default) built its world while editing");
+        assert_eq!(*app.world().resource::<State<Level>>().get(), Level::Running, "Update (which changes it) waited");
     }
 
     #[test]
