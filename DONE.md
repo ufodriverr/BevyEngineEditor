@@ -269,6 +269,12 @@ tests (`cargo test --workspace`) and the API smoke test
   frames while the game plays; it moves only the drawn frame, so the scene
   is unchanged after Stop, and a script switches clips with
   `set("SpriteAnimation", #{ first, count })`.
+- 2D physics on sprites, on the 3D engine: an `Auto` Collider3d on a sprite
+  is a box of its drawn rectangle, deep enough that sprites on different z
+  layers touch, with density 1 / depth (mass = area); a RigidBody3d on a
+  sprite is locked to its plane (z movement, x / y rotation). The collider
+  gizmo draws the rectangle. Checked: a tilted crate sprite at z = 5 falls,
+  lands flat on a floor sprite at z = 0 and resets on Stop.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

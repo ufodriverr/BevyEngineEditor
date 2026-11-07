@@ -11,6 +11,15 @@ use crate::{Collider3d, ColliderShape};
 /// Thickness of the box used for `MeshPrimitive::Plane` (its top face stays at the plane).
 pub const PLANE_THICKNESS: f32 = 0.1;
 
+/// Depth of a sprite's `Auto` box. 2D runs on the 3D engine: sprites drawn
+/// at different z (layers) must still touch, so their boxes are this deep
+/// (layers within ±half of it collide), with density 1 / depth so a
+/// sprite's mass is its area, as in a 2D engine.
+pub const SPRITE_DEPTH: f32 = 1000.0;
+
+/// A sprite's drawn rectangle in local units: (center, size).
+pub type SpriteRect = (Vec2, Vec2);
+
 /// What a [`Collider3d`] resolves to (also used to draw edit-mode gizmos).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShapeDesc {
@@ -27,7 +36,13 @@ pub enum ShapeDesc {
 }
 
 /// Resolve the shape. Returns the shape and its center (local units, including `offset`).
-pub fn describe(col: &Collider3d, prim: Option<&MeshPrimitive>, is_model: bool, dynamic: bool) -> (ShapeDesc, Vec3) {
+pub fn describe(
+    col: &Collider3d,
+    prim: Option<&MeshPrimitive>,
+    sprite: Option<SpriteRect>,
+    is_model: bool,
+    dynamic: bool,
+) -> (ShapeDesc, Vec3) {
     let mut center = col.offset;
     let desc = match &col.shape {
         ColliderShape::Box { size } => ShapeDesc::Box(size.abs()),
@@ -47,6 +62,10 @@ pub fn describe(col: &Collider3d, prim: Option<&MeshPrimitive>, is_model: bool, 
             Some(MeshPrimitive::Capsule { radius, length }) => ShapeDesc::Capsule(radius.abs(), length.abs()),
             Some(MeshPrimitive::Cone { radius, height }) => ShapeDesc::Cone(radius.abs(), height.abs()),
             Some(MeshPrimitive::Torus { .. }) => ShapeDesc::Mesh { convex: dynamic },
+            None if let Some((rect_center, size)) = sprite => {
+                center += rect_center.extend(0.0);
+                ShapeDesc::Box(size.abs().extend(SPRITE_DEPTH))
+            }
             None if is_model => ShapeDesc::Mesh { convex: dynamic },
             None => ShapeDesc::Box(Vec3::ONE),
         },
@@ -66,13 +85,14 @@ pub fn build_collider(
     entity: Entity,
     col: &Collider3d,
     prim: Option<&MeshPrimitive>,
+    sprite: Option<SpriteRect>,
     is_model: bool,
     dynamic: bool,
     meshes: &Assets<Mesh>,
     children: &Query<&Children>,
     parts: &Query<(&Transform, Option<&Mesh3d>, Option<&ChildOf>)>,
 ) -> Built {
-    let (desc, center) = describe(col, prim, is_model, dynamic);
+    let (desc, center) = describe(col, prim, sprite, is_model, dynamic);
     let eps = 1e-4;
     let simple = match desc {
         ShapeDesc::Box(s) => Collider::cuboid(s.x.max(eps), s.y.max(eps), s.z.max(eps)),
@@ -154,5 +174,25 @@ impl MeshData {
         let base = self.vertices.len() as u32;
         self.vertices.extend(positions.iter().map(|p| transform.transform_point3(Vec3::from(*p))));
         self.indices.extend(idx.chunks_exact(3).map(|t| [base + t[0], base + t[1], base + t[2]]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sprite_auto_collider_is_its_deep_rectangle() {
+        let auto = Collider3d::default();
+        assert_eq!(auto.shape, ColliderShape::Auto);
+        // A 2 x 1 sprite whose rectangle is shifted right (its anchor).
+        let (desc, center) = describe(&auto, None, Some((Vec2::new(0.5, 0.0), Vec2::new(2.0, 1.0))), false, true);
+        assert_eq!(desc, ShapeDesc::Box(Vec3::new(2.0, 1.0, SPRITE_DEPTH)));
+        assert_eq!(center, Vec3::new(0.5, 0.0, 0.0));
+        // A mesh primitive wins over the sprite; an explicit shape too.
+        let cube = MeshPrimitive::Cube { size: Vec3::splat(3.0) };
+        assert_eq!(describe(&auto, Some(&cube), Some((Vec2::ZERO, Vec2::ONE)), false, true).0, ShapeDesc::Box(Vec3::splat(3.0)));
+        let ball = Collider3d { shape: ColliderShape::Sphere { radius: 0.5 }, ..default() };
+        assert_eq!(describe(&ball, None, Some((Vec2::ZERO, Vec2::ONE)), false, true).0, ShapeDesc::Sphere(0.5));
     }
 }
