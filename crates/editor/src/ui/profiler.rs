@@ -155,6 +155,10 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
             ui.label(format!("{ui_avg:.2} ms avg ({ui_ms:.2} ms last frame)"));
             ui.weak("— the cost of drawing these panels (part of the PostUpdate-side egui pass).");
         });
+        if !prof.editor_ui_parts.is_empty() {
+            let parts: Vec<String> = prof.editor_ui_parts.iter().map(|(name, ms)| format!("{name} {ms:.2}")).collect();
+            ui.weak(format!("    by part (ms): {}", parts.join(" · ")));
+        }
         if let Some(t) = scripts.filter(|t| t.scripts > 0) {
             ui.horizontal(|ui| {
                 ui.strong("Scripts");

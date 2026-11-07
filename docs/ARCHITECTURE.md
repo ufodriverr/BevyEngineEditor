@@ -407,9 +407,14 @@ functions and runs the hooked one only while breakpoints are set.
 
 ## Performance
 
-* The hierarchy is virtualized (only visible rows are built) and caches its root
-  list and search results; the console caches its filtered rows and only
-  rebuilds when the log version changes; world statistics refresh twice a second.
+* The hierarchy is virtualized (only visible rows are drawn) and caches its
+  flattened tree: the roots are re-sorted when the entity count, the number of
+  parented entities, the scene's `RootOrder` or "All" changes (and twice a
+  second), the rows when the roots do, the expanded set changes, a `Children`
+  changed after the last build (by change tick, so the UI's own reparents count),
+  or a row's entity is gone. With 3000 objects it stays near its 25-object cost.
+  The console caches its filtered rows and only rebuilds when the log version
+  changes; world statistics refresh twice a second.
 * Sync systems use change detection (`Changed<T>`), meshes are shared per shape.
 * Asset thumbnails (`editor/src/thumbnails.rs`): one worker thread decodes and
   downscales image files to 128 px; only tiles on screen request one, only the
@@ -431,14 +436,20 @@ functions and runs the hooked one only while breakpoints are set.
 * **Profiler tab**: `editor/src/profiler.rs` inserts a marker schedule after
   every schedule in `MainScheduleOrder` and shows the CPU time of First,
   PreUpdate, Update, PostUpdate, … per frame, the "waiting" time (render
-  back-pressure, vsync), the editor UI's own cost, entity/archetype/asset counts
-  and process CPU and memory. Use it on attached games to see where frames go.
+  back-pressure, vsync), the editor UI's own cost split by panel (each tab's
+  `ui()` is timed; "Menus, dialogs, actions" is the rest), entity/archetype/asset
+  counts and process CPU and memory. Use it on attached games to see where frames go.
   Scripts report their own split (`script_debug::ScriptFrameTimes`): building
   the world snapshot they read, running the Rhai calls, applying their changes.
   On the arena (988 entities, 7 scripts) that is about 0.25 + 0.65 + 0.2 ms.
   Each script's variables move into the snapshot and back (no per-frame deep
   copy), the per-frame maps use Bevy's foldhash `HashMap`, and only objects a
-  script changed are written back.
+  script changed are written back. The entity snapshot is kept between frames:
+  rebuilt whole at Play, after a scene switch and twice a second (for what change
+  detection can't see, like a removed `MaterialSpec`), otherwise only entities
+  whose `Transform`, `GlobalTransform`, `Name`, `MaterialSpec`, `Visibility`,
+  `ChildOf` or `Children` changed since the scripts last ran are refreshed (an
+  exclusive system's `Changed` is relative to its own last run).
 * Shadow maps: the Profiler counts the game's shadow-casting lights and the
   maps they render a frame (`profiler::shadow_casters`): 6 per point light,
   1 per spot light, one per cascade of a directional light. The arena's 7

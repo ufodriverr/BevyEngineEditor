@@ -56,11 +56,17 @@ pub fn m_reparent(world: &mut World, params: Option<Value>) -> Result<Value, Str
             ops::place_child(world, p, e, i);
         }
     } else if current == new_parent {
-        // Already a root; nothing to move.
+        // Already a root: only reorder among the roots.
+        if let Some(i) = index {
+            editor_runtime::scene::place_root(world, e, i);
+        }
     } else {
         ops::reparent(world, e, new_parent, index)?;
     }
-    let position = new_parent.and_then(|p| world.get::<Children>(p)).and_then(|c| c.iter().position(|x| x == e));
+    let position = match new_parent {
+        Some(p) => world.get::<Children>(p).and_then(|c| c.iter().position(|x| x == e)),
+        None => editor_runtime::scene::root_index(world, e),
+    };
     let t = world.get::<Transform>(e).copied().unwrap_or_default();
     Ok(json!({
         "entity": entity_ref_json(world, e),

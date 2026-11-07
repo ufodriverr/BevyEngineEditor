@@ -339,6 +339,10 @@ pub struct ScriptHost {
     inbox: HashMap<u64, Vec<(String, Dynamic, u64)>>,
     /// `time()` when Play started; reset when leaving Play.
     play_start: Option<f64>,
+    /// When the scripts' entity snapshot was last rebuilt whole, and for which
+    /// scene (in between only changed entities are refreshed).
+    snapshot_full_at: f64,
+    snapshot_scene: String,
     /// Scripts that call `raycast` (they need a collider snapshot each frame).
     #[cfg(feature = "physics")]
     raycast_paths: std::collections::HashSet<String>,
@@ -437,6 +441,8 @@ impl ScriptHost {
             errors_logged: HashMap::new(),
             inbox: HashMap::new(),
             play_start: None,
+            snapshot_full_at: f64::NEG_INFINITY,
+            snapshot_scene: String::new(),
             cost_ms: HashMap::new(),
             entity_errors: HashMap::new(),
             state_refreshed: f64::NEG_INFINITY,

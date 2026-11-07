@@ -550,6 +550,13 @@ def run_checks(args, project_dir, assets_dir, original_scene):
     step("prefab_overrides", prefab_overrides)
 
     def reparent():
+        # Reorder a root among the roots (like dragging it in the Hierarchy), then put it back.
+        roots = [n["name"] for n in call("scene_tree", {})["entities"]]
+        r = call("reparent", {"entity": "SmokeCube", "parent": None, "index": 0})
+        moved = [n["name"] for n in call("scene_tree", {})["entities"]]
+        ok("reparent", r["index"] == 0 and moved[0] == "SmokeCube", f"root to index 0: {moved[:4]}")
+        call("reparent", {"entity": "SmokeCube", "parent": None, "index": roots.index("SmokeCube")})
+        ok("reparent", [n["name"] for n in call("scene_tree", {})["entities"]] == roots, "root back in place")
         before = entity("SmokeBall")["world_position"]
         r = call("reparent", {"entity": "SmokeBall", "parent": "SmokeGroup"})
         ok("reparent", r["parent"]["name"] == "SmokeGroup", "new parent")

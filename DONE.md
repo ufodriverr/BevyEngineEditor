@@ -494,6 +494,17 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Performance pass with 3000 objects (dev build numbers): the scripts' world
+  snapshot is kept between frames and only changed entities are refreshed
+  (0.70 ms → 0.30 ms a frame; test `kept_snapshot_sees_changes_made_between_frames`);
+  the Hierarchy caches its flattened rows too (0.55 → 0.36 ms; 0.24 ms with 25
+  objects), checked live: reparent, root and child reorder, delete + spawn,
+  rename and undo show within 30 ms. The Profiler splits the editor UI's cost by
+  panel (`editor_ui_parts` in `editor.profiler`).
+  Fixed on the way: `editor.reparent {parent: null, index}` ignored the index
+  for an object that was already a root (now reorders the roots, returns its
+  root index); moving the selected object under another parent now expands
+  the Hierarchy to it again.
 - Sample: `scripts/click_push.rhai` on physics_demo's camera: clicking an
   object in the Game view knocks it away (`mouse_ray()` + `raycast`) and
   flashes it (`after(..)`). The Inspector's Transform card got 📄 / 🔗 too.
