@@ -28,6 +28,7 @@ fn start() {
     this.swing = 0.0;
     this.hurt_flash = 0.0;
     this.q_was_down = false;
+    this.target_id = -1;          // the creature the HudTarget plate follows
     this.auto_run = false;
     this.auto_sprint = false;
     this.cur_speed = 0.0;
@@ -55,15 +56,6 @@ fn say(text) {
     m.push(#{ text: text, t: 6.0 });
     while m.len() > 5 { m.remove(0); }
     this.msgs = m;
-}
-
-fn bar(value, max_value, cells) {
-    let filled = if max_value > 0.0 { (value / max_value * cells).round().to_int() } else { 0 };
-    let s = "";
-    for i in 0..cells {
-        s += if i < filled { "|" } else { "." };
-    }
-    s
 }
 
 fn item_name(id) {
@@ -401,11 +393,13 @@ fn draw_hud() {
     let need = (30.0 * (this.level.to_float() ** 1.5)).round().to_int();
     let hp_col = if this.hurt_flash > 0.0 { "!" } else { "" };
     let sta = if this.exhausted { " (tired)" } else { "" };
-    // Backtick strings are raw in Rhai (no \n escapes): join lines with "\n".
-    set_text("HudStatus",
-        `HP  [${this.bar(this.hp, this.max_hp, 20)}] ${this.hp.to_int()}/${this.max_hp.to_int()}${hp_col}` + "\n" +
-        `STA [${this.bar(this.stamina, this.max_stamina, 20)}] ${this.stamina.to_int()}${sta}` + "\n" +
-        `Lv ${this.level}   EXP ${this.exp}/${need}`);
+    // Each line is a HudText with a HudBar under it (same object).
+    set_text("HudStatus", `HP ${this.hp.to_int()}/${this.max_hp.to_int()}${hp_col}`);
+    set_bar("HudStatus", this.hp / this.max_hp);
+    set_text("HudStamina", `STA ${this.stamina.to_int()}${sta}`);
+    set_bar("HudStamina", this.stamina / this.max_stamina);
+    set_text("HudLevel", `Lv ${this.level}   EXP ${this.exp}/${need}`);
+    set_bar("HudLevel", this.exp * 1.0 / need);
     let st = find("HudStatus");
     if st != () {
         st.set("HudText", #{ color: if this.hurt_flash > 0.0 { rgb(1.0, 0.38, 0.38) } else { rgb(1.0, 1.0, 1.0) } });
@@ -435,16 +429,27 @@ fn draw_hud() {
     for m in this.msgs { t += m.text + "\n"; }
     set_text("HudMsg", t);
 
-    // Target readout: the aimed creature, with the capture chance while Q is held.
+    // Target readout: a plate over the aimed creature (HudTarget follows that
+    // one entity; every creature of a herd has the same name), with the
+    // capture chance while Q is held.
     let c = this.aim_target(18.0, 0.6);
+    let plate = find("HudTarget");
     if c != () && c.has("max_hp") {
-        let line = `${c.species_name} Lv${c.level}  [${this.bar(c.hp, c.max_hp, 16)}] ${c.hp.to_int()}/${c.max_hp.to_int()}`;
+        let line = `${c.species_name} Lv${c.level}`;
         if c.state == "fight" { line += "  (angry)"; } else if c.state == "flee" { line += "  (fleeing)"; } else if !c.noticed { line += "  (unaware)"; }
         if key_pressed("Q") || this.q_was_down {
             line += "\n" + `Capture chance ${(this.capture_chance(c, 8.0) * 100.0).round().to_int()}%`;
         }
         set_text("HudTarget", line);
-    } else {
-        set_text("HudTarget", "");
+        set_bar("HudTarget", c.hp / c.max_hp);
+        if this.target_id != c.id {
+            this.target_id = c.id;
+            plate.set("HudText", #{ follow: c });
+            plate.set("HudBar", #{ follow: c });
+        }
+        plate.visible = true;
+    } else if this.target_id != -1 {
+        this.target_id = -1;
+        plate.visible = false;
     }
 }

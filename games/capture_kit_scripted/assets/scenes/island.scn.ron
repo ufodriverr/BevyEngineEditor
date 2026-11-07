@@ -1,7 +1,7 @@
 (
   resources: {},
   entities: {
-    4294966635: (
+    4294966625: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Environment",
@@ -27,7 +27,7 @@
         ),
       },
     ),
-    4294966634: (
+    4294966624: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sun",
@@ -52,7 +52,7 @@
         ),
       },
     ),
-    4294966633: (
+    4294966623: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
@@ -93,10 +93,11 @@
           orthographic: false,
           ortho_height: 10.0,
           order: 0,
+          two_d: false,
         ),
       },
     ),
-    4294966619: (
+    4294966622: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Island",
@@ -139,7 +140,7 @@
         ),
       },
     ),
-    4294966618: (
+    4294966621: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Beach",
@@ -182,7 +183,7 @@
         ),
       },
     ),
-    4294966617: (
+    4294966620: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Hill",
@@ -224,7 +225,7 @@
         ),
       },
     ),
-    4294966616: (
+    4294966619: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sea",
@@ -283,7 +284,7 @@
         ),
       },
     ),
-    4294966517: (
+    4294966618: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Tree",
@@ -307,7 +308,7 @@
         ),
       },
     ),
-    4294966493: (
+    4294966617: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Rock",
@@ -325,7 +326,7 @@
         ),
       },
     ),
-    4294966597: (
+    4294966616: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Crystal",
@@ -343,7 +344,7 @@
         ),
       },
     ),
-    4294966558: (
+    4294966615: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Tree",
@@ -367,7 +368,7 @@
         ),
       },
     ),
-    8589933778: (
+    4294966614: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Herd Fluffin",
@@ -381,7 +382,7 @@
         ),
       },
     ),
-    8589933814: (
+    4294966613: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Herd Mossnut",
@@ -395,7 +396,7 @@
         ),
       },
     ),
-    8589933821: (
+    4294966612: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Herd Kindlet",
@@ -409,7 +410,7 @@
         ),
       },
     ),
-    17179868395: (
+    4294966611: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Player",
@@ -434,10 +435,10 @@
         ),
       },
     ),
-    17179868397: (
+    4294966610: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerBody",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.8, 0.0),
@@ -471,10 +472,10 @@
         ),
       },
     ),
-    17179868394: (
+    4294966609: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerHead",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 1.5, 0.0),
@@ -507,10 +508,10 @@
         ),
       },
     ),
-    17179868396: (
+    4294966608: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerHair",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 1.66, 0.04),
@@ -543,10 +544,10 @@
         ),
       },
     ),
-    17179868393: (
+    4294966607: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerPack",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.95, 0.28),
@@ -579,10 +580,10 @@
         ),
       },
     ),
-    17179868404: (
+    4294966606: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerEyeL",
         "bevy_transform::components::transform::Transform": (
           translation: (-0.08, 1.53, -0.19),
@@ -615,10 +616,10 @@
         ),
       },
     ),
-    12884901111: (
+    4294966605: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerEyeR",
         "bevy_transform::components::transform::Transform": (
           translation: (0.08, 1.53, -0.19),
@@ -651,10 +652,10 @@
         ),
       },
     ),
-    8589933780: (
+    4294966604: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868395),
+        "bevy_ecs::hierarchy::ChildOf": (4294966611),
         "bevy_ecs::name::Name": "PlayerClub",
         "bevy_transform::components::transform::Transform": (
           translation: (0.38, 0.95, -0.1),
@@ -663,10 +664,10 @@
         ),
       },
     ),
-    17179868359: (
+    4294966603: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933780),
+        "bevy_ecs::hierarchy::ChildOf": (4294966604),
         "bevy_ecs::name::Name": "ClubStick",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.35, 0.0),
@@ -700,10 +701,10 @@
         ),
       },
     ),
-    17179868363: (
+    4294966602: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (8589933780),
+        "bevy_ecs::hierarchy::ChildOf": (4294966604),
         "bevy_ecs::name::Name": "ClubHead",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.72, 0.0),
@@ -736,7 +737,7 @@
         ),
       },
     ),
-    17179868365: (
+    4294966601: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Orb",
@@ -794,10 +795,10 @@
         ),
       },
     ),
-    17179868366: (
+    4294966600: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868365),
+        "bevy_ecs::hierarchy::ChildOf": (4294966601),
         "bevy_ecs::name::Name": "OrbBand",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -831,10 +832,10 @@
         ),
       },
     ),
-    17179868367: (
+    4294966599: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (17179868365),
+        "bevy_ecs::hierarchy::ChildOf": (4294966601),
         "bevy_ecs::name::Name": "OrbGem",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, -0.5),
@@ -867,7 +868,7 @@
         ),
       },
     ),
-    17179868364: (
+    4294966598: (
       components: {
         "bevy_camera::visibility::Visibility": Hidden,
         "bevy_ecs::name::Name": "OrbShelf",
@@ -909,7 +910,7 @@
         ),
       },
     ),
-    25769803091: (
+    4294966597: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "WoodFX",
@@ -953,7 +954,7 @@
         ),
       },
     ),
-    17179868378: (
+    4294966596: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "CaptureFX",
@@ -997,7 +998,7 @@
         ),
       },
     ),
-    17179868369: (
+    4294966595: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "StoneFX",
@@ -1041,7 +1042,7 @@
         ),
       },
     ),
-    17179868368: (
+    4294966594: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HitFX",
@@ -1085,7 +1086,7 @@
         ),
       },
     ),
-    17179868358: (
+    4294966593: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "ShardFX",
@@ -1129,7 +1130,7 @@
         ),
       },
     ),
-    4294966566: (
+    4294966592: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudHelp",
@@ -1151,10 +1152,11 @@
           offset: (16.0, 16.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966565: (
+    4294966591: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudDmg",
@@ -1176,10 +1178,11 @@
           offset: (60.0, -60.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966564: (
+    4294966590: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudMsg",
@@ -1201,10 +1204,11 @@
           offset: (0.0, 70.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966563: (
+    4294966589: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudItems",
@@ -1226,10 +1230,11 @@
           offset: (16.0, 16.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966562: (
+    4294966588: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudParty",
@@ -1251,21 +1256,42 @@
           offset: (16.0, 14.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966561: (
+    4294966587: (
       components: {
-        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_camera::visibility::Visibility": Hidden,
         "bevy_ecs::name::Name": "HudTarget",
         "bevy_transform::components::transform::Transform": (
           translation: (-3.0, 0.5, 6.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "editor_gameplay::hud::HudBar": (
+          value: 1.0,
+          size: (90.0, 6.0),
+          fill: Srgba((
+            red: 0.9,
+            green: 0.3,
+            blue: 0.3,
+            alpha: 1.0,
+          )),
+          background: Srgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.6,
+          )),
+          anchor: TopCenter,
+          offset: (0.0, 56.0),
+          camera: "",
+          follow: "",
+        ),
         "editor_gameplay::hud::HudText": (
           text: "",
-          font_size: 20.0,
+          font_size: 17.0,
           color: LinearRgba((
             red: 1.0,
             green: 0.95,
@@ -1273,13 +1299,14 @@
             alpha: 1.0,
           )),
           anchor: TopCenter,
-          offset: (0.0, 40.0),
+          offset: (0.0, 78.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966560: (
+    4294966586: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudClock",
@@ -1301,10 +1328,11 @@
           offset: (0.0, 10.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966559: (
+    4294966585: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HudStatus",
@@ -1312,6 +1340,26 @@
           translation: (-3.0, 0.5, 6.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudBar": (
+          value: 1.0,
+          size: (170.0, 8.0),
+          fill: Srgba((
+            red: 0.9,
+            green: 0.3,
+            blue: 0.3,
+            alpha: 1.0,
+          )),
+          background: Srgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.6,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 38.0),
+          camera: "",
+          follow: "",
         ),
         "editor_gameplay::hud::HudText": (
           text: "HP",
@@ -1326,10 +1374,11 @@
           offset: (16.0, 14.0),
           shadow: true,
           camera: "",
+          follow: "",
         ),
       },
     ),
-    4294966572: (
+    4294966584: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "World",
@@ -1350,6 +1399,98 @@
               value: Number(6.0),
             ),
           ]),
+        ),
+      },
+    ),
+    4294966503: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "HudStamina",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.0, 0.5, 6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudBar": (
+          value: 1.0,
+          size: (170.0, 6.0),
+          fill: Srgba((
+            red: 1.0,
+            green: 0.82,
+            blue: 0.3,
+            alpha: 1.0,
+          )),
+          background: Srgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.6,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 74.0),
+          camera: "",
+          follow: "",
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "Text",
+          font_size: 16.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 52.0),
+          shadow: true,
+          camera: "",
+          follow: "",
+        ),
+      },
+    ),
+    4294966502: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "HudLevel",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.0, 0.5, 6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudBar": (
+          value: 1.0,
+          size: (170.0, 4.0),
+          fill: Srgba((
+            red: 0.7,
+            green: 0.55,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          background: Srgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.6,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 108.0),
+          camera: "",
+          follow: "",
+        ),
+        "editor_gameplay::hud::HudText": (
+          text: "Text",
+          font_size: 16.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          anchor: TopLeft,
+          offset: (16.0, 86.0),
+          shadow: true,
+          camera: "",
+          follow: "",
         ),
       },
     ),

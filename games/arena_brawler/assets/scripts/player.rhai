@@ -107,13 +107,6 @@ fn recalc() {
     this.hp = min(this.hp, this.max_hp);
 }
 
-fn bar(v, maxv, n) {
-    let filled = clamp((v / maxv * n).round(), 0.0, n).to_int();
-    let s = "";
-    for i in 0..n.to_int() { s += if i < filled { "|" } else { "." }; }
-    s
-}
-
 fn hud() {
     // Numbers as text, the fill as a HudBar under them (one object each).
     set_text("HUD HP", `HP ${this.hp.round().to_int()}/${this.max_hp.to_int()}`);
