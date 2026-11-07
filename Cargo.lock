@@ -2857,6 +2857,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "desk_toy"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "editor_app",
+ "editor_runtime",
+ "player",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
