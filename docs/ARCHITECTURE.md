@@ -21,8 +21,8 @@ crates/
                                    built-in behaviours. Lean: no editor or UI code.
   scripting/     editor_scripting  Rhai scripts (Script component, hot reload, ScriptEvent messages).
   shaders/       editor_shaders    ShaderMaterial: per-entity WGSL files with hot reload.
-  gameplay/      editor_gameplay   Audio, glTF animation, camera effects, HUD text, particles,
-                                   lifetimes and spawners.
+  gameplay/      editor_gameplay   Audio, glTF and sprite animation, camera effects, HUD (text,
+                                   bars, images), particles, lifetimes and spawners.
   physics/       editor_physics    avian3d rigid bodies and colliders (simulated only while playing).
   game_plugins/  game_plugins      GamePlugins: every runtime feature plugin above, one line each.
                                    The editor app and the player both add it, so Play == built game.
@@ -41,6 +41,15 @@ Dependency direction: feature crates depend on `editor_runtime` only;
 (and on feature crates only for small editor integrations such as "Apply
 shader"). Nothing depends on the editor except the editor app, so games and the
 player never pull in egui.
+
+Shared rules live once, in the lowest crate that needs them: the
+reflect-aware JSON merge for partial component values (`editor.set_component`
+and a script's `set(..)`: enum variants switch, colors take "#rrggbb" / CSS
+names, errors list each enum's variants) is `editor_runtime::reflect_json`;
+the HUD's placement (anchor, `follow` a world object, camera, visibility,
+Play lifecycle) is one generic core in `gameplay/src/hud/mod.rs` behind a
+small `HudElement` trait, with one module per kind; script events name their
+target by name or entity through one `gameplay::EventTarget`.
 
 Adding a feature: make a crate with one `Plugin`, register its saved components
 with `app.register_scene_component::<T>("Category")`, keep them pure data
@@ -143,7 +152,16 @@ scene) updates every instance through Bevy's asset hot reload. *Unpack* turns an
 instance's children into ordinary scene objects. A prefab that contains itself
 is detected and not spawned. Bevy's scene spawner writes `ChildOf` without
 relationship hooks, so `runtime::sync::repair_child_links` re-links newly
-spawned children (it only looks at `Added<ChildOf>`).
+spawned children (it only looks at `Added<ChildOf>`). It re-links them in the
+order the links were written (an `Insert` observer on `ChildOf` notes it;
+observers run even with the hooks skipped), which is the file's sibling order:
+entity indices are recycled in reverse after a respawn, so they are not.
+
+Names: the instance and the prefab's own root share a name, and models often
+repeat it in a node. A bare name in the API means the outermost instance
+(`remote::resolve_entity` drops matches inside another matching instance; a
+path reaches them), while a script's `find` returns the prefab's own root
+(the shallowest non-wrapper match), where its scripts run.
 
 The instance entity holds the transform and `Prefab { path }`; the file's own
 root object is spawned as its child. When there is exactly one
@@ -271,8 +289,12 @@ stay around 50 ms).
   is set explicitly, since Bevy only adds it when missing. In 2D, picking
   tests the click point against each object's `Aabb` in its own space
   (`picking.rs::pick_by_bounds`, topmost z wins), the gizmo offers only the
-  X/Y handles and Z rotation, the grid lies on XY with a step from the zoom,
-  and F frames the XY extent. A game camera works the same way
+  X/Y handles and Z rotation, the grid and axes are line meshes behind the
+  sprites (a 2D camera draws gizmos last, over everything) with a step from
+  the zoom, and F frames the XY extent. Sprites are `SpriteRenderer` (sheets:
+  a shared `TextureAtlasLayout` per image size and grid, built once the image
+  has loaded); 2D physics runs on the same avian3d world (sprite boxes are
+  deep so z layers touch, bodies are locked to their plane; see PHYSICS.md). A game camera works the same way
   (`GameCamera::two_d`, `runtime/sync.rs::sync_game_cameras`); a game's own
   `Camera2d` is adopted with its window-dependent size (Bevy's one unit per
   pixel) measured against the project's window (`GameResolution`), so the
@@ -304,7 +326,7 @@ scripting crate, `lib.rs` has the components, the plugin and the script host,
 `api.rs` everything a script can call, `runner.rs` the per-frame loop and
 `debug.rs` the breakpoint hook. The API handlers in `remote_world/` are one
 file per topic (`inspect`, `hierarchy`, `components`, `materials`, `camera`,
-`assets`, `schedules`, plus `json_merge` for partial component values), and
+`assets`, `schedules`, plus `json_merge` for component JSON helpers), and
 `source_index/` has the types in `mod.rs`, `index.rs` (walk, build, query),
 `parse.rs` (the scanner) and `indexer.rs` (the background thread).
 
