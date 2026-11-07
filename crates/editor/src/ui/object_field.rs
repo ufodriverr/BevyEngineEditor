@@ -218,10 +218,11 @@ fn asset_label(value: &str, kind: AssetField, root: Option<&Path>) -> (egui::Ric
 /// The field's frame; returns its response. `accept` says whether a hovering
 /// payload fits (green) or not (red).
 fn field_frame(ui: &mut egui::Ui, text: egui::RichText, accept: Option<bool>) -> egui::Response {
-    // Up to the panel's visible edge, leaving room for ⊙ (a grid cell's
-    // available width can be wider than the panel).
+    // Up to the panel's visible edge, leaving room for ⊙. Not the available
+    // width: in a grid cell that is last frame's column width, which this
+    // field and ⊙ make wider, so the field grew every frame (slid sideways).
     let visible = ui.clip_rect().right() - ui.cursor().min.x;
-    let width = (ui.available_width().min(visible) - 30.0).clamp(80.0, 520.0);
+    let width = (visible - 30.0).clamp(80.0, 520.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
     // Named for the UI tree, so editor.ui_find / ui_click find it by its text.
     let label = text.text().to_string();

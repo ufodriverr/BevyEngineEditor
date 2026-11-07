@@ -517,6 +517,12 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 egui::Color32::from_white_alpha(180),
             );
         }
+        // While editing: select, move and resize UI objects on the picture.
+        if sim == SimulationState::Editing {
+            super::ui_edit::game_view_ui_edit(ui, world, game, &mut s.ui_drag);
+        } else {
+            s.ui_drag = None;
+        }
         // Make the game camera (even while editing) preview into the viewport.
         return;
     }

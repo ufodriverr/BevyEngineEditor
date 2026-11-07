@@ -353,6 +353,13 @@ GameObject ▸ UI ▸ Canvas / Panel / Image / Text / Button / Toggle / Slider
 Canvas first when there is none. `editor.ui_layout` lists every UI object's
 rectangle on screen.
 
+Editing in the Game view (while not playing), like Unity's Rect tool: a
+click selects the topmost UI object under the pointer (Ctrl adds to the
+selection, a click on nothing clears it), dragging moves it (a selected
+object under the pointer is dragged even when a child such as a button's
+text lies on top), and the eight handles of the selected one resize it.
+Values are whole canvas pixels; one undo step per drag.
+
 | Component | Unity | What it does |
 |---|---|---|
 | `UiCanvas` | Canvas + Canvas Scaler | Fills a game camera's view (`camera` by name, empty = primary). `scale_mode`: ScaleWithScreenSize (`reference_resolution`, `match_width_or_height` 0 = width … 1 = height, blended like Unity) or ConstantPixelSize (`scale_factor`). `sort_order`: higher draws on top. Must be a root object. |
