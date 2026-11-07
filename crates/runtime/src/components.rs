@@ -331,16 +331,38 @@ pub struct SpriteRenderer {
     pub image: String,
     /// Tint of the image (the rectangle's colour without one).
     pub color: Color,
-    /// Size in world units; [0, 0] = the image's own size in pixels (1 x 1
-    /// without an image).
+    /// Size in world units; [0, 0] = the image's own size in pixels (one
+    /// frame's size for a sheet; 1 x 1 without an image).
     pub size: Vec2,
     pub flip_x: bool,
     pub flip_y: bool,
+    /// A sprite sheet: the image is a grid of equal frames, columns x rows.
+    /// [1, 1] (or [0, 0]) = the whole image is one sprite.
+    #[reflect(default)]
+    pub sheet: UVec2,
+    /// The frame of the sheet to show, row by row from the top left.
+    #[reflect(default)]
+    pub frame: u32,
+}
+
+impl SpriteRenderer {
+    /// Columns x rows of the sheet (at least 1 x 1).
+    pub fn cells(&self) -> UVec2 {
+        self.sheet.max(UVec2::ONE)
+    }
 }
 
 impl Default for SpriteRenderer {
     fn default() -> Self {
-        Self { image: String::new(), color: Color::WHITE, size: Vec2::ZERO, flip_x: false, flip_y: false }
+        Self {
+            image: String::new(),
+            color: Color::WHITE,
+            size: Vec2::ZERO,
+            flip_x: false,
+            flip_y: false,
+            sheet: UVec2::ONE,
+            frame: 0,
+        }
     }
 }
 

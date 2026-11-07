@@ -145,6 +145,12 @@ sprite sets its image.
 | `color` | white | Tint (the rectangle's colour without an image). |
 | `size` | [0, 0] | Size in world units; [0, 0] = the image's own size in pixels. |
 | `flip_x`, `flip_y` | false | Mirror the image. |
+| `sheet` | [1, 1] | A sprite sheet: the image is a grid of equal frames, columns x rows. |
+| `frame` | 0 | The frame to show, row by row from the top left (size [0, 0] = one frame's pixels). |
+
+A sheet's frame grid is built once its image has loaded and is shared by
+every sprite with the same image size and grid (Bevy `TextureAtlasLayout`).
+Add a `SpriteAnimation` to play the frames.
 
 ### CameraEffects — `editor_gameplay::camera_fx::CameraEffects`
 Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.
@@ -229,6 +235,22 @@ sound. Sample sounds: `audio/ambient_loop.ogg` (6 s seamless loop), `audio/coin.
 `audio/blip.ogg`.
 
 ## Animation
+
+### SpriteAnimation — `editor_gameplay::sprite_animation::SpriteAnimation`
+Plays frames of the entity's `SpriteRenderer` sheet as a flipbook while the
+game plays (a sprite animation clip).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `fps` | 10 | Frames per second. |
+| `first` | 0 | First frame of the clip (sheet index, row by row). |
+| `count` | 0 | Frames in the clip; 0 = up to the sheet's last frame. |
+| `looping` | true | Start over after the last frame (else stay on it). |
+
+It moves only the drawn frame: after Stop the sprite shows its own `frame`
+again and the scene is unchanged. Changing the clip (a script's
+`this.set("SpriteAnimation", #{ first: 4, count: 4 })`) starts it from its
+first frame.
 
 ### ModelAnimation — `editor_gameplay::animation::ModelAnimation`
 Plays an animation clip of the entity's `GltfModel`.
