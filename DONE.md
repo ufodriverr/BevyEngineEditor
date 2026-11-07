@@ -224,6 +224,14 @@ tests (`cargo test --workspace`) and the API smoke test
   on 'Environment' (661v0) failed: ...`) instead of a bare entity index.
 - SCRIPTING.md: Rhai's two surprises (top-level code never runs, backtick
   strings are raw).
+- World space for children (prefab instance contents): scripts'
+  `forward` / `right` / `up` and `look_at` were computed from the local
+  transform; they now use the world rotation. New `world_rotation` (get / set)
+  and a `world_position` setter. CharacterController3d cast from its local
+  translation as if it were world space (a controller under a raised parent
+  floated); it now casts in world space and writes back local values.
+- `editor.spawn`'s schema lists `kind: "prefab"` (it worked, but an LLM
+  reading the schema could not know).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

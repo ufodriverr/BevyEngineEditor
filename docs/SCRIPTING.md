@@ -145,15 +145,15 @@ fn update(dt) {
 | Member | |
 |--------|--|
 | `position`, `scale` (Vec3, get/set) | Local transform |
-| `rotation` (Vec3, get/set) | Euler degrees: x = pitch, y = yaw, z = roll |
-| `world_position` (Vec3) | World-space position (last frame) |
-| `forward`, `right`, `up` (Vec3) | Direction vectors |
+| `rotation` (Vec3, get/set) | Local rotation, Euler degrees: x = pitch, y = yaw, z = roll |
+| `world_position`, `world_rotation` (Vec3, get/set) | World space (the parent as of the last frame, this frame's own changes included). Setting them moves the local values to match, so they work for children of moved / turned objects (prefab instances) |
+| `forward`, `right`, `up` (Vec3) | World-space direction vectors |
 | `color` (Vec3 rgb 0..1, get/set) | Material base color (needs a MaterialSpec) |
 | `visible` (bool, get/set) | |
 | `name`, `id`, `exists` | |
 | `translate(v)`, `translate_local(v)` | Move (world / local axes) |
 | `rotate_x(deg)`, `rotate_y(deg)`, `rotate_z(deg)` | Rotate |
-| `look_at(point)` | Face a point |
+| `look_at(point)` | Face a world-space point |
 | `distance_to(other)` | World distance |
 | `parent`, `children` | The parent entity (or `()`), the direct children (an array) |
 | `child("Eye")`, `child("Arm/Hand")` | The nearest entity below with that name, or that path of child names (Unity's `transform.Find`); `()` when missing. Every enemy can have its own "Eye" |

@@ -75,13 +75,14 @@ pub fn run_character_controllers(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut q: Query<
-        (Entity, &CharacterController3d, &mut Transform, Option<&mut CharacterState>),
+        (Entity, &CharacterController3d, &mut Transform, Option<&mut CharacterState>, Option<&ChildOf>),
         Without<EditorOnly>,
     >,
+    parents: Query<&GlobalTransform>,
     move_and_slide: MoveAndSlide,
 ) {
     let dt = time.delta_secs();
-    for (e, cc, mut transform, state) in &mut q {
+    for (e, cc, mut transform, state, child_of) in &mut q {
         let radius = cc.radius.max(0.01);
         let length = (cc.height - 2.0 * radius).max(0.0);
         let Some(mut state) = state else {
@@ -138,11 +139,16 @@ pub fn run_character_controllers(
         let min_ground_dot = cc.max_slope_degrees.to_radians().cos();
         let mut grounded = false;
         let filter = SpatialQueryFilter::from_excluded_entities([e]);
-        let center_offset = transform.rotation * Vec3::Y * (length * 0.5 + radius);
+        // The cast runs in world space; a controller under a moved or turned
+        // parent (a prefab instance) converts through the parent's transform.
+        let parent = child_of.and_then(|c| parents.get(c.parent()).ok()).map(|g| g.compute_transform()).unwrap_or_default();
+        let world_rotation = parent.rotation * transform.rotation;
+        let world_position = parent.transform_point(transform.translation);
+        let center_offset = world_rotation * Vec3::Y * (length * 0.5 + radius);
         let out = move_and_slide.move_and_slide(
             &cast_shape,
-            transform.translation + center_offset,
-            transform.rotation,
+            world_position + center_offset,
+            world_rotation,
             velocity,
             Duration::from_secs_f32(dt),
             &MoveAndSlideConfig::default(),
@@ -154,7 +160,9 @@ pub fn run_character_controllers(
                 MoveAndSlideHitResponse::Accept
             },
         );
-        transform.translation = out.position - center_offset;
+        let world_position = out.position - center_offset;
+        let to_local = parent.compute_affine().inverse();
+        transform.translation = to_local.transform_point3(world_position);
         state.velocity = out.projected_velocity;
         if grounded && state.velocity.y < 0.0 {
             state.velocity.y = 0.0;
@@ -162,8 +170,8 @@ pub fn run_character_controllers(
         state.grounded = grounded;
         let flat = Vec3::new(input.x, 0.0, input.z);
         if cc.face_movement && flat.length_squared() > 1e-4 {
-            let target = transform.translation + flat;
-            transform.look_at(target, Vec3::Y);
+            let facing = Transform::from_translation(world_position).looking_at(world_position + flat, Vec3::Y).rotation;
+            transform.rotation = (parent.rotation.inverse() * facing).normalize();
         }
     }
 }
