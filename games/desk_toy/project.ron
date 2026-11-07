@@ -1,0 +1,7 @@
+(
+    name: "Bevy Desk Toy",
+    startup_scene: "scenes/main.scn.ron",
+    window_width: 1280,
+    window_height: 720,
+    transparent_window: true,
+)
