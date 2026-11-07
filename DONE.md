@@ -304,6 +304,10 @@ tests (`cargo test --workspace`) and the API smoke test
 - Profiler: shadow maps per frame and the lights that cast them (Profiler
   tab, `editor.profiler` `shadows`). The arena renders 46: 7 point lights
   at 6 each plus 4 cascades, about what Bevy's shadow pass ran (44).
+- The HUD's generated UI can be inspected while playing: `HudRoot` (on each
+  UI root, `owner` = the HUD object), `HudFollow` and `HudUi<T>` are
+  reflected, and `editor.find` with a component (or `all: true`, like the
+  Hierarchy's All) includes entities without a Transform.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

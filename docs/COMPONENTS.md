@@ -284,6 +284,12 @@ Hiding the entity (`Visibility::Hidden`, or `this.visible = false` in a script)
 hides the element. The shared placement lives in `crates/gameplay/src/hud/mod.rs`
 (`HudElement` trait); each kind only builds its own content node.
 
+While playing, each element is a bevy_ui node named "<object> (HUD)" with a
+`HudRoot` whose `owner` is the HUD object (the object gets a `HudUi<T>`
+naming its root). UI nodes have no Transform: the Hierarchy lists them with
+its All toggle, `editor.find {component: "HudRoot"}` or `{all: true}`
+finds them.
+
 ### HudText — `editor_gameplay::hud::HudText`
 Text on the screen: score, title, hints, a name plate.
 

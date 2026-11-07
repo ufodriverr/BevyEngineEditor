@@ -197,10 +197,14 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.find",
-        help: "Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name}].",
+        help: "Find scene entities by name substring (case-insensitive) and/or by component type. Returns [{id, name, \
+               path}]. Without a component, only objects with a Transform (what the Hierarchy shows) unless all is true; \
+               with one, any entity that has it (e.g. component 'HudRoot' while playing lists the HUD's UI nodes, whose \
+               HudRoot.owner is the HUD object).",
         params_schema: schema!({
             "name": string!("Case-insensitive substring of the entity name."),
             "component": string!("Only entities with this component (short name like 'PointLight' or full type path)."),
+            "all": boolean!("Also entities without a Transform: UI nodes and other non-spatial entities (the Hierarchy's All toggle)."),
             "limit": integer!("Maximum results (default 100)."),
         }),
         mutates: false,

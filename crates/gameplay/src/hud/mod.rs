@@ -58,7 +58,7 @@ impl HudAnchor {
 }
 
 /// A kind of HUD element: its placement fields and its content node.
-pub trait HudElement: Component<Mutability = Mutable> + Sized {
+pub trait HudElement: Component<Mutability = Mutable> + TypePath + Sized {
     fn anchor(&self) -> HudAnchor;
     /// Anchored: pixels from the anchored screen edges. Following: pixels
     /// from the followed object's point on screen (x right, y up).
@@ -74,26 +74,34 @@ pub trait HudElement: Component<Mutability = Mutable> + Sized {
 }
 
 /// Runtime: the UI entities showing a HUD element of kind `T` (despawned
-/// with the component).
-#[derive(Component, Debug)]
+/// with the component). Reflected so `editor.entity` on a HUD object names
+/// its UI root.
+#[derive(Component, Debug, Reflect)]
+#[reflect(Component)]
 pub struct HudUi<T: HudElement> {
     pub root: Entity,
     pub content: Entity,
     pub camera: Entity,
+    #[reflect(ignore)]
     _kind: PhantomData<fn() -> T>,
 }
 
 /// The UI of a [`HudText`] (the name it had before bars and images).
 pub type HudTextUi = HudUi<HudText>;
 
-/// Runtime marker on the UI root node of a HUD element.
-#[derive(Component, Clone, Copy, Debug)]
+/// Runtime marker on the UI root node of a HUD element: `owner` is the object
+/// with the HudText / HudBar / HudImage (`editor.find {component: "HudRoot"}`
+/// lists them while playing).
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component)]
 pub struct HudRoot {
     pub owner: Entity,
 }
 
-/// Runtime: a HUD root that follows a world object by name.
-#[derive(Component, Clone, Debug)]
+/// Runtime: a HUD root that follows a world object (`found` is the one it
+/// resolved `target` to).
+#[derive(Component, Clone, Debug, Reflect)]
+#[reflect(Component)]
 pub struct HudFollow {
     pub target: String,
     pub offset: Vec2,
@@ -101,6 +109,7 @@ pub struct HudFollow {
 }
 
 pub(crate) fn build(app: &mut App) {
+    app.register_type::<HudRoot>().register_type::<HudFollow>();
     add_kind::<HudText>(app);
     add_kind::<HudBar>(app);
     add_kind::<HudImage>(app);
@@ -116,7 +125,8 @@ pub(crate) fn build(app: &mut App) {
 }
 
 fn add_kind<T: HudElement>(app: &mut App) {
-    app.add_observer(despawn_hud_ui::<T>)
+    app.register_type::<HudUi<T>>()
+        .add_observer(despawn_hud_ui::<T>)
         .add_systems(
             Update,
             (spawn_hud::<T>, update_hud::<T>)
