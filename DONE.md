@@ -555,6 +555,11 @@ tests (`cargo test --workspace`) and the API smoke test
     Active"; the code name on hover): bevy-inspector-egui 0.37.0 vendored
     with that one patch (vendor/bevy-inspector-egui/VENDORED.md,
     [patch.crates-io]). UI objects get no 3D selection outline.
+  - UI Input Field (GameObject > UI > Input Field, ui/input.rs) on Bevy's
+    EditableText: placeholder, character limit, content types (integer,
+    decimal, alphanumeric filters), on_value_changed / on_end_edit lists
+    and script hooks; typed text flows back on EditableTextGeneration
+    changes, end edit on FocusLost. Checked live (typing, filter, Stop).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

@@ -49,18 +49,21 @@ fn ui_events_to_scripts(
     use editor_game_ui::{UiEvent, UiValue};
     // Functions the controls' event lists name (On Click, On Value Changed).
     for c in listed.read() {
-        let args = match c.value {
+        let args = match &c.value {
             Some(UiValue::Bool(b)) => vec![serde_json::json!(b)],
             Some(UiValue::Number(n)) => vec![serde_json::json!(n)],
+            Some(UiValue::Text(t)) => vec![serde_json::json!(t)],
             None => vec![],
         };
         calls.write(editor_scripting::ScriptCall { entity: c.entity, function: c.function.clone(), args });
     }
     for ev in events.read() {
-        let (entity, function, args) = match *ev {
-            UiEvent::Clicked { entity } => (entity, "on_click", vec![]),
-            UiEvent::Toggled { entity, is_on } => (entity, "on_value_changed", vec![serde_json::json!(is_on)]),
-            UiEvent::ValueChanged { entity, value } => (entity, "on_value_changed", vec![serde_json::json!(value)]),
+        let (entity, function, args) = match ev {
+            UiEvent::Clicked { entity } => (*entity, "on_click", vec![]),
+            UiEvent::Toggled { entity, is_on } => (*entity, "on_value_changed", vec![serde_json::json!(is_on)]),
+            UiEvent::ValueChanged { entity, value } => (*entity, "on_value_changed", vec![serde_json::json!(value)]),
+            UiEvent::TextChanged { entity, text } => (*entity, "on_value_changed", vec![serde_json::json!(text)]),
+            UiEvent::EndEdit { entity, text } => (*entity, "on_end_edit", vec![serde_json::json!(text)]),
         };
         calls.write(editor_scripting::ScriptCall { entity, function: function.into(), args });
     }

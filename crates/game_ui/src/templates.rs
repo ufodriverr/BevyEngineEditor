@@ -7,10 +7,11 @@ use editor_runtime::create_menu::{CreateMenuAppExt, CreateMenuItem};
 use crate::canvas::UiCanvas;
 use crate::controls::{UiButton, UiSlider, UiToggle};
 use crate::graphic::{UiImage, UiText};
+use crate::input::UiInputField;
 use crate::rect::{RectTransform, UiAlignment};
 
 pub(crate) fn build(app: &mut App) {
-    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 7] = [
+    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 8] = [
         ("Canvas", "ui_canvas", |w, _| spawn_canvas(w)),
         ("Panel", "ui_panel", panel),
         ("Image", "ui_image", image),
@@ -18,6 +19,7 @@ pub(crate) fn build(app: &mut App) {
         ("Button", "ui_button", button),
         ("Toggle", "ui_toggle", toggle),
         ("Slider", "ui_slider", slider),
+        ("Input Field", "ui_input_field", input_field),
     ];
     for (label, kind, spawn) in items {
         app.add_create_menu_item(CreateMenuItem { menu: "UI", label, kind, spawn });
@@ -168,6 +170,16 @@ fn slider(world: &mut World, context: Option<Entity>) -> Entity {
         ),
     );
     root
+}
+
+fn input_field(world: &mut World, context: Option<Entity>) -> Entity {
+    let parent = ui_parent(world, context);
+    object(
+        world,
+        "Input Field",
+        Some(parent),
+        (RectTransform::at(Vec2::splat(0.5), Vec2::new(480.0, 72.0)), UiImage::default(), UiInputField::default()),
+    )
 }
 
 #[cfg(test)]

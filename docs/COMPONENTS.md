@@ -348,8 +348,8 @@ code: `crates/game_ui`). A root object with a **UiCanvas**, and under it
 objects with a **RectTransform** plus what they show or do. They are
 ordinary scene objects (Hierarchy, undo, prefabs, the API) and show in the
 Game view while editing too; controls react only while playing.
-GameObject ▸ UI ▸ Canvas / Panel / Image / Text / Button / Toggle / Slider
-(`editor.spawn` kinds `ui_canvas` … `ui_slider`) makes ready-made ones, a
+GameObject ▸ UI ▸ Canvas / Panel / Image / Text / Button / Toggle / Slider /
+Input Field (`editor.spawn` kinds `ui_canvas` … `ui_input_field`) makes ready-made ones, a
 Canvas first when there is none. `editor.ui_layout` lists every UI object's
 rectangle on screen.
 
@@ -369,6 +369,7 @@ Values are whole canvas pixels; one undo step per drag.
 | `UiButton` | Button | `interactable`, `normal` / `highlighted` / `pressed` / `disabled_color` tint the object's UiImage. A click while playing calls the object's script `on_click()` and runs `on_click`, a list of actions (below). |
 | `UiToggle` | Toggle | `is_on`, `interactable`, `checkmark` (name of the child shown while on). A click flips it, calls `on_value_changed(is_on)` and runs the `on_value_changed` list. |
 | `UiSlider` | Slider | `min`, `max`, `value`, `whole_numbers`, `interactable`, `fill` / `handle` (names of the children that follow the value). Dragging calls `on_value_changed(value)` and runs the `on_value_changed` list. |
+| `UiInputField` | Input Field | `text`, `placeholder` (grey while empty), `character_limit` (0 = none), `content_type` (Standard, IntegerNumber, DecimalNumber, Alphanumeric), `font_size`, `text_color`, `placeholder_color`, `interactable`; on Bevy's `EditableText` (selection, clipboard, IME). Typing while playing sets `text`, calls `on_value_changed(text)` and runs the `on_value_changed` list; leaving the field calls `on_end_edit(text)` and runs `on_end_edit`. |
 | `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | `kind`, `padding`, `spacing`, `child_alignment`, `child_force_expand`, `cell_size` and `columns` (grid). The children's anchors are then unused; `size_delta` is their size. |
 
 Event lists (Unity's On Click () / On Value Changed, no code needed): each
