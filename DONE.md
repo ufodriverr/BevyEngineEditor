@@ -529,6 +529,14 @@ tests (`cargo test --workspace`) and the API smoke test
     as the perspective view at the pivot, so zoom and frame still work),
     Shift+click the centre for a free view, right-click lists the views;
     kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - The editor knows which files changed: one OS watch on the project folder
+    (`file_watch.rs`, notify-debouncer-full as Bevy builds it) replaces the
+    Assets panel's 2 s folder re-read, scene_watch's twice-a-second check and
+    the window-focus re-read; changes wait during Play and Stop re-reads them.
+    Checked live: project.ron adopted in 0.25-0.5 s, the Code tab reloads its
+    script, the Assets listing gains and drops a new file, the open scene
+    reloads from an edited file and back, a change during Play is adopted on
+    Stop.
   - Project Settings is a dock tab next to the Inspector (as the owner keeps
     Unity's), not a modal; no Save button: an edit applies when finished (a
     drag let go, a field left, a click), one with a problem stays with the

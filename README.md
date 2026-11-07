@@ -28,11 +28,13 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   Right, Front…), the centre or the label for Persp / Iso, Shift+click the
   centre for a free perspective view, right-click for the list of views.
   Right-click the Hierarchy to create objects (on a row: under it).
-* **Changes from other programs** – like Unity, the editor re-reads
-  `project.ron` and the file open in the Code tab when its window gets focus
-  back, and on Stop (not while playing); `editor.refresh` does it for an LLM
-  that wrote a file with its own tools. Assets reload through Bevy's file
-  watcher.
+* **Changes from other programs** – the editor watches the project folder
+  (the OS reports each change, no timers): an edited `project.ron` is adopted,
+  the open scene reloads (or asks first when it has unsaved edits), the Code
+  tab reloads its file and the Assets panel its listing, also for files an
+  LLM writes with its own tools. While playing they wait until Stop, like
+  Unity. Loaded assets reload through Bevy's own watcher; `editor.refresh`
+  re-reads everything by hand.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.

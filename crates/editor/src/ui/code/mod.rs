@@ -322,8 +322,16 @@ impl CodeState {
         Ok(())
     }
 
+    /// The file watcher saw `paths` change: check the open file if it is
+    /// among them (by name: paths reach the tab in more than one form).
+    pub fn files_changed(&mut self, paths: &[std::path::PathBuf]) {
+        if self.open.as_ref().is_some_and(|o| paths.iter().any(|p| p.file_name() == o.path.file_name())) {
+            self.check_disk();
+        }
+    }
+
     /// Reload the open file if it changed on disk (or flag it when it has
-    /// edits). Asked for when another program may have changed it (`refresh.rs`).
+    /// edits): the file watcher, Stop and `editor.refresh` ask for it.
     pub fn check_disk(&mut self) {
         let Some(o) = &mut self.open else { return };
         let m = mtime(&o.path);

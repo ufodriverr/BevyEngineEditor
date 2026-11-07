@@ -22,12 +22,13 @@ pub struct AssetBrowserState {
     /// Current folder, relative to the assets folder.
     pub current: PathBuf,
     pub search: String,
-    cache: Vec<FileEntry>,
-    cache_dir: Option<PathBuf>,
-    cache_time: f64,
-    /// Every file and folder under the assets folder, for a search.
-    tree: Vec<FileEntry>,
-    tree_time: Option<f64>,
+    /// The shown folder and its entries. Read when another folder is shown,
+    /// and after files changed ([`Self::invalidate`]: the file watcher, the
+    /// editor's own file operations, ⟳), not on a timer.
+    cache: Option<(PathBuf, Vec<FileEntry>)>,
+    /// Every file and folder under the assets folder, for a search (read on
+    /// the first search after a change).
+    tree: Option<Vec<FileEntry>>,
     pub new_folder_name: Option<String>,
     pub new_shader_name: Option<String>,
     pub new_script_name: Option<String>,
@@ -43,6 +44,12 @@ pub struct AssetBrowserState {
 }
 
 impl AssetBrowserState {
+    /// Files changed: read the folder (and a search's list) again.
+    pub fn invalidate(&mut self) {
+        self.cache = None;
+        self.tree = None;
+    }
+
     /// A new ping scrolls its file into view once.
     pub fn reset_ping_scroll(&mut self) {
         self.ping_scrolled = false;
@@ -126,10 +133,8 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     };
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let dir = assets_root.join(&s.assets.current);
-    if s.assets.cache_dir.as_ref() != Some(&dir) || now - s.assets.cache_time > 2.0 {
-        s.assets.cache = read_dir(&dir);
-        s.assets.cache_dir = Some(dir.clone());
-        s.assets.cache_time = now;
+    if s.assets.cache.as_ref().is_none_or(|(shown, _)| *shown != dir) {
+        s.assets.cache = Some((dir.clone(), read_dir(&dir)));
     }
     if s.assets.tile_size < 40.0 {
         s.assets.tile_size = 80.0;
@@ -142,7 +147,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         ui.menu_button("➕", |ui| create_menu(ui, s)).response.on_hover_text("Create a folder, script, material or shader here");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("⟳").on_hover_text("Refresh").clicked() {
-                s.assets.cache_time = -10.0;
+                s.assets.invalidate();
             }
             if ui.button("📂").on_hover_text("Show in file manager").clicked() {
                 crate::project_ops::open_in_file_manager(&dir);
@@ -171,7 +176,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     });
     if let Some((name, _)) = prompt_row(ui, "New folder:", &mut s.assets.new_folder_name, &[("Create", "")]) {
         let _ = std::fs::create_dir_all(dir.join(name.trim()));
-        s.assets.cache_time = -10.0;
+        s.assets.invalidate();
     }
     let create_shader = prompt_row(
         ui,
@@ -185,7 +190,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if let Some((name, button)) = create_shader {
         let dir2 = dir.clone();
         s.queue(move |w| crate::project_ops::new_shader_file(w, &dir2, &name, button == 1));
-        s.assets.cache_time = -10.0;
+        s.assets.invalidate();
     }
     let create_script = prompt_row(ui, "New script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
     let create_material = prompt_row(ui, "New material:", &mut s.assets.new_material_name, &[("Create", "")]).map(|(n, _)| n);
@@ -199,14 +204,14 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel);
             }
         });
-        s.assets.cache_time = -10.0;
+        s.assets.invalidate();
     }
     if let Some(name) = create_script {
         let dir2 = dir.clone();
         s.queue(move |w| {
             crate::project_ops::new_script_file(w, &dir2, &name);
         });
-        s.assets.cache_time = -10.0;
+        s.assets.invalidate();
     }
     ui.separator();
 
@@ -214,13 +219,13 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     // lists its results with their folders, without thumbnails.
     let search = s.assets.search.to_lowercase();
     let searching = !search.trim().is_empty();
-    if searching && s.assets.tree_time.is_none_or(|t| now - t > 2.0) {
-        s.assets.tree = read_tree(&assets_root);
-        s.assets.tree_time = Some(now);
+    if searching && s.assets.tree.is_none() {
+        s.assets.tree = Some(read_tree(&assets_root));
     } else if !searching {
-        s.assets.tree_time = None;
+        s.assets.tree = None;
     }
-    let source = if searching { &s.assets.tree } else { &s.assets.cache };
+    let source: &[FileEntry] =
+        if searching { s.assets.tree.as_deref().unwrap_or_default() } else { s.assets.cache.as_ref().map_or(&[], |(_, v)| v.as_slice()) };
     let entries: Vec<FileEntry> = source
         .iter()
         .filter(|e| search.is_empty() || e.name.to_lowercase().contains(search.trim()))

@@ -252,9 +252,14 @@ pub enum UiRequest {
     PlayStarted,
     /// Play stopped (`playmode::stop`): undo Maximize On Play, show the Scene view.
     PlayStopped,
-    /// Another program may have changed files (`refresh.rs`): the Code tab
-    /// reloads its open file if it changed on disk.
-    RecheckOpenFile,
+    /// Files changed on disk (`file_watch.rs`): the Code tab's open file and
+    /// the Assets panel's listing are read again when they are among them.
+    FilesChanged(Vec<PathBuf>),
+    /// Read the Code tab's file and the Assets listing again (Stop,
+    /// `editor.refresh`).
+    Recheck,
+    /// The open scene's file changed while it has unsaved edits: ask.
+    SceneChangedOnDisk(PathBuf),
 }
 
 /// Ask the UI for something (does nothing without the UI, e.g. in tests).
@@ -372,7 +377,15 @@ pub fn editor_ui_system(world: &mut World) {
                         }
                         ui_state.open_tab(EditorTab::Scene);
                     }
-                    UiRequest::RecheckOpenFile => ui_state.code.check_disk(),
+                    UiRequest::FilesChanged(paths) => {
+                        ui_state.code.files_changed(&paths);
+                        ui_state.assets.invalidate();
+                    }
+                    UiRequest::Recheck => {
+                        ui_state.code.check_disk();
+                        ui_state.assets.invalidate();
+                    }
+                    UiRequest::SceneChangedOnDisk(path) => ui_state.dialog = Dialog::SceneChangedOnDisk { path },
                 }
             }
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {

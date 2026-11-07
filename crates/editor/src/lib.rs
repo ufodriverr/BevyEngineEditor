@@ -28,6 +28,7 @@ pub mod prefab_ops;
 pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;
+pub mod file_watch;
 pub mod refresh;
 pub mod remote;
 pub mod remote_code;
@@ -238,7 +239,8 @@ impl Plugin for EditorPlugin {
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
             .init_schedule(game_screen::EditorUpdate)
-            .add_systems(game_screen::EditorUpdate, (session::track_window, refresh::refresh_on_focus))
+            .add_systems(Startup, file_watch::setup)
+            .add_systems(game_screen::EditorUpdate, (session::track_window, file_watch::dispatch))
             .init_resource::<code_errors::CodeErrors>()
             .add_systems(game_screen::EditorUpdate, code_errors::collect)
             .insert_resource(render_errors::handler());
@@ -328,7 +330,7 @@ impl Plugin for EditorPlugin {
                 project_ops::apply_pending_frame_scene,
                 session::save_session,
                 (system_profiler::collect_system_times, system_profiler::full_speed_while_profiling).chain(),
-                scene_watch::watch_scene_file.run_if(|s: Res<EditorState>| s.mode.is_standalone()),
+                scene_watch::apply_pending.run_if(scene_watch::is_pending),
             ),
         )
         .add_systems(First, ui::world_panels::capture_schedules)

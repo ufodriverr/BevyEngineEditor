@@ -176,8 +176,6 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Editing);
     world.resource_mut::<EditorState>().view = ViewMode::Scene;
     crate::ui::request(world, crate::ui::UiRequest::PlayStopped);
-    // Files other programs changed while the game ran (no refresh while playing).
-    crate::refresh::refresh(world);
     world.resource_mut::<EditorState>().game_focus = false;
     if let Some(snapshot) = snapshot {
         let map = crate::history::restore(world, &snapshot.text())?;
@@ -220,6 +218,8 @@ pub fn stop(world: &mut World) -> Result<(), String> {
             crate::history::rebase(world);
         }
     }
+    // Files other programs changed while the game ran (held until now).
+    crate::refresh::refresh(world);
     set_status(world, status);
     Ok(())
 }

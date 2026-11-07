@@ -751,9 +751,10 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.refresh",
         help: "Re-read files changed outside the editor, like Unity's Assets > Refresh: project.ron (its changes \
-               are adopted) and the file open in the Code tab. The editor does it by itself when its window gets \
-               focus back and on Stop; call it after writing such a file with your own tools. (Assets that Bevy \
-               loads reload by themselves.) Returns {project_settings_changed}.",
+               are adopted), the open scene's file, the file open in the Code tab and the Assets listing. The \
+               editor watches the project folder itself (the OS reports changes, also files you write with your \
+               own tools; held while playing and read on Stop), so this is a fallback, e.g. for a folder the OS \
+               doesn't report. Returns {project_settings_changed}.",
         params_schema: schema!(),
         mutates: false,
     },

@@ -2971,6 +2971,7 @@ dependencies = [
  "egui_dock",
  "ignore",
  "image",
+ "notify-debouncer-full",
  "ron",
  "serde",
  "serde_json",
