@@ -34,6 +34,7 @@ The game logic (about 700 lines) is unchanged. Two small binaries:
 | Still nothing: bevy_ui's `Interaction` reads the `Window` component's cursor position, which only winit sets | while synthetic input is in use the window's cursor is the synthetic pointer for the frame: set after Bevy reads input, with change detection bypassed, and the OS value put back in PostUpdate, before bevy_winit compares the window with its cache (a change there would move the real cursor). The real cursor stayed put across every test |
 | After Stop and a second Play the Bevy logo stayed over the menu: the splash screen, built at start-up, came back without its `DespawnOnExit(GameState::Splash)` (an engine type over the game's state, never registered for reflection, so the Play backup skipped it) | Bevy's state-scoped markers (`DespawnOnExit`, `DisableOnEnter`, `EnableWhen`…) over a game's state type are game data, like `State<S>` |
 | Then the splash came back as an empty node: Bevy's despawn-on-exit system queries with `Allow<Disabled>`, so it despawned the editor's disabled backup of the splash too | the Play backups' `PlayBackup` marker is a disabling component of its own, registered when the editor plugin is built (queries take the default filters when first used), so only the editor's backup code sees them |
+| The Hierarchy showed only the camera: the menu screens have no `Transform`, and only the All toggle listed other entities | bevy_ui nodes are scene objects in the Hierarchy, `editor.tree` and `editor.find` (one rule, `ops::is_scene_object`), listed after the 3D / 2D objects, like Unity's Canvas objects |
 
 Checked through the API with synthetic input only, three rounds of: Play →
 the splash for a second → the menu (without the splash) → Settings → Display
@@ -45,7 +46,5 @@ returns to the menu after five seconds.
 
 ## Still to do
 
-- The UI screens have no `Transform`, so the Hierarchy lists them with its
-  All toggle only (`editor.find {component: "OnSplashScreen"}` finds them).
 - The sound settings screen was not clicked through (same code path as
   display quality).

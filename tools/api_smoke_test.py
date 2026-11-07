@@ -1124,8 +1124,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             if roots:
                 owner = (comp(entity(roots[0]["id"]), "HudRoot") or {}).get("value", {}).get("owner")
                 ok("find", owner == obj, f"HudRoot.owner is the HUD object ({owner} vs {obj})")
-            names = [r["name"] for r in call("find", {"name": "SmokeHud", "all": True})]
-            ok("find", len(names) > 1 and len(call("find", {"name": "SmokeHud"})) == 1, f"all includes UI nodes: {names}")
+            names = [r["name"] for r in call("find", {"name": "SmokeHud"})]
+            ok("find", "SmokeHud (HUD)" in names, f"UI nodes are scene objects (Hierarchy, find): {names}")
         finally:
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")

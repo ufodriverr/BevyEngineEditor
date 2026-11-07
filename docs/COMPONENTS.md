@@ -286,9 +286,9 @@ hides the element. The shared placement lives in `crates/gameplay/src/hud/mod.rs
 
 While playing, each element is a bevy_ui node named "<object> (HUD)" with a
 `HudRoot` whose `owner` is the HUD object (the object gets a `HudUi<T>`
-naming its root). UI nodes have no Transform: the Hierarchy lists them with
-its All toggle, `editor.find {component: "HudRoot"}` or `{all: true}`
-finds them.
+naming its root). The Hierarchy lists these UI roots after the scene
+objects (like any bevy_ui node, see below), and `editor.find {component:
+"HudRoot"}` finds them.
 
 ### HudText — `editor_gameplay::hud::HudText`
 Text on the screen: score, title, hints, a name plate.

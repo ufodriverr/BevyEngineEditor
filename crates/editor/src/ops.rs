@@ -12,6 +12,14 @@ use editor_runtime::*;
 use crate::camera::EditorCamera;
 use crate::state::{EditorState, Selection};
 
+/// What the Hierarchy lists by default, and the API's scene listings
+/// (`editor.tree`, `editor.find`): objects with a `Transform`, and bevy_ui
+/// nodes (a game's menus and HUD, like Unity's Canvas objects). Other
+/// entities (observers, windows, bookkeeping) show with "All".
+pub fn is_scene_object(er: &bevy::ecs::world::EntityRef) -> bool {
+    er.contains::<Transform>() || er.contains::<Node>()
+}
+
 /// What to create.
 #[derive(Clone, Debug)]
 pub enum SpawnKind {

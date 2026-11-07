@@ -65,11 +65,15 @@ pub fn m_scene_tree(world: &mut World, params: Option<Value>) -> Result<Value, S
     let all = p_bool(&params, "all").unwrap_or(false);
     let max = p(&params, "max_entities").and_then(|v| v.as_u64()).unwrap_or(1000).max(1) as usize;
     let components = p_bool(&params, "components").unwrap_or(false);
-    let mut q = world.query_filtered::<(Entity, Option<&ChildOf>, Has<Transform>, Has<EditorOnly>, Has<Observer>), Without<IsResource>>();
-    let rows: Vec<(Entity, Option<Entity>)> = q
-        .iter(world)
-        .filter(|(_, _, t, ed, obs)| if all { !*obs } else { *t && !*ed })
-        .map(|(e, c, _, _, _)| (e, c.map(|c| c.parent())))
+    let mut q = world.query_filtered::<(Entity, Option<&ChildOf>, Has<EditorOnly>, Has<Observer>), Without<IsResource>>();
+    let candidates: Vec<(Entity, Option<Entity>, bool, bool)> =
+        q.iter(world).map(|(e, c, ed, obs)| (e, c.map(|c| c.parent()), ed, obs)).collect();
+    let rows: Vec<(Entity, Option<Entity>)> = candidates
+        .into_iter()
+        .filter(|(e, _, ed, obs)| {
+            if all { !*obs } else { !*ed && world.get_entity(*e).is_ok_and(|er| crate::ops::is_scene_object(&er)) }
+        })
+        .map(|(e, c, _, _)| (e, c))
         .collect();
     let set: HashSet<Entity> = rows.iter().map(|r| r.0).collect();
     let mut roots: Vec<Entity> =
@@ -119,16 +123,17 @@ pub fn m_find(world: &mut World, params: Option<Value>) -> Result<Value, String>
         Some(c) => Some(component_id_for(world, &c)?),
         None => None,
     };
-    // Scene objects by default; entities without a Transform (UI nodes, the
-    // HUD's generated UI…) when asked for (`all`, or a component to match),
-    // like the Hierarchy's All toggle.
-    let spatial_only = world.resource::<EditorState>().mode.is_standalone()
+    // Scene objects by default (what the Hierarchy lists: objects with a
+    // Transform and UI nodes); every entity when asked for (`all`, or a
+    // component to match), like the Hierarchy's All toggle.
+    let scene_only = world.resource::<EditorState>().mode.is_standalone()
         && component.is_none()
         && !p_bool(&params, "all").unwrap_or(false);
-    let mut q = world.query_filtered::<(Entity, Option<&Name>, Has<Transform>), (Without<EditorOnly>, Without<IsResource>, Without<Observer>)>();
+    let mut q = world.query_filtered::<(Entity, Option<&Name>), (Without<EditorOnly>, Without<IsResource>, Without<Observer>)>();
     let mut hits: Vec<Entity> = q
         .iter(world)
-        .filter(|(_, _, t)| !spatial_only || *t)
+        .map(|(e, n)| (e, n, world.get_entity(e).is_ok_and(|er| crate::ops::is_scene_object(&er))))
+        .filter(|(_, _, scene)| !scene_only || *scene)
         .filter(|(_, n, _)| match &name {
             Some(f) => n.is_some_and(|n| n.as_str().to_lowercase().contains(f)),
             None => true,

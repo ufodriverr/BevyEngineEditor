@@ -58,7 +58,7 @@ fn visible_entity(world: &World, e: Entity, show_all: bool) -> bool {
         // Skip noise: observers, one-shot systems (every BRP method is one), monitors.
         !(er.contains::<Observer>() || er.contains::<Monitor>() || er.contains::<SystemIdMarker>())
     } else {
-        er.contains::<Transform>()
+        ops::is_scene_object(&er)
     }
 }
 
@@ -83,7 +83,7 @@ fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
         .collect();
     roots.retain(|e| visible_entity(world, *e, show_all));
     // Scene objects (with a Transform) first, in the scene's root order; then
-    // named entities, then the rest.
+    // UI roots, named entities, the rest.
     let order: bevy::ecs::entity::EntityHashMap<usize> = world
         .get_resource::<editor_runtime::scene::RootOrder>()
         .map(|o| o.0.iter().enumerate().map(|(i, e)| (*e, i)).collect())
@@ -92,10 +92,12 @@ fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
         let er = world.entity(*e);
         let rank = if er.contains::<Transform>() {
             0
-        } else if er.contains::<Name>() {
+        } else if er.contains::<Node>() {
             1
-        } else {
+        } else if er.contains::<Name>() {
             2
+        } else {
+            3
         };
         (rank, order.get(e).copied().unwrap_or(usize::MAX), e.index())
     });
