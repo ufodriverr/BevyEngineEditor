@@ -316,6 +316,9 @@ tests (`cargo test --workspace`) and the API smoke test
   game data now); and Bevy's despawn-on-exit (which allows `Disabled`)
   despawned the editor's Play backups (`PlayBackup` is a disabling
   component of its own).
+- A game's bevy_ui nodes (menus, HUD) are Hierarchy rows like Unity's
+  Canvas objects, not only under All; `editor.tree` and `editor.find` use
+  the same rule (`ops::is_scene_object`: a Transform or a UI `Node`).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

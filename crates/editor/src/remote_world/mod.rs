@@ -62,11 +62,11 @@ fn is_noise(world: &World, e: Entity) -> bool {
     world.get_entity(e).map_or(true, |er| er.contains::<IsResource>() || er.contains::<Observer>())
 }
 
-/// Scene entity = has a Transform, is not editor-only (what the hierarchy shows by default).
+/// Scene entity = what the Hierarchy shows by default ([`crate::ops::is_scene_object`]), not editor-only.
 fn is_scene_entity(world: &World, e: Entity) -> bool {
-    world
-        .get_entity(e)
-        .is_ok_and(|er| er.contains::<Transform>() && !er.contains::<EditorOnly>() && !er.contains::<IsResource>())
+    world.get_entity(e).is_ok_and(|er| {
+        crate::ops::is_scene_object(&er) && !er.contains::<EditorOnly>() && !er.contains::<IsResource>()
+    })
 }
 
 fn component_short_names(world: &World, e: Entity) -> Vec<String> {
