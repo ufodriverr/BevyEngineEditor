@@ -19,6 +19,7 @@ pub mod named_fields;
 pub mod play;
 pub mod prefab_overrides;
 pub mod project;
+pub mod reflect_json;
 pub mod scene;
 pub mod scene_switch;
 pub mod script_api;

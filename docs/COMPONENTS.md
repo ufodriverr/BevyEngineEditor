@@ -247,22 +247,54 @@ puts the model back in its rest pose. Sample: `models/windmill.glb` (clip `Spin`
 
 ## UI
 
+HUD elements are drawn with Bevy UI over the game camera's view (inside the Game
+view in the editor, the whole window in a built game) while the game plays. All
+three share these placement fields:
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `anchor` | `TopLeft` | `TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`, `BottomCenter`, `BottomRight`. |
+| `offset` | (16, 16) | Anchored: pixels from the anchored edges. Following: pixels from the object's point on screen (x right, y up). |
+| `camera` | "" | Name of the game camera to draw on; empty = primary. |
+| `follow` | "" | Name of a world object to follow: the element is centred on its point on screen (name plates, health bars over heads, markers). Hidden while the object is missing or behind the camera. Empty = anchored. |
+
+Hiding the entity (`Visibility::Hidden`, or `this.visible = false` in a script)
+hides the element. The shared placement lives in `crates/gameplay/src/hud/mod.rs`
+(`HudElement` trait); each kind only builds its own content node.
+
 ### HudText — `editor_gameplay::hud::HudText`
-Screen-space text drawn with Bevy UI over the game camera's view (inside the Game
-view in the editor, the whole window in a built game). Visible while playing.
+Text on the screen: score, title, hints, a name plate.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `text` | "Text" | The text (`\n` for new lines). |
 | `font_size` | 24 | Logical pixels. |
 | `color` | white | |
-| `anchor` | `TopLeft` | `TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`, `BottomCenter`, `BottomRight`. |
-| `offset` | (16, 16) | Pixels from the anchored edges. |
 | `shadow` | true | Drop shadow. |
-| `camera` | "" | Name of the game camera to draw on; empty = primary. |
 
-Hiding the entity (`Visibility::Hidden`, or `this.visible = false` in a script)
-hides the text. Scripts change it with `set_text("Name", text)`.
+Scripts change it with `set_text("Name", text)`.
+
+### HudBar — `editor_gameplay::hud::HudBar`
+A bar on the screen: health, stamina, progress, loading.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `value` | 1 | How full, 0..1 (filled from the left). |
+| `size` | (200, 16) | Logical pixels. |
+| `fill` | red | |
+| `background` | black, 60 % | |
+
+Scripts change it with `set_bar("Name", hp / max_hp)`. A health bar over an
+enemy: `follow: "Goblin"`, `offset: (0, 40)`, `size: (80, 8)`.
+
+### HudImage — `editor_gameplay::hud::HudImage`
+An image on the screen: icon, crosshair, portrait, key prompt.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `image` | "" | Asset path (`ui/heart.png`). Empty = a plain rectangle of `color`. |
+| `size` | (64, 64) | Logical pixels; (0, 0) = the image's own size. |
+| `color` | white | Tint. |
 
 ## Effects
 
@@ -319,6 +351,7 @@ Scripts send events that these components react to:
 | Script call | Effect |
 |-------------|--------|
 | `set_text("Score", "Coins: 3")` | Sets the `HudText` of the entity named `Score`. |
+| `set_bar("HpBar", 0.5)` | Sets how full the `HudBar` of the entity named `HpBar` is (0..1). |
 | `play_sound("audio/coin.ogg")` / `emit("play_sound", #{ path: "audio/coin.ogg", volume: 0.5 })` | One-shot sound. |
 | `emit("play_audio", "Name")` / `emit("stop_audio", "Name")` | (Re)start / stop an `AudioSource3d`. |
 | `emit("play_animation", "Name")` / `emit("play_animation", #{ target: "Name", clip: "Spin" })` / `emit("stop_animation", "Name")` | Control a `ModelAnimation`. |

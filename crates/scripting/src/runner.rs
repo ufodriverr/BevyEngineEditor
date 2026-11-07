@@ -309,9 +309,9 @@ pub fn run_scripts(world: &mut World) {
         }
         #[cfg(feature = "physics")]
         physics::apply(world, &mut ctx, &spawned);
-        let ops: Vec<(Entity, components::ComponentOp)> = std::mem::take(&mut ctx.component_ops)
+        let ops: Vec<(Entity, components::ComponentOp, String)> = std::mem::take(&mut ctx.component_ops)
             .into_iter()
-            .filter_map(|(id, op)| spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)).map(|e| (e, op)))
+            .filter_map(|(id, op, at)| spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)).map(|e| (e, op, at)))
             .collect();
         let destroy = std::mem::take(&mut ctx.destroy);
         let events = std::mem::take(&mut ctx.events);

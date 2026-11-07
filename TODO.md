@@ -29,7 +29,18 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md). Done:
    `instantiate`, held keys, children / parent / `child(..)`, `global_set` /
    `global_get`, `mouse_delta` / `lock_cursor`, create_prefab `path`.
-   Left: HUD bars / images, world-space text, …
+   HUD bars / images and `follow` (world-space name plates), the typed
+   script `set()` merge with color shorthands, failed `set()` warnings with
+   script:line / object / component, Rhai notes in SCRIPTING.md. Left (see
+   the FEEDBACK files):
+   - `this.world_rotation` / world forward (rotation and `forward` are local);
+   - CharacterController3d moves a child by world-space deltas;
+   - enum errors and docs show struct-variant fields (ParticleEmitter shape);
+   - `editor.spawn` schema lists `kind: "prefab"`;
+   - prefab child order after create_prefab; instance root and prefab root
+     share one name (ambiguous `find`);
+   - `emit("burst")` by entity, not only by name;
+   - `editor.script_api` lists Rhai built-ins.
 
 Then the owner makes a game with the editor; their feedback comes first.
 

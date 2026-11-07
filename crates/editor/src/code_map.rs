@@ -80,6 +80,7 @@ pub struct MapScript {
 /// Script functions that act on the world: (fn, description, component it writes).
 const SCRIPT_ACTIONS: &[(&str, &str, Option<&str>)] = &[
     ("set_text", "sets text of", Some("HudText")),
+    ("set_bar", "sets bar", Some("HudBar")),
     ("emit", "emits", Some("ParticleEmitter")),
     ("play_sound", "plays", None),
     ("spawn", "spawns", None),

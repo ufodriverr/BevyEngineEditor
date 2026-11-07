@@ -125,7 +125,7 @@ A game's architecture at a glance, built from the index in ~40 ms (dmon: 125 sys
 - **Scripts:** every `.rhai` file with the objects in the open scene that use it (click one to
   select it), its fns (callbacks in bold), the components it reads / writes (`get` / `has_component`
   / `set` / `add` / `remove("T")`, `this.position` / `rotation` / `scale` = Transform, `this.color` =
-  MaterialSpec, `set_text` = HudText, `emit` = ParticleEmitter), its `param(..)`s, what else it does
+  MaterialSpec, `set_text` = HudText, `set_bar` = HudBar, `emit` = ParticleEmitter), its `param(..)`s, what else it does
   (`plays "audio/coin.ogg"`, `spawns "cube"`, `finds "Sparkle"`, `destroys objects`) and the
   messages it sends (`"hello" to Ball`, `"game_over" to everyone`).
 - **Messages are linked:** each send shows where it is handled (`→ door.rhai:12`, the line of the
