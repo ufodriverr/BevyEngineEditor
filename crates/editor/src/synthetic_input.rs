@@ -77,6 +77,24 @@ pub fn cursor(synth: Option<&SyntheticInput>, now: f64, window: &Window) -> Opti
     synth.and_then(|s| s.pointer_override(now)).or_else(|| window.cursor_position())
 }
 
+/// [`cursor`] as a system parameter: the editor window's cursor in logical
+/// window pixels (what `Camera::viewport_to_world` takes).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct EditorCursor<'w, 's> {
+    windows: Query<'w, 's, &'static Window>,
+    primary: Query<'w, 's, Entity, With<PrimaryWindow>>,
+    editor_window: Res<'w, crate::EditorWindow>,
+    synth: Option<Res<'w, SyntheticInput>>,
+    time: Res<'w, Time<Real>>,
+}
+
+impl EditorCursor<'_, '_> {
+    pub fn position(&self) -> Option<Vec2> {
+        let window = self.editor_window.0.or_else(|| self.primary.iter().next())?;
+        cursor(self.synth.as_deref(), self.time.elapsed_secs_f64(), self.windows.get(window).ok()?)
+    }
+}
+
 /// A click: move there and press, then release (twice for a double click),
 /// with modifier keys held around it.
 pub fn click(at: Vec2, button: MouseButton, double: bool, modifiers: &[(KeyCode, Key)]) -> Vec<Frame> {

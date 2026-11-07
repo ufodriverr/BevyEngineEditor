@@ -180,6 +180,18 @@ tests (`cargo test --workspace`) and the API smoke test
   not scene data (no doubled models after Stop); Stop remaps entity ids in
   the game's reflected components and resources to re-created objects (no
   crash on the next Play) and rebases the undo history (no "modified").
+- 2D (found by porting Bevy's Breakout, games/breakout, PORTING.md): the
+  toolbar's 2D button turns the Scene view into Unity's 2D mode (the editor
+  camera entity becomes a `Camera2d`; drag pans, wheel zooms toward the
+  cursor, XY grid scaled to the zoom, X/Y move handles and Z rotation, F
+  frames the XY extent, the session remembers it); a scene whose cameras are
+  all 2D opens in it. Clicks pick sprites by their bounds (topmost z). A
+  game's `Camera2d` becomes a 2D game camera sized against the project's
+  window, so the Game view shows what the game's window would. Unnamed
+  objects are named after their most specific game component ("Brick", not
+  the "Collider" every brick and wall has). The Game view's play state and
+  focus hint moved into its bar, off the game's own UI.
+  `editor.camera` takes `two_d`, `center`, `height`.
 - Importer for Bevy games made outside the editor: attach the editor and
   call editor.import_project; the live world becomes an editor project (names,
   transforms, hierarchy, lights, cameras, environment; code-built meshes

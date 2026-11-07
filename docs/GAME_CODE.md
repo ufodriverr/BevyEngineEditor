@@ -109,10 +109,14 @@ this binary, the game's player binary, this build's profile). Then:
   are one object each, like an imported model: the Hierarchy names it after
   its file ("tile", "alien"), a click on any part selects it, and the parts
   Bevy builds from the file are not saved or restored as scene data.
-- **Its camera and UI.** A 3D camera the game spawns becomes a game camera:
-  it renders in the Game view (full window in the player) and the game's Bevy
-  UI goes to it, so the HUD lives inside the Game view and hides in the Scene
-  view.
+- **Its camera and UI.** A 2D or 3D camera the game spawns becomes a game
+  camera: it renders in the Game view (full window in the player) and the
+  game's Bevy UI goes to it, so the HUD lives inside the Game view and hides
+  in the Scene view. A 2D camera's size is measured against the project's
+  window (`project.ron`'s `window_width` / `window_height`): Bevy's one unit
+  per pixel shows the same area in the Game view as in the game's window, at
+  any Game view size. A game whose cameras are all 2D opens in the 2D Scene
+  view, where its sprites can be clicked, moved and framed.
 
 ## Porting checklist
 

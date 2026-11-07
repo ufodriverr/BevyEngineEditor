@@ -1,5 +1,7 @@
-//! Click-to-select in the viewport (ray cast against meshes) and drag-to-select
-//! (a rectangle; objects whose bounds centre falls inside it are selected).
+//! Click-to-select in the viewport (ray cast against meshes; in the 2D Scene
+//! view the topmost object whose bounds contain the point, so sprites can be
+//! picked) and drag-to-select (a rectangle; objects whose bounds centre falls
+//! inside it are selected).
 
 use bevy::camera::primitives::Aabb;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
@@ -23,12 +25,67 @@ pub struct PickRequest {
     pub additive: bool,
 }
 
+/// Objects with bounds, for picking in the 2D Scene view (not UI nodes).
+pub type Bounded<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static GlobalTransform, &'static Aabb, Option<&'static InheritedVisibility>),
+    (Without<EditorOnly>, Without<Node>),
+>;
+
+/// The topmost (highest z) visible object whose bounds contain the world
+/// point `p` (bounds tested in each object's own space, so rotated and
+/// scaled sprites pick exactly).
+pub fn pick_by_bounds(p: Vec2, bounded: &Bounded) -> Option<(Entity, Vec3)> {
+    let mut best: Option<(f32, Entity, Vec3)> = None;
+    for (e, gt, aabb, vis) in bounded {
+        if vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
+        let z = gt.translation().z;
+        let point = Vec3::new(p.x, p.y, z);
+        let local = gt.affine().inverse().transform_point3(point);
+        let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+        let inside = (local.x - c.x).abs() <= h.x && (local.y - c.y).abs() <= h.y;
+        if inside && best.is_none_or(|(bz, be, _)| (z, e.index()) > (bz, be.index())) {
+            best = Some((z, e, point));
+        }
+    }
+    best.map(|(_, e, point)| (e, point))
+}
+
+#[cfg(test)]
+#[test]
+fn bounds_pick_the_topmost_sprite() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    let aabb = Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5));
+    // A wide floor (scaled unit quad) under a small box; a rotated bar elsewhere.
+    let floor = world.spawn((GlobalTransform::from(Transform::from_scale(Vec3::new(100.0, 10.0, 1.0))), aabb)).id();
+    let top = world.spawn((GlobalTransform::from(Transform::from_xyz(5.0, 0.0, 1.0)), aabb)).id();
+    let bar = Transform::from_xyz(50.0, 50.0, 0.0)
+        .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+        .with_scale(Vec3::new(20.0, 2.0, 1.0));
+    let bar = world.spawn((GlobalTransform::from(bar), aabb)).id();
+    world.spawn((GlobalTransform::default(), aabb, InheritedVisibility::HIDDEN));
+    let pick = |world: &mut World, x: f32, y: f32| {
+        world.run_system_once(move |q: Bounded| pick_by_bounds(Vec2::new(x, y), &q).map(|(e, _)| e)).unwrap()
+    };
+    assert_eq!(pick(&mut world, 5.2, 0.1), Some(top), "higher z wins");
+    assert_eq!(pick(&mut world, -30.0, 2.0), Some(floor));
+    assert_eq!(pick(&mut world, 50.5, 58.0), Some(bar), "rotated: tall in world space");
+    assert_eq!(pick(&mut world, 58.0, 50.5), None, "rotated: narrow in world space");
+    assert_eq!(pick(&mut world, -30.0, 20.0), None);
+}
+
 /// Cast a ray from the scene camera through a window position; returns the hit
 /// entity (mapped to its selectable owner) and the hit point.
+#[allow(clippy::too_many_arguments)]
 pub fn pick_at(
     position: Vec2,
     cams: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     ray_cast: &mut MeshRayCast,
+    bounded: &Bounded,
     editor_only: &Query<(), With<EditorOnly>>,
     parents: &Query<&ChildOf>,
     models: &Query<(), InstanceRoots>,
@@ -36,6 +93,10 @@ pub fn pick_at(
 ) -> Option<(Entity, Vec3)> {
     let (camera, cam_t) = cams.iter().next()?;
     let ray = camera.viewport_to_world(cam_t, position).ok()?;
+    if state.scene_2d {
+        let (hit_entity, hit) = pick_by_bounds(ray.origin.truncate(), bounded)?;
+        return Some((selectable_owner(hit_entity, parents, models, state), hit));
+    }
     let filter = |e: Entity| !editor_only.contains(e);
     let settings = MeshRayCastSettings::default()
         .with_visibility(RayCastVisibility::VisibleInView)
@@ -52,17 +113,13 @@ pub fn pick_under_cursor(world: &mut World) -> Option<Entity> {
             |state: Res<EditorState>,
              cams: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
              mut ray_cast: MeshRayCast,
+             bounded: Bounded,
              editor_only: Query<(), With<EditorOnly>>,
              parents: Query<&ChildOf>,
              models: Query<(), InstanceRoots>,
-             windows: Query<&Window>,
-             primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
-             editor_window: Res<crate::EditorWindow>,
-             synth: Option<Res<crate::synthetic_input::SyntheticInput>>,
-             time: Res<Time<Real>>| {
-                let window = editor_window.0.or_else(|| primary.iter().next())?;
-                let pos = crate::synthetic_input::cursor(synth.as_deref(), time.elapsed_secs_f64(), windows.get(window).ok()?)?;
-                pick_at(pos, &cams, &mut ray_cast, &editor_only, &parents, &models, &state).map(|(e, _)| e)
+             cursor: crate::synthetic_input::EditorCursor| {
+                let pos = cursor.position()?;
+                pick_at(pos, &cams, &mut ray_cast, &bounded, &editor_only, &parents, &models, &state).map(|(e, _)| e)
             },
         )
         .ok()
@@ -100,29 +157,21 @@ pub fn process_pick(
     state: Res<EditorState>,
     cams: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     mut ray_cast: MeshRayCast,
+    bounded: Bounded,
     editor_only: Query<(), With<EditorOnly>>,
     parents: Query<&ChildOf>,
     models: Query<(), InstanceRoots>,
-    windows: Query<(Entity, &Window)>,
-    primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
-    editor_window: Res<crate::EditorWindow>,
-    synth: Option<Res<crate::synthetic_input::SyntheticInput>>,
-    time: Res<Time<Real>>,
+    cursor: crate::synthetic_input::EditorCursor,
 ) {
     if !request.requested {
         return;
     }
     request.requested = false;
-    let window = editor_window.0.or_else(|| primary.iter().next());
-    let now = time.elapsed_secs_f64();
-    let cursor = window
-        .and_then(|w| windows.get(w).ok())
-        .and_then(|(_, w)| crate::synthetic_input::cursor(synth.as_deref(), now, w));
-    let Some(pos) = request.position.take().or(cursor) else { return };
+    let Some(pos) = request.position.take().or_else(|| cursor.position()) else { return };
     if state.view != ViewMode::Scene {
         return;
     }
-    match pick_at(pos, &cams, &mut ray_cast, &editor_only, &parents, &models, &state) {
+    match pick_at(pos, &cams, &mut ray_cast, &bounded, &editor_only, &parents, &models, &state) {
         Some((e, _)) => {
             if request.additive {
                 selection.toggle(e);
@@ -161,9 +210,13 @@ pub fn select_in_rect(world: &mut World, sel: Rect, view: Rect, additive: bool) 
         Has<SpotLight>,
         Has<DirectionalLight>,
         Has<Camera3d>,
+        Has<Camera2d>,
+        Has<Sprite>,
+        Has<Mesh2d>,
     ), Without<EditorOnly>>();
     let mut hits: Vec<Entity> = Vec::new();
-    for (e, gt, aabb, vis, mesh, point, spot, dir, cam) in q.iter(world) {
+    for (e, gt, aabb, vis, mesh_3d, point, spot, dir, cam_3d, cam_2d, sprite, mesh_2d) in q.iter(world) {
+        let (mesh, cam) = (mesh_3d || sprite || mesh_2d, cam_3d || cam_2d);
         if !(mesh || point || spot || dir || cam) || vis.is_some_and(|v| !v.get()) {
             continue;
         }

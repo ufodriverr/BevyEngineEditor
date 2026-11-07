@@ -10,7 +10,7 @@ use editor_runtime::scene::SceneComponentRegistry;
 use editor_runtime::*;
 
 use crate::camera::EditorCamera;
-use crate::state::Selection;
+use crate::state::{EditorState, Selection};
 
 /// What to create.
 #[derive(Clone, Debug)]
@@ -77,9 +77,11 @@ pub fn unique_name(world: &mut World, base: &str) -> String {
 
 /// A good default spawn position: in front of the editor camera, on the ground plane if visible.
 pub fn default_spawn_position(world: &mut World) -> Vec3 {
+    let two_d = world.resource::<EditorState>().scene_2d;
     let mut q = world.query::<&EditorCamera>();
     let Some(cam) = q.iter(world).next() else { return Vec3::ZERO };
-    let pivot = cam.pivot;
+    // 2D: the middle of the view, at z = 0.
+    let pivot = if two_d { cam.view_2d.center.extend(0.0) } else { cam.pivot };
     // Snap the pivot to a 0.5 grid so new objects land on tidy coordinates.
     (pivot * 2.0).round() / 2.0
 }
@@ -345,8 +347,8 @@ pub fn remove_component(world: &mut World, e: Entity, type_id: TypeId) -> Result
     Ok(())
 }
 
-/// World-space bounding sphere of an entity and its descendants.
-pub fn world_bounds(world: &World, e: Entity) -> Option<(Vec3, f32)> {
+/// World-space bounding box (min, max) of an entity and its descendants.
+pub fn world_box(world: &World, e: Entity) -> Option<(Vec3, Vec3)> {
     let mut min = Vec3::splat(f32::MAX);
     let mut max = Vec3::splat(f32::MIN);
     let mut any = false;
@@ -388,33 +390,44 @@ pub fn world_bounds(world: &World, e: Entity) -> Option<(Vec3, f32)> {
             stack.extend(children.iter());
         }
     }
-    any.then(|| ((min + max) * 0.5, ((max - min) * 0.5).length()))
+    any.then_some((min, max))
 }
 
-/// Point the editor camera at the selection (or the given entities).
+/// World-space bounding sphere (centre, radius) of an entity and its descendants.
+pub fn world_bounds(world: &World, e: Entity) -> Option<(Vec3, f32)> {
+    world_box(world, e).map(|(min, max)| ((min + max) * 0.5, ((max - min) * 0.5).length()))
+}
+
+/// Point the editor camera at the selection (or the given entities): their
+/// bounding sphere in the 3D Scene view, their XY extent in the 2D one.
 pub fn frame_entities(world: &mut World, entities: &[Entity]) -> bool {
     let mut min = Vec3::splat(f32::MAX);
     let mut max = Vec3::splat(f32::MIN);
     let mut any = false;
     for &e in entities {
-        if let Some((c, r)) = world_bounds(world, e) {
-            min = min.min(c - Vec3::splat(r));
-            max = max.max(c + Vec3::splat(r));
+        if let Some((lo, hi)) = world_box(world, e) {
+            min = min.min(lo);
+            max = max.max(hi);
             any = true;
         }
     }
     if !any {
         return false;
     }
-    let center = (min + max) * 0.5;
-    let radius = ((max - min) * 0.5).length() / 3f32.sqrt();
+    let state = world.resource::<EditorState>();
+    let two_d = state.scene_2d;
+    let aspect = state.viewport_rect.map_or(16.0 / 9.0, |r| r.width() / r.height().max(1.0));
     let mut q = world.query::<(&mut EditorCamera, &Projection)>();
     if let Some((mut cam, proj)) = q.iter_mut(world).next() {
-        let fov = match proj {
-            Projection::Perspective(p) => p.fov,
-            _ => 1.0,
-        };
-        cam.frame(center, radius, fov);
+        if two_d {
+            cam.view_2d.frame(min.truncate(), max.truncate(), aspect);
+        } else {
+            let fov = match proj {
+                Projection::Perspective(p) => p.fov,
+                _ => 1.0,
+            };
+            cam.frame((min + max) * 0.5, ((max - min) * 0.5).length(), fov);
+        }
     }
     true
 }
@@ -436,14 +449,21 @@ pub fn entity_label(world: &World, e: Entity) -> String {
     let infos: Vec<_> = infos.collect();
     let names: Vec<String> = infos.iter().map(|i| i.name().to_string()).collect();
     // Prefer a component from the game's own crates, reflected ones first
-    // (marker/data types like `Enemy` beat plain helpers like `Health`).
+    // (marker/data types like `Enemy` beat plain helpers like `Health`), and
+    // of those the most specific: the one on the fewest objects (`Brick` over
+    // the `Collider` that every brick and wall has).
     let registry = world.resource::<AppTypeRegistry>().read();
     let game: Vec<_> = infos.iter().filter(|i| !is_engine_type(&i.name().to_string())).collect();
-    if let Some(g) = game
-        .iter()
-        .find(|i| i.type_id().is_some_and(|t| registry.contains(t)))
-        .or_else(|| game.first())
-    {
+    let archetypes = world.archetypes();
+    let users = |id: bevy::ecs::component::ComponentId| -> u32 {
+        archetypes
+            .component_index()
+            .get(&id)
+            .map_or(0, |a| a.keys().filter_map(|a| archetypes.get(*a)).map(|a| a.len()).sum())
+    };
+    let reflected: Vec<_> = game.iter().filter(|i| i.type_id().is_some_and(|t| registry.contains(t))).collect();
+    let pick = if reflected.is_empty() { game.iter().collect::<Vec<_>>() } else { reflected };
+    if let Some(g) = pick.into_iter().min_by_key(|i| users(i.id())) {
         return short_type_name(&g.name().to_string());
     }
     drop(registry);

@@ -97,19 +97,27 @@ pub fn update_grid(
     let Some(grid) = grid else { return };
     let cam = cams.single().ok();
     let visible = state.show_grid && !state.hidden && cam.is_some();
-    let distance = cam.map_or(10.0, |c| c.distance);
-    let index = if distance > 150.0 {
-        2
-    } else if distance > 40.0 {
-        1
+    // 2D: the unit grid turned onto the XY plane and scaled to the zoom.
+    let (grid_handle, center, rotation, scale) = if state.scene_2d {
+        let step = cam.map_or(1.0, |c| grid_step_2d(c.view_2d.height));
+        let center = cam.map_or(Vec2::ZERO, |c| (c.view_2d.center / step).round() * step);
+        (&grid.grids[0].1, center.extend(0.0), Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), step)
     } else {
-        0
+        let distance = cam.map_or(10.0, |c| c.distance);
+        let index = if distance > 150.0 {
+            2
+        } else if distance > 40.0 {
+            1
+        } else {
+            0
+        };
+        let (spacing, handle) = &grid.grids[index.min(grid.grids.len() - 1)];
+        let center = cam.map_or(Vec3::ZERO, |c| {
+            let snapped = (c.pivot / *spacing).round() * *spacing;
+            Vec3::new(snapped.x, 0.0, snapped.z)
+        });
+        (handle, center, Quat::IDENTITY, 1.0)
     };
-    let (spacing, grid_handle) = &grid.grids[index.min(grid.grids.len() - 1)];
-    let center = cam.map_or(Vec3::ZERO, |c| {
-        let snapped = (c.pivot / *spacing).round() * *spacing;
-        Vec3::new(snapped.x, 0.0, snapped.z)
-    });
     let targets = [
         (grid.grid_entity, if visible { grid_handle } else { &grid.empty }, center),
         (grid.axes_entity, if visible { &grid.axes } else { &grid.empty }, Vec3::ZERO),
@@ -119,10 +127,29 @@ pub fn update_grid(
         if gizmo.handle != *handle {
             gizmo.handle = handle.clone();
         }
-        if transform.translation != translation {
-            transform.translation = translation;
+        let want = Transform { translation, rotation, scale: Vec3::splat(scale) };
+        if *transform != want {
+            *transform = want;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn grid_steps_follow_the_zoom() {
+    assert_eq!(grid_step_2d(20.0), 1.0);
+    assert_eq!(grid_step_2d(30.0), 2.0);
+    assert_eq!(grid_step_2d(700.0), 50.0);
+    assert!((grid_step_2d(1.0) - 0.05).abs() < 1e-6);
+}
+
+/// Grid spacing for a 2D view `height` world units tall: 1, 2 or 5 × 10ⁿ,
+/// about 20 cells from top to bottom.
+fn grid_step_2d(height: f32) -> f32 {
+    let target = (height / 20.0).max(1e-4);
+    let pow = 10f32.powf(target.log10().floor());
+    // (A little slack: 5 × 0.01 is a hair under 0.05 in floats.)
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * pow).find(|s| *s >= target * 0.999).unwrap_or(10.0 * pow)
 }
 
 pub fn draw_selection(

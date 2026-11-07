@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 
 use bevy::asset::io::file::FileAssetReader;
-use bevy::camera::{Projection, ScalingMode};
+use bevy::camera::Projection;
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
@@ -76,7 +76,7 @@ fn is_plumbing(type_path: &str) -> bool {
         "GlobalTransform", "InheritedVisibility", "ViewVisibility", "Aabb", "Children", "ChildOf",
         "VisibilityClass", "TransformTreeChanged", "Frustum", "CascadesFrusta", "CubemapFrusta",
         "VisibleEntities", "VisibleMeshEntities", "CubemapVisibleEntities", "CascadesVisibleEntities",
-        "Cascades", "CascadeShadowConfig", "Camera3d", "Camera", "Projection", "Mesh3d", "MeshMaterial3d",
+        "Cascades", "CascadeShadowConfig", "Camera3d", "Camera2d", "Camera", "Projection", "Mesh3d", "MeshMaterial3d",
         "Name", "Transform", "Visibility", "WorldAssetRoot", "WorldInstance", "RenderEntity", "SyncToRenderWorld",
         "MainPassResolutionOverride", "Msaa", "Tonemapping", "DebandDither", "ColorGrading", "Exposure",
         "CameraMainTextureUsages", "RenderTarget", "ClusterConfig", "Hdr", "Camera3dDepthLoadOp",
@@ -215,27 +215,6 @@ fn material_spec(m: &StandardMaterial) -> MaterialSpec {
     }
 }
 
-fn game_camera(cam: &Camera, projection: Option<&Projection>) -> GameCamera {
-    let mut gc = GameCamera { primary: cam.is_active, order: cam.order, ..default() };
-    match projection {
-        Some(Projection::Perspective(p)) => {
-            gc.fov_degrees = p.fov.to_degrees();
-            gc.near = p.near;
-            gc.far = p.far;
-        }
-        Some(Projection::Orthographic(o)) => {
-            gc.orthographic = true;
-            gc.near = o.near;
-            gc.far = o.far;
-            if let ScalingMode::FixedVertical { viewport_height } = o.scaling_mode {
-                gc.ortho_height = viewport_height * o.scale;
-            }
-        }
-        _ => {}
-    }
-    gc
-}
-
 /// Short display name of a type path (`my_game::enemy::Enemy` -> `Enemy`).
 fn short(type_path: &str) -> &str {
     let base = type_path.split('<').next().unwrap_or(type_path);
@@ -275,6 +254,13 @@ pub fn import_project(world: &mut World, dir: &Path, scene_name: &str, overwrite
         order.push(out.spawn((Name::new("Environment"), env)).id());
     }
 
+    // The game's window: what its 2D camera's one unit per pixel means.
+    let resolution = world
+        .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
+        .iter(world)
+        .next()
+        .map(|w| Vec2::new(w.width(), w.height()))
+        .unwrap_or(Vec2::new(1280.0, 720.0));
     let asset_server = world.resource::<AssetServer>().clone();
     for &e in &entities {
         let new = out.spawn_empty().id();
@@ -387,8 +373,8 @@ pub fn import_project(world: &mut World, dir: &Path, scene_name: &str, overwrite
             ec.insert(l.clone());
             report.lights += 1;
         }
-        if let (Some(cam), true) = (er.get::<Camera>(), er.contains::<Camera3d>()) {
-            ec.insert(game_camera(cam, er.get::<Projection>()));
+        if let Some(cam) = er.get::<Camera>().filter(|_| er.contains::<Camera3d>() || er.contains::<Camera2d>()) {
+            ec.insert(GameCamera::from_camera(cam, er.get::<Projection>(), er.contains::<Camera2d>(), resolution));
             report.cameras += 1;
         }
 

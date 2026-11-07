@@ -38,6 +38,24 @@ impl Default for ProjectConfig {
 
 pub const PROJECT_FILE: &str = "project.ron";
 
+/// The game's window size from `project.ron` (inserted by the editor and the
+/// player): what window-dependent camera sizes, such as a 2D camera's one
+/// unit per pixel, are measured against.
+#[derive(bevy::prelude::Resource, Clone, Copy, Debug, PartialEq)]
+pub struct GameResolution(pub bevy::math::UVec2);
+
+impl Default for GameResolution {
+    fn default() -> Self {
+        Self(bevy::math::UVec2::new(1280, 720))
+    }
+}
+
+impl From<&ProjectConfig> for GameResolution {
+    fn from(config: &ProjectConfig) -> Self {
+        Self(bevy::math::UVec2::new(config.window_width.max(1), config.window_height.max(1)))
+    }
+}
+
 pub fn assets_dir(project_dir: &Path) -> PathBuf {
     project_dir.join("assets")
 }

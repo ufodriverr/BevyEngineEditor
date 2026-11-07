@@ -230,6 +230,7 @@ pub(super) const HELP_LINES: &[(&str, &str)] = &[
     ("Alt + left drag", "Orbit around the pivot"),
     ("Middle drag", "Pan"),
     ("Mouse wheel", "Zoom"),
+    ("2D (toolbar)", "2D Scene view: right / middle / Alt+left drag pans, wheel zooms toward the cursor"),
     ("Ctrl (while dragging)", "Snap"),
     ("Click / Ctrl+click", "Select / add to selection"),
     ("Ctrl+K: > o: a: c:", "Search only commands / objects / assets / code"),

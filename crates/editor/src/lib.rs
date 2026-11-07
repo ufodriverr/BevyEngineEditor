@@ -162,6 +162,10 @@ impl Plugin for EditorPlugin {
         if !app.is_plugin_added::<RuntimePlugin>() {
             app.add_plugins(RuntimePlugin);
         }
+        // What a game's 2D camera (one unit per pixel) shows in the Game view.
+        if let EditorMode::Standalone { config, .. } = &self.mode {
+            app.insert_resource(editor_runtime::project::GameResolution::from(config));
+        }
         if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
         }
@@ -294,7 +298,7 @@ impl Plugin for EditorPlugin {
         app.add_systems(
             Update,
             (
-                camera::editor_camera_controls,
+                (camera::apply_scene_mode, camera::editor_camera_controls).chain(),
                 camera::editor_camera_activity,
                 camera_preview::preview_activity,
                 asset_preview::update_asset_preview,
