@@ -63,6 +63,7 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
     .insert_resource(StartupScene(assets.join(&scene_rel)))
     .insert_resource(editor_runtime::project::GameResolution::from(&config))
+    .add_systems(First, track_screen_size)
     .insert_resource(editor_runtime::scene_switch::SceneSwitch::with_current(&scene_rel))
     .insert_state(SimulationState::Playing)
     // After the game's own Startup built its world and that world was marked
@@ -82,6 +83,20 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
         ));
     }
     app.run();
+}
+
+/// The game's window is the player's: window-sized game cameras follow it
+/// when it is resized.
+fn track_screen_size(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    current: Option<Res<project::GameScreenSize>>,
+    mut commands: Commands,
+) {
+    let Ok(window) = windows.single() else { return };
+    let size = Vec2::new(window.width(), window.height());
+    if size.min_element() >= 1.0 && current.is_none_or(|c| c.0 != size) {
+        commands.insert_resource(project::GameScreenSize(size));
+    }
 }
 
 fn load_startup_scene(world: &mut World) {

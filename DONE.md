@@ -494,6 +494,11 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- A game's own 2D camera follows the game's screen: picking 1920x1080 or
+  640x360 in the aspect menu shows the area the game's window of that size
+  would (Breakout: 720 → 1080 → 360 world units tall), and the player's
+  window when resized; the scene stays unmodified (`GameScreenSize`,
+  `WindowSizedCamera`, test `window_sized_cameras_follow_the_screen`).
 - Performance pass with 3000 objects (dev build numbers): the scripts' world
   snapshot is kept between frames and only changed entities are refreshed
   (0.70 ms → 0.30 ms a frame; test `kept_snapshot_sees_changes_made_between_frames`);

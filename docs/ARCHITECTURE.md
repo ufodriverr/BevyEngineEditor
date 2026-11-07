@@ -343,8 +343,12 @@ stay around 50 ms).
   deep so z layers touch, bodies are locked to their plane; see PHYSICS.md). A game camera works the same way
   (`GameCamera::two_d`, `runtime/sync.rs::sync_game_cameras`); a game's own
   `Camera2d` is adopted with its window-dependent size (Bevy's one unit per
-  pixel) measured against the project's window (`GameResolution`), so the
-  Game view shows what the game's window would. A scene whose primary
+  pixel, `Auto*`, `FixedHorizontal`) measured against the game's screen
+  (`GameScreenSize`: the Game view at the game's scale, so the aspect menu's
+  resolution or the project's window height; the player's window), and
+  measured again when that changes (`WindowSizedCamera`; an Inspector edit of
+  its height holds until then), so the Game view shows what the game's window
+  would. A scene whose primary
   cameras are all 2D opens in 2D; the session remembers the mode.
 
 ## UI
