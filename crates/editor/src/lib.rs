@@ -150,6 +150,8 @@ impl EditorPlugin {
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         let standalone = self.mode.is_standalone();
+        // Before any system builds its queries (see game_state).
+        game_state::register_backup_filter(app.world_mut());
 
         // egui: we place the primary context ourselves (on a dedicated UI camera).
         app.insert_resource(EguiGlobalSettings { auto_create_primary_context: false, ..default() });
@@ -295,6 +297,12 @@ impl Plugin for EditorPlugin {
                 .before(bevy::input::InputSystems)
                 .before(bevy_egui::EguiInputSet::InitReading),
         );
+        // A game's bevy_ui buttons read the window cursor (not input events).
+        app.add_systems(
+            PreUpdate,
+            synthetic_input::show_synthetic_cursor.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus),
+        )
+        .add_systems(PostUpdate, synthetic_input::restore_os_cursor);
         app.add_systems(
             Update,
             (
