@@ -23,8 +23,8 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    PORTING.md): the first 2D game; the editor got a 2D Scene view, 2D game
    cameras and sprite picking for it.
 4. **2D authoring** (done: `SpriteRenderer`, GameObject ▸ 2D Object, image
-   drops). Next for 2D: draw the 2D grid behind sprites (Bevy draws 2D
-   gizmos on top), sprite sheets / atlases, 2D physics colliders.
+   drops, the grid behind sprites). Next for 2D: sprite sheets / atlases,
+   2D physics colliders.
 5. Fix the gaps the first two script-built games logged
    (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md). Done:
    `instantiate`, held keys, children / parent / `child(..)`, `global_set` /
