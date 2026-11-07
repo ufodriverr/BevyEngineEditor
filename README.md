@@ -107,8 +107,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
 * **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
   into `<project>/build/<name>/`.
-* **Project Settings like Unity's** – Edit ▸ Project Settings edits
-  `project.ron` by category: **Player** (name, startup scene, the game's window
+* **Project Settings like Unity's** – Edit ▸ Project Settings opens a tab next
+  to the Inspector (dock it anywhere) that edits `project.ron` by category, and
+  like Unity's has no Save button: a change applies when you finish it (let go
+  of a drag, leave a field, click): **Player** (name, startup scene, the game's window
   size, transparent window, VSync), **Physics** (gravity), **Time** (fixed
   timestep, time scale while playing), **Audio** (global volume) and
   **Editor** (code folders). The editor uses a change at once, Play and the

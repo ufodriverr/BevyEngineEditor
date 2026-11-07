@@ -15,6 +15,7 @@ mod hierarchy;
 pub mod inspector;
 pub mod layout;
 pub mod object_field;
+pub mod project_settings_tab;
 mod profiler;
 mod quick_search;
 pub mod widgets;
@@ -63,6 +64,7 @@ pub enum EditorTab {
     Profiler,
     Code,
     CodeMap,
+    ProjectSettings,
 }
 
 impl EditorTab {
@@ -78,6 +80,7 @@ impl EditorTab {
             EditorTab::Profiler => "📈 Profiler",
             EditorTab::Code => "📄 Code",
             EditorTab::CodeMap => "🗺 Code Map",
+            EditorTab::ProjectSettings => "⚙ Project Settings",
         }
     }
 
@@ -98,7 +101,6 @@ pub enum Dialog {
     /// The open scene file changed outside the editor while it had unsaved edits.
     SceneChangedOnDisk { path: PathBuf },
     Build { status: String },
-    ProjectSettings(Box<dialogs::SettingsDraft>),
     Help,
     About,
 }
@@ -127,6 +129,8 @@ pub struct EditorUiState {
     pub profiler_stats: profiler::WorldStats,
     /// An object field's picker ("Select Script"), when open.
     pub picker: Option<object_field::Picker>,
+    /// The Project Settings tab's state (category, an edit with a problem).
+    pub project_settings: project_settings_tab::ProjectSettingsTab,
     pub profiler_passes: Vec<crate::profiler::RenderPassTiming>,
     pub profiler_passes_time: f64,
     pub code: code::CodeState,
@@ -141,6 +145,9 @@ pub struct EditorUiState {
 
     /// Toggle maximize after the dock pass (tabs see a placeholder dock).
     pub pending_maximize: bool,
+    /// Tabs to bring to front ([`EditorUiState::open_tab`]), applied just
+    /// before and just after the dock pass.
+    tab_requests: Vec<EditorTab>,
     /// Game view Stats text and when it was computed.
     pub game_stats_text: Option<(f64, String)>,
     /// The Ctrl+K search popup.
@@ -162,6 +169,7 @@ impl EditorUiState {
             inspector: Default::default(),
             profiler_stats: Default::default(),
             picker: None,
+            project_settings: Default::default(),
             profiler_passes: Vec::new(),
             profiler_passes_time: -1.0,
             code: Default::default(),
@@ -173,6 +181,7 @@ impl EditorUiState {
             maximized_by_play: false,
 
             pending_maximize: false,
+            tab_requests: Vec::new(),
             game_stats_text: None,
             search: Default::default(),
         }
@@ -191,17 +200,41 @@ impl EditorUiState {
         self.actions.push(Box::new(f));
     }
 
+    /// Bring `tab` to front; a closed one opens where it belongs. Queued and
+    /// done just before and just after the dock pass: tab code runs while the
+    /// dock is checked out (a placeholder is in its place), so a change made
+    /// then would be lost.
     pub fn open_tab(&mut self, tab: EditorTab) {
+        self.tab_requests.push(tab);
+    }
+
+    /// Do the queued [`Self::open_tab`]s (outside the dock pass).
+    fn apply_tab_requests(&mut self) {
+        for tab in std::mem::take(&mut self.tab_requests) {
+            self.show_tab_now(tab);
+        }
+    }
+
+    fn show_tab_now(&mut self, tab: EditorTab) {
         // Opening another panel ends a maximized view.
         if tab != EditorTab::Scene && self.maximized.is_some() {
             self.toggle_maximize();
         }
-        match self.dock.find_tab(&tab) {
-            Some(path) => {
-                let _ = self.dock.set_active_tab(path);
-                self.dock.set_focused_node_and_surface(path.node_path());
+        if self.dock.find_tab(&tab).is_none() {
+            // Where a closed one opens: Project Settings next to the
+            // Inspector (Unity), the rest in the focused group.
+            let near = match tab {
+                EditorTab::ProjectSettings => self.dock.find_tab(&EditorTab::Inspector),
+                _ => None,
+            };
+            match near.and_then(|p| self.dock.leaf_mut(p.node_path()).ok()) {
+                Some(leaf) => leaf.append_tab(tab),
+                None => self.dock.push_to_focused_leaf(tab),
             }
-            None => self.dock.push_to_focused_leaf(tab),
+        }
+        if let Some(path) = self.dock.find_tab(&tab) {
+            let _ = self.dock.set_active_tab(path);
+            self.dock.set_focused_node_and_surface(path.node_path());
         }
     }
 }
@@ -348,6 +381,7 @@ pub fn editor_ui_system(world: &mut World) {
                 ui_state.open_tab(EditorTab::Code);
             }
             code::follow_debugger(world, &mut ui_state);
+            ui_state.apply_tab_requests();
             let mut dock = std::mem::replace(&mut ui_state.dock, DockState::new(vec![]));
             {
                 let mut viewer = EditorTabViewer { world, ui: &mut ui_state };
@@ -363,6 +397,8 @@ pub fn editor_ui_system(world: &mut World) {
             if std::mem::take(&mut ui_state.pending_maximize) {
                 ui_state.toggle_maximize();
             }
+            // What the tabs asked for while they drew.
+            ui_state.apply_tab_requests();
             // If the Scene tab isn't visible, the 3D view has nowhere to render.
             let scene_visible = ui_state
                 .dock
@@ -445,6 +481,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Profiler => profiler::profiler_tab(ui, self.world, self.ui),
             EditorTab::Code => code::code_tab(ui, self.world, self.ui),
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
+            EditorTab::ProjectSettings => project_settings_tab::project_settings_tab(ui, self.world, self.ui),
         }
         self.ui.tab_ms.push((tab.name(), ms_since(started)));
     }

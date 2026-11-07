@@ -373,6 +373,16 @@ doesn't remember the last value and compare it each frame to guess.
 Code tab's file) when the editor window gets focus back, on Stop and on
 `editor.refresh`, instead of a timer.
 
+`EditorUiState::open_tab` only queues the tab: it is applied just before and
+just after the dock pass, because while egui_dock draws the tabs the dock is
+checked out of the UI state (a placeholder is in its place), so a tab that
+asked for another tab (the Resources panel's Project Settings link, an object
+field's ping) used to change the placeholder. Where a closed tab opens is
+decided there too (Project Settings next to the Inspector).
+`ui/project_settings_tab.rs` is the Project Settings tab: it shows the saved
+settings and keeps a copy only of an edit with a problem; a finished edit
+goes through `project_settings::apply`.
+
 Files: `ui/mod.rs` holds the UI state, dock layout and the UI system;
 `bars.rs` (menu bar, toolbar, status bar), `dialogs.rs`, `actions.rs` (shared
 selection / scene actions) and `commands.rs` sit next to one module per panel.

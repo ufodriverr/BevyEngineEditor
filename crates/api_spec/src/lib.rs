@@ -745,7 +745,7 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code", "code_map"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code", "code_map", "project_settings"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {

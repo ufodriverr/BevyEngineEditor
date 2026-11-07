@@ -406,6 +406,7 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "profiler" => EditorTab::Profiler,
         "code" => EditorTab::Code,
         "code_map" => EditorTab::CodeMap,
+        "project_settings" => EditorTab::ProjectSettings,
         other => return Err(format!("unknown tab '{other}'")),
     };
     world.resource_mut::<crate::ui::EditorUiState>().open_tab(tab);

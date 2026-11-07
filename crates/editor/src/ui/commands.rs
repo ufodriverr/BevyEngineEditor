@@ -229,11 +229,7 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
-        Cmd::ProjectSettings => {
-            if let Some(d) = super::dialogs::SettingsDraft::open(world) {
-                s.dialog = Dialog::ProjectSettings(Box::new(d));
-            }
-        }
+        Cmd::ProjectSettings => super::project_settings_tab::open(s, world, None),
         Cmd::RecompileGame => {
             if let Err(e) = s.code.save_code_before_recompile() {
                 crate::state::set_status(world, format!("Recompile: {e}"));
