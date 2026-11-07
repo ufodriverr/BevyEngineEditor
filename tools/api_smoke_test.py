@@ -239,10 +239,21 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("set_project_settings", "unknown setting" in err, f"an unknown key is refused: {err}")
             r = call("set_project_settings", {"window_width": s["window_width"]})
             ok("set_project_settings", r["changed"] == ["window_width"], "set back")
+            # Another program edits the file: no timer picks it up, editor.refresh does.
+            edited = open(path, encoding="utf-8", newline="").read()
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(edited.replace(f"window_width: {s['window_width']}", f"window_width: {s['window_width'] + 32}"))
+            time.sleep(1.5)
+            ok("refresh", call("project_settings")["settings"]["window_width"] == s["window_width"],
+               "an outside edit is not read on a timer")
+            r = call("refresh")
+            ok("refresh", r["project_settings_changed"] == ["window_width"], f"refresh adopts it: {r}")
+            ok("refresh", call("project_settings")["settings"]["window_width"] == s["window_width"] + 32, "the new width is used")
         finally:
-            # The file as it was (the editor picks it up again within a second).
+            # The file as it was, read again.
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(original)
+            call("refresh")
     step("project_settings", project_settings)
 
     def new_scene():
@@ -654,6 +665,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("camera", close(r["center_2d"], [4, 5]), f"2D look_at centres {r}")
         r = call("camera", {"two_d": False})
         ok("camera", not r["two_d"] and r["yaw"] == 30, f"back to 3D, pose kept {r}")
+        # The orientation gizmo's views and Iso.
+        r = call("camera", {"view": "top", "ortho": True})
+        ok("camera", r["pitch"] == -90 and r["ortho"] and close(r["forward"], [0, -1, 0], 1e-3), f"top view, iso {r}")
+        r = call("camera", {"view": "right"})
+        ok("camera", r["yaw"] == 90 and r["pitch"] == 0 and close(r["forward"], [-1, 0, 0], 1e-3), f"right view {r}")
+        r = call("camera", {"view": "free"})
+        ok("camera", not r["ortho"] and r["pitch"] < -20, f"free view is perspective {r}")
+        ok("camera", "unknown view" in call_err("camera", {"view": "sideways"}), "bad view error")
         call("camera", {"position": [5, 4, 7], "look_at": [0, 0.5, 0]})
     step("camera", camera)
 

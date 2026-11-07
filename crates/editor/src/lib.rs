@@ -28,6 +28,7 @@ pub mod prefab_ops;
 pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;
+pub mod refresh;
 pub mod remote;
 pub mod remote_code;
 pub mod remote_ui;
@@ -237,7 +238,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<ui::inspector::InspectedAsset>()
             .add_systems(Last, material_ops::flush_material_edits)
             .init_schedule(game_screen::EditorUpdate)
-            .add_systems(game_screen::EditorUpdate, (session::track_window, project_settings::watch_project_file))
+            .add_systems(game_screen::EditorUpdate, (session::track_window, refresh::refresh_on_focus))
             .init_resource::<code_errors::CodeErrors>()
             .add_systems(game_screen::EditorUpdate, code_errors::collect)
             .insert_resource(render_errors::handler());
@@ -266,6 +267,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<EditorWindow>()
             .init_resource::<camera::EditorInput>()
             .insert_resource(ui::EditorUiState::new(standalone))
+            .init_resource::<ui::UiRequests>()
             .register_type::<camera::EditorCamera>()
             .init_gizmo_group::<helpers::EditorGizmos>()
             .init_gizmo_group::<editor_runtime::game_code::SceneGizmos>();

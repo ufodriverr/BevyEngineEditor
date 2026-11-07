@@ -4,11 +4,11 @@
 //! [`apply`] is the one way settings change: it checks them, saves the file
 //! and [`adopt`]s them, which updates what the running editor derived from
 //! them (the Game view's resolution, the window title, the code index), so a
-//! change shows at once. [`watch_project_file`] adopts a `project.ron` saved
-//! in the Code tab or another program the same way.
+//! change shows at once. [`reload_from_disk`] adopts a `project.ron` saved
+//! in the Code tab or another program the same way (see `refresh.rs` for
+//! when another program's edit is read).
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use bevy::prelude::*;
 use editor_runtime::project::{GameResolution, GameSettings, PROJECT_FILE, ProjectConfig};
@@ -192,32 +192,23 @@ pub fn adopt(world: &mut World, config: ProjectConfig) {
     }
 }
 
-/// EditorUpdate, about once a second: a `project.ron` changed on disk (saved
-/// in the Code tab or another program) is adopted; what is wrong with it is
-/// logged (it is still adopted: the file is the truth).
-pub fn watch_project_file(world: &mut World, mut last: Local<(f64, Option<SystemTime>)>) {
-    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    if now - last.0 < 1.0 {
-        return;
-    }
-    last.0 = now;
-    let Ok((dir, config)) = current(world) else { return };
-    let path = dir.join(PROJECT_FILE);
-    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let seen = last.1.replace(mtime.unwrap_or(SystemTime::UNIX_EPOCH));
-    if seen.is_none() || seen == mtime || mtime.is_none() {
-        return;
-    }
+/// Read `project.ron` again (saved in the Code tab, or by another program:
+/// `refresh.rs` says when) and adopt what changed; what is wrong with it is
+/// logged (it is still adopted: the file is the truth). Returns the
+/// settings that changed.
+pub fn reload_from_disk(world: &mut World) -> Vec<&'static str> {
+    let Ok((dir, config)) = current(world) else { return Vec::new() };
     let loaded = editor_runtime::project::load_project(&dir);
     let changed = changed_fields(&config, &loaded);
     if changed.is_empty() {
-        return;
+        return changed;
     }
     for p in check(&dir, &loaded) {
         warn!("{PROJECT_FILE}: {p}");
     }
     info!("{PROJECT_FILE} changed on disk ({}): using it", changed.join(", "));
     adopt(world, loaded);
+    changed
 }
 
 // ---------------------------------------------------------------------------

@@ -138,9 +138,7 @@ pub struct EditorUiState {
     pub maximized: Option<DockState<EditorTab>>,
     /// Maximize was switched on by Maximize On Play (undone on Stop).
     maximized_by_play: bool,
-    was_playing: bool,
-    /// The Scene / Game view last drawn (a switch brings the Scene tab to front).
-    shown_view: Option<ViewMode>,
+
     /// Toggle maximize after the dock pass (tabs see a placeholder dock).
     pub pending_maximize: bool,
     /// Game view Stats text and when it was computed.
@@ -173,8 +171,7 @@ impl EditorUiState {
             actions: Vec::new(),
             maximized: None,
             maximized_by_play: false,
-            was_playing: false,
-            shown_view: None,
+
             pending_maximize: false,
             game_stats_text: None,
             search: Default::default(),
@@ -207,6 +204,38 @@ impl EditorUiState {
             None => self.dock.push_to_focused_leaf(tab),
         }
     }
+}
+
+/// What code outside the UI asks the UI to do. The UI state is checked out
+/// of the world while the UI runs (a toolbar button's Play runs then), so
+/// requests wait here and the UI pass does them first thing.
+#[derive(Resource, Default)]
+pub struct UiRequests(pub Vec<UiRequest>);
+
+pub enum UiRequest {
+    /// Bring a panel to front.
+    ShowTab(EditorTab),
+    /// Play started (`playmode::play`): show the Game view, Maximize On Play.
+    PlayStarted,
+    /// Play stopped (`playmode::stop`): undo Maximize On Play, show the Scene view.
+    PlayStopped,
+    /// Another program may have changed files (`refresh.rs`): the Code tab
+    /// reloads its open file if it changed on disk.
+    RecheckOpenFile,
+}
+
+/// Ask the UI for something (does nothing without the UI, e.g. in tests).
+pub fn request(world: &mut World, request: UiRequest) {
+    if let Some(mut requests) = world.get_resource_mut::<UiRequests>() {
+        requests.0.push(request);
+    }
+}
+
+/// Switch between the Scene and the Game view (toolbar, command, API) and
+/// show it: both live in the Scene tab, which may be behind another tab.
+pub fn set_view(world: &mut World, view: ViewMode) {
+    world.resource_mut::<EditorState>().view = view;
+    request(world, UiRequest::ShowTab(EditorTab::Scene));
 }
 
 /// Unity's arrangement (and the owner's own, from their first test session):
@@ -290,14 +319,28 @@ pub fn editor_ui_system(world: &mut World) {
                 status_bar(ui, world, &ui_state);
             });
             ui_state.tab_ms.push(("Status bar", ms_since(t)));
-            // Like Unity, Play and a Scene / Game view switch show that view
-            // (its tab may be behind the Code tab, say). Before the Code tab's
+            // What Play / Stop / a view switch asked for. Before the Code tab's
             // requests: a breakpoint hit on Play's first frame shows its line.
-            let view = world.resource::<EditorState>().view;
-            let play_started = !ui_state.was_playing
-                && world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
-            if ui_state.shown_view.replace(view).is_some_and(|v| v != view) || play_started {
-                ui_state.open_tab(EditorTab::Scene);
+            let requests = std::mem::take(&mut world.resource_mut::<UiRequests>().0);
+            for request in requests {
+                match request {
+                    UiRequest::ShowTab(tab) => ui_state.open_tab(tab),
+                    UiRequest::PlayStarted => {
+                        // Like Unity: the Game view comes to front, Maximize On Play.
+                        ui_state.open_tab(EditorTab::Scene);
+                        if world.resource::<EditorState>().maximize_on_play && ui_state.maximized.is_none() {
+                            ui_state.toggle_maximize();
+                            ui_state.maximized_by_play = true;
+                        }
+                    }
+                    UiRequest::PlayStopped => {
+                        if ui_state.maximized_by_play {
+                            ui_state.toggle_maximize();
+                        }
+                        ui_state.open_tab(EditorTab::Scene);
+                    }
+                    UiRequest::RecheckOpenFile => ui_state.code.check_disk(),
+                }
             }
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
                 ui_state.code.sync_project(world);
@@ -305,17 +348,6 @@ pub fn editor_ui_system(world: &mut World) {
                 ui_state.open_tab(EditorTab::Code);
             }
             code::follow_debugger(world, &mut ui_state);
-            // Maximize On Play: maximize when Play starts, restore on Stop.
-            let playing = world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
-            if playing != ui_state.was_playing {
-                ui_state.was_playing = playing;
-                if playing && world.resource::<EditorState>().maximize_on_play && ui_state.maximized.is_none() {
-                    ui_state.toggle_maximize();
-                    ui_state.maximized_by_play = true;
-                } else if !playing && ui_state.maximized_by_play {
-                    ui_state.toggle_maximize();
-                }
-            }
             let mut dock = std::mem::replace(&mut ui_state.dock, DockState::new(vec![]));
             {
                 let mut viewer = EditorTabViewer { world, ui: &mut ui_state };

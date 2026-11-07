@@ -472,7 +472,7 @@ pub fn frame_entities(world: &mut World, entities: &[Entity]) -> bool {
         } else {
             let fov = match proj {
                 Projection::Perspective(p) => p.fov,
-                _ => 1.0,
+                _ => crate::camera::PERSPECTIVE_FOV,
             };
             cam.frame((min + max) * 0.5, ((max - min) * 0.5).length(), fov);
         }

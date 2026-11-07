@@ -255,6 +255,163 @@ fn tools_overlay(ui: &mut egui::Ui, world: &mut World, at: egui::Rect) {
     });
 }
 
+/// Where [`orientation_gizmo`] goes in the 3D view `rect` (top right).
+fn orientation_rect(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(egui::pos2(rect.right() - 94.0, rect.top() + 6.0), egui::vec2(88.0, 104.0))
+}
+
+/// The orientation gizmo's centre square: its click radius, in points.
+const CENTER_R: f32 = 10.0;
+
+/// What the orientation gizmo asks the camera for.
+enum ViewPick {
+    Side(Vec3),
+    Free,
+    ToggleOrtho,
+}
+
+/// Unity's Scene gizmo (top right of the Scene view): the world axes as the
+/// camera sees them. Click an arm: look at the pivot from that side (Right,
+/// Top, Front…); click the centre or the label: Persp / Iso; Shift+click
+/// the centre: back to a free perspective view; right-click: the views.
+fn orientation_gizmo(ui: &mut egui::Ui, world: &mut World, at: egui::Rect) {
+    use crate::camera::{EditorCamera, side_angles};
+    let Some((rotation, ortho, turning)) =
+        world.query::<&EditorCamera>().iter(world).next().map(|c| (c.rotation(), c.ortho, c.turn_to.is_some()))
+    else {
+        return;
+    };
+    // Unity's axis colours; the negative arms are grey.
+    let (red, green, blue) =
+        (egui::Color32::from_rgb(219, 62, 29), egui::Color32::from_rgb(154, 214, 60), egui::Color32::from_rgb(58, 122, 237));
+    let grey = egui::Color32::from_gray(165);
+    let arms: [(Vec3, egui::Color32, &str, &str); 6] = [
+        (Vec3::X, red, "x", "Right"),
+        (Vec3::NEG_X, grey, "", "Left"),
+        (Vec3::Y, green, "y", "Top"),
+        (Vec3::NEG_Y, grey, "", "Bottom"),
+        (Vec3::Z, blue, "z", "Front"),
+        (Vec3::NEG_Z, grey, "", "Back"),
+    ];
+    let center = egui::pos2(at.center().x, at.top() + 42.0);
+    let radius = 30.0;
+    let to_view = rotation.inverse();
+    // Each arm's tip on screen and how near the viewer it points (+ = toward).
+    let mut tips: Vec<(usize, egui::Pos2, f32)> = arms
+        .iter()
+        .enumerate()
+        .map(|(i, (dir, ..))| {
+            let v = to_view * *dir;
+            let tip = center + egui::vec2(v.x, -v.y) * radius;
+            // An arm pointing (almost) at the viewer sits on the centre: it
+            // goes under the centre square, which takes the clicks there.
+            let depth = if tip.distance(center) <= CENTER_R { -1.0 } else { v.z };
+            (i, tip, depth)
+        })
+        .collect();
+    tips.sort_by(|a, b| a.2.total_cmp(&b.2));
+    let resp = ui.interact(at, ui.id().with("orientation_gizmo"), egui::Sense::click());
+    let pointer = resp.hover_pos();
+    // The front-most arm under the pointer.
+    let hovered = pointer.and_then(|p| {
+        tips.iter()
+            .rev()
+            .filter(|(_, tip, _)| tip.distance(center) > CENTER_R)
+            .find(|(i, tip, _)| tip.distance(p) <= if arms[*i].2.is_empty() { 7.0 } else { 9.0 })
+            .map(|(i, ..)| *i)
+    });
+    let label_rect = egui::Rect::from_center_size(egui::pos2(center.x, at.bottom() - 11.0), egui::vec2(at.width(), 18.0));
+    let over_center = hovered.is_none() && pointer.is_some_and(|p| p.distance(center) <= CENTER_R || label_rect.contains(p));
+
+    let painter = ui.painter_at(at.expand(2.0));
+    painter.circle_filled(center, radius + 13.0, ui.visuals().panel_fill.gamma_multiply(0.6));
+    let draw_center = |painter: &egui::Painter| {
+        let fill = egui::Color32::from_gray(if over_center { 245 } else { 205 });
+        painter.rect_filled(egui::Rect::from_center_size(center, egui::vec2(11.0, 11.0)), 2.0, fill);
+    };
+    let mut center_drawn = false;
+    for (i, tip, depth) in &tips {
+        // The centre sits between the arms pointing away and those toward the viewer.
+        if !center_drawn && *depth >= 0.0 {
+            draw_center(&painter);
+            center_drawn = true;
+        }
+        let (_, color, letter, _) = arms[*i];
+        let color = if hovered == Some(*i) { color.lerp_to_gamma(egui::Color32::WHITE, 0.45) } else { color };
+        if letter.is_empty() {
+            painter.circle(*tip, 5.5, color.gamma_multiply(0.85), egui::Stroke::new(1.0f32, egui::Color32::from_gray(90)));
+        } else {
+            painter.line_segment([center, *tip], egui::Stroke::new(3.0f32, color));
+            painter.circle_filled(*tip, 7.5, color);
+            let out = center + (*tip - center) * 1.45;
+            painter.text(out, egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(12.0), color);
+        }
+    }
+    if !center_drawn {
+        draw_center(&painter);
+    }
+    // The label: the side it looks from (when straight along an axis) and the projection.
+    let forward = rotation * Vec3::NEG_Z;
+    let side = arms.iter().find(|(dir, ..)| forward.dot(-*dir) > 0.9999).map(|(.., name)| *name);
+    let projection = if ortho { "Iso" } else { "Persp" };
+    let text = match side {
+        Some(name) => format!("◀ {name} · {projection}"),
+        None => format!("◀ {projection}"),
+    };
+    let text_color = if over_center { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+    painter.rect_filled(label_rect.shrink2(egui::vec2(2.0, 1.0)), 4.0, ui.visuals().panel_fill.gamma_multiply(0.6));
+    painter.text(label_rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), text_color);
+
+    let mut pick = None;
+    if resp.clicked() {
+        if let Some(i) = hovered {
+            pick = Some(ViewPick::Side(arms[i].0));
+        } else if over_center {
+            pick = Some(if ui.input(|i| i.modifiers.shift) { ViewPick::Free } else { ViewPick::ToggleOrtho });
+        }
+    }
+    let tip = match hovered {
+        Some(i) => format!("{} view: look from {}", arms[i].3, ["+X", "-X", "+Y", "-Y", "+Z", "-Z"][i]),
+        None if over_center => "Click: perspective / iso · Shift+click: free perspective view".to_string(),
+        None => "Right-click: the views".to_string(),
+    };
+    resp.clone().on_hover_text(tip);
+    resp.context_menu(|ui| {
+        if ui.button("Free").on_hover_text("Perspective, from above and to the side").clicked() {
+            pick = Some(ViewPick::Free);
+            ui.close();
+        }
+        for i in [2, 3, 1, 0, 4, 5] {
+            if ui.button(arms[i].3).clicked() {
+                pick = Some(ViewPick::Side(arms[i].0));
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button(if ortho { "Perspective" } else { "Isometric" }).clicked() {
+            pick = Some(ViewPick::ToggleOrtho);
+            ui.close();
+        }
+    });
+    let picked = pick.is_some();
+    if let Some(pick) = pick {
+        let mut q = world.query::<&mut EditorCamera>();
+        if let Some(mut cam) = q.iter_mut(world).next() {
+            match pick {
+                ViewPick::Side(dir) => cam.turn_to = Some(side_angles(dir)),
+                ViewPick::Free => {
+                    cam.turn_to = Some(side_angles(Vec3::new(8.0, 6.0, 10.0)));
+                    cam.ortho = false;
+                }
+                ViewPick::ToggleOrtho => cam.ortho = !cam.ortho,
+            }
+        }
+    }
+    if turning || picked {
+        ui.ctx().request_repaint();
+    }
+}
+
 /// Where [`tools_overlay`] goes in the 3D view `rect`.
 fn tools_overlay_rect(rect: egui::Rect) -> egui::Rect {
     egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::vec2(32.0, 4.0 * 26.0 + 8.0))
@@ -270,7 +427,11 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         None => full,
     };
     let ctx = ui.ctx().clone();
-    let over_tools = scene_view && ctx.pointer_hover_pos().is_some_and(|p| tools_overlay_rect(rect).contains(p));
+    let two_d = world.resource::<EditorState>().scene_2d;
+    let over_tools = scene_view
+        && ctx
+            .pointer_hover_pos()
+            .is_some_and(|p| tools_overlay_rect(rect).contains(p) || (!two_d && orientation_rect(rect).contains(p)));
     let pointer_in = ctx.rect_contains_pointer(ui.layer_id(), rect) && !over_tools;
 
     {
@@ -306,6 +467,9 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if let Some(bar) = scene_bar {
         scene_view_bar(ui, world, bar, label);
         tools_overlay(ui, world, tools_overlay_rect(rect));
+        if !two_d {
+            orientation_gizmo(ui, world, orientation_rect(rect));
+        }
     }
     if !label.is_empty() && !game_view && !scene_view {
         painter.text(

@@ -523,6 +523,18 @@ tests (`cargo test --workspace`) and the API smoke test
     crates). `editor.set_project_settings` takes sections and changes only
     what they name. Checked live: gravity (0, -3, 0) reaches avian, time
     scale 0.5 in Play and 1 after Stop, a bad key names the right ones.
+  - Scene view orientation gizmo like Unity's (top right): the axes turn
+    with the camera, click an arm to ease to that side's view (Top, Right,
+    Front…), the centre / label toggles Persp / Iso (orthographic 3D, as tall
+    as the perspective view at the pivot, so zoom and frame still work),
+    Shift+click the centre for a free view, right-click lists the views;
+    kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - Owner's rule "code knows, it doesn't guess": Play / Stop / view switches
+    send `ui::UiRequests` (no more `was_playing` / last-view comparisons;
+    code_errors learns Play started from `playmode::play`). project.ron and
+    the Code tab's open file are re-read on window focus, on Stop and on
+    `editor.refresh`, not every second. Checked live: an outside edit isn't
+    picked up by a timer, refresh adopts it, the Code tab reloads its file.
   - Resources and Systems panels say what they are; avian, parry and rhai
     count as engine (hidden by default) except settings resources, which
     stay with a link to their Project Settings category.

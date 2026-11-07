@@ -82,6 +82,9 @@ pub fn play(world: &mut World) -> Result<(), String> {
     }
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Playing);
     world.resource_mut::<EditorState>().view = ViewMode::Game;
+    // The run reports its script errors again.
+    crate::code_errors::forget_script_errors(world);
+    crate::ui::request(world, crate::ui::UiRequest::PlayStarted);
     give_game_focus(world);
     set_status(world, "Playing");
     Ok(())
@@ -172,6 +175,9 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     let mut status = "Stopped".to_string();
     world.resource_mut::<NextState<SimulationState>>().set(SimulationState::Editing);
     world.resource_mut::<EditorState>().view = ViewMode::Scene;
+    crate::ui::request(world, crate::ui::UiRequest::PlayStopped);
+    // Files other programs changed while the game ran (no refresh while playing).
+    crate::refresh::refresh(world);
     world.resource_mut::<EditorState>().game_focus = false;
     if let Some(snapshot) = snapshot {
         let map = crate::history::restore(world, &snapshot.text())?;

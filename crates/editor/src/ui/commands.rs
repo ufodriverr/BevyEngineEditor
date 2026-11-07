@@ -289,8 +289,8 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
             let mut st = world.resource_mut::<EditorState>();
             st.pivot_center = !st.pivot_center;
         }
-        Cmd::SceneView => world.resource_mut::<EditorState>().view = ViewMode::Scene,
-        Cmd::GameView => world.resource_mut::<EditorState>().view = ViewMode::Game,
+        Cmd::SceneView => super::set_view(world, ViewMode::Scene),
+        Cmd::GameView => super::set_view(world, ViewMode::Game),
         Cmd::ResetLayout => {
             s.dock = super::default_layout(standalone(world));
             s.maximized = None;

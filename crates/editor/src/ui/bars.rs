@@ -166,11 +166,13 @@ pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
         }
 
         ui.separator();
-        let mut st = world.resource_mut::<EditorState>();
-        let mut view = st.view;
-        ui.selectable_value(&mut view, ViewMode::Scene, "Scene view").on_hover_text("Free editor camera");
-        ui.selectable_value(&mut view, ViewMode::Game, "Game view").on_hover_text("The game's own camera");
-        st.view = view;
+        let view = world.resource::<EditorState>().view;
+        if ui.selectable_label(view == ViewMode::Scene, "Scene view").on_hover_text("Free editor camera").clicked() {
+            super::set_view(world, ViewMode::Scene);
+        }
+        if ui.selectable_label(view == ViewMode::Game, "Game view").on_hover_text("The game's own camera").clicked() {
+            super::set_view(world, ViewMode::Game);
+        }
     });
 }
 

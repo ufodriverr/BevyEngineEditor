@@ -188,6 +188,9 @@ struct CameraPose {
     center_2d: [f32; 2],
     #[serde(default)]
     height_2d: f32,
+    /// Iso (orthographic) 3D view.
+    #[serde(default)]
+    ortho: bool,
 }
 
 /// What was restored at startup (used to skip the automatic "frame scene").
@@ -293,6 +296,7 @@ pub fn restore_session(world: &mut World) {
             cam.yaw = pose.yaw;
             cam.pitch = pose.pitch;
             cam.fly_speed = pose.fly_speed;
+            cam.ortho = pose.ortho;
             if pose.height_2d > 0.0 {
                 cam.view_2d = crate::camera::View2d { center: Vec2::from_array(pose.center_2d), height: pose.height_2d };
             }
@@ -322,6 +326,7 @@ fn snapshot(world: &mut World) -> Option<String> {
         two_d,
         center_2d: c.view_2d.center.to_array(),
         height_2d: c.view_2d.height,
+        ortho: c.ortho,
     });
     let window = world.get_resource::<TrackedWindow>().and_then(|t| t.0);
     let console = world
