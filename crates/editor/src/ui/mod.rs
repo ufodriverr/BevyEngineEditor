@@ -78,6 +78,12 @@ impl EditorTab {
             EditorTab::CodeMap => "🗺 Code Map",
         }
     }
+
+    /// The title without its icon ("Code Map").
+    pub fn name(&self) -> &'static str {
+        let title = self.title();
+        title.split_once(' ').map_or(title, |(_, name)| name)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -105,6 +111,8 @@ pub enum PendingAfterConfirm {
 #[derive(Resource)]
 pub struct EditorUiState {
     pub dock: DockState<EditorTab>,
+    /// This frame's time per drawn panel (ms), for the profiler.
+    tab_ms: Vec<(&'static str, f32)>,
     pub gizmo: transform_gizmo_egui::Gizmo,
     /// Where a drag-to-select rectangle started in the Scene view.
     pub marquee_start: Option<egui::Pos2>,
@@ -139,6 +147,7 @@ impl EditorUiState {
     pub fn new(standalone: bool) -> Self {
         Self {
             dock: default_layout(standalone),
+            tab_ms: Vec::new(),
             gizmo: transform_gizmo_egui::Gizmo::default(),
             marquee_start: None,
             dialog: Dialog::None,
@@ -248,6 +257,7 @@ pub fn editor_ui_system(world: &mut World) {
     };
     let ctx = egui_context.get_mut().clone();
     let started = std::time::Instant::now();
+    let mut parts: Vec<(&'static str, f32)> = Vec::new();
 
     world.resource_scope::<EditorUiState, _>(|world, mut ui_state| {
         if !ui_state.themed {
@@ -334,9 +344,13 @@ pub fn editor_ui_system(world: &mut World) {
         for action in actions {
             action(world);
         }
+        parts = std::mem::take(&mut ui_state.tab_ms);
     });
     if let Some(mut p) = world.get_resource_mut::<crate::profiler::FrameProfiler>() {
-        p.record_editor_ui(started.elapsed().as_secs_f32() * 1000.0);
+        let total = started.elapsed().as_secs_f32() * 1000.0;
+        let panels: f32 = parts.iter().map(|(_, ms)| ms).sum();
+        parts.push(("Menus, dialogs, actions", (total - panels).max(0.0)));
+        p.record_editor_ui(total, &parts);
     }
 }
 
@@ -364,6 +378,7 @@ impl TabViewer for EditorTabViewer<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+        let started = std::time::Instant::now();
         match tab {
             EditorTab::Scene => viewport::scene_tab(ui, self.world, self.ui),
             EditorTab::Hierarchy => hierarchy::hierarchy_tab(ui, self.world, self.ui),
@@ -376,6 +391,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Code => code::code_tab(ui, self.world, self.ui),
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
         }
+        self.ui.tab_ms.push((tab.name(), started.elapsed().as_secs_f32() * 1000.0));
     }
 
     fn is_closeable(&self, tab: &Self::Tab) -> bool {

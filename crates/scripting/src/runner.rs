@@ -18,6 +18,56 @@ fn screen_snapshot(world: &mut World) -> ScreenSnapshot {
     ScreenSnapshot { cursor, size, camera }
 }
 
+/// Snapshot the scripts' view of the entities `F` matches into `out`
+/// (name, family, transform, color, visibility).
+fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &mut HashMap<u64, EntityData>) {
+    let mut q = world.query_filtered::<
+        (
+            Entity,
+            Option<&Name>,
+            &Transform,
+            Option<&MaterialSpec>,
+            Option<&Visibility>,
+            Option<&ChildOf>,
+            Option<&Children>,
+        ),
+        (Without<EditorOnly>, F),
+    >();
+    for (e, name, t, mat, vis, parent, children) in q.iter(world) {
+        out.insert(
+            e.to_bits(),
+            EntityData {
+                name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
+                parent: parent.map(|p| p.parent().to_bits()),
+                children: children.map(|c| c.iter().map(|c| c.to_bits()).collect()).unwrap_or_default(),
+                transform: *t,
+                parent_world: parent
+                    .and_then(|p| world.get::<GlobalTransform>(p.parent()))
+                    .map(|g| g.compute_transform())
+                    .unwrap_or_default(),
+                color: mat.map(|m| m.base_color),
+                visible: vis.is_none_or(|v| *v != Visibility::Hidden),
+                instance_wrapper: world.get::<editor_runtime::Prefab>(e).is_some()
+                    && name.is_some_and(|n| children.is_some_and(|ch| ch.iter().any(|c| world.get::<Name>(c) == Some(n)))),
+                ..default()
+            },
+        );
+    }
+}
+
+/// What the snapshot reads, changed since the scripts last ran (an
+/// exclusive system's change ticks are its own). A moved parent changes its
+/// children's `GlobalTransform`, so their `parent_world` follows.
+type SnapshotChanged = Or<(
+    Changed<Transform>,
+    Changed<GlobalTransform>,
+    Changed<Name>,
+    Changed<MaterialSpec>,
+    Changed<Visibility>,
+    Changed<ChildOf>,
+    Changed<Children>,
+)>;
+
 pub(super) fn has_fn(ast: &AST, name: &str) -> bool {
     ast.iter_functions().any(|f| f.name == name)
 }
@@ -68,6 +118,8 @@ pub fn run_scripts(world: &mut World) {
         .map(|(e, s, _)| (e.to_bits(), s.params.clone()))
         .collect();
     if scripted.is_empty() {
+        // This run still advances the change ticks: rebuild the snapshot whole next time.
+        world.resource_mut::<ScriptHost>().snapshot_full_at = f64::NEG_INFINITY;
         return;
     }
     for (e, _, has_instance) in &scripted {
@@ -97,9 +149,20 @@ pub fn run_scripts(world: &mut World) {
             g.recording = None;
         }
         let mut hit: Option<ScriptTrace> = None;
+        // The entity snapshot is kept across frames: rebuilt whole at Play,
+        // after a scene switch and twice a second (for what change detection
+        // can't see: a removed MaterialSpec, an unparented child at the same
+        // place); otherwise only what changed since the scripts last ran is
+        // refreshed (0.73 ms a frame for 3000 objects when it was rebuilt
+        // every frame).
+        let scene_now = world.get_resource::<SceneSwitch>().map(|s| s.current.clone()).unwrap_or_default();
+        let full_snapshot = now - host.snapshot_full_at >= 0.5 || now < host.snapshot_full_at || host.snapshot_scene != scene_now;
+        if full_snapshot {
+            host.snapshot_full_at = now;
+            host.snapshot_scene = scene_now;
+        }
         {
             let mut ctx = lock(&host.ctx);
-            ctx.entities.clear();
             ctx.destroy.clear();
             ctx.spawns.clear();
             ctx.next_pending = PENDING_BASE;
@@ -112,37 +175,22 @@ pub fn run_scripts(world: &mut World) {
             ctx.current_scene = world.get_resource::<SceneSwitch>().map(|s| s.current.clone()).unwrap_or_default();
             ctx.scene_request = None;
             ctx.quit = false;
-            let mut q = world.query_filtered::<
-                (
-                    Entity,
-                    Option<&Name>,
-                    &Transform,
-                    Option<&MaterialSpec>,
-                    Option<&Visibility>,
-                    Option<&ChildOf>,
-                    Option<&Children>,
-                ),
-                Without<EditorOnly>,
-            >();
-            for (e, name, t, mat, vis, parent, children) in q.iter(world) {
-                ctx.entities.insert(
-                    e.to_bits(),
-                    EntityData {
-                        name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
-                        parent: parent.map(|p| p.parent().to_bits()),
-                        children: children.map(|c| c.iter().map(|c| c.to_bits()).collect()).unwrap_or_default(),
-                        transform: *t,
-                        parent_world: parent
-                            .and_then(|p| world.get::<GlobalTransform>(p.parent()))
-                            .map(|g| g.compute_transform())
-                            .unwrap_or_default(),
-                        color: mat.map(|m| m.base_color),
-                        visible: vis.is_none_or(|v| *v != Visibility::Hidden),
-                        instance_wrapper: world.get::<editor_runtime::Prefab>(e).is_some()
-                            && name.is_some_and(|n| children.is_some_and(|ch| ch.iter().any(|c| world.get::<Name>(c) == Some(n)))),
-                        ..default()
-                    },
-                );
+            if full_snapshot {
+                ctx.entities.clear();
+                snapshot_entities::<()>(world, &mut ctx.entities);
+            } else {
+                // Last frame's placeholders for instantiated objects, and what is gone.
+                let transform = world.component_id::<Transform>();
+                let editor_only = world.component_id::<EditorOnly>();
+                ctx.entities.retain(|id, _| {
+                    *id < PENDING_BASE
+                        && Entity::try_from_bits(*id).is_some_and(|e| {
+                            world.get_entity(e).is_ok_and(|er| {
+                                transform.is_some_and(|t| er.contains_id(t)) && !editor_only.is_some_and(|x| er.contains_id(x))
+                            })
+                        })
+                });
+                snapshot_entities::<SnapshotChanged>(world, &mut ctx.entities);
             }
             let keys = world.resource::<ButtonInput<KeyCode>>();
             ctx.keys_down = keys.get_pressed().map(|k| format!("{k:?}")).collect();
@@ -326,7 +374,10 @@ pub fn run_scripts(world: &mut World) {
             spawned.insert(req.pending_id, ec.id());
         }
         // Only what a script changed (most of the snapshot is untouched).
-        for (id, data) in ctx.entities.iter().filter(|(_, d)| d.dirty_transform || d.dirty_color || d.dirty_visible) {
+        // (The snapshot is kept for the next frame, so the flags are reset.)
+        for (id, data) in ctx.entities.iter_mut().filter(|(_, d)| d.dirty_transform || d.dirty_color || d.dirty_visible) {
+            let (transform, color, visible) = (data.dirty_transform, data.dirty_color, data.dirty_visible);
+            (data.dirty_transform, data.dirty_color, data.dirty_visible) = (false, false, false);
             let entity = match spawned.get(id) {
                 Some(e) => *e,
                 None => match Entity::try_from_bits(*id) {
@@ -335,17 +386,13 @@ pub fn run_scripts(world: &mut World) {
                 },
             };
             let Ok(mut ec) = world.get_entity_mut(entity) else { continue };
-            if data.dirty_transform
-                && let Some(mut t) = ec.get_mut::<Transform>()
-            {
+            if transform && let Some(mut t) = ec.get_mut::<Transform>() {
                 *t = data.transform;
             }
-            if data.dirty_color
-                && let (Some(c), Some(mut m)) = (data.color, ec.get_mut::<MaterialSpec>())
-            {
+            if color && let (Some(c), Some(mut m)) = (data.color, ec.get_mut::<MaterialSpec>()) {
                 m.base_color = c;
             }
-            if data.dirty_visible
+            if visible
                 && let Some(mut v) = ec.get_mut::<Visibility>()
             {
                 *v = if data.visible { Visibility::Inherited } else { Visibility::Hidden };
@@ -434,7 +481,10 @@ pub(super) fn reset_scripts(
     host.state_refreshed = f64::NEG_INFINITY;
     host.inbox.clear();
     host.play_start = None;
-    lock(&host.ctx).globals.clear();
+    host.snapshot_full_at = f64::NEG_INFINITY;
+    let mut ctx = lock(&host.ctx);
+    ctx.globals.clear();
+    ctx.entities.clear();
 }
 
 /// The entity below `root` that `path` names: a name finds the first
@@ -485,4 +535,52 @@ pub(super) fn format_value(v: &Dynamic, entities: &HashMap<u64, EntityData>) -> 
         s = s.chars().take(77).collect::<String>() + "...";
     }
     s
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    /// The scripts' snapshot is kept between frames: what other code moves,
+    /// renames or despawns in between must still reach the scripts.
+    #[test]
+    fn kept_snapshot_sees_changes_made_between_frames() {
+        let root = std::env::temp_dir().join("editor_scripting_snapshot_test");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("watch.rhai"),
+            "fn update(dt) {
+                let t = find(\"Target\");
+                if t == () { t = find(\"Moved\"); }
+                let gone = if find(\"Gone\") == () { 1.0 } else { 0.0 };
+                let renamed = if find(\"Moved\") != () { 1.0 } else { 0.0 };
+                this.position = vec3(t.position.x, gone, renamed);
+            }",
+        )
+        .unwrap();
+        let mut world = World::new();
+        world.insert_resource(ScriptRoot(root));
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(ScriptHost::new());
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        #[cfg(feature = "physics")]
+        world.init_resource::<crate::physics::CollisionCursor>();
+        let target = world.spawn((Name::new("Target"), Transform::from_xyz(1.0, 0.0, 0.0))).id();
+        let gone = world.spawn((Name::new("Gone"), Transform::default())).id();
+        let me = world.spawn((Name::new("Watcher"), Transform::default(), Script { path: "watch.rhai".into(), ..default() })).id();
+        let mut frame = Schedule::default();
+        frame.add_systems(run_scripts);
+        let mut step = |world: &mut World| {
+            frame.run(world);
+            world.clear_trackers();
+            world.get::<Transform>(me).unwrap().translation
+        };
+        assert_eq!(step(&mut world), Vec3::new(1.0, 0.0, 0.0), "first frame: the whole snapshot");
+        world.get_mut::<Transform>(target).unwrap().translation.x = 2.0;
+        world.despawn(gone);
+        assert_eq!(step(&mut world), Vec3::new(2.0, 1.0, 0.0), "moved and despawned since the last frame");
+        world.get_mut::<Name>(target).unwrap().set("Moved");
+        assert_eq!(step(&mut world), Vec3::new(2.0, 1.0, 1.0), "renamed since the last frame");
+    }
 }

@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::observer::Observer;
+use bevy::ecs::query::QueryState;
 use bevy::ecs::resource::IsResource;
 use bevy::ecs::system::SystemIdMarker;
 use bevy::prelude::*;
@@ -20,16 +22,29 @@ pub struct HierarchyState {
     pub search: String,
     pub expanded: HashSet<Entity>,
     pub renaming: Option<(Entity, String, bool)>,
-    /// Cached root list (refreshed periodically for big worlds).
+    /// Cached root list, rebuilt when [`roots_signature`] changes, a cached
+    /// root is gone, or every 0.5 s.
     roots_cache: Vec<Entity>,
     roots_cache_time: f64,
+    roots_signature: (u32, usize, u32, bool),
+    parented: Option<QueryState<&'static ChildOf>>,
+    /// The flattened tree (when not searching), rebuilt with the roots, when
+    /// the expanded set changes, or when some `Children` changed after
+    /// `rows_tick` (a reparent, a reorder: also the UI's own, which plain
+    /// change detection in this system would miss).
+    rows_cache: Vec<Row>,
+    rows_expanded: u64,
+    rows_tick: Option<Tick>,
+    children: Option<QueryState<Ref<'static, Children>>>,
     /// Scroll to this entity once.
     reveal: Option<Entity>,
     /// Search results, refreshed when the query changes or every second.
     search_cache: Vec<Entity>,
     search_key: String,
     search_time: f64,
-    last_primary: Option<Entity>,
+    /// The selected entity and its parent last revealed (a new selection, or
+    /// the selected entity moved under another parent, reveals it again).
+    last_primary: Option<(Entity, Option<Entity>)>,
 }
 
 impl HierarchyState {
@@ -42,6 +57,7 @@ impl HierarchyState {
 #[derive(Clone, Copy)]
 struct DragEntity(Entity);
 
+#[derive(Clone, Copy)]
 struct Row {
     entity: Entity,
     depth: usize,
@@ -72,6 +88,35 @@ fn shown_children(world: &World, e: Entity, show_all: bool) -> Vec<Entity> {
         Some(children) => children.iter().filter(|c| visible_entity(world, *c, show_all)).collect(),
         None => Vec::new(),
     }
+}
+
+/// What the root list depends on, cheap to read every frame: the number of
+/// entities and of parented ones, when the scene's root order last changed,
+/// and "All". (Rebuilding the list scans and sorts every root: 0.9 ms a
+/// frame with 3000 objects, which it did every frame below 5000 roots.)
+fn roots_signature(world: &mut World, parented: &mut Option<QueryState<&'static ChildOf>>, show_all: bool) -> (u32, usize, u32, bool) {
+    let parented = parented.get_or_insert_with(|| world.query::<&ChildOf>()).iter(world).len();
+    let order = world.get_resource_change_ticks::<editor_runtime::scene::RootOrder>().map_or(0, |t| t.changed.get());
+    (world.entities().len(), parented, order, show_all)
+}
+
+/// The tree under `roots` as rows, expanded where `expanded` says.
+fn flatten(world: &World, roots: &[Entity], expanded: &HashSet<Entity>, show_all: bool) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(roots.len());
+    let mut stack: Vec<(Entity, usize)> = roots.iter().rev().map(|e| (*e, 0)).collect();
+    while let Some((e, depth)) = stack.pop() {
+        let children = shown_children(world, e, show_all);
+        rows.push(Row { entity: e, depth, has_children: !children.is_empty() });
+        if expanded.contains(&e) {
+            for c in children.into_iter().rev() {
+                stack.push((c, depth + 1));
+            }
+        }
+        if rows.len() > 200_000 {
+            break;
+        }
+    }
+    rows
 }
 
 fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
@@ -125,21 +170,32 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     });
     ui.separator();
 
-    // Roots (cache for large worlds).
+    // Roots: rebuilt when the world's shape changed (see roots_signature) or
+    // a cached root is gone (undo replaced it), and every 0.5 s for the rest.
+    let mut roots_refreshed = false;
     let roots = {
+        let signature = roots_signature(world, &mut s.hierarchy.parented, show_all);
         let h = &mut s.hierarchy;
-        let refresh = h.roots_cache.len() < 5000 || now - h.roots_cache_time > 0.5 || h.roots_cache_time < 0.0;
+        let before = h.roots_cache.len();
+        h.roots_cache.retain(|e| world.get_entity(*e).is_ok());
+        let refresh = h.roots_cache.len() != before
+            || h.roots_signature != signature
+            || now - h.roots_cache_time > 0.5
+            || h.roots_cache_time < 0.0;
         if refresh {
             h.roots_cache = compute_roots(world, show_all);
             h.roots_cache_time = now;
+            h.roots_signature = signature;
+            roots_refreshed = true;
         }
         h.roots_cache.clone()
     };
 
     // Auto-expand ancestors of a newly selected entity.
     let primary = world.resource::<Selection>().primary();
-    if primary != s.hierarchy.last_primary {
-        s.hierarchy.last_primary = primary;
+    let primary_at = primary.map(|p| (p, world.get::<ChildOf>(p).map(|c| c.parent())));
+    if primary_at != s.hierarchy.last_primary {
+        s.hierarchy.last_primary = primary_at;
         if let Some(p) = primary {
             let mut cur = world.get::<ChildOf>(p).map(|c| c.parent());
             while let Some(a) = cur {
@@ -154,19 +210,21 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     let search = s.hierarchy.search.trim().to_lowercase();
     let mut rows: Vec<Row> = Vec::new();
     if search.is_empty() {
-        let mut stack: Vec<(Entity, usize)> = roots.iter().rev().map(|e| (*e, 0)).collect();
-        while let Some((e, depth)) = stack.pop() {
-            let children = shown_children(world, e, show_all);
-            rows.push(Row { entity: e, depth, has_children: !children.is_empty() });
-            if s.hierarchy.expanded.contains(&e) {
-                for c in children.into_iter().rev() {
-                    stack.push((c, depth + 1));
-                }
-            }
-            if rows.len() > 200_000 {
-                break;
-            }
+        let h = &mut s.hierarchy;
+        let this_run = world.read_change_tick();
+        let expanded = h.expanded.iter().fold(h.expanded.len() as u64, |k, e| k ^ e.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29));
+        let children_changed = h.rows_tick.is_none_or(|since| {
+            let q = h.children.get_or_insert_with(|| world.query::<Ref<Children>>());
+            q.iter(world).any(|c| c.last_changed().is_newer_than(since, this_run))
+        });
+        let gone = h.rows_cache.iter().any(|r| world.get_entity(r.entity).is_err());
+        if roots_refreshed || children_changed || gone || h.rows_expanded != expanded {
+            h.rows_cache = flatten(world, &roots, &h.expanded, show_all);
+            h.rows_expanded = expanded;
+            // One tick back: changes later in this tick (this frame's actions) count as newer.
+            h.rows_tick = Some(Tick::new(this_run.get().wrapping_sub(1)));
         }
+        rows = h.rows_cache.clone();
     } else {
         // Flat list of matches (names, or the guessed label for unnamed entities).
         let h = &mut s.hierarchy;

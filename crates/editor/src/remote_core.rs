@@ -366,6 +366,7 @@ pub fn m_profiler(world: &mut World, _params: Option<Value>) -> Result<Value, St
         "waiting_ms": { "avg": round(p.waiting.avg_ms), "peak": round(p.waiting.peak_ms),
                         "meaning": "time outside the main schedule: render world / GPU back-pressure, vsync, window events" },
         "editor_ui_ms": round(ui),
+        "editor_ui_parts": p.editor_ui_parts.iter().map(|(part, ms)| json!({ "part": part, "ms": round(*ms) })).collect::<Vec<_>>(),
         "scripts": world.get_resource::<editor_runtime::script_debug::ScriptFrameTimes>().map(|s| json!({
             "snapshot_ms": round(s.snapshot_ms), "run_ms": round(s.run_ms), "apply_ms": round(s.apply_ms),
             "snapshot_entities": s.entities, "scripted_entities": s.scripts,

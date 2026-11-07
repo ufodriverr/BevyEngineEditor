@@ -46,6 +46,10 @@ pub struct FrameProfiler {
     pub cpu_ms: VecDeque<f32>,
     /// Time spent building the editor UI in the last frames (ms), newest last.
     pub editor_ui_ms: VecDeque<f32>,
+    /// The editor UI's cost per part, smoothed (ms): each visible panel by
+    /// name, then the menus, dialogs and queued actions. A hidden panel
+    /// costs nothing and fades out of the list.
+    pub editor_ui_parts: Vec<(&'static str, f32)>,
     last_peak_reset: Option<Instant>,
     /// Pause recording (freeze the graphs).
     pub paused: bool,
@@ -62,15 +66,30 @@ impl FrameProfiler {
             frame_ms: VecDeque::with_capacity(HISTORY),
             cpu_ms: VecDeque::with_capacity(HISTORY),
             editor_ui_ms: VecDeque::with_capacity(HISTORY),
+            editor_ui_parts: Vec::new(),
             last_peak_reset: None,
             paused: false,
         }
     }
 
-    pub fn record_editor_ui(&mut self, ms: f32) {
-        if !self.paused {
-            push(&mut self.editor_ui_ms, ms);
+    /// One frame's editor UI time and its split (`parts`: name, ms).
+    pub fn record_editor_ui(&mut self, ms: f32, parts: &[(&'static str, f32)]) {
+        if self.paused {
+            return;
         }
+        push(&mut self.editor_ui_ms, ms);
+        const KEEP: f32 = 0.9;
+        for (_, avg) in &mut self.editor_ui_parts {
+            *avg *= KEEP;
+        }
+        for (name, ms) in parts {
+            match self.editor_ui_parts.iter_mut().find(|(n, _)| n == name) {
+                Some((_, avg)) => *avg += (1.0 - KEEP) * ms,
+                None => self.editor_ui_parts.push((name, *ms)),
+            }
+        }
+        self.editor_ui_parts.retain(|(_, avg)| *avg > 0.0005);
+        self.editor_ui_parts.sort_by(|a, b| b.1.total_cmp(&a.1));
     }
 
     fn mark(&mut self, index: usize) {
