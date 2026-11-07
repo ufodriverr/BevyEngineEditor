@@ -450,22 +450,40 @@ pub fn apply_texture_to_selection(world: &mut World, rel: &str) {
     }
 }
 
+/// Whether the shader file `rel` (relative to assets) is a full-screen effect
+/// (it imports `editor::post_process`): it goes on cameras.
+fn is_post_process_file(world: &World, rel: &str) -> bool {
+    assets_dir(world)
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join(rel)).ok())
+        .is_some_and(|s| editor_shaders::is_post_process_source(&s))
+}
+
 /// Put the shader (a .wgsl path relative to assets) on every selected object
-/// (adds or updates its `ShaderMaterial`).
+/// (adds or updates its `ShaderMaterial`); a full-screen effect goes on the
+/// selected cameras instead (`PostProcessShader`).
 pub fn apply_shader_to_selection(world: &mut World, rel: &str) {
     let sel = world.resource::<Selection>().entities.clone();
-    let n = sel.into_iter().filter(|e| editor_shaders::apply_shader(world, *e, rel)).count();
+    let effect = is_post_process_file(world, rel);
+    let apply = |world: &mut World, e: Entity| {
+        if effect { editor_shaders::apply_post_process(world, e, rel) } else { editor_shaders::apply_shader(world, e, rel) }
+    };
+    let n = sel.into_iter().filter(|e| apply(world, *e)).count();
     if n > 0 {
-        crate::history::commit(world, "Set Shader");
-        set_status(world, format!("Applied shader {rel} to {n} object(s)"));
+        crate::history::commit(world, if effect { "Set Effect" } else { "Set Shader" });
+        let what = if effect { "camera(s)" } else { "object(s)" };
+        set_status(world, format!("Applied {rel} to {n} {what}"));
+    } else if effect {
+        set_status(world, format!("{rel} is a full-screen effect: select a camera first"));
     } else {
         set_status(world, "Select an object first");
     }
 }
 
-/// Create a commented shader file in `dir` (inside the assets folder).
-pub fn new_shader_file(world: &mut World, dir: &Path, name: &str) {
-    match editor_shaders::create_shader_file(dir, name) {
+/// Create a commented shader file in `dir` (inside the assets folder): an
+/// object shader, or a full-screen effect with `effect`.
+pub fn new_shader_file(world: &mut World, dir: &Path, name: &str, effect: bool) {
+    match editor_shaders::create_shader_file(dir, name, effect) {
         Ok(path) => set_status(world, format!("Created {}", path.display())),
         Err(e) => set_status(world, format!("Could not create shader: {e}")),
     }
@@ -607,6 +625,13 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
         crate::material_ops::assign_material(world, &[target], rel);
     } else if lower.ends_with(".rhai") {
         attach_script(world, &[target], rel);
+    } else if editor_shaders::is_shader_file(&lower) && is_post_process_file(world, rel) {
+        if editor_shaders::apply_post_process(world, target, rel) {
+            crate::history::commit(world, "Set Effect");
+            set_status(world, format!("Applied effect {rel} to {label}"));
+        } else {
+            set_status(world, format!("{rel} is a full-screen effect: drop it on a camera"));
+        }
     } else if editor_shaders::is_shader_file(&lower) {
         if editor_shaders::apply_shader(world, target, rel) {
             crate::history::commit(world, "Set Shader");
