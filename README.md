@@ -59,6 +59,11 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   objects that use the file are updated (scripts that name it are listed);
   Delete lists what uses it and keeps it in `.editor/deleted/`. For an LLM:
   `editor.move_asset`, `editor.asset_uses`, `editor.delete_asset`.
+- **UI like Unity's** (GameObject ▸ UI): Canvas (with its scaler),
+  RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider and
+  layout groups, saved as scene objects and shown in the Game view while
+  editing; scripts get `on_click()` / `on_value_changed(value)`.
+  `editor.ui_layout` gives every UI object's rectangle on screen.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
   Project window: image thumbnails (decoded at 128 px on a background thread),
   a shaded ball per material that follows live edits, and icons for the rest;

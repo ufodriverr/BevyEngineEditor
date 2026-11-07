@@ -29,6 +29,7 @@ pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;
 pub mod asset_ops;
+pub mod ui_layout;
 pub mod file_watch;
 pub mod refresh;
 pub mod remote;
@@ -275,7 +276,7 @@ impl Plugin for EditorPlugin {
             .init_gizmo_group::<helpers::EditorGizmos>()
             .init_gizmo_group::<editor_runtime::game_code::SceneGizmos>();
 
-        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid, ui::object_field::install));
+        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid, ui::object_field::install, ui::adopt_create_items));
         if standalone {
             // After a ported game's Startup world is marked (game_code::mark_game_spawned).
             app.add_systems(

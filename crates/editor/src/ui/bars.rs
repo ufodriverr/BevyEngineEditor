@@ -120,6 +120,29 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
         item(ui, s, "Sprite", SpawnKind::Sprite(String::new()));
         item(ui, s, "Camera 2D", SpawnKind::Camera2d);
     });
+    // Submenus the game's plugins add (UI…).
+    let registered = s.create_items.clone();
+    let mut menus: Vec<&'static str> = Vec::new();
+    for i in &registered {
+        if !menus.contains(&i.menu) {
+            menus.push(i.menu);
+        }
+    }
+    for menu in menus {
+        ui.menu_button(menu, |ui| {
+            for i in registered.iter().filter(|i| i.menu == menu).copied() {
+                if ui.button(i.label).clicked() {
+                    s.queue(move |w| {
+                        // Like Unity: a new UI object goes under the selected one.
+                        let context = parent.or_else(|| w.resource::<Selection>().primary());
+                        let e = ops::spawn_menu_item(w, i, context);
+                        w.resource_mut::<Selection>().set(e);
+                        crate::history::commit(w, "Create");
+                    });
+                }
+            }
+        });
+    }
     ui.menu_button("Light", |ui| {
         item(ui, s, "Directional Light", SpawnKind::DirectionalLight);
         item(ui, s, "Point Light", SpawnKind::PointLight);

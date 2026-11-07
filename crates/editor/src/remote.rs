@@ -348,6 +348,11 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
             let p = st.pixels_per_point;
             [r.min.x * p, r.min.y * p, r.width() * p, r.height() * p]
         }),
+        // Game view: where the game's picture is (letterboxed), same pixels.
+        "game_view_rect": st.game_rect.filter(|_| st.view == crate::state::ViewMode::Game).map(|r| {
+            let p = st.pixels_per_point;
+            [r.min.x * p, r.min.y * p, r.width() * p, r.height() * p]
+        }),
     }))
 }
 
@@ -377,6 +382,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.set_view", crate::remote_core::m_set_view),
     ("editor.show_tab", crate::remote_core::m_show_tab),
     ("editor.refresh", crate::refresh::m_refresh),
+    ("editor.ui_layout", crate::ui_layout::m_ui_layout),
     ("editor.move_asset", crate::asset_ops::m_move_asset),
     ("editor.asset_uses", crate::asset_ops::m_asset_uses),
     ("editor.delete_asset", crate::asset_ops::m_delete_asset),

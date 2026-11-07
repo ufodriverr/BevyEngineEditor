@@ -122,6 +122,22 @@ pub struct ScriptEvent {
     pub data: serde_json::Value,
 }
 
+/// Engine code asking an object's script to run one of its functions this
+/// frame: a UI button's `on_click()`, a toggle's or slider's
+/// `on_value_changed(value)`. Runs after `start` and before `update`, when
+/// the script defines the function.
+#[derive(Message, Clone, Debug)]
+pub struct ScriptCall {
+    pub entity: Entity,
+    pub function: String,
+    pub args: Vec<serde_json::Value>,
+}
+
+/// The set the script runner is in (`Update`, while playing): systems that
+/// send [`ScriptCall`]s go before it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RunScripts;
+
 /// Where scripts are loaded from (the project's assets folder).
 #[derive(Resource, Clone, Debug)]
 pub struct ScriptRoot(pub PathBuf);
@@ -141,6 +157,7 @@ impl Plugin for ScriptingPlugin {
             .insert_resource(host)
             .insert_resource(api)
             .add_message::<ScriptEvent>()
+            .add_message::<ScriptCall>()
             .register_type::<ScriptState>()
             .init_resource::<params::ParamCache>()
             .add_systems(Update, params::sync_script_params)
@@ -152,12 +169,13 @@ impl Plugin for ScriptingPlugin {
         app.add_systems(
             Update,
             run_scripts
+                .in_set(RunScripts)
                 .run_if(in_state(SimulationState::Playing))
                 .after(editor_physics::PhysicsSetupSystems::Apply)
                 .before(editor_physics::PhysicsSetupSystems::Characters),
         );
         #[cfg(not(feature = "physics"))]
-        app.add_systems(Update, run_scripts.run_if(in_state(SimulationState::Playing)));
+        app.add_systems(Update, run_scripts.in_set(RunScripts).run_if(in_state(SimulationState::Playing)));
         #[cfg(feature = "physics")]
         physics::build(app);
     }

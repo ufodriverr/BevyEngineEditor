@@ -9,7 +9,10 @@ While the game is playing (▶ Play in the editor, or in a built game):
 * `fn start()` runs once,
 * `fn update(dt)` runs every frame (`dt` = seconds since the last frame),
 * `fn on_message(name, data, sender)`, `fn on_collision(other)` /
-  `on_trigger` and their `_exit` versions run when those happen, and
+  `on_trigger` and their `_exit` versions run when those happen,
+* on a UI object (GameObject ▸ UI): `fn on_click()` when its button is
+  clicked, `fn on_value_changed(value)` when its toggle (true / false) or
+  slider (a number) changes, and
   functions named in `after(..)` / `every(..)` when they are due,
 * `this` is the entity the script is attached to.
 

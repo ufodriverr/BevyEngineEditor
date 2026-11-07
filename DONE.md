@@ -529,6 +529,20 @@ tests (`cargo test --workspace`) and the API smoke test
     as the perspective view at the pivot, so zoom and frame still work),
     Shift+click the centre for a free view, right-click lists the views;
     kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - UI system, phases 1 and 2 (roadmap M1, crates/game_ui, docs/UI_SYSTEM.md):
+    UiCanvas (Canvas Scaler: scale with screen size / constant pixels),
+    RectTransform (anchors, pivot, offsets mapped exactly onto Bevy UI
+    insets + margins; rotation / scale around the pivot), UiImage (sprite,
+    9-slice, tint), UiText (9-way alignment), UiButton (colour tint),
+    UiToggle, UiSlider (follows the pointer position), UiLayoutGroup
+    (horizontal / vertical / grid). Shown in the Game view while editing;
+    controls react while playing and call on_click() / on_value_changed().
+    GameObject > UI and editor.spawn ui_* kinds come from a create-menu
+    registry the runtime crates fill (the editor doesn't depend on them);
+    editor.ui_layout lists every UI rectangle on screen. The Inspector's
+    Rect Transform card (Pos / Width or Left / Right / Top / Bottom, anchors,
+    pivot, Unity's anchor presets with Shift / Alt; edits keep the rect in
+    place); no 3D gizmo on UI objects. Checked live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

@@ -15,6 +15,7 @@ use crate::history::History;
 use crate::ops;
 use crate::state::{EditorState, Selection};
 
+mod rect_card;
 mod asset_view;
 mod add_component;
 mod fields;
@@ -42,6 +43,7 @@ fn is_hidden_component(type_id: Option<TypeId>) -> bool {
     let Some(t) = type_id else { return false };
     t == TypeId::of::<Name>()
         || t == TypeId::of::<Transform>()
+        || t == TypeId::of::<editor_runtime::ui_rect::RectTransform>()
         || t == TypeId::of::<ChildOf>()
         || t == TypeId::of::<Children>()
         || t == TypeId::of::<Visibility>()
@@ -281,8 +283,32 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         }
         ui.separator();
 
+        // Rect Transform (UI objects; instead of Transform, as in Unity).
+        let rect = TypeId::of::<editor_runtime::ui_rect::RectTransform>();
+        let is_ui = world.get::<editor_runtime::ui_rect::RectTransform>(e).is_some();
+        if is_ui && others.iter().all(|o| world.get::<editor_runtime::ui_rect::RectTransform>(*o).is_some()) {
+            let type_path = <editor_runtime::ui_rect::RectTransform as bevy::reflect::TypePath>::type_path();
+            let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), egui::Id::new(("rect_transform", e)), true);
+            state
+                .show_header(ui, |ui| {
+                    ui.label(egui::RichText::new("Rect Transform").strong());
+                    mixed_badge(ui, world, e, &others, Some(rect));
+                    super::code::type_link(ui, world, type_path);
+                    uses_button(ui, world, type_path);
+                })
+                .body(|ui| {
+                    let before = (!others.is_empty()).then(|| crate::multi_edit::clone_component(world, e, rect)).flatten();
+                    if rect_card::rect_transform_ui(ui, world, e) {
+                        if !others.is_empty() {
+                            crate::multi_edit::propagate(world, e, &others, rect, before.as_deref());
+                        }
+                        world.resource_mut::<History>().request_commit("Rect Transform");
+                    }
+                });
+        }
+
         // Transform.
-        if world.get::<Transform>(e).is_some() && others.iter().all(|o| world.get::<Transform>(*o).is_some()) {
+        if !is_ui && world.get::<Transform>(e).is_some() && others.iter().all(|o| world.get::<Transform>(*o).is_some()) {
             // The same header as other components: 📄 (Bevy's source) and 🔗 (who uses it).
             let type_path = <Transform as bevy::reflect::TypePath>::type_path();
             let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), egui::Id::new(("transform", e)), true);

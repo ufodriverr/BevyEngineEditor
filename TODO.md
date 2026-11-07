@@ -28,14 +28,14 @@ order. ✅ have · ◐ partly · ☐ missing. Each milestone ends with live chec
 smoke tests, docs and a fresh `dist/` for the owner to test.
 
 **M1. UI system + a visual UI editor** (the owner: "making UI via code is a
-huge pain"). Now: ◐ HUD components (HudText, HudBar, HudImage with
-camera/follow), games' own bevy_ui code runs and is clickable.
-- ☐ UI objects like Unity's uGUI on top of bevy_ui: Canvas (screen space /
-  world space, scaler), Panel, Text, Image, Button, Toggle, Slider, Input
-  Field, Scroll View, Dropdown; layout groups (horizontal / vertical / grid
-  = flexbox and grid).
-- ☐ RectTransform-style placement: anchors, pivot, offsets, anchor presets
-  widget in the Inspector.
+huge pain"; design in docs/UI_SYSTEM.md, code in crates/game_ui). Now: ◐
+HUD components, games' own bevy_ui code runs and is clickable.
+- ✅ UI objects like Unity's uGUI on top of bevy_ui: Canvas (screen space,
+  scaler), Panel, Text, Image, Button, Toggle, Slider; layout groups;
+  GameObject ▸ UI; `on_click` / `on_value_changed`; `editor.ui_layout`.
+- ☐ Input Field, Scroll View, Dropdown; a world-space canvas.
+- ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
+  Rect Transform card with Unity's anchor presets (Shift / Alt).
 - ☐ Editing UI in the Scene view: a 2D UI mode showing the canvas at the
   Game view's resolution, select / drag / resize with the Rect tool (T),
   snapping to siblings, the UI objects in the Hierarchy like any object.
@@ -126,6 +126,11 @@ Found while playing and profiling the games (2026-11-07):
 - The game's screen (`game_screen.rs`) covers state transitions,
   `FixedUpdate` and `Update`: game systems in `Startup`, `PostUpdate` or
   `Last` that read the `Window` still see the editor window.
+- Pointer drags reach a game in editor-window pixels while its UI is
+  scaled to the Game view: Bevy's own slider widget (in a game's code)
+  moves slower or faster than the pointer in the editor. UiSlider maps
+  positions instead; a general fix would scale `Pointer<Drag>` distances
+  for game cameras.
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
 

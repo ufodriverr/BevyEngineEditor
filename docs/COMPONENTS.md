@@ -341,7 +341,35 @@ When the model has spawned, the engine finds its `AnimationPlayer`, builds an
 `AnimationGraph` from all clips of the file and plays the chosen one. Stopping
 puts the model back in its rest pose. Sample: `models/windmill.glb` (clip `Spin`).
 
-## UI
+## UI objects (GameObject ▸ UI)
+
+Unity-like UI made of scene objects (design: [UI_SYSTEM.md](UI_SYSTEM.md);
+code: `crates/game_ui`). A root object with a **UiCanvas**, and under it
+objects with a **RectTransform** plus what they show or do. They are
+ordinary scene objects (Hierarchy, undo, prefabs, the API) and show in the
+Game view while editing too; controls react only while playing.
+GameObject ▸ UI ▸ Canvas / Panel / Image / Text / Button / Toggle / Slider
+(`editor.spawn` kinds `ui_canvas` … `ui_slider`) makes ready-made ones, a
+Canvas first when there is none. `editor.ui_layout` lists every UI object's
+rectangle on screen.
+
+| Component | Unity | What it does |
+|---|---|---|
+| `UiCanvas` | Canvas + Canvas Scaler | Fills a game camera's view (`camera` by name, empty = primary). `scale_mode`: ScaleWithScreenSize (`reference_resolution`, `match_width_or_height` 0 = width … 1 = height, blended like Unity) or ConstantPixelSize (`scale_factor`). `sort_order`: higher draws on top. Must be a root object. |
+| `RectTransform` | RectTransform | `anchor_min` / `anchor_max` (fractions of the parent, y up), `pivot`, `anchored_position`, `size_delta` (the size when the anchors are together; added to their distance when apart), `rotation` (degrees), `scale`; pixels are canvas pixels. The Inspector shows it as Unity's Rect Transform card (instead of Transform): Pos X / Y and Width / Height, or Left / Right / Top / Bottom on a stretched axis, and the anchor presets grid (Shift: also the pivot, Alt: also the position); anchor and pivot edits keep the rectangle in place. UI objects have no 3D gizmo. |
+| `UiImage` | Image | `sprite` (image asset; empty = a rectangle of `color`), `color`, `slice_border` (9-slice pixels), `raycast_target` (clicks stop here). |
+| `UiText` | Text | `text`, `font` (asset; empty = default), `font_size`, `color`, `alignment` (9 ways), `wrap`. |
+| `UiButton` | Button | `interactable`, `normal` / `highlighted` / `pressed` / `disabled_color` tint the object's UiImage. A click while playing calls the object's script `on_click()`. |
+| `UiToggle` | Toggle | `is_on`, `interactable`, `checkmark` (name of the child shown while on). A click flips it and calls `on_value_changed(is_on)`. |
+| `UiSlider` | Slider | `min`, `max`, `value`, `whole_numbers`, `interactable`, `fill` / `handle` (names of the children that follow the value). Dragging calls `on_value_changed(value)`. |
+| `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | `kind`, `padding`, `spacing`, `child_alignment`, `child_force_expand`, `cell_size` and `columns` (grid). The children's anchors are then unused; `size_delta` is their size. |
+
+Runtime parts (not saved): the canvas's `CanvasScale`, a text's content
+node (`UiTextParts` → an editor-only child), Bevy's `Node`, `ImageNode` and
+widget components. Plain containers and text let clicks through; images
+marked `raycast_target` and controls stop them, as in Unity.
+
+## HUD
 
 HUD elements are drawn with Bevy UI over the game camera's view (inside the Game
 view in the editor, the whole window in a built game) while the game plays. All

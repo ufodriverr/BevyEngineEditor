@@ -1,0 +1,11 @@
+[package]
+name = "editor_game_ui"
+version.workspace = true
+edition.workspace = true
+description = "Unity-like UI objects for Bevy Engine Editor scenes (Canvas, RectTransform, Image, Text, Button, Toggle, Slider, layout groups), built on Bevy UI and its headless widgets."
+
+[dependencies]
+# "ui" (bevy_ui, its widgets and picking) is part of Bevy's default features,
+# which the editor app and the player already enable.
+bevy = { workspace = true, features = ["ui"] }
+editor_runtime = { workspace = true }

@@ -24,6 +24,10 @@ crates/
   gameplay/      editor_gameplay   Audio, glTF and sprite animation, camera effects, HUD (text,
                                    bars, images), particles, lifetimes and spawners.
   physics/       editor_physics    avian3d rigid bodies and colliders (simulated only while playing).
+  game_ui/       editor_game_ui    Unity-like UI on Bevy UI: Canvas, Image, Text, Button / Toggle /
+                                   Slider (bevy_ui_widgets), layout groups, GameObject > UI
+                                   templates; RectTransform (data in editor_runtime::ui_rect) ->
+                                   Bevy nodes. Shown while editing too.
   game_plugins/  game_plugins      GamePlugins: every runtime feature plugin above, one line each.
                                    The editor app and the player both add it, so Play == built game.
   editor/        editor            The editor library (EditorPlugin): UI, camera, picking, gizmos,

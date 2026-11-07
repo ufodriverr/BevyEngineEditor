@@ -302,6 +302,34 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 shutil.rmtree(d, ignore_errors=True)
     step("move_asset", asset_ops)
 
+    # --- UI objects (GameObject > UI) and their layout ------------------------
+    def ui_objects():
+        b = call("spawn", {"kind": "ui_button"})
+        canvas = (entity(b["id"])["parent"] or {}).get("id")
+        try:
+            ok("spawn", canvas is not None and comp(entity(canvas), "UiCanvas") is not None,
+               "a UI kind makes a Canvas when there is none and goes under it")
+            info = entity(b["id"])
+            ok("spawn", all(comp(info, c) for c in ["RectTransform", "UiImage", "UiButton"]), "ui_button's components")
+            t = call("spawn", {"kind": "ui_text", "parent": b["id"]})
+            ok("spawn", (entity(t["id"])["parent"] or {}).get("id") == b["id"], "a UI kind goes under a UI parent")
+            call("set_view", {"view": "game"})
+            laid_out = lambda: [n for n in call("ui_layout")["nodes"] if n["id"] == b["id"] and n["rect"][2] > 0]
+            lay = laid_out() if wait_for(lambda: bool(laid_out()), timeout=5) else []
+            if lay:
+                n = lay[0]
+                ok("ui_layout", abs(n["rect"][2] / n["rect"][3] - 4.0) < 0.05 and n["window_rect"] is not None,
+                   f"the 320x80 button is laid out and on screen: {n}")
+            else:
+                # No game camera in this scene: the canvas stays hidden.
+                lst = call("ui_layout", {"name": "Button"})["nodes"]
+                ok("ui_layout", any(x["id"] == b["id"] for x in lst), f"the button is listed: {lst}")
+        finally:
+            call("set_view", {"view": "scene"})
+            if canvas is not None:
+                call("delete", {"entity": canvas})
+    step("ui_layout", ui_objects)
+
     def new_scene():
         r = call("new_scene")
         ok("new_scene", r.get("ok") is True, "ok")
