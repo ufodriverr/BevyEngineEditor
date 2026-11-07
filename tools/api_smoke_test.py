@@ -1118,6 +1118,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("play")
             wait_for(lambda: call("info")["simulation"] == "Playing")
             ok("play", wait_for(lambda: shown() == ["set in start"], 5), f"HUD text set in start() shows: {shown()}")
+            # The HUD's UI is findable while playing, and leads back to its object.
+            roots = [r for r in call("find", {"component": "HudRoot"}) if r["name"].startswith("SmokeHud")]
+            ok("find", len(roots) == 1, f"find component HudRoot lists the UI root: {roots}")
+            if roots:
+                owner = (comp(entity(roots[0]["id"]), "HudRoot") or {}).get("value", {}).get("owner")
+                ok("find", owner == obj, f"HudRoot.owner is the HUD object ({owner} vs {obj})")
+            names = [r["name"] for r in call("find", {"name": "SmokeHud", "all": True})]
+            ok("find", len(names) > 1 and len(call("find", {"name": "SmokeHud"})) == 1, f"all includes UI nodes: {names}")
         finally:
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")

@@ -119,11 +119,16 @@ pub fn m_find(world: &mut World, params: Option<Value>) -> Result<Value, String>
         Some(c) => Some(component_id_for(world, &c)?),
         None => None,
     };
-    let standalone = world.resource::<EditorState>().mode.is_standalone();
+    // Scene objects by default; entities without a Transform (UI nodes, the
+    // HUD's generated UI…) when asked for (`all`, or a component to match),
+    // like the Hierarchy's All toggle.
+    let spatial_only = world.resource::<EditorState>().mode.is_standalone()
+        && component.is_none()
+        && !p_bool(&params, "all").unwrap_or(false);
     let mut q = world.query_filtered::<(Entity, Option<&Name>, Has<Transform>), (Without<EditorOnly>, Without<IsResource>, Without<Observer>)>();
     let mut hits: Vec<Entity> = q
         .iter(world)
-        .filter(|(_, _, t)| !standalone || *t)
+        .filter(|(_, _, t)| !spatial_only || *t)
         .filter(|(_, n, _)| match &name {
             Some(f) => n.is_some_and(|n| n.as_str().to_lowercase().contains(f)),
             None => true,
