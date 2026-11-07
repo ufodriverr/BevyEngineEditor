@@ -282,13 +282,17 @@ pub fn editor_ui_system(world: &mut World) {
                 "editor_root".into(),
                 egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()),
             );
+            let t = std::time::Instant::now();
             egui::Panel::top("editor_menu").show_inside(&mut root, |ui| {
                 menu_bar(ui, world, &mut ui_state);
                 toolbar(ui, world, &mut ui_state);
             });
+            ui_state.tab_ms.push(("Menu bar, toolbar", ms_since(t)));
+            let t = std::time::Instant::now();
             egui::Panel::bottom("editor_status").exact_size(22.0).show_inside(&mut root, |ui| {
                 status_bar(ui, world, &ui_state);
             });
+            ui_state.tab_ms.push(("Status bar", ms_since(t)));
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
                 ui_state.code.sync_project(world);
                 ui_state.code.navigate(nav);
@@ -332,26 +336,38 @@ pub fn editor_ui_system(world: &mut World) {
             }
         }
 
+        let t = std::time::Instant::now();
         dialogs(&ctx, world, &mut ui_state);
+        ui_state.tab_ms.push(("Dialogs", ms_since(t)));
+        let t = std::time::Instant::now();
         quick_search::show(&ctx, world, &mut ui_state);
+        ui_state.tab_ms.push(("Quick search", ms_since(t)));
+        let t = std::time::Instant::now();
         commands::handle_keys(&ctx, world, &mut ui_state);
+        ui_state.tab_ms.push(("Shortcuts", ms_since(t)));
 
         let mut focus = world.resource_mut::<EguiFocus>();
         focus.pointer_over_ui = ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer();
         focus.wants_keyboard = ctx.egui_wants_keyboard_input();
 
+        let t = std::time::Instant::now();
         let actions = std::mem::take(&mut ui_state.actions);
         for action in actions {
             action(world);
         }
+        ui_state.tab_ms.push(("Actions", ms_since(t)));
         parts = std::mem::take(&mut ui_state.tab_ms);
     });
     if let Some(mut p) = world.get_resource_mut::<crate::profiler::FrameProfiler>() {
         let total = started.elapsed().as_secs_f32() * 1000.0;
         let panels: f32 = parts.iter().map(|(_, ms)| ms).sum();
-        parts.push(("Menus, dialogs, actions", (total - panels).max(0.0)));
+        parts.push(("Other (dock, theme, focus)", (total - panels).max(0.0)));
         p.record_editor_ui(total, &parts);
     }
+}
+
+fn ms_since(t: std::time::Instant) -> f32 {
+    t.elapsed().as_secs_f32() * 1000.0
 }
 
 struct EditorTabViewer<'a> {
@@ -391,7 +407,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Code => code::code_tab(ui, self.world, self.ui),
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
         }
-        self.ui.tab_ms.push((tab.name(), started.elapsed().as_secs_f32() * 1000.0));
+        self.ui.tab_ms.push((tab.name(), ms_since(started)));
     }
 
     fn is_closeable(&self, tab: &Self::Tab) -> bool {
