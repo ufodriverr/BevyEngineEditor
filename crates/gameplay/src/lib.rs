@@ -7,6 +7,8 @@
 //! | Animation | [`ModelAnimation`] | plays a clip of the entity's glTF model                  |
 //! | Rendering | [`CameraEffects`]  | HDR, bloom, tonemapping, exposure, MSAA, distance fog    |
 //! | UI        | [`HudText`]        | screen-space text on the game camera's view              |
+//! | UI        | [`HudBar`]         | a health / progress bar on the screen                    |
+//! | UI        | [`HudImage`]       | an icon / crosshair / portrait on the screen             |
 //! | Effects   | [`ParticleEmitter`]| fast CPU billboard particles (one mesh per emitter)      |
 //! | Gameplay  | [`Lifetime`]       | despawns the entity after N seconds                      |
 //! | Gameplay  | [`Spawner`]        | spawns primitives or prefab scenes on an interval        |
@@ -37,7 +39,7 @@ use editor_scripting::ScriptEvent;
 pub use animation::{ModelAnimation, ModelAnimationState};
 pub use audio::{AudioSource3d, GameplayAudio, OneShotSound};
 pub use camera_fx::{CameraEffects, CameraMsaa, CameraTonemapping, FogMode};
-pub use hud::{HudAnchor, HudRoot, HudText, HudTextUi};
+pub use hud::{HudAnchor, HudBar, HudElement, HudFollow, HudImage, HudRoot, HudText, HudTextUi, HudUi};
 pub use particles::{EmitterShape, ParticleBlend, ParticleEmitter, ParticleEmitterState, ParticleRenderMesh};
 pub use spawning::{Lifetime, Spawner};
 
@@ -62,6 +64,8 @@ impl Plugin for GameplayPlugin {
             .register_scene_component::<ModelAnimation>("Animation")
             .register_scene_component::<CameraEffects>("Rendering")
             .register_scene_component::<HudText>("UI")
+            .register_scene_component::<HudBar>("UI")
+            .register_scene_component::<HudImage>("UI")
             .register_scene_component::<ParticleEmitter>("Effects")
             .register_scene_component::<Lifetime>("Gameplay")
             .register_scene_component::<Spawner>("Gameplay");

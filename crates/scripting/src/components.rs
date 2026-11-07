@@ -41,6 +41,27 @@ pub(crate) enum ComponentOp {
     Remove { type_path: String },
 }
 
+impl ComponentOp {
+    /// `set("PointLight")` for messages.
+    fn describe(&self) -> String {
+        let (call, path) = match self {
+            ComponentOp::Set { type_path, .. } => ("set", type_path),
+            ComponentOp::Add { type_path } => ("add", type_path),
+            ComponentOp::Remove { type_path } => ("remove", type_path),
+        };
+        let short = path.split('<').next().unwrap_or(path).rsplit("::").next().unwrap_or(path);
+        format!("{call}(\"{short}\")")
+    }
+}
+
+/// Where a script call is: "scripts/player.rhai:42".
+pub(crate) fn origin(script: &str, pos: rhai::Position) -> String {
+    match pos.line() {
+        Some(line) => format!("{script}:{line}"),
+        None => script.to_string(),
+    }
+}
+
 pub(crate) fn find_registration<'a>(registry: &'a TypeRegistry, name: &str) -> Result<&'a TypeRegistration, String> {
     let name = name.trim();
     let reg = registry
@@ -77,20 +98,16 @@ fn from_json(value: &Value, reg: &TypeRegistration, registry: &TypeRegistry) -> 
 }
 
 /// Deep-merge `patch` into `base` (objects merge key by key, everything else replaces).
-pub(crate) fn merge(base: &mut Value, patch: &Value) {
-    match (base, patch) {
-        (Value::Object(b), Value::Object(p)) => {
-            for (k, v) in p {
-                match b.get_mut(k) {
-                    Some(slot) => merge(slot, v),
-                    None => {
-                        b.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-        }
-        (b, p) => *b = p.clone(),
-    }
+/// Merge a script's partial value into a component's JSON, following its
+/// type: another enum variant replaces the old one (`#{ color: rgb(..) }` on a
+/// `LinearRgba` color), and `Color` fields also take "#rrggbb" / "red".
+pub(crate) fn merge(base: &mut Value, patch: &Value, info: &'static bevy::reflect::TypeInfo) {
+    editor_runtime::reflect_json::merge_typed(base, patch, Some(info));
+}
+
+/// The registered type info for a full type path.
+pub(crate) fn type_info(world: &World, type_path: &str) -> Option<&'static bevy::reflect::TypeInfo> {
+    world.resource::<AppTypeRegistry>().read().get_with_type_path(type_path).map(|r| r.type_info())
 }
 
 /// The component's current value as JSON (`None` if the entity lacks it).
@@ -130,13 +147,13 @@ pub(crate) fn type_path_of(world: &World, name: &str) -> Result<String, String> 
 }
 
 /// Apply queued component ops after the scripts ran.
-pub(crate) fn apply_ops(world: &mut World, ops: Vec<(Entity, ComponentOp)>) {
+pub(crate) fn apply_ops(world: &mut World, ops: Vec<(Entity, ComponentOp, String)>) {
     if ops.is_empty() {
         return;
     }
     let registry_arc = world.resource::<AppTypeRegistry>().clone();
     let registry = registry_arc.read();
-    for (entity, op) in ops {
+    for (entity, op, origin) in ops {
         if world.get_entity(entity).is_err() {
             continue;
         }
@@ -149,7 +166,7 @@ pub(crate) fn apply_ops(world: &mut World, ops: Vec<(Entity, ComponentOp)>) {
                     Some(v) => (v?, true),
                     None => (default_json(&registry, reg)?, false),
                 };
-                merge(&mut value, patch);
+                merge(&mut value, patch, reg.type_info());
                 let new_value = from_json(&value, reg, &registry)?;
                 let mut ec = world.entity_mut(entity);
                 if present {
@@ -179,7 +196,8 @@ pub(crate) fn apply_ops(world: &mut World, ops: Vec<(Entity, ComponentOp)>) {
             })(),
         };
         if let Err(e) = result {
-            warn!(target: "script", "component change on {entity} failed: {e}");
+            let who = world.get::<Name>(entity).map_or_else(|| entity.to_string(), |n| format!("'{n}' ({entity})"));
+            warn!(target: "script", "{origin}: {} on {who} failed: {e}", op.describe());
         }
     }
 }

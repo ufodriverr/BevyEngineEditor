@@ -208,6 +208,22 @@ tests (`cargo test --workspace`) and the API smoke test
 - `editor.camera`: 3D-only parameters switch the Scene view back to 3D.
 - `editor.create_prefab` takes a `path` (inside assets only, never over an
   existing file).
+- HUD: `HudBar` (health / progress, `set_bar("Name", 0..1)`) and `HudImage`
+  (icon, crosshair) next to `HudText`; all three can `follow` a world object by
+  name (name plates, health bars over heads). One shared placement core
+  (`crates/gameplay/src/hud/mod.rs`, `HudElement` trait) with a small module
+  per kind; saved scenes keep their type paths.
+- Fixed: scripts' `set("Component", ..)` merged enums blindly, so setting a
+  color in another color space than the stored one failed with "expected map
+  with a single key" (the Capture Kit day cycle's Sun tint and hurt flash
+  never applied). The editor API's reflect-aware merge moved to
+  `editor_runtime::reflect_json` and scripts use it too (they also get color
+  shorthands: "#ff8800", "red", [r, g, b]).
+- A failed script `set` / `add` / `remove` warns with the script line, the
+  object's name and the component (`scripts/world.rhai:46: set("Environment")
+  on 'Environment' (661v0) failed: ...`) instead of a bare entity index.
+- SCRIPTING.md: Rhai's two surprises (top-level code never runs, backtick
+  strings are raw).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

@@ -10,7 +10,6 @@ use bevy::ecs::observer::Observer;
 use bevy::ecs::resource::IsResource;
 use bevy::prelude::*;
 use bevy::reflect::TypeInfo;
-use bevy::reflect::enums::VariantInfo;
 use editor_runtime::scene::SceneComponentRegistry;
 use editor_runtime::{EditorOnly, GltfModel, MaterialSpec, MeshPrimitive, UsesCustomMaterial};
 use serde_json::{Map, Value, json};
@@ -171,11 +170,6 @@ fn component_id_for(world: &World, name: &str) -> Result<bevy::ecs::component::C
         })
         .map(|i| i.id())
         .ok_or_else(|| resolve_component(world, name).err().unwrap_or_default())
-}
-
-fn color_value(c: Color) -> Value {
-    let s = c.to_srgba();
-    json!({ "Srgba": { "red": s.red, "green": s.green, "blue": s.blue, "alpha": s.alpha } })
 }
 
 // ---------------------------------------------------------------------------

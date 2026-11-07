@@ -129,61 +129,7 @@ fn round(x: f32) -> f64 {
     ((x as f64) * 10000.0).round() / 10000.0
 }
 
-/// Parse a color: "#rrggbb[aa]", a CSS name ("red"), [r, g, b(, a)] in 0..1, or {"r","g","b","a"}.
-pub fn json_color(v: &Value) -> Result<Color, String> {
-    if let Some(s) = v.as_str() {
-        let s = s.trim();
-        if let Ok(c) = Srgba::hex(s.trim_start_matches('#')) {
-            return Ok(c.into());
-        }
-        return named_color(s).ok_or_else(|| format!("unknown color '{s}' (use #rrggbb, a CSS name or [r,g,b])"));
-    }
-    if let Some(a) = v.as_array() {
-        let f = |i: usize| a.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
-        let (r, g, b) = (f(0).ok_or("bad color")?, f(1).ok_or("bad color")?, f(2).ok_or("bad color")?);
-        let a = f(3).unwrap_or(1.0);
-        let scale = if r > 1.0 || g > 1.0 || b > 1.0 { 255.0 } else { 1.0 };
-        return Ok(Color::srgba(r / scale, g / scale, b / scale, a));
-    }
-    if let Some(o) = v.as_object() {
-        let f = |k: &str| o.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
-        return Ok(Color::srgba(f("r").unwrap_or(0.0), f("g").unwrap_or(0.0), f("b").unwrap_or(0.0), f("a").unwrap_or(1.0)));
-    }
-    Err(format!("expected a color, got {v}"))
-}
-
-fn named_color(name: &str) -> Option<Color> {
-    use bevy::color::palettes::css;
-    let c = match name.to_ascii_lowercase().replace([' ', '_'], "").as_str() {
-        "red" => css::RED,
-        "green" => css::LIME,
-        "darkgreen" => css::GREEN,
-        "blue" => css::BLUE,
-        "yellow" => css::YELLOW,
-        "orange" => css::ORANGE,
-        "purple" => css::PURPLE,
-        "pink" => css::PINK,
-        "white" => css::WHITE,
-        "black" => css::BLACK,
-        "gray" | "grey" => css::GRAY,
-        "lightgray" | "lightgrey" => css::LIGHT_GRAY,
-        "darkgray" | "darkgrey" => css::DARK_GRAY,
-        "cyan" | "aqua" => css::AQUA,
-        "magenta" | "fuchsia" => css::FUCHSIA,
-        "brown" => css::BROWN,
-        "gold" => css::GOLD,
-        "silver" => css::SILVER,
-        "navy" => css::NAVY,
-        "teal" => css::TEAL,
-        "olive" => css::OLIVE,
-        "maroon" => css::MAROON,
-        "skyblue" => css::SKY_BLUE,
-        "beige" => css::BEIGE,
-        "tan" => css::TAN,
-        _ => return None,
-    };
-    Some(c.into())
-}
+pub use editor_runtime::reflect_json::{json_color, merge_json};
 
 pub fn color_json(c: Color) -> Value {
     let s = c.to_srgba();
@@ -289,23 +235,6 @@ pub fn require_project(world: &World) -> Result<std::path::PathBuf, String> {
          building are not available. Inspect and edit the live world instead (scene_tree, find, entity, set_component, ...)."
             .to_string()
     })
-}
-
-/// Recursively merge `patch` into `base` (objects merge; everything else replaces).
-pub fn merge_json(base: &mut Value, patch: &Value) {
-    match (base, patch) {
-        (Value::Object(b), Value::Object(p)) => {
-            for (k, v) in p {
-                match b.get_mut(k) {
-                    Some(existing) => merge_json(existing, v),
-                    None => {
-                        b.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-        }
-        (b, p) => *b = p.clone(),
-    }
 }
 
 /// A component's value as JSON (None if not reflected / not serializable).

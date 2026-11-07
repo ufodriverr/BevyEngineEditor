@@ -28,6 +28,18 @@ Console (once per error).
   line*) and marks the line red, and the Inspector shows it on the object and
   on the script file. Saving the script or the next Play clears it (the run
   reports it again if it is still wrong); `editor.code_errors` lists them.
+  A component change that fails after the scripts ran (a bad `set(..)` value)
+  is a Console warning with the script line, object and component:
+  `scripts/world.rhai:46: set("DirectionalLight") on 'Sun' (667v0) failed: ...`.
+* **Two Rhai surprises:** code outside `fn`s never runs (the editor calls your
+  functions, it does not run the file top to bottom), so a top-level
+  `const SPEED = 5.0;` is not seen inside `fn update`; use `param(..)`,
+  `this.speed` set in `start()`, or a small `fn speed() { 5.0 }`. Backtick
+  strings are raw: `` `HP ${hp}
+STA ${sta}` `` shows a literal `
+`; use a
+  real line break inside the backticks or `"HP " + hp + "
+STA " + sta`.
 * **Edit:** double-click a script (or a shader) to open it in the Code tab;
   right-click ▸ Open in external editor uses the program your OS associates.
 * **Completion:** the Code tab completes what scripts can call (`this.` methods
@@ -154,8 +166,13 @@ fn update(dt) {
 Component names can be short (`MaterialSpec`, `PointLight`, `HudText`) or full
 type paths. Reads see the world as it was when the frame's scripts started
 (plus this frame's own `set` calls); writes are applied after all scripts ran.
-Colors use Bevy's reflected form, e.g. `#{ Srgba: #{ red: 1.0, green: 0.2, blue: 0.2, alpha: 1.0 } }`
-(`this.color = vec3(..)` is the shortcut for a MaterialSpec base color). See
+`set` follows the component's type: fields merge one by one, and an enum value
+in another variant replaces the old one (a `LinearRgba` color set on a light
+whose color is `Srgba`). Colors take Bevy's reflected form, e.g.
+`#{ Srgba: #{ red: 1.0, green: 0.2, blue: 0.2, alpha: 1.0 } }`, or a shorthand:
+`"#ff3333"`, a CSS name (`"red"`) or `[r, g, b]` / `[r, g, b, a]` (the same rules
+as `editor.set_component`; both use `editor_runtime::reflect_json`).
+`this.color = vec3(..)` is the shortcut for a MaterialSpec base color. See
 `scripts/material_pulse.rhai`.
 
 ## Globals

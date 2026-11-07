@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
 use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, ScriptTrace};
 use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, SimulationState};
-use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope, AST};
+use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Scope};
 
 mod components;
 mod debug;
@@ -176,8 +176,8 @@ struct Ctx {
     play_time: f64,
     /// Read-only world while a script runs (see `components`).
     world: Option<components::WorldPtr>,
-    /// Queued component changes: (entity id, op).
-    component_ops: Vec<(u64, components::ComponentOp)>,
+    /// Queued component changes: (entity id, op, "script.rhai:line" it came from).
+    component_ops: Vec<(u64, components::ComponentOp, String)>,
     /// `Script.params` of the scripted entities that have any.
     params: HashMap<u64, editor_runtime::ScriptParams>,
     /// Messages sent this frame: (target id, name, data, sender id).

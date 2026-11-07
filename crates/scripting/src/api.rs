@@ -47,6 +47,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("emit", &["event", "data"]),
     ("play_sound", &["path"]),
     ("set_text", &["target", "text"]),
+    ("set_bar", &["target", "value"]),
     ("load_scene", &["path"]),
     // this.
     ("translate", &["offset"]),
@@ -117,6 +118,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("emit", "Trigger a built-in game event, e.g. emit(\"play_animation\", \"Door\") or emit(\"burst\", #{ target: \"Sparkle\", count: 40 })."),
     ("play_sound", "Play a sound file once, e.g. play_sound(\"audio/coin.ogg\")."),
     ("set_text", "Set the text of the HudText entity with this name."),
+    ("set_bar", "Set how full the HudBar entity with this name is, 0..1, e.g. set_bar(\"HpBar\", hp / max_hp)."),
     // Scenes
     ("load_scene", "Switch to another scene file at the start of the next frame, e.g. load_scene(\"scenes/level2.scn.ron\"). In the editor, Stop returns to the scene you were editing."),
     ("reload_scene", "Start the current scene over (e.g. after game over), as it was when it was loaded."),
@@ -510,41 +512,45 @@ impl ScriptHost {
                 let Some((type_path, mut value)) = components::read_component(world, entity, name).map_err(err)? else {
                     return Ok(Dynamic::UNIT);
                 };
-                for (id, op) in &g.component_ops {
-                    if let (true, components::ComponentOp::Set { type_path: t, patch }) = (*id == e.id, op)
+                let info = components::type_info(world, &type_path);
+                for (id, op, _) in &g.component_ops {
+                    if let (true, components::ComponentOp::Set { type_path: t, patch }, Some(info)) = (*id == e.id, op, info)
                         && *t == type_path
                     {
-                        components::merge(&mut value, patch);
+                        components::merge(&mut value, patch, info);
                     }
                 }
                 Ok(components::json_to_dynamic(&value))
             });
             let c2 = c.clone();
-            engine.register_fn("set", move |e: &mut ScriptEntity, name: &str, value: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            engine.register_fn("set", move |cx: NativeCallContext, e: &mut ScriptEntity, name: &str, value: Dynamic| -> Result<(), Box<EvalAltResult>> {
                 let mut g = lock(&c2);
                 let world = g.world.ok_or_else(|| err("set() only works while scripts run"))?;
                 // SAFETY: see components::WorldPtr.
                 let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
                 let patch = components::dynamic_to_json(&value).map_err(err)?;
-                g.component_ops.push((e.id, components::ComponentOp::Set { type_path, patch }));
+                let at = components::origin(&g.current_script, cx.call_position());
+                g.component_ops.push((e.id, components::ComponentOp::Set { type_path, patch }, at));
                 Ok(())
             });
             let c2 = c.clone();
-            engine.register_fn("add", move |e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
+            engine.register_fn("add", move |cx: NativeCallContext, e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
                 let mut g = lock(&c2);
                 let world = g.world.ok_or_else(|| err("add() only works while scripts run"))?;
                 // SAFETY: see components::WorldPtr.
                 let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
-                g.component_ops.push((e.id, components::ComponentOp::Add { type_path }));
+                let at = components::origin(&g.current_script, cx.call_position());
+                g.component_ops.push((e.id, components::ComponentOp::Add { type_path }, at));
                 Ok(())
             });
             let c2 = c.clone();
-            engine.register_fn("remove", move |e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
+            engine.register_fn("remove", move |cx: NativeCallContext, e: &mut ScriptEntity, name: &str| -> Result<(), Box<EvalAltResult>> {
                 let mut g = lock(&c2);
                 let world = g.world.ok_or_else(|| err("remove() only works while scripts run"))?;
                 // SAFETY: see components::WorldPtr.
                 let type_path = components::type_path_of(unsafe { &*world.0 }, name).map_err(err)?;
-                g.component_ops.push((e.id, components::ComponentOp::Remove { type_path }));
+                let at = components::origin(&g.current_script, cx.call_position());
+                g.component_ops.push((e.id, components::ComponentOp::Remove { type_path }, at));
                 Ok(())
             });
             let c2 = c.clone();
@@ -650,6 +656,13 @@ impl ScriptHost {
                 m.insert("target".into(), Dynamic::from(target.to_string()));
                 m.insert("text".into(), Dynamic::from(text.to_string()));
                 e2("set_text", Dynamic::from_map(m))
+            });
+            let e2 = emit.clone();
+            engine.register_fn("set_bar", move |target: &str, value: f64| {
+                let mut m = Map::new();
+                m.insert("target".into(), Dynamic::from(target.to_string()));
+                m.insert("value".into(), Dynamic::from(value));
+                e2("set_bar", Dynamic::from_map(m))
             });
         }
 
