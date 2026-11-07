@@ -16,6 +16,11 @@
 //!   editor copies them and the game's resources at Play and puts them back
 //!   on Stop (`editor::game_state`, with each type's `Clone` or `Reflect`).
 //!
+//! A game can draw for the Scene view while editing too, like Unity's
+//! `OnDrawGizmos`: systems added with [`GameAppExt::add_scene_gizmos`] are
+//! not gated, and their [`SceneGizmos`] render only on the editor's camera
+//! (the group is off in the player).
+//!
 //! In the standalone player the game simply runs (the player is always playing).
 
 use std::any::TypeId;
@@ -23,7 +28,8 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::app::{MainScheduleOrder, Plugins};
 use bevy::ecs::component::ComponentId;
-use bevy::ecs::schedule::{ConditionWithAccess, InternedScheduleLabel, SystemKey};
+use bevy::ecs::schedule::{ConditionWithAccess, InternedScheduleLabel, ScheduleConfigs, SystemKey};
+use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
 use bevy::camera::{Projection, ScalingMode};
@@ -201,15 +207,63 @@ pub trait GameAppExt {
     /// while playing, their reflected components become scene components and
     /// their resources are restored on Stop (see the module docs).
     fn add_game_plugins<M>(&mut self, plugins: impl Plugins<M>) -> &mut Self;
+
+    /// Systems that draw [`SceneGizmos`] (Unity's `OnDrawGizmos`): they run in
+    /// `Update` while editing too, also when a game plugin adds them inside
+    /// [`GameAppExt::add_game_plugins`]. Only the editor shows the group.
+    fn add_scene_gizmos<M>(&mut self, systems: impl IntoScheduleConfigs<ScheduleSystem, M>) -> &mut Self;
 }
 
+/// Gizmos a game draws for the editor's Scene view (see
+/// [`GameAppExt::add_scene_gizmos`]): the editor turns the group on for its
+/// own camera; it stays off in the player and the Game view.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct SceneGizmos;
+
+/// Register [`SceneGizmos`] (off) unless it is. `add_game_plugins` does it
+/// before building the game's plugins: registering a gizmo group adds Bevy's
+/// systems that draw it, and inside the plugins they would wait for Play.
+fn init_scene_gizmos(app: &mut App) {
+    let registered = app
+        .world()
+        .get_resource::<GizmoConfigStore>()
+        .is_some_and(|s| s.get_config_dyn(&TypeId::of::<SceneGizmos>()).is_some());
+    if !registered {
+        app.insert_gizmo_config(SceneGizmos, GizmoConfig { enabled: false, ..default() });
+    }
+}
+
+/// Scene-gizmo systems that game plugins add while `add_game_plugins` builds
+/// them: they are added once the new per-frame systems are gated. (Non-send:
+/// schedule configs aren't `Send`; this only lives while the app is built.)
+#[derive(Default)]
+struct PendingSceneGizmos(Vec<ScheduleConfigs<ScheduleSystem>>);
+
 impl GameAppExt for App {
+    fn add_scene_gizmos<M>(&mut self, systems: impl IntoScheduleConfigs<ScheduleSystem, M>) -> &mut Self {
+        init_scene_gizmos(self);
+        let systems = systems.into_configs();
+        match self.world_mut().get_non_send_mut::<PendingSceneGizmos>() {
+            Some(mut pending) => pending.0.push(systems),
+            None => {
+                self.add_systems(Update, systems);
+            }
+        }
+        self
+    }
+
     fn add_game_plugins<M>(&mut self, plugins: impl Plugins<M>) -> &mut Self {
+        // Before the "systems before" snapshot: the group's own drawing
+        // systems must not be gated with the game's.
+        if self.world().contains_resource::<GizmoConfigStore>() {
+            init_scene_gizmos(self);
+        }
         let labels = frame_schedules(self);
         let before: HashMap<InternedScheduleLabel, HashSet<SystemKey>> =
             labels.iter().map(|l| (*l, system_keys(self, *l))).collect();
         let resources_before = resource_ids(self);
 
+        self.insert_non_send(PendingSceneGizmos::default());
         self.add_plugins(plugins);
 
         // Per-frame systems: run only while playing.
@@ -256,6 +310,13 @@ impl GameAppExt for App {
                 reg.entries.push(SceneComponentInfo { type_id, type_path, name, category: "Game".into(), addable: true });
             }
         }
+        // Scene gizmos the plugins asked for: added after the gating, so they
+        // also run while editing.
+        if let Some(pending) = self.world_mut().remove_non_send::<PendingSceneGizmos>() {
+            for systems in pending.0 {
+                self.add_systems(Update, systems);
+            }
+        }
         self.add_systems(PostStartup, mark_game_spawned);
         if gated > 0 {
             info!("game code: {gated} per-frame systems run only while playing; {} resources, {} components", game.resources.len(), game.components.len());
@@ -284,6 +345,30 @@ mod tests {
                 .add_systems(Update, |mut c: ResMut<Counter>| c.0 += 1)
                 .add_systems(Startup, |mut c: ResMut<Counter>| c.0 += 100);
         }
+    }
+
+    #[derive(Resource, Default)]
+    struct Drawn(u32);
+
+    struct GizmoGame;
+    impl Plugin for GizmoGame {
+        fn build(&self, app: &mut App) {
+            app.init_resource::<Drawn>().add_scene_gizmos(|mut d: ResMut<Drawn>| d.0 += 1);
+        }
+    }
+
+    #[test]
+    fn scene_gizmos_run_while_editing() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(SimulationState::Editing)
+            .init_resource::<SceneComponentRegistry>()
+            .add_game_plugins(GizmoGame);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 2, "not gated");
+        let store = app.world().resource::<GizmoConfigStore>();
+        assert!(!store.config::<SceneGizmos>().0.enabled, "off until the editor turns it on");
     }
 
     #[test]

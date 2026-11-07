@@ -91,6 +91,13 @@ this binary, the game's player binary, this build's profile). Then:
   Bevy can derive it from `bevy_reflect` behind a feature (Capture Kit's
   `ck_core`), and fields that can't be reflected (function pointers) take
   `#[reflect(ignore)]`.
+- **Scene gizmos** (Unity's `OnDrawGizmos`). The game's per-frame systems
+  wait for Play, but drawing helpers for the Scene view should run while
+  editing: add them with `app.add_scene_gizmos(my_system)` (also from inside
+  a game plugin) and draw with `Gizmos<SceneGizmos>`. They render on the
+  editor's camera only: not in the Game view, not in the packaged game.
+  Capture Kit draws its herds (world.ron `spawns`) as rings on the ground
+  this way.
 - **Its camera and UI.** A 3D camera the game spawns becomes a game camera:
   it renders in the Game view (full window in the player) and the game's Bevy
   UI goes to it, so the HUD lives inside the Game view and hides in the Scene

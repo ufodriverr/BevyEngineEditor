@@ -262,7 +262,8 @@ impl Plugin for EditorPlugin {
             .init_resource::<camera::EditorInput>()
             .insert_resource(ui::EditorUiState::new(standalone))
             .register_type::<camera::EditorCamera>()
-            .init_gizmo_group::<helpers::EditorGizmos>();
+            .init_gizmo_group::<helpers::EditorGizmos>()
+            .init_gizmo_group::<editor_runtime::game_code::SceneGizmos>();
 
         app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid));
         if standalone {

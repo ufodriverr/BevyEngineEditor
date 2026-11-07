@@ -114,6 +114,12 @@ tests (`cargo test --workspace`) and the API smoke test
   marks its start-up world GameSpawned (kept by scene opening, never saved
   into scene files, put back on Stop), adopts its 3D cameras as game cameras
   and routes its Bevy UI into the Game view.
+- Scene gizmos for game code (Unity's OnDrawGizmos): systems added with
+  `add_scene_gizmos` run while editing (also when a game plugin adds them
+  inside add_game_plugins) and draw `Gizmos<SceneGizmos>` on the editor's
+  camera only (off in the player and the Game view). The group is
+  registered before the game's plugins, or Bevy's own gizmo systems for it
+  would wait for Play. Capture Kit draws its herds as rings on the terrain.
 - Capture Kit's packaged build (Build Game) runs anywhere: its content tables
   moved to assets/content (packaged, in the Assets tab); the player loads the
   startup scene after the game's Startup world is marked GameSpawned (it

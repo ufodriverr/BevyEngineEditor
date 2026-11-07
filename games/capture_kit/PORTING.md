@@ -41,6 +41,7 @@ workspace.
 | The Inspector showed its components by name only | every component and resource derives `Reflect` (+ `#[reflect(Component)]` / `#[reflect(Resource)]`; the field types too, ck_core's behind its `reflect` feature); Bevy's auto-registration does the rest. Health, Stamina, Brain, Inventory… are live-editable while playing and Stop puts them back |
 | Stop serialized the objects the game spawned while playing, only to despawn them (and warned about their run-time material handles) | the partial restore despawns objects the target scene doesn't have first |
 | The packaged game crashed at start: the player loaded its startup scene in `Startup`, which cleared the world the game had just built | the player loads it in `PostStartup` after that world is marked `GameSpawned`, like the editor |
+| Its herds are data (world.ron `spawns`), invisible while editing, and game systems can't draw while editing | `add_scene_gizmos` (Unity's `OnDrawGizmos`): `creatures::draw_herds` draws each herd as a ring on the ground in the Scene view. The herds stay in world.ron: its progression check needs them |
 | The packaged game found its `content/` tables only through its source folder | `content/` moved to `assets/content/`: packaged with the assets, listed in the Assets tab, editable in the Code tab |
 
 ## Still to do
