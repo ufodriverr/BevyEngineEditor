@@ -36,6 +36,7 @@ pub fn run_scripts(world: &mut World) {
 
     // Snapshot the world for scripts.
     world.resource_scope::<ScriptHost, _>(|world, mut host| {
+        let t_snapshot = std::time::Instant::now();
         // Compile first, so we know which physics data the scripts need.
         #[cfg(feature = "physics")]
         let needs_colliders = scripted.iter().any(|(_, path, _)| {
@@ -112,17 +113,22 @@ pub fn run_scripts(world: &mut World) {
                 .map(|m| m.delta)
                 .unwrap_or_default();
             ctx.cursor_lock = None;
-            // Per-entity variables live in ScriptInstance.
+            // Per-entity variables live in ScriptInstance: moved in for the
+            // frame and back after it (a deep clone each frame cost the most
+            // for scripts with big state).
             ctx.vars.clear();
             for (e, _, _) in &scripted {
-                if let Some(inst) = world.get::<ScriptInstance>(*e) {
-                    ctx.vars.insert(e.to_bits(), inst.vars.clone());
+                if let Some(mut inst) = world.get_mut::<ScriptInstance>(*e) {
+                    let vars = std::mem::take(&mut inst.bypass_change_detection().vars);
+                    ctx.vars.insert(e.to_bits(), vars);
                 }
             }
             #[cfg(feature = "physics")]
             physics::snapshot(world, &mut ctx, needs_colliders);
         }
 
+        let t_run = std::time::Instant::now();
+        let snapshot_entities = lock(&host.ctx).entities.len();
         // Run scripts.
         let mut started_now: Vec<Entity> = Vec::new();
         let mut frame_errors: HashMap<Entity, String> = HashMap::new();
@@ -230,6 +236,7 @@ pub fn run_scripts(world: &mut World) {
                 host.inbox.entry(target).or_default().push((name, data, sender));
             }
         }
+        let t_apply = std::time::Instant::now();
         for (e, path, _) in &scripted {
             if let Some(mut inst) = world.get_mut::<ScriptInstance>(*e) {
                 if let Some(vars) = ctx.vars.remove(&e.to_bits()) {
@@ -286,7 +293,8 @@ pub fn run_scripts(world: &mut World) {
             }
             spawned.insert(req.pending_id, ec.id());
         }
-        for (id, data) in ctx.entities.iter() {
+        // Only what a script changed (most of the snapshot is untouched).
+        for (id, data) in ctx.entities.iter().filter(|(_, d)| d.dirty_transform || d.dirty_color || d.dirty_visible) {
             let entity = match spawned.get(id) {
                 Some(e) => *e,
                 None => match Entity::try_from_bits(*id) {
@@ -363,6 +371,15 @@ pub fn run_scripts(world: &mut World) {
                 ec.despawn();
             }
         }
+        let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1000.0;
+        let end = std::time::Instant::now();
+        world.get_resource_or_insert_with(ScriptFrameTimes::default).record(
+            ms(t_snapshot, t_run),
+            ms(t_run, t_apply),
+            ms(t_apply, end),
+            snapshot_entities,
+            scripted.len(),
+        );
     });
 }
 

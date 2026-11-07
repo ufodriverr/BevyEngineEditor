@@ -71,7 +71,7 @@ pub(crate) fn event_json(d: &Dynamic) -> Value {
 
 /// An entity a script spawned this frame has a placeholder id in event data
 /// until now: give it the real one.
-pub(crate) fn remap_event_entities(v: &mut Value, spawned: &std::collections::HashMap<u64, Entity>) {
+pub(crate) fn remap_event_entities(v: &mut Value, spawned: &bevy::platform::collections::HashMap<u64, Entity>) {
     match v {
         Value::Object(m) => {
             if let Some(id) = m.get("entity").and_then(|i| i.as_u64())

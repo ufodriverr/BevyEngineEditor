@@ -75,6 +75,7 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
         s.profiler_passes = crate::profiler::render_pass_timings(world);
     }
     let stats = s.profiler_stats.clone();
+    let scripts = world.get_resource::<editor_runtime::script_debug::ScriptFrameTimes>().copied();
     let (cpu, mem) = {
         let d = world.get_resource::<DiagnosticsStore>();
         let get = |p| d.and_then(|d| d.get(p)).and_then(|d| d.smoothed());
@@ -152,6 +153,22 @@ pub fn profiler_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
             ui.label(format!("{ui_avg:.2} ms avg ({ui_ms:.2} ms last frame)"));
             ui.weak("— the cost of drawing these panels (part of the PostUpdate-side egui pass).");
         });
+        if let Some(t) = scripts.filter(|t| t.scripts > 0) {
+            ui.horizontal(|ui| {
+                ui.strong("Scripts");
+                ui.label(format!(
+                    "{:.2} ms: snapshot {:.2} · run {:.2} · apply {:.2}",
+                    t.snapshot_ms + t.run_ms + t.apply_ms,
+                    t.snapshot_ms,
+                    t.run_ms,
+                    t.apply_ms
+                ));
+                ui.weak(format!(
+                    "— {} scripted objects; the snapshot covers {} objects scripts can read (last Play)",
+                    t.scripts, t.entities
+                ));
+            });
+        }
 
         ui.add_space(6.0);
         ui.columns(2, |cols| {
