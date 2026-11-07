@@ -271,8 +271,12 @@ fn follow_world_objects(
     ui_scale: Res<UiScale>,
 ) {
     for (mut follow, mut node, target_cam) in &mut roots {
+        // An entity ("5v0", or the id a script passes with `follow: other`),
+        // else the first object with that name.
         let found = follow.found.filter(|e| positions.contains(*e)).or_else(|| {
-            named.iter().find(|(_, n)| n.as_str() == follow.target).map(|(e, _)| e)
+            editor_runtime::reflect_json::parse_entity_ref(&follow.target)
+                .filter(|e| positions.contains(*e))
+                .or_else(|| named.iter().find(|(_, n)| n.as_str() == follow.target).map(|(e, _)| e))
         });
         if follow.found != found {
             follow.found = found;

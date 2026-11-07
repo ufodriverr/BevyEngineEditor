@@ -278,7 +278,7 @@ three share these placement fields:
 | `anchor` | `TopLeft` | `TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`, `BottomCenter`, `BottomRight`. |
 | `offset` | (16, 16) | Anchored: pixels from the anchored edges. Following: pixels from the object's point on screen (x right, y up). |
 | `camera` | "" | Name of the game camera to draw on; empty = primary. |
-| `follow` | "" | Name of a world object to follow: the element is centred on its point on screen (name plates, health bars over heads, markers). Hidden while the object is missing or behind the camera. Empty = anchored. |
+| `follow` | "" | World object to follow: its name (the first object with it), its id or its Hierarchy ref ("12v0"). The element is centred on its point on screen (name plates, health bars over heads, markers), and hidden while the object is missing or behind the camera. Empty = anchored. A script points it at one entity with `set("HudText", #{ follow: other })`. |
 
 Hiding the entity (`Visibility::Hidden`, or `this.visible = false` in a script)
 hides the element. The shared placement lives in `crates/gameplay/src/hud/mod.rs`

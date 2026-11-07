@@ -143,16 +143,11 @@ pub fn resolve_entity(world: &mut World, v: &Value) -> Result<Entity, String> {
         return world.get_entity(e).map(|_| e).map_err(|_| format!("entity {n} does not exist"));
     }
     let s = v.as_str().ok_or_else(|| format!("expected an entity id or name, got {v}"))?.trim();
-    if let Ok(n) = s.parse::<u64>() {
-        return resolve_entity(world, &json!(n));
-    }
-    if let Some((i, g)) = s.split_once('v')
-        && let (Ok(i), Ok(g)) = (i.parse::<u32>(), g.parse::<u32>())
+    // An id ("4294967301") or the Hierarchy's "5v0".
+    if let Some(e) = editor_runtime::reflect_json::parse_entity_ref(s)
+        && world.get_entity(e).is_ok()
     {
-        let mut q = world.query::<Entity>();
-        if let Some(e) = q.iter(world).find(|e| e.index_u32() == i && e.generation().to_bits() == g) {
-            return Ok(e);
-        }
+        return Ok(e);
     }
     // Name or path.
     let parts: Vec<&str> = s.split('/').filter(|p| !p.is_empty()).collect();
