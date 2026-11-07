@@ -369,6 +369,8 @@ tests (`cargo test --workspace`) and the API smoke test
   broken one with its line. An effect file dropped on a camera becomes its
   `PostProcessShader` (dropped on another object it says it belongs on a
   camera); Assets ▸ + Shader has **Create effect** (a grayscale template).
+  Selecting an effect in Assets previews it on the Inspector's preview
+  camera (it used to be drawn as an object shader, which can't compile).
 - The Assets "New folder / shader / script / material" rows are one helper
   that focuses the name with its text selected when the row opens, so
   typing replaces the default name (it went nowhere before).
