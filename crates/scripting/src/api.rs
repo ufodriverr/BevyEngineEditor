@@ -128,7 +128,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("position", "Local position (relative to the parent); get / set."),
     ("rotation", "Local rotation as Euler degrees (x = pitch, y = yaw, z = roll); get / set."),
     ("scale", "Local scale; get / set."),
-    ("world_position", "Position in world space (as of the last frame)."),
+    ("world_position", "Position in world space; get / set (for a child object it moves the local position to match)."),
+    ("world_rotation", "Rotation in world space as Euler degrees (x = pitch, y = yaw, z = roll); get / set."),
     ("forward", "The direction the entity faces (its -Z axis), world space."),
     ("right", "The entity's right (+X axis), world space."),
     ("up", "The entity's up (+Y axis), world space."),
@@ -142,7 +143,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("rotate_x", "Rotate around the local X axis (pitch) by degrees."),
     ("rotate_y", "Rotate around the local Y axis (yaw) by degrees."),
     ("rotate_z", "Rotate around the local Z axis (roll) by degrees."),
-    ("look_at", "Turn to face a point."),
+    ("look_at", "Turn to face a point in world space."),
     ("distance_to", "World distance to another entity."),
     ("parent", "The parent entity, or () at the top of the hierarchy."),
     ("children", "The entity's direct children as an array of entities."),
@@ -331,9 +332,27 @@ impl ScriptHost {
                 },
             );
             let c2 = c.clone();
-            engine.register_get("world_position", move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
-                with_entity!(c2, e, |d| d.world_position)
-            });
+            engine.register_get_set(
+                "world_position",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> { with_entity!(c3, e, |d| d.world_position()) }
+                },
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> { with_entity!(c2, e, |d| d.set_world_position(v)) },
+            );
+            let c2 = c.clone();
+            engine.register_get_set(
+                "world_rotation",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
+                        with_entity!(c3, e, |d| euler_degrees(d.world_rotation()))
+                    }
+                },
+                move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| d.set_world_rotation(from_euler_degrees(v)))
+                },
+            );
             let c2 = c.clone();
             engine.register_get_set(
                 "scale",
@@ -357,16 +376,12 @@ impl ScriptHost {
                 {
                     let c3 = c2.clone();
                     move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
-                        with_entity!(c3, e, |d| {
-                            let (y, x, z) = d.transform.rotation.to_euler(EulerRot::YXZ);
-                            Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
-                        })
+                        with_entity!(c3, e, |d| euler_degrees(d.transform.rotation))
                     }
                 },
                 move |e: &mut ScriptEntity, v: Vec3| -> Result<(), Box<EvalAltResult>> {
                     with_entity!(c2, e, |d| {
-                        d.transform.rotation =
-                            Quat::from_euler(EulerRot::YXZ, v.y.to_radians(), v.x.to_radians(), v.z.to_radians());
+                        d.transform.rotation = from_euler_degrees(v);
                         d.dirty_transform = true;
                     })
                 },
@@ -374,7 +389,7 @@ impl ScriptHost {
             for (prop, dir) in [("forward", Vec3::NEG_Z), ("right", Vec3::X), ("up", Vec3::Y)] {
                 let c2 = c.clone();
                 engine.register_get(prop, move |e: &mut ScriptEntity| -> Result<Vec3, Box<EvalAltResult>> {
-                    with_entity!(c2, e, |d| d.transform.rotation * dir)
+                    with_entity!(c2, e, |d| d.world_rotation() * dir)
                 });
             }
             let c2 = c.clone();
@@ -440,9 +455,9 @@ impl ScriptHost {
             let c2 = c.clone();
             engine.register_fn("look_at", move |e: &mut ScriptEntity, target: Vec3| -> Result<(), Box<EvalAltResult>> {
                 with_entity!(c2, e, |d| {
-                    if (target - d.transform.translation).length_squared() > 1e-8 {
-                        d.transform.look_at(target, Vec3::Y);
-                        d.dirty_transform = true;
+                    let from = d.world_position();
+                    if (target - from).length_squared() > 1e-8 {
+                        d.set_world_rotation(Transform::from_translation(from).looking_at(target, Vec3::Y).rotation);
                     }
                 })
             });
@@ -451,7 +466,7 @@ impl ScriptHost {
                 let g = lock(&c2);
                 let a = g.entities.get(&e.id).ok_or_else(|| err("entity no longer exists"))?;
                 let b = g.entities.get(&o.id).ok_or_else(|| err("other entity no longer exists"))?;
-                Ok(a.world_position.distance(b.world_position) as f64)
+                Ok(a.world_position().distance(b.world_position()) as f64)
             });
             // Hierarchy: parent / children / child("Name" or "A/B").
             let c2 = c.clone();
@@ -612,7 +627,6 @@ impl ScriptHost {
                     EntityData {
                         name: kind.to_string(),
                         transform: Transform::from_translation(pos),
-                        world_position: pos,
                         color: None,
                         visible: true,
                         dirty_transform: true,

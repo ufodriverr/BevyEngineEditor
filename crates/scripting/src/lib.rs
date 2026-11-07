@@ -133,13 +133,45 @@ struct EntityData {
     /// The parent and the children (ids), for `this.parent`, `this.children`, `this.child(..)`.
     parent: Option<u64>,
     children: Vec<u64>,
+    /// Local transform (what `position` / `rotation` / `scale` read and write).
     transform: Transform,
-    world_position: Vec3,
+    /// The parent's world transform as of the last frame (identity at the top
+    /// of the hierarchy): world values follow this frame's local changes.
+    parent_world: Transform,
     color: Option<Color>,
     visible: bool,
     dirty_transform: bool,
     dirty_color: bool,
     dirty_visible: bool,
+}
+
+impl EntityData {
+    fn world_position(&self) -> Vec3 {
+        self.parent_world.transform_point(self.transform.translation)
+    }
+
+    fn set_world_position(&mut self, p: Vec3) {
+        self.transform.translation = self.parent_world.compute_affine().inverse().transform_point3(p);
+        self.dirty_transform = true;
+    }
+
+    fn world_rotation(&self) -> Quat {
+        self.parent_world.rotation * self.transform.rotation
+    }
+
+    fn set_world_rotation(&mut self, r: Quat) {
+        self.transform.rotation = (self.parent_world.rotation.inverse() * r).normalize();
+        self.dirty_transform = true;
+    }
+}
+
+fn euler_degrees(q: Quat) -> Vec3 {
+    let (y, x, z) = q.to_euler(EulerRot::YXZ);
+    Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
+}
+
+fn from_euler_degrees(v: Vec3) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, v.y.to_radians(), v.x.to_radians(), v.z.to_radians())
 }
 
 #[derive(Clone, Debug)]
@@ -434,6 +466,34 @@ mod api_tests {
         assert_eq!(eval(&mut scope, "global_get(\"missing\", 3)"), "3");
         assert_eq!(eval(&mut scope, "global_has(\"class\")"), "true");
         assert!(lock(&host.ctx).globals.contains_key("class"));
+    }
+
+    #[test]
+    fn child_objects_see_world_space() {
+        let host = ScriptHost::new();
+        {
+            // A child at local (0, 0, -2) under a parent at (10, 0, 0) turned 90° left.
+            let parent_world = Transform::from_xyz(10.0, 0.0, 0.0).with_rotation(Quat::from_rotation_y(90f32.to_radians()));
+            lock(&host.ctx).entities.insert(
+                1,
+                EntityData { name: "Hero".into(), transform: Transform::from_xyz(0.0, 0.0, -2.0), parent_world, ..default() },
+            );
+        }
+        let mut scope = Scope::new();
+        scope.push("hero", ScriptEntity { id: 1 });
+        let v = |scope: &mut Scope, code: &str| host.engine.eval_with_scope::<Vec3>(scope, code).unwrap();
+        let near = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-4, "{a} != {b}");
+        // Local -Z under a parent turned left is world -X.
+        near(v(&mut scope, "hero.forward"), Vec3::NEG_X);
+        near(v(&mut scope, "hero.world_position"), Vec3::new(8.0, 0.0, 0.0));
+        near(v(&mut scope, "hero.world_rotation"), Vec3::new(0.0, 90.0, 0.0));
+        // look_at takes a world point: face +Z in the world.
+        near(v(&mut scope, "hero.look_at(vec3(8.0, 0.0, 5.0)); hero.forward"), Vec3::Z);
+        near(v(&mut scope, "hero.world_rotation = vec3(0.0, 0.0, 0.0); hero.forward"), Vec3::NEG_Z);
+        near(v(&mut scope, "hero.rotation"), Vec3::new(0.0, -90.0, 0.0));
+        // Setting the world position moves the local one to match.
+        near(v(&mut scope, "hero.world_position = vec3(10.0, 1.0, 3.0); hero.position"), Vec3::new(-3.0, 1.0, 0.0));
+        assert!(lock(&host.ctx).entities[&1].dirty_transform);
     }
 
     #[test]

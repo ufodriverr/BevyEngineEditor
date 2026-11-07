@@ -74,7 +74,6 @@ pub fn run_scripts(world: &mut World) {
                     Entity,
                     Option<&Name>,
                     &Transform,
-                    Option<&GlobalTransform>,
                     Option<&MaterialSpec>,
                     Option<&Visibility>,
                     Option<&ChildOf>,
@@ -82,7 +81,7 @@ pub fn run_scripts(world: &mut World) {
                 ),
                 Without<EditorOnly>,
             >();
-            for (e, name, t, gt, mat, vis, parent, children) in q.iter(world) {
+            for (e, name, t, mat, vis, parent, children) in q.iter(world) {
                 ctx.entities.insert(
                     e.to_bits(),
                     EntityData {
@@ -90,7 +89,10 @@ pub fn run_scripts(world: &mut World) {
                         parent: parent.map(|p| p.parent().to_bits()),
                         children: children.map(|c| c.iter().map(|c| c.to_bits()).collect()).unwrap_or_default(),
                         transform: *t,
-                        world_position: gt.map(|g| g.translation()).unwrap_or(t.translation),
+                        parent_world: parent
+                            .and_then(|p| world.get::<GlobalTransform>(p.parent()))
+                            .map(|g| g.compute_transform())
+                            .unwrap_or_default(),
                         color: mat.map(|m| m.base_color),
                         visible: vis.is_none_or(|v| *v != Visibility::Hidden),
                         ..default()

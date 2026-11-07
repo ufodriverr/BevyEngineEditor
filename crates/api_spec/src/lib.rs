@@ -220,11 +220,13 @@ pub static METHODS: &[MethodSpec] = &[
                torus) get their own StandardMaterial; color sets its base color (or the light color for lights). \
                kind=model loads a glTF scene from path. environment adds sky/ambient lighting. kind=sprite is a 2D \
                SpriteRenderer (path = its image, color = its tint, size in world units; drawn by 2D cameras), \
-               camera_2d a 2D game camera. Returns {id, name}.",
+               camera_2d a 2D game camera. kind=prefab places an instance of the prefab file at path (its overrides \
+               are tracked; see editor.prefab_overrides). Returns {id, name}.",
         params_schema: schema!({
             "kind": enumeration!("What to spawn.", [
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
-                "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite"
+                "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite",
+                "prefab"
             ]),
             "name": string!("Entity name (default: derived from kind)."),
             "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),
@@ -232,7 +234,7 @@ pub static METHODS: &[MethodSpec] = &[
             "scale": r#"{"type":["array","number"],"items":{"type":"number"},"description":"[x, y, z], or one number for uniform scale."}"#,
             "parent": entity!("Parent entity (default: scene root)."),
             "color": color!("Base color for meshes, light color for lights."),
-            "path": string!("kind=model: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'; kind=sprite: its image, e.g. 'sprites/ship.png'."),
+            "path": string!("kind=model: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'; kind=sprite: its image, e.g. 'sprites/ship.png'; kind=prefab: the prefab file, e.g. 'prefabs/Lamp.scn.ron'."),
             "size": vec2!("kind=sprite: size in world units [w, h] (default: the image's size in pixels, or a square a fifth of the 2D view)."),
             "select": boolean!("Select the new entity (default true)."),
         }, required: ["kind"]),
