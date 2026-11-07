@@ -529,6 +529,13 @@ tests (`cargo test --workspace`) and the API smoke test
     as the perspective view at the pivot, so zoom and frame still work),
     Shift+click the centre for a free view, right-click lists the views;
     kept in the session; `editor.camera {view, ortho}`. Checked live.
+  - Assets rename / move / delete like Unity's Project window
+    (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
+    listing), Delete… with a dialog listing what uses it (kept in
+    `.editor/deleted/`). A move rewrites the references in scene, prefab and
+    material files, project.ron's startup scene and the open scene's objects;
+    scripts naming the path are listed. API: editor.move_asset /
+    asset_uses / delete_asset (smoke-tested). Checked live through the UI.
   - Unity's scene row on top of the Hierarchy: the scene's name (* when
     unsaved), its arrow folds the objects away, an object dropped on it
     becomes a root, right-click: Save, Save As, Set as Startup Scene, Show
