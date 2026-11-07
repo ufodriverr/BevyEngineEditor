@@ -37,13 +37,44 @@ pub struct GridGizmos {
     empty: Handle<GizmoAsset>,
     grid_entity: Entity,
     axes_entity: Entity,
+    /// The 2D view's grid and axes. A 2D camera draws gizmos after
+    /// everything else, so gizmo lines would cover the sprites; these are
+    /// line meshes at the far end of the view, sorted behind them.
+    grid_2d: Entity,
+    axes_2d: Entity,
+}
+
+/// Depth of the 2D grid: just inside the far end of the 2D view (see
+/// `camera::View2d::projection`), behind every sprite.
+const GRID_2D_Z: f32 = -9_990.0;
+
+/// A line-list mesh with a colour per line.
+fn line_mesh(lines: &[(Vec2, Vec2, Color)]) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::PrimitiveTopology;
+    let positions: Vec<[f32; 3]> = lines.iter().flat_map(|(a, b, _)| [[a.x, a.y, 0.0], [b.x, b.y, 0.0]]).collect();
+    let colors: Vec<[f32; 4]> = lines
+        .iter()
+        .flat_map(|(_, _, c)| {
+            let c = c.to_linear().to_f32_array();
+            [c, c]
+        })
+        .collect();
+    Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 const GRID_CELLS: u32 = 80;
 /// Half length of the axis lines: the extent of the widest grid.
 const AXIS_LENGTH: f32 = 400.0;
 
-pub fn setup_grid(mut commands: Commands, mut assets: ResMut<Assets<GizmoAsset>>) {
+pub fn setup_grid(
+    mut commands: Commands,
+    mut assets: ResMut<Assets<GizmoAsset>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
     let grids = [1.0f32, 2.0, 10.0]
         .into_iter()
         .map(|spacing| {
@@ -83,7 +114,38 @@ pub fn setup_grid(mut commands: Commands, mut assets: ResMut<Assets<GizmoAsset>>
     };
     let grid_entity = spawn("Editor Grid", 0.0);
     let axes_entity = spawn("Editor Axes", -0.0005);
-    commands.insert_resource(GridGizmos { grids, axes, empty, grid_entity, axes_entity });
+
+    // 2D: unit cells (scaled to the zoom) and the X (red) / Y (green) axes.
+    let half = GRID_CELLS as f32 / 2.0;
+    let grey = Color::srgba(0.6, 0.6, 0.6, 0.18);
+    let mut cells = Vec::new();
+    for i in 0..=GRID_CELLS {
+        let a = i as f32 - half;
+        cells.push((Vec2::new(a, -half), Vec2::new(a, half), grey));
+        cells.push((Vec2::new(-half, a), Vec2::new(half, a), grey));
+    }
+    let axis_lines = [
+        (Vec2::new(-AXIS_LENGTH, 0.0), Vec2::new(AXIS_LENGTH, 0.0), Color::srgba(0.9, 0.25, 0.25, 0.7)),
+        (Vec2::new(0.0, -AXIS_LENGTH), Vec2::new(0.0, AXIS_LENGTH), Color::srgba(0.35, 0.8, 0.3, 0.7)),
+    ];
+    // White × the vertex colours, alpha-blended.
+    let material = materials.add(ColorMaterial::default());
+    let mut spawn_2d = |name: &str, mesh: Mesh| {
+        commands
+            .spawn((
+                Name::new(name.to_string()),
+                EditorOnly,
+                Mesh2d(meshes.add(mesh)),
+                MeshMaterial2d(material.clone()),
+                Transform::default(),
+                Visibility::Hidden,
+                RenderLayers::layer(EDITOR_LAYER),
+            ))
+            .id()
+    };
+    let grid_2d = spawn_2d("Editor Grid 2D", line_mesh(&cells));
+    let axes_2d = spawn_2d("Editor Axes 2D", line_mesh(&axis_lines));
+    commands.insert_resource(GridGizmos { grids, axes, empty, grid_entity, axes_entity, grid_2d, axes_2d });
 }
 
 /// Pick the grid for the zoom level and keep it under the camera's pivot
@@ -93,15 +155,29 @@ pub fn update_grid(
     cams: Query<&EditorCamera>,
     grid: Option<Res<GridGizmos>>,
     mut q: Query<(&mut Gizmo, &mut Transform)>,
+    mut meshes_2d: Query<(&mut Transform, &mut Visibility), Without<Gizmo>>,
 ) {
     let Some(grid) = grid else { return };
     let cam = cams.single().ok();
     let visible = state.show_grid && !state.hidden && cam.is_some();
-    // 2D: the unit grid turned onto the XY plane and scaled to the zoom.
+    // 2D: line meshes behind the sprites, the cells scaled to the zoom.
+    let show_2d = visible && state.scene_2d;
+    let step = cam.map_or(1.0, |c| grid_step_2d(c.view_2d.height));
+    let center = cam.map_or(Vec2::ZERO, |c| (c.view_2d.center / step).round() * step);
+    for (e, translation) in [(grid.grid_2d, center.extend(GRID_2D_Z)), (grid.axes_2d, Vec2::ZERO.extend(GRID_2D_Z + 1.0))] {
+        let Ok((mut transform, mut vis)) = meshes_2d.get_mut(e) else { continue };
+        let want = Transform { translation, rotation: Quat::IDENTITY, scale: Vec3::new(step, step, 1.0) };
+        if show_2d && *transform != want {
+            *transform = want;
+        }
+        let want_vis = if show_2d { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+    }
+    let visible = visible && !state.scene_2d;
     let (grid_handle, center, rotation, scale) = if state.scene_2d {
-        let step = cam.map_or(1.0, |c| grid_step_2d(c.view_2d.height));
-        let center = cam.map_or(Vec2::ZERO, |c| (c.view_2d.center / step).round() * step);
-        (&grid.grids[0].1, center.extend(0.0), Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), step)
+        (&grid.empty, Vec3::ZERO, Quat::IDENTITY, 1.0)
     } else {
         let distance = cam.map_or(10.0, |c| c.distance);
         let index = if distance > 150.0 {

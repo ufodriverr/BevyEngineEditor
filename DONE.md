@@ -259,6 +259,10 @@ tests (`cargo test --workspace`) and the API smoke test
   contains / split / sub_string / to_upper; array push / filter / map /
   sort; map keys / values) with Rhai's signatures, only the overloads
   scripts meet (no i8..u128 / f32 / blob) and a one-line doc each.
+- 2D Scene view: the grid and the X (red) / Y (green) axes draw behind the
+  sprites. A 2D camera draws gizmos after everything else, so they are
+  line-list meshes at the far end of the 2D view instead (the 3D view keeps
+  its retained gizmo grid).
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
