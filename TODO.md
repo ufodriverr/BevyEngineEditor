@@ -14,7 +14,8 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
    time; mouse-look and its Quit button behave in the editor; Ctrl+R
    recompiles its code (edited in the Code tab, errors marked on their
    line); every component is reflected (Inspector, live edits); the packaged
-   build runs. Next: its world partly as editor scenes / prefabs.
+   build runs; its herds show as Scene gizmos. Its world stays code-built
+   (its content checks need the data in world.ron); next is the second game.
 2. Then the next game the same way (dmon / dungeonborne / s4league read
    their original game data from the owner's installs; port their code and
    keep that data outside the repository).

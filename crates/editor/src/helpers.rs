@@ -19,6 +19,10 @@ pub fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<EditorGizmos>();
     config.render_layers = RenderLayers::layer(EDITOR_LAYER);
     config.line.width = 1.5;
+    // A game's Scene-view gizmos (add_scene_gizmos): on, on the editor's camera only.
+    let (config, _) = store.config_mut::<editor_runtime::game_code::SceneGizmos>();
+    config.enabled = true;
+    config.render_layers = RenderLayers::layer(EDITOR_LAYER);
 }
 
 /// The ground grid and the X/Z axis lines, as retained gizmos: the lines are

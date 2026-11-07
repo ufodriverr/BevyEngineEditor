@@ -232,10 +232,37 @@ pub struct CreaturesPlugin;
 
 impl Plugin for CreaturesPlugin {
     fn build(&self, app: &mut App) {
+        use editor_runtime::GameAppExt;
         app.init_resource::<Creatures>()
+            // The editor's Scene view shows where the herds of world.ron live.
+            .add_scene_gizmos(draw_herds)
             .add_systems(Startup, setup.after(crate::world::spawn_world))
             .add_systems(Update, (tick_clock, spawn_wild, (wild_ai, crate::companion::companion_ai), crate::skills::run_skills, creature_move, sync_individuals).chain().in_set(crate::Sim::Creatures))
             .add_systems(Update, (react_to_damage, creature_deaths, sync_skill_slots).chain().in_set(crate::Sim::Last));
+    }
+}
+
+/// Scene view (editor only): each wild herd (world.ron `spawns`) as a ring on
+/// the ground with a post at its centre; brighter while it is short of creatures.
+fn draw_herds(
+    spawners: Option<Res<Spawners>>,
+    terrain: Option<Res<crate::world::Terrain>>,
+    mut gizmos: Gizmos<editor_runtime::game_code::SceneGizmos>,
+) {
+    let (Some(spawners), Some(terrain)) = (spawners, terrain) else { return };
+    for s in &spawners.list {
+        let ground = |x: f32, z: f32| Vec3::new(x, terrain.height(x, z) + 0.3, z);
+        let color = if s.alive < s.count { Color::srgb(1.0, 0.75, 0.2) } else { Color::srgb(0.8, 0.55, 0.15) };
+        let ring: Vec<Vec3> = (0..=48)
+            .map(|i| {
+                let a = i as f32 / 48.0 * std::f32::consts::TAU;
+                ground(s.center.x + a.cos() * s.radius, s.center.y + a.sin() * s.radius)
+            })
+            .collect();
+        gizmos.linestrip(ring, color);
+        let c = ground(s.center.x, s.center.y);
+        gizmos.line(c, c + Vec3::Y * 4.0, color);
+        gizmos.sphere(Isometry3d::from_translation(c + Vec3::Y * 4.0), 0.35, color);
     }
 }
 
