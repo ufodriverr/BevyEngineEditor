@@ -162,7 +162,7 @@ fn open_asset(world: &mut World, s: &mut EditorUiState, rel: String, path: PathB
     } else {
         world.resource_mut::<Selection>().clear();
         world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.clone());
-        s.assets.current = PathBuf::from(rel.rsplit_once('/').map_or("", |(dir, _)| dir));
+        s.assets.show_folder(PathBuf::from(rel.rsplit_once('/').map_or("", |(dir, _)| dir)));
         s.open_tab(EditorTab::Assets);
         s.open_tab(EditorTab::Inspector);
     }

@@ -471,7 +471,7 @@ fn ping_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
         crate::state::set_status(world, format!("{path} is not in the assets folder"));
         return;
     }
-    s.assets.current = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
+    s.assets.show_folder(Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default());
     s.assets.search.clear();
     s.assets.ping = Some((path.to_string(), now));
     s.assets.reset_ping_scroll();
