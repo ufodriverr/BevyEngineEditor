@@ -280,6 +280,12 @@ tests (`cargo test --workspace`) and the API smoke test
   instead of being deep-copied each frame, foldhash maps, and the write-back
   skips untouched objects (run_scripts 1.21 → 1.12 ms there; the rest is
   the Rhai calls themselves).
+- Fixed: HUD text a script set in the first frame of Play, and never changed
+  after, stayed blank (the arena showed no MP, class, gear, bag or ability
+  lines; its port screenshot had the same gaps). The HUD update skipped
+  elements that counted as "added", which on its first run of a Play
+  session is every element. The arena now draws HP / MP as HudBars under
+  short numbers, and its backtick strings use real line breaks.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a
