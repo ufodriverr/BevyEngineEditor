@@ -247,6 +247,13 @@ tests (`cargo test --workspace`) and the API smoke test
   6…). Re-linking spawned children sorted them by entity index, which Bevy
   hands out in reverse after a respawn; an observer now notes the order the
   links were written in (the file's order) and the repair follows it.
+- Names of prefab instances: an instance and its prefab's own root share a
+  name, and models often repeat it in a node ("Rock" > "Rock" > Scene >
+  "Rock"). The API now takes a bare name as the outermost instance (a path
+  reaches the inner objects) instead of warning and picking by entity index,
+  which made a batch `delete` remove only the prefab's root. Scripts' `find`
+  returns the prefab's own root (the shallowest non-wrapper match, where the
+  scripts run) and `find_all` lists each instance once.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

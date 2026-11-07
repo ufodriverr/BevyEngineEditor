@@ -107,8 +107,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("global_get", "A value stored with global_set, or the default (or ()) when there is none."),
     ("global_has", "Whether a value is stored under that name with global_set."),
     // Scene
-    ("find", "The first entity with this name, or () when there is none."),
-    ("find_all", "An array of the entities whose name starts with the prefix."),
+    ("find", "The first entity with this name, or () when there is none. For a prefab instance it is the prefab's own root (where its scripts run)."),
+    ("find_all", "An array of the entities whose name starts with the prefix (prefab instances count once, as their prefab's root)."),
     ("instantiate", "Create a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position; like Unity's Instantiate. Returns the entity (`spawn` is a reserved word in Rhai)."),
     ("destroy", "Despawn an entity at the end of the frame."),
     ("param", "A parameter with a default, shown and edited in the Inspector (Script > params), e.g. let speed = param(\"speed\", 3.0)."),
@@ -605,7 +605,18 @@ impl ScriptHost {
             let c2 = c.clone();
             engine.register_fn("find", move |name: &str| -> Dynamic {
                 let g = lock(&c2);
-                match g.entities.iter().filter(|(_, d)| d.name == name).map(|(id, _)| *id).min() {
+                // The shallowest match that is not an instance wrapper: the
+                // prefab's own root, not a same-named node inside its model.
+                let depth = |mut id: u64| {
+                    let mut n = 0u32;
+                    while let Some(p) = g.entities.get(&id).and_then(|d| d.parent) {
+                        id = p;
+                        n += 1;
+                    }
+                    n
+                };
+                let found = g.entities.iter().filter(|(_, d)| d.name == name).min_by_key(|(id, d)| (d.instance_wrapper, depth(**id), **id));
+                match found.map(|(id, _)| *id) {
                     Some(id) => Dynamic::from(ScriptEntity { id }),
                     None => Dynamic::UNIT,
                 }
@@ -613,7 +624,8 @@ impl ScriptHost {
             let c2 = c.clone();
             engine.register_fn("find_all", move |prefix: &str| -> rhai::Array {
                 let g = lock(&c2);
-                let mut ids: Vec<u64> = g.entities.iter().filter(|(_, d)| d.name.starts_with(prefix)).map(|(id, _)| *id).collect();
+                let mut ids: Vec<u64> =
+                    g.entities.iter().filter(|(_, d)| d.name.starts_with(prefix) && !d.instance_wrapper).map(|(id, _)| *id).collect();
                 ids.sort();
                 ids.into_iter().map(|id| Dynamic::from(ScriptEntity { id })).collect()
             });
