@@ -192,6 +192,9 @@ spawned this frame gets its real id there too.
 | `key_pressed("W")`, `key_just_pressed("Space")` | Keys: letters, digits, `Space`, `Enter`, `Escape`, `Up/Down/Left/Right`, `Shift`, `Ctrl`, `Alt`, or Bevy `KeyCode` names (`ArrowUp`, `F1`…) |
 | `axis("A", "D")` | -1 / 0 / +1 from two keys |
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |
+| `mouse_position()`, `screen_size()` | The cursor in the game's window as `vec3(x, y, 0)`, pixels from the top left (Bevy's convention; Unity counts from the bottom), or `()` outside it; the window's size. In the editor that is the Game view in the game's own pixels: `screen_size()` has the project's window height, and with Free Aspect the width of the Game view's shape |
+| `mouse_ray()`, `screen_ray(p)` | The ray from the game camera through the cursor / a screen point as `#{ origin, direction }` (Unity's `ScreenPointToRay`), or `()`. Click objects with `let r = mouse_ray(); let hit = raycast(r.origin, r.direction, 100.0);` |
+| `world_to_screen(p)` | Where a world point is on the screen (`vec3(x, y, 0)` from the top left), or `()` behind the camera |
 | `mouse_delta()`, `lock_cursor(true)` | Mouse-look: this frame's mouse movement in pixels as `vec3(x, y, 0)` (y down), and locking / hiding the cursor. In the editor the game gets the mouse only with the Game view focus: Escape frees the cursor and `mouse_delta()` is zero until you click the game again |
 | `global_set("class", "warden")`, `global_get("class")`, `global_get("score", 0)`, `global_has("class")` | Data for every script that survives `load_scene` / `reload_scene` (a class picked in a menu, a score), like Unity's `DontDestroyOnLoad` state; cleared when Play stops |
 | `find("Name")` | The entity with that name nearest the top of the hierarchy, or `()`. For a prefab instance it is the prefab's own root (where its scripts run), not the instance wrapper of the same name |

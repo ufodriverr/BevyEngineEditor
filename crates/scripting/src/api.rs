@@ -28,6 +28,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("mouse_just_pressed", &["button"]),
     ("axis", &["negative_key", "positive_key"]),
     ("lock_cursor", &["locked"]),
+    ("screen_ray", &["screen_point"]),
+    ("world_to_screen", &["world_point"]),
     // Data kept across scenes
     ("global_set", &["name", "value"]),
     ("global_get", &["name"]),
@@ -167,6 +169,11 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("axis", "-1, 0 or +1 from two keys, e.g. axis(\"A\", \"D\") for left / right."),
     ("mouse_delta", "How far the mouse moved this frame in pixels, as vec3(x, y, 0) with y down; for mouse-look. Zero while the game doesn't have the input focus."),
     ("lock_cursor", "Lock and hide the cursor for mouse-look (true) or free it (false). In the editor the cursor is freed whenever the game loses the input focus (Escape)."),
+    ("mouse_position", "The cursor in the game's window as vec3(x, y, 0), pixels from the top left (Bevy's convention; Unity's Input.mousePosition counts from the bottom), or () when it is outside. In the editor: the Game view, in the game's own pixels."),
+    ("screen_size", "The game's window size in pixels as vec3(width, height, 0). In the editor: the project's window height (however big the Game view is), and the width of the Game view's shape with Free Aspect."),
+    ("mouse_ray", "The ray from the game camera through the cursor as #{ origin, direction } (Unity's ScreenPointToRay(mousePosition)), or () when the cursor is outside or there is no camera. Pair it with raycast(r.origin, r.direction, 100.0) to click objects."),
+    ("screen_ray", "The ray from the game camera through a screen point (pixels from the top left) as #{ origin, direction }, or ()."),
+    ("world_to_screen", "Where a world point is on the game's screen as vec3(x, y, 0) in pixels from the top left, or () when it is behind the camera."),
     // Data kept across scenes
     ("global_set", "Store a value under a name for every script, kept across load_scene and reload_scene (cleared when Play stops), e.g. global_set(\"class\", \"warden\")."),
     ("global_get", "A value stored with global_set, or the default (or ()) when there is none."),
@@ -341,6 +348,24 @@ impl ScriptHost {
             });
             let c = ctx.clone();
             engine.register_fn("lock_cursor", move |on: bool| lock(&c).cursor_lock = Some(on));
+            let c = ctx.clone();
+            engine.register_fn("mouse_position", move || {
+                lock(&c).screen.cursor.map(|p| Dynamic::from(Vec3::new(p.x, p.y, 0.0))).unwrap_or(Dynamic::UNIT)
+            });
+            let c = ctx.clone();
+            engine.register_fn("screen_size", move || {
+                let s = lock(&c).screen.size;
+                Vec3::new(s.x, s.y, 0.0)
+            });
+            let c = ctx.clone();
+            engine.register_fn("mouse_ray", move || {
+                let g = lock(&c);
+                g.screen.cursor.map(|p| g.screen.ray(p)).unwrap_or(Dynamic::UNIT)
+            });
+            let c = ctx.clone();
+            engine.register_fn("screen_ray", move |p: Vec3| lock(&c).screen.ray(Vec2::new(p.x, p.y)));
+            let c = ctx.clone();
+            engine.register_fn("world_to_screen", move |p: Vec3| lock(&c).screen.to_screen(p));
             let c = ctx.clone();
             engine.register_fn("global_set", move |name: &str, value: Dynamic| {
                 lock(&c).globals.insert(name.into(), value);

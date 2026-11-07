@@ -494,6 +494,13 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Scripts: `mouse_position()`, `screen_size()`, `mouse_ray()`,
+  `screen_ray(p)` (Unity's `ScreenPointToRay`) and `world_to_screen(p)`,
+  from a per-frame snapshot of the game's window and main camera (scripts
+  run inside the game's screen, so in the editor it is the Game view in the
+  game's pixels). Checked live: a click placed with `world_to_screen` on
+  the Red Cube reads back the same `mouse_position()` and its ray passes
+  0.00001 from the cube's center.
 - Post-processing components (Add Component ▸ Post-processing, like Unity's
   stack): `ColorAdjustments` (exposure, contrast, saturation, hue, white
   balance; written into Bevy's `ColorGrading`, with HDR turned on while
