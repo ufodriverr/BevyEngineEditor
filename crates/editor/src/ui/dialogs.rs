@@ -1,6 +1,8 @@
-//! Modal dialogs: open / save scene, unsaved changes, build, help, about.
+//! Modal dialogs: open / save scene, unsaved changes, build, project
+//! settings, help, about.
 
 use super::*;
+use editor_runtime::project::ProjectConfig;
 
 pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
     let dialog = s.dialog.clone();
@@ -177,6 +179,14 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 s.dialog = Dialog::Build { status };
             }
         }
+        Dialog::ProjectSettings(mut d) => {
+            let m = egui::Modal::new(egui::Id::new("project_settings")).show(ctx, |ui| d.ui(ui, world));
+            if m.should_close() || d.closed {
+                close = true;
+            } else {
+                s.dialog = Dialog::ProjectSettings(d);
+            }
+        }
         Dialog::Help => {
             let m = egui::Modal::new(egui::Id::new("help")).show(ctx, |ui| {
                 ui.heading("Controls");
@@ -221,6 +231,157 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
     }
     if close {
         s.dialog = Dialog::None;
+    }
+}
+
+/// Window sizes offered under Project Settings ▸ Window size ▸ Presets.
+const WINDOW_PRESETS: &[(u32, u32, &str)] = &[
+    (1280, 720, "HD 16:9"),
+    (1920, 1080, "Full HD 16:9"),
+    (2560, 1440, "QHD 16:9"),
+    (1024, 768, "4:3"),
+    (800, 600, "4:3"),
+    (720, 1280, "Portrait 9:16"),
+    (1080, 1920, "Portrait Full HD"),
+];
+
+/// The Project Settings window: the settings being edited (applied with
+/// Save through `project_settings::apply`), the scenes to pick from (listed
+/// when it opens) and what is wrong with the draft (checked when it changes).
+#[derive(Clone, Debug)]
+pub struct SettingsDraft {
+    config: ProjectConfig,
+    scenes: Vec<String>,
+    new_dir: String,
+    status: String,
+    checked: Option<(ProjectConfig, Vec<String>)>,
+    pub closed: bool,
+}
+
+impl SettingsDraft {
+    pub fn open(world: &World) -> Option<Self> {
+        let (_, config) = crate::project_settings::current(world).ok()?;
+        let scenes = crate::project_ops::list_scenes(world).into_iter().map(|(rel, _)| rel).collect();
+        Some(Self { config, scenes, new_dir: String::new(), status: String::new(), checked: None, closed: false })
+    }
+
+    pub(super) fn ui(&mut self, ui: &mut egui::Ui, world: &mut World) {
+        let Ok((dir, saved)) = crate::project_settings::current(world) else {
+            self.closed = true;
+            return;
+        };
+        ui.heading("Project Settings");
+        let file = dir.join(editor_runtime::project::PROJECT_FILE);
+        ui.label(egui::RichText::new(file.display().to_string()).weak().small());
+        ui.add_space(4.0);
+        let c = &mut self.config;
+        egui::Grid::new("project_settings_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("Name").on_hover_text("Shown in window titles");
+            ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(280.0));
+            ui.end_row();
+
+            ui.label("Startup scene").on_hover_text("Opened by the built game, and by the editor on start");
+            egui::ComboBox::from_id_salt("project_startup_scene").selected_text(c.startup_scene.as_str()).width(280.0).show_ui(ui, |ui| {
+                for scene in &self.scenes {
+                    ui.selectable_value(&mut c.startup_scene, scene.clone(), scene);
+                }
+            });
+            ui.end_row();
+
+            ui.label("Window size")
+                .on_hover_text("The game's window: the Game view shows the game at this size and the built game opens at it");
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut c.window_width).range(16..=16384).suffix(" px"));
+                ui.label("×");
+                ui.add(egui::DragValue::new(&mut c.window_height).range(16..=16384).suffix(" px"));
+                ui.menu_button("Presets", |ui| {
+                    for &(w, h, name) in WINDOW_PRESETS {
+                        if ui.button(format!("{w} × {h}   {name}")).clicked() {
+                            (c.window_width, c.window_height) = (w, h);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            ui.end_row();
+
+            ui.label("Transparent window");
+            ui.checkbox(&mut c.transparent_window, "").on_hover_text(
+                "The built game's window is see-through where the game clears to a transparent color (the editor's window never is)",
+            );
+            ui.end_row();
+
+            ui.label("Source folders").on_hover_text(
+                "More code folders indexed with the project (Code tab, Code Map, Ctrl+K): absolute, or relative to the project folder",
+            );
+            ui.vertical(|ui| {
+                let mut remove = None;
+                for (i, d) in c.source_dirs.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(d);
+                        if ui.small_button("✖").on_hover_text("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    c.source_dirs.remove(i);
+                }
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.new_dir).hint_text("folder").desired_width(200.0));
+                    if ui.add_enabled(!self.new_dir.trim().is_empty(), egui::Button::new("Add")).clicked() {
+                        c.source_dirs.push(std::mem::take(&mut self.new_dir).trim().to_string());
+                    }
+                });
+            });
+            ui.end_row();
+        });
+
+        // The file system is asked only when the draft changes.
+        if self.checked.as_ref().is_none_or(|(for_config, _)| *for_config != self.config) {
+            self.checked = Some((self.config.clone(), crate::project_settings::check(&dir, &self.config)));
+        }
+        let problems = self.checked.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+        let changed = crate::project_settings::changed_fields(&saved, &self.config);
+        ui.separator();
+        for p in &problems {
+            ui.colored_label(ui.visuals().error_fg_color, format!("✖ {p}"));
+        }
+        ui.horizontal(|ui| {
+            let can_save = problems.is_empty() && !changed.is_empty();
+            if ui.add_enabled(can_save, egui::Button::new("Save")).on_hover_text("Write project.ron and use it now").clicked() {
+                self.status = match crate::project_settings::apply(world, self.config.clone()) {
+                    Ok(changed) => {
+                        let mut msg = format!("✔ Saved: {}", changed.join(", "));
+                        for note in crate::project_settings::notes(&changed, &self.config) {
+                            msg.push_str("\n");
+                            msg.push_str(&note);
+                        }
+                        msg
+                    }
+                    Err(e) => format!("✖ {e}"),
+                };
+            }
+            if ui.add_enabled(!changed.is_empty(), egui::Button::new("Revert")).clicked() {
+                self.config = saved.clone();
+                self.status.clear();
+            }
+            if ui.button("Edit project.ron").on_hover_text("Open the file in the Code tab (saving it there applies it too)").clicked() {
+                crate::ui::code::request_open(world, file.clone(), 0);
+                self.closed = true;
+            }
+            let close = ui.button("Close");
+            let close = if changed.is_empty() { close } else { close.on_hover_text("Unsaved changes are dropped") };
+            if close.clicked() {
+                self.closed = true;
+            }
+        });
+        if !changed.is_empty() {
+            ui.label(egui::RichText::new(format!("Unsaved: {}", changed.join(", "))).weak());
+        }
+        if !self.status.is_empty() {
+            ui.label(&self.status);
+        }
     }
 }
 

@@ -19,6 +19,7 @@ pub enum Cmd {
     SaveAs,
     SetStartupScene,
     BuildGame,
+    ProjectSettings,
     RecompileGame,
     OpenProjectFolder,
     Exit,
@@ -100,6 +101,7 @@ pub const COMMANDS: &[Command] = &[
     // Also while typing in the Code tab (it saves the open Rust file first).
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
     c(Cmd::BuildGame, "Build Game…", &[], Editing),
+    c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),
     c(Cmd::Undo, "Undo", &[k(CTRL, Key::Z)], Editing),
@@ -166,6 +168,7 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::SaveAs
         | Cmd::SetStartupScene
         | Cmd::BuildGame
+        | Cmd::ProjectSettings
         | Cmd::OpenProjectFolder
         | Cmd::PlayStop => standalone(world),
         Cmd::RecompileGame => standalone(world) && world.contains_resource::<editor_runtime::game_code::GameCrate>(),
@@ -224,6 +227,11 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
+        Cmd::ProjectSettings => {
+            if let Some(d) = super::dialogs::SettingsDraft::open(world) {
+                s.dialog = Dialog::ProjectSettings(Box::new(d));
+            }
+        }
         Cmd::RecompileGame => {
             if let Err(e) = s.code.save_code_before_recompile() {
                 crate::state::set_status(world, format!("Recompile: {e}"));

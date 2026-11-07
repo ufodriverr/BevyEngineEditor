@@ -65,6 +65,12 @@ pub fn assets_dir(project_dir: &Path) -> PathBuf {
     project_dir.join("assets")
 }
 
+/// The project's `source_dirs` that exist, as absolute paths (relative ones
+/// are inside the project folder).
+pub fn source_roots(project_dir: &Path, config: &ProjectConfig) -> Vec<PathBuf> {
+    config.source_dirs.iter().map(|d| absolute(&project_dir.join(d))).filter(|p| p.is_dir()).collect()
+}
+
 pub fn load_project(project_dir: &Path) -> ProjectConfig {
     let path = project_dir.join(PROJECT_FILE);
     match std::fs::read_to_string(&path) {

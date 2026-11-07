@@ -90,6 +90,7 @@ pub enum Dialog {
     /// The open scene file changed outside the editor while it had unsaved edits.
     SceneChangedOnDisk { path: PathBuf },
     Build { status: String },
+    ProjectSettings(Box<dialogs::SettingsDraft>),
     Help,
     About,
 }

@@ -603,6 +603,30 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.project_settings",
+        help: "The project's settings (project.ron, Edit > Project Settings): name, startup_scene (opened by the \
+               built game and by the editor on start), window_width / window_height (the game's window: the Game \
+               view shows the game at this size), transparent_window (built game only), source_dirs (more code \
+               folders indexed with the project). Also returns the file path and the scenes to pick from.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.set_project_settings",
+        help: "Change project settings (only the ones passed) and save project.ron; the editor uses them at once \
+               (the Game view's size, the window title, the code index). Checked first: the startup scene must \
+               exist in assets/, the size be 16..16384, source folders exist. Returns {changed, settings, notes}.",
+        params_schema: schema!({
+            "name": string!("Project name (window titles)."),
+            "startup_scene": string!("Scene relative to assets/, e.g. 'scenes/main.scn.ron'."),
+            "window_width": integer!("The game's window width in pixels."),
+            "window_height": integer!("The game's window height in pixels."),
+            "transparent_window": boolean!("The built game's window is see-through where it clears to a transparent color."),
+            "source_dirs": any!("Array of code folders (absolute or relative to the project folder).")
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.list_assets",
         help: "List files and folders in the project's assets/ folder (or a subfolder) with their kind (model, texture, \
                scene, audio, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture.",

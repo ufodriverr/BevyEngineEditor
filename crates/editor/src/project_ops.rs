@@ -251,20 +251,15 @@ pub fn set_startup_scene(world: &mut World) {
         let st = world.resource::<EditorState>();
         (st.mode.project_dir().cloned(), st.scene_asset_path())
     };
-    let (Some(dir), Some(rel)) = (dir, rel) else {
+    let (Some(_), Some(rel)) = (dir, rel) else {
         set_status(world, "Save the scene inside the assets folder first");
         return;
     };
-    let mut cfg = editor_runtime::project::load_project(&dir);
+    let Ok((_, mut cfg)) = crate::project_settings::current(world) else { return };
     cfg.startup_scene = rel.clone();
-    match editor_runtime::project::save_project(&dir, &cfg) {
-        Ok(()) => {
-            if let EditorMode::Standalone { config, .. } = &mut world.resource_mut::<EditorState>().mode {
-                *config = cfg;
-            }
-            set_status(world, format!("Startup scene: {rel}"));
-        }
-        Err(e) => set_status(world, format!("Could not save project.ron: {e}")),
+    match crate::project_settings::apply(world, cfg) {
+        Ok(_) => set_status(world, format!("Startup scene: {rel}")),
+        Err(e) => set_status(world, format!("Could not set the startup scene: {e}")),
     }
 }
 
