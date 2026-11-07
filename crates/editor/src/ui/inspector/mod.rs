@@ -164,6 +164,13 @@ fn components_of(world: &World, e: Entity) -> Vec<ComponentRow> {
 }
 
 pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    super::object_field::begin(ui.ctx(), world);
+    inspector_body(ui, world, s);
+    // What the object fields asked for (show, open, pick), with the whole world.
+    super::object_field::process(ui.ctx(), world, s);
+}
+
+fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let selection = world.resource::<Selection>().clone();
     let Some(e) = selection.primary() else {
         if let Some(rel) = world.resource::<InspectedAsset>().0.clone() {

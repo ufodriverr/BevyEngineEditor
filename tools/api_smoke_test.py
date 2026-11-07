@@ -161,6 +161,8 @@ def main():
     if info["mode"] != "standalone":
         print("this test needs the standalone editor (bevy-editor --project ...)")
         return 2
+    # The session restores the last layout; the checks below look at the Scene view.
+    call("show_tab", {"tab": "scene"})
     if info["simulation"] != "Editing":
         call("stop")
         wait_for(lambda: call("info")["simulation"] == "Editing")
@@ -1031,6 +1033,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
     step("script_debug", script_debug)
 
     def code_errors():
+        # Shaders compile when drawn: the Scene view must be showing (script_debug opened the Code tab).
+        call("show_tab", {"tab": "scene"})
         errs = lambda: call("code_errors")["errors"]
         err_of = lambda rel: next((e for e in errs() if e["path"] == rel), None)
         # A shader: Bevy compiles it when something using it is drawn, so the cube goes where the camera looks.

@@ -133,6 +133,7 @@ pub struct MaterialSpec {
     /// Multiplier applied to `emissive` (use > 1 for bloom-y glow).
     pub emissive_strength: f32,
     /// Asset path of a base color texture, e.g. "textures/brick.png". Empty = none.
+    #[reflect(@crate::AssetField::Image)]
     pub texture: String,
     pub unlit: bool,
     pub double_sided: bool,
@@ -168,6 +169,7 @@ impl MaterialSpec {
 #[require(Transform, Visibility)]
 pub struct GltfModel {
     /// Path relative to the assets folder, e.g. "models/robot.glb".
+    #[reflect(@crate::AssetField::Model)]
     pub path: String,
     /// Which glTF scene to spawn (almost always 0).
     pub scene: usize,
@@ -211,6 +213,7 @@ pub struct ImportedComponent {
 #[require(Transform, Visibility)]
 pub struct Prefab {
     /// Scene file relative to the assets folder, e.g. "prefabs/lamp.scn.ron".
+    #[reflect(@crate::AssetField::Prefab)]
     pub path: String,
 }
 
@@ -359,6 +362,7 @@ pub(crate) fn visible_height(mode: &bevy::camera::ScalingMode, resolution: Vec2)
 pub struct SpriteRenderer {
     /// Asset path of the image, e.g. "sprites/player.png". Empty = a plain
     /// rectangle of `color`.
+    #[reflect(@crate::AssetField::Image)]
     pub image: String,
     /// Tint of the image (the rectangle's colour without one).
     pub color: Color,
@@ -479,6 +483,7 @@ impl Default for KeyboardController {
 #[reflect(Component, Default, Debug, Clone)]
 pub struct FollowTarget {
     /// `Name` of the entity to follow.
+    #[reflect(@crate::AssetField::Object)]
     pub target: String,
     pub offset: Vec3,
     /// 0 = never catches up, higher = snappier. 0 disables smoothing.

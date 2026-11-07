@@ -13,6 +13,7 @@ use super::{HudAnchor, HudElement};
 pub struct HudImage {
     /// Asset path, e.g. "ui/heart.png" (drop one from the Assets panel).
     /// Empty = a plain rectangle of `color`.
+    #[reflect(@editor_runtime::AssetField::Image)]
     pub image: String,
     /// Size in logical pixels; [0, 0] = the image's own size.
     pub size: Vec2,
@@ -24,9 +25,11 @@ pub struct HudImage {
     /// from the object's point on screen (x right, y up).
     pub offset: Vec2,
     /// `Name` of the game camera to draw on. Empty = the primary game camera.
+    #[reflect(@editor_runtime::AssetField::Object)]
     pub camera: String,
     /// `Name` of a world object to follow (a marker over a target). Empty =
     /// anchored to the screen.
+    #[reflect(@editor_runtime::AssetField::Object)]
     pub follow: String,
 }
 

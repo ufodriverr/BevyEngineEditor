@@ -37,6 +37,7 @@ pub struct MaterialAsset {
 #[reflect(Component, Default, Debug, Clone)]
 pub struct SharedMaterial {
     /// Asset path of a material file, e.g. "materials/gold.material.ron".
+    #[reflect(@crate::AssetField::Material)]
     pub path: String,
 }
 

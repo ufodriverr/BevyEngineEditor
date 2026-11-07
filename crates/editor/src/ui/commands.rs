@@ -40,6 +40,7 @@ pub enum Cmd {
     ToolRotate,
     ToolScale,
     ToggleSpace,
+    TogglePivot,
     SceneView,
     GameView,
     ResetLayout,
@@ -121,6 +122,7 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::ToolRotate, "Rotate tool", &[k(NONE, Key::E)], Plain),
     c(Cmd::ToolScale, "Scale tool", &[k(NONE, Key::R)], Plain),
     c(Cmd::ToggleSpace, "Local / global gizmo", &[k(NONE, Key::X)], Plain),
+    c(Cmd::TogglePivot, "Pivot / center gizmo", &[k(NONE, Key::Z)], Plain),
     c(Cmd::SceneView, "Scene view", &[], Editing),
     c(Cmd::GameView, "Game view", &[], Editing),
     c(Cmd::ResetLayout, "Reset Layout", &[], Editing),
@@ -282,6 +284,10 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::ToggleSpace => {
             let mut st = world.resource_mut::<EditorState>();
             st.local_space = !st.local_space;
+        }
+        Cmd::TogglePivot => {
+            let mut st = world.resource_mut::<EditorState>();
+            st.pivot_center = !st.pivot_center;
         }
         Cmd::SceneView => world.resource_mut::<EditorState>().view = ViewMode::Scene,
         Cmd::GameView => world.resource_mut::<EditorState>().view = ViewMode::Game,

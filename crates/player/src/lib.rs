@@ -47,6 +47,11 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                     title: config.name.clone(),
                     resolution: WindowResolution::new(config.window_width, config.window_height),
                     transparent: config.transparent_window,
+                    present_mode: if config.vsync {
+                        bevy::window::PresentMode::AutoVsync
+                    } else {
+                        bevy::window::PresentMode::AutoNoVsync
+                    },
                     #[cfg(target_os = "macos")]
                     composite_alpha_mode: if config.transparent_window {
                         bevy::window::CompositeAlphaMode::PostMultiplied
@@ -63,6 +68,7 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
     .insert_resource(StartupScene(assets.join(&scene_rel)))
     .insert_resource(editor_runtime::project::GameResolution::from(&config))
+    .insert_resource(editor_runtime::project::GameSettings::from(&config))
     .add_systems(First, track_screen_size)
     .insert_resource(editor_runtime::scene_switch::SceneSwitch::with_current(&scene_rel))
     .insert_state(SimulationState::Playing)

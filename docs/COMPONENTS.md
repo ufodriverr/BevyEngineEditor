@@ -19,6 +19,41 @@ Type paths are what scene files and the remote API use (e.g.
 Sources: `crates/runtime/src/components.rs` (runtime), `crates/scripting/src/lib.rs`
 (Script), `crates/gameplay/src/*.rs` (standard library).
 
+## Object fields
+
+A field that names a file or a scene object is shown like Unity's object
+field: icon, name and type (`📜 trigger_zone (Script)`), `None (Texture)` when
+empty, `Missing (Model)` in red when the file is gone. Drop a matching file
+from the Assets panel on it (a wrong type is refused), or a row from the
+Hierarchy on an object field; click it to see where it is (the file in the
+Assets panel, the object in the Hierarchy, outlined for a moment); double-click
+to open it (a script or shader in the Code tab, a scene, a material or texture
+in the Inspector) or select the object; ⊙ opens a picker with the project's
+matching files (Assets) or the scene's objects and the files the scene uses
+(Scene), with a search. The saved value is still the path relative to
+`assets/` (or the object's `Name`), so scene files, scripts and the API are
+unchanged.
+
+The built-in components mark their fields; your own (a ported game's)
+components can too, with a Bevy reflect attribute on a `String` field:
+
+```rust
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+struct Door {
+    #[reflect(@editor_runtime::AssetField::Audio)]
+    open_sound: String,
+    #[reflect(@editor_runtime::AssetField::Object)]
+    key_holder: String,
+}
+```
+
+Kinds: `Script`, `Material`, `Shader`, `Effect`, `Model`, `Prefab`,
+`ModelOrPrefab`, `Scene`, `Image`, `Audio`, `Font`, `Object` (a scene object's
+`Name`). `Entity` fields always show as object fields (click to find, ⊙ to
+pick, drop a Hierarchy row). Code: `runtime/src/asset_field.rs`,
+`editor/src/ui/object_field.rs`.
+
 ---
 
 ## Core

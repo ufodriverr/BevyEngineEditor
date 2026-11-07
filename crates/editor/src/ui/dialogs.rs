@@ -256,13 +256,54 @@ pub struct SettingsDraft {
     status: String,
     checked: Option<(ProjectConfig, Vec<String>)>,
     pub closed: bool,
+    pub category: SettingsCategory,
+}
+
+/// Unity's Project Settings categories (the ones this editor has).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsCategory {
+    Player,
+    Physics,
+    Time,
+    Audio,
+    Editor,
+}
+
+impl SettingsCategory {
+    pub const ALL: [SettingsCategory; 5] =
+        [SettingsCategory::Player, SettingsCategory::Physics, SettingsCategory::Time, SettingsCategory::Audio, SettingsCategory::Editor];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsCategory::Player => "Player",
+            SettingsCategory::Physics => "Physics",
+            SettingsCategory::Time => "Time",
+            SettingsCategory::Audio => "Audio",
+            SettingsCategory::Editor => "Editor",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            SettingsCategory::Player => "The built game: its name, first scene and window.",
+            SettingsCategory::Physics => "The physics world (avian3d) in Play and in the built game.",
+            SettingsCategory::Time => "How time runs while the game plays.",
+            SettingsCategory::Audio => "Sound for the whole game.",
+            SettingsCategory::Editor => "How the editor works with this project's code.",
+        }
+    }
 }
 
 impl SettingsDraft {
     pub fn open(world: &World) -> Option<Self> {
+        Self::open_at(world, SettingsCategory::Player)
+    }
+
+    /// Open on one category (e.g. Physics, from the Resources panel's Gravity).
+    pub fn open_at(world: &World, category: SettingsCategory) -> Option<Self> {
         let (_, config) = crate::project_settings::current(world).ok()?;
         let scenes = crate::project_ops::list_scenes(world).into_iter().map(|(rel, _)| rel).collect();
-        Some(Self { config, scenes, new_dir: String::new(), status: String::new(), checked: None, closed: false })
+        Some(Self { config, scenes, new_dir: String::new(), status: String::new(), checked: None, closed: false, category })
     }
 
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, world: &mut World) {
@@ -274,8 +315,42 @@ impl SettingsDraft {
         let file = dir.join(editor_runtime::project::PROJECT_FILE);
         ui.label(egui::RichText::new(file.display().to_string()).weak().small());
         ui.add_space(4.0);
+        ui.horizontal_top(|ui| {
+            // Unity's list of categories on the left.
+            let list = ui
+                .vertical(|ui| {
+                    ui.set_width(110.0);
+                    for category in SettingsCategory::ALL {
+                        if ui.selectable_label(self.category == category, category.label()).clicked() {
+                            self.category = category;
+                        }
+                    }
+                })
+                .response;
+            ui.add_space(14.0);
+            let page = ui
+                .vertical(|ui| {
+                    // One size for every category (the window doesn't jump).
+                    ui.set_min_size(egui::vec2(470.0, 200.0));
+                    ui.strong(self.category.label());
+                    ui.weak(self.category.about());
+                    ui.add_space(4.0);
+                    self.category_ui(ui);
+                })
+                .response;
+            // The line between them (a Separator here would take all the
+            // height it can: in a modal that is unbounded).
+            let x = list.rect.right() + 7.0;
+            let bottom = list.rect.bottom().max(page.rect.bottom());
+            ui.painter().vline(x, list.rect.top()..=bottom, ui.visuals().widgets.noninteractive.bg_stroke);
+        });
+        self.footer(ui, world, &dir, &saved, &file);
+    }
+
+    fn category_ui(&mut self, ui: &mut egui::Ui) {
         let c = &mut self.config;
-        egui::Grid::new("project_settings_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        egui::Grid::new(("project_settings_grid", self.category as u8)).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| match self.category {
+            SettingsCategory::Player => {
             ui.label("Name").on_hover_text("Shown in window titles");
             ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(280.0));
             ui.end_row();
@@ -311,6 +386,42 @@ impl SettingsDraft {
             );
             ui.end_row();
 
+            ui.label("VSync");
+            ui.checkbox(&mut c.vsync, "").on_hover_text("The built game waits for the display between frames (no tearing; at most the display's rate)");
+            ui.end_row();
+            }
+            SettingsCategory::Physics => {
+                ui.label("Gravity").on_hover_text("m/s² on every rigid body (a body's gravity_scale multiplies it); Unity's default is (0, -9.81, 0)");
+                ui.horizontal(|ui| {
+                    for (axis, v) in ["X", "Y", "Z"].into_iter().zip(c.physics.gravity.iter_mut()) {
+                        ui.label(axis);
+                        ui.add(egui::DragValue::new(v).speed(0.05).max_decimals(3));
+                    }
+                    if ui.small_button("Reset").on_hover_text("(0, -9.81, 0)").clicked() {
+                        c.physics.gravity = [0.0, -9.81, 0.0];
+                    }
+                });
+                ui.end_row();
+            }
+            SettingsCategory::Time => {
+                ui.label("Fixed Timestep").on_hover_text(
+                    "Seconds per physics step and FixedUpdate run; smaller is smoother and costs more (Bevy's default 1/64 s)",
+                );
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut c.time.fixed_timestep).speed(0.0005).range(0.001..=0.5).max_decimals(5).suffix(" s"));
+                    ui.weak(format!("{:.0} steps a second", 1.0 / c.time.fixed_timestep.max(0.001)));
+                });
+                ui.end_row();
+                ui.label("Time Scale").on_hover_text("The game's speed while playing: 1 = normal, 0.5 = slow motion, 0 = frozen");
+                ui.add(egui::Slider::new(&mut c.time.time_scale, 0.0..=4.0).max_decimals(2));
+                ui.end_row();
+            }
+            SettingsCategory::Audio => {
+                ui.label("Global Volume").on_hover_text("Every sound's volume (sounds take it when they start)");
+                ui.add(egui::Slider::new(&mut c.audio.volume, 0.0..=1.0).max_decimals(2));
+                ui.end_row();
+            }
+            SettingsCategory::Editor => {
             ui.label("Source folders").on_hover_text(
                 "More code folders indexed with the project (Code tab, Code Map, Ctrl+K): absolute, or relative to the project folder",
             );
@@ -335,14 +446,18 @@ impl SettingsDraft {
                 });
             });
             ui.end_row();
+            }
         });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui, world: &mut World, dir: &std::path::Path, saved: &ProjectConfig, file: &std::path::Path) {
 
         // The file system is asked only when the draft changes.
         if self.checked.as_ref().is_none_or(|(for_config, _)| *for_config != self.config) {
-            self.checked = Some((self.config.clone(), crate::project_settings::check(&dir, &self.config)));
+            self.checked = Some((self.config.clone(), crate::project_settings::check(dir, &self.config)));
         }
         let problems = self.checked.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
-        let changed = crate::project_settings::changed_fields(&saved, &self.config);
+        let changed = crate::project_settings::changed_fields(saved, &self.config);
         ui.separator();
         for p in &problems {
             ui.colored_label(ui.visuals().error_fg_color, format!("✖ {p}"));
@@ -367,7 +482,7 @@ impl SettingsDraft {
                 self.status.clear();
             }
             if ui.button("Edit project.ron").on_hover_text("Open the file in the Code tab (saving it there applies it too)").clicked() {
-                crate::ui::code::request_open(world, file.clone(), 0);
+                crate::ui::code::request_open(world, file.to_path_buf(), 0);
                 self.closed = true;
             }
             let close = ui.button("Close");

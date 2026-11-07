@@ -170,6 +170,7 @@ impl Plugin for EditorPlugin {
         // What a game's 2D camera (one unit per pixel) shows in the Game view.
         if let EditorMode::Standalone { config, .. } = &self.mode {
             app.insert_resource(editor_runtime::project::GameResolution::from(config));
+            app.insert_resource(editor_runtime::project::GameSettings::from(config));
         }
         if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
@@ -269,7 +270,7 @@ impl Plugin for EditorPlugin {
             .init_gizmo_group::<helpers::EditorGizmos>()
             .init_gizmo_group::<editor_runtime::game_code::SceneGizmos>();
 
-        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid));
+        app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid, ui::object_field::install));
         if standalone {
             // After a ported game's Startup world is marked (game_code::mark_game_spawned).
             app.add_systems(

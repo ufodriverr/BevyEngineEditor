@@ -171,6 +171,9 @@ pub struct EditorState {
     pub mode: EditorMode,
     pub tool: GizmoTool,
     pub local_space: bool,
+    /// Unity's Center (the handle at the selection's middle, several objects
+    /// turn around it together) instead of Pivot (each object's own origin).
+    pub pivot_center: bool,
     pub snapping: bool,
     pub snap_translate: f32,
     pub snap_rotate_degrees: f32,
@@ -221,6 +224,7 @@ impl EditorState {
             mode,
             tool: GizmoTool::Translate,
             local_space: false,
+            pivot_center: false,
             snapping: false,
             snap_translate: 0.5,
             snap_rotate_degrees: 15.0,

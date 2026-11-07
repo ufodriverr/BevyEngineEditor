@@ -26,10 +26,12 @@ pub struct HudText {
     /// Draw a soft drop shadow behind the text.
     pub shadow: bool,
     /// `Name` of the game camera to draw on. Empty = the primary game camera.
+    #[reflect(@editor_runtime::AssetField::Object)]
     pub camera: String,
     /// `Name` of a world object to follow (centred on its point on screen,
     /// moved by `offset`). Empty = anchored to the screen.
     #[reflect(default)]
+    #[reflect(@editor_runtime::AssetField::Object)]
     pub follow: String,
 }
 

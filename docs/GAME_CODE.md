@@ -61,6 +61,9 @@ this binary, the game's player binary, this build's profile). Then:
 
 `app.add_game_plugins(MyGamePlugin)` adds the plugins and then:
 
+- **Fields that name files show as object fields** when the game marks them
+  (`#[reflect(@editor_runtime::AssetField::Image)]` on a `String` field), and
+  every `Entity` field does: see [COMPONENTS.md](COMPONENTS.md#object-fields).
 - **Game code runs only in Play mode.** Every per-frame system the plugins add
   (First … Last and the fixed schedules) gets a "playing" run condition; the
   game's own ordering and sets stay as written. Startup systems still run

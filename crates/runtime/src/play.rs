@@ -20,6 +20,29 @@ pub fn is_playing(state: Res<State<SimulationState>>) -> bool {
     *state.get() == SimulationState::Playing
 }
 
+/// Project Settings ▸ Time: the fixed timestep always, the time scale only
+/// while playing (the editor itself runs at real speed).
+pub fn apply_time_settings(
+    settings: Option<Res<crate::project::GameSettings>>,
+    state: Option<Res<State<SimulationState>>>,
+    mut fixed: ResMut<Time<Fixed>>,
+    mut virt: ResMut<Time<Virtual>>,
+) {
+    let Some(settings) = settings else { return };
+    if !settings.is_changed() && !state.as_ref().is_some_and(|s| s.is_changed()) {
+        return;
+    }
+    let step = settings.time.fixed_timestep.clamp(0.0005, 1.0);
+    if (fixed.timestep().as_secs_f64() - step).abs() > 1e-9 {
+        fixed.set_timestep_seconds(step);
+    }
+    let playing = state.is_none_or(|s| *s.get() == SimulationState::Playing);
+    let speed = if playing { settings.time.time_scale.clamp(0.0, 100.0) as f32 } else { 1.0 };
+    if virt.relative_speed() != speed {
+        virt.set_relative_speed(speed);
+    }
+}
+
 pub fn pause_virtual_time_on_pause(mut time: ResMut<Time<Virtual>>) {
     time.pause();
 }

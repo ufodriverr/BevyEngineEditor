@@ -38,6 +38,8 @@ pub struct HierarchyState {
     children: Option<QueryState<Ref<'static, Children>>>,
     /// Scroll to this entity once.
     reveal: Option<Entity>,
+    /// Highlighted for a moment (an object field's click: Unity's ping).
+    ping: Option<(Entity, f64)>,
     /// Search results, refreshed when the query changes or every second.
     search_cache: Vec<Entity>,
     search_key: String,
@@ -48,14 +50,28 @@ pub struct HierarchyState {
 }
 
 impl HierarchyState {
+    /// Show `e` (open its parents, scroll to it) and highlight it a moment,
+    /// without selecting it (Unity's ping).
+    pub fn ping(&mut self, world: &World, e: Entity, now: f64) {
+        let mut parent = world.get::<ChildOf>(e).map(|c| c.parent());
+        while let Some(p) = parent {
+            self.expanded.insert(p);
+            parent = world.get::<ChildOf>(p).map(|c| c.parent());
+        }
+        self.reveal = Some(e);
+        self.ping = Some((e, now));
+    }
+
     pub fn start_rename(&mut self, world: &World, e: Entity) {
         let name = world.get::<Name>(e).map(|n| n.as_str().to_string()).unwrap_or_default();
         self.renaming = Some((e, name, true));
     }
 }
 
+/// A Hierarchy row being dragged (onto another row, the Scene view, an
+/// object field).
 #[derive(Clone, Copy)]
-struct DragEntity(Entity);
+pub(crate) struct DragEntity(pub(crate) Entity);
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -118,6 +134,9 @@ fn flatten(world: &World, roots: &[Entity], expanded: &HashSet<Entity>, show_all
     }
     rows
 }
+
+/// The highlight of a pinged row or file (Unity's yellow).
+pub(crate) const PING: egui::Color32 = egui::Color32::from_rgb(240, 200, 60);
 
 fn compute_roots(world: &mut World, show_all: bool) -> Vec<Entity> {
     let mut q = world.query_filtered::<(Entity, Option<&ChildOf>), (Without<EditorOnly>, Without<IsResource>)>();
@@ -253,6 +272,10 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
 
     let row_height = 20.0;
     let selection = world.resource::<Selection>().clone();
+    let pinged = s.hierarchy.ping.filter(|(_, t)| now - t < 2.0).map(|(e, _)| e);
+    if pinged.is_some() {
+        ui.ctx().request_repaint();
+    }
     let mut select_action: Option<(Entity, bool)> = None;
     let mut toggle_expand: Option<Entity> = None;
     // (entity, new parent, index among the new siblings)
@@ -318,6 +341,9 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 let resp = ui
                     .add(egui::Button::selectable(selected, text).sense(egui::Sense::click_and_drag()))
                     .on_hover_text(format!("{e}"));
+                if pinged == Some(e) {
+                    ui.painter().rect_stroke(resp.rect.expand(1.0), 3.0, egui::Stroke::new(2.0f32, PING), egui::StrokeKind::Outside);
+                }
                 if !dim {
                     ui.weak(format!("{}v{}", e.index(), e.generation()));
                 }
@@ -395,9 +421,12 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         }
     });
 
-    // Drop on empty space below the rows → make it a root.
-    let rest = ui.available_rect_before_wrap();
-    let drop_rect = egui::Rect::from_min_max(egui::pos2(rest.min.x, output.inner_rect.max.y.min(rest.max.y - 4.0)), rest.max);
+    // The empty space under the last row (the list fills the panel): drop an
+    // object there to make it a root, click to clear the selection,
+    // right-click for the Create menu.
+    let inner = output.inner_rect;
+    let rows_end = inner.min.y + output.content_size.y - output.state.offset.y;
+    let drop_rect = egui::Rect::from_min_max(egui::pos2(inner.min.x, rows_end.clamp(inner.min.y, inner.max.y)), inner.max);
     if drop_rect.height() > 2.0 {
         let r = ui.interact(drop_rect, ui.id().with("hier_drop_root"), egui::Sense::click());
         if egui::DragAndDrop::has_payload_of_type::<DragEntity>(ui.ctx())
@@ -488,10 +517,6 @@ fn entity_icon(world: &World, e: Entity) -> &'static str {
 
 fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity) {
     let standalone = world.resource::<EditorState>().mode.is_standalone();
-    if standalone {
-        ui.menu_button("Create Child", |ui| super::create_menu(ui, s, Some(e)));
-        ui.separator();
-    }
     use super::commands::{Cmd, key_text};
     let keyed = |ui: &egui::Ui, title: &str, cmd: Cmd| {
         let b = egui::Button::new(title.to_string());
@@ -579,5 +604,11 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             super::delete_selection(w);
         });
         ui.close();
+    }
+    // As in Unity, the create items follow; what they make goes under this object.
+    if standalone {
+        ui.separator();
+        ui.weak(format!("Create under {}", ops::entity_label(world, e)));
+        super::create_menu(ui, s, Some(e));
     }
 }

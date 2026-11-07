@@ -25,9 +25,11 @@ pub struct HudBar {
     /// from the object's point on screen (x right, y up).
     pub offset: Vec2,
     /// `Name` of the game camera to draw on. Empty = the primary game camera.
+    #[reflect(@editor_runtime::AssetField::Object)]
     pub camera: String,
     /// `Name` of a world object to follow (a health bar over a head).
     /// Empty = anchored to the screen.
+    #[reflect(@editor_runtime::AssetField::Object)]
     pub follow: String,
 }
 

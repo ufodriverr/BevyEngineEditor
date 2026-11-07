@@ -1,0 +1,745 @@
+//! Object fields, like Unity's: a field that names an asset file (marked with
+//! `#[reflect(@AssetField::…)]`, see `editor_runtime::asset_field`) or an
+//! entity shows the thing it points at — its icon, name and type, "None" or
+//! "Missing" — instead of a bare path.
+//!
+//! - drag a file from the Assets panel (or an object from the Hierarchy)
+//!   onto it; a wrong type is refused;
+//! - click: show it (the file in the Assets panel, the object in the
+//!   Hierarchy, highlighted for a moment, Unity's "ping");
+//! - double-click: open it (a script or shader in the Code tab, a scene, a
+//!   material or texture in the Inspector) or select the object;
+//! - ⊙: a picker with the project's matching files (Assets) or the scene's
+//!   objects and the files the scene uses (Scene), with a search.
+//!
+//! bevy-inspector-egui draws the components; [`install`] gives each marked
+//! field an option ([`ObjectFieldOptions`]) and replaces the `String` and
+//! `Entity` drawers, which draw an object field when they get the option
+//! (`Entity` always) and the usual text box otherwise. What a field asks
+//! for (ping, open, picker) is collected and done after the Inspector drew
+//! ([`process`]), where the whole world is available.
+
+use std::any::{Any, TypeId};
+use std::path::{Path, PathBuf};
+
+use bevy::prelude::*;
+use bevy::reflect::{PartialReflect, ReflectRef, TypeRegistry};
+use bevy_egui::egui;
+use bevy_inspector_egui::inspector_egui_impls::InspectorEguiImpl;
+use bevy_inspector_egui::inspector_options::{InspectorOptions, ReflectInspectorOptions, Target};
+use bevy_inspector_egui::reflect_inspector::{InspectorUi, ProjectorReflect};
+use bevy_inspector_egui::restricted_world_view::ReflectBorrow;
+use editor_runtime::{AssetField, EditorOnly};
+
+use super::EditorUiState;
+use super::assets::AssetPayload;
+
+/// The inspector option a marked `String` field gets.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectFieldOptions(pub AssetField);
+
+/// What a field points at, for a ping or a select.
+#[derive(Clone, Debug)]
+enum Target2 {
+    File(String),
+    Name(String),
+    Entity(Entity),
+}
+
+/// What a field asked for this frame (done by [`process`]).
+#[derive(Clone, Debug)]
+enum Action {
+    Ping(Target2),
+    Open(Target2),
+    Pick { field: egui::Id, kind: PickKind, current: String },
+}
+
+#[derive(Clone, Default)]
+struct Actions(Vec<Action>);
+
+/// A picked value waiting for its field (keyed by the field's id).
+#[derive(Clone, Debug, Default)]
+enum Picked {
+    #[default]
+    Nothing,
+    Text(String),
+    Entity(Option<Entity>),
+}
+
+/// What a picker lists.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PickKind {
+    Asset(AssetField),
+    Entity,
+}
+
+/// Unity's object picker ("Select Script"): one at a time, for one field.
+pub struct Picker {
+    field: egui::Id,
+    kind: PickKind,
+    current: String,
+    scene_tab: bool,
+    search: String,
+    focus: bool,
+    /// Assets tab: matching files (relative paths).
+    files: Option<Vec<String>>,
+    /// Scene tab: (value, label, icon) — files the scene uses, or objects.
+    scene: Option<Vec<(String, String, &'static str)>>,
+    /// The entity being inspected when it opened (it closes when that changes).
+    inspected: Option<Entity>,
+}
+
+const ROOT_ID: &str = "object_field_assets_root";
+
+fn actions_id() -> egui::Id {
+    egui::Id::new("object_field_actions")
+}
+
+fn push(ui: &egui::Ui, action: Action) {
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Actions>(actions_id()).0.push(action));
+}
+
+// ---- installing -------------------------------------------------------------
+
+/// Startup (after every plugin registered its types): give marked fields
+/// their option, and replace the `String` / `Entity` drawers.
+pub fn install(registry: Res<AppTypeRegistry>) {
+    install_in(&mut registry.write());
+}
+
+pub fn install_in(registry: &mut TypeRegistry) {
+    let marked: Vec<(TypeId, Vec<(usize, AssetField)>)> = registry
+        .iter()
+        .filter_map(|r| {
+            let fields: Vec<(usize, AssetField)> = AssetField::fields_of(r.type_info())
+                .into_iter()
+                .filter(|(i, ..)| match r.type_info() {
+                    bevy::reflect::TypeInfo::Struct(s) => s.field_at(*i).is_some_and(|f| f.type_id() == TypeId::of::<String>()),
+                    _ => false,
+                })
+                .map(|(i, _, kind)| (i, kind))
+                .collect();
+            (!fields.is_empty()).then(|| (r.type_id(), fields))
+        })
+        .collect();
+    for (type_id, fields) in marked {
+        let Some(reg) = registry.get_mut(type_id) else { continue };
+        let mut options = reg.data::<ReflectInspectorOptions>().map(|o| o.0.clone()).unwrap_or_else(InspectorOptions::new);
+        for (i, kind) in fields {
+            options.insert(Target::Field(i), ObjectFieldOptions(kind));
+        }
+        reg.insert(ReflectInspectorOptions(options));
+    }
+    if let Some(reg) = registry.get_mut(TypeId::of::<String>()) {
+        reg.insert(InspectorEguiImpl::new(string_mut, string_readonly, string_many));
+    }
+    if let Some(reg) = registry.get_mut(TypeId::of::<Entity>()) {
+        reg.insert(InspectorEguiImpl::new(entity_mut, entity_readonly, entity_many));
+    }
+}
+
+// ---- drawing ----------------------------------------------------------------
+
+fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egui::Id, env: InspectorUi<'_, '_>) -> bool {
+    let value = value.downcast_mut::<String>().expect("a String");
+    match options.downcast_ref::<ObjectFieldOptions>() {
+        Some(o) => asset_field(ui, value, o.0, id, env),
+        None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
+        None => ui.text_edit_singleline(value).changed(),
+    }
+}
+
+fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) {
+    let value = value.downcast_ref::<String>().expect("a String");
+    match options.downcast_ref::<ObjectFieldOptions>() {
+        Some(o) => {
+            let (text, _) = asset_label(value, o.0, None);
+            ui.label(text);
+        }
+        None => {
+            ui.label(value.as_str());
+        }
+    }
+}
+
+/// Several objects selected: one field for all of them when they agree.
+fn string_many(
+    ui: &mut egui::Ui,
+    options: &dyn Any,
+    id: egui::Id,
+    env: InspectorUi<'_, '_>,
+    values: &mut [&mut dyn PartialReflect],
+    projector: &dyn ProjectorReflect,
+) -> bool {
+    let texts: Vec<String> =
+        values.iter_mut().map(|v| projector(&mut **v).try_downcast_ref::<String>().cloned().unwrap_or_default()).collect();
+    let mut temp = if texts.iter().all(|t| *t == texts[0]) { texts[0].clone() } else { String::new() };
+    if !string_mut(&mut temp, ui, options, id, env) {
+        return false;
+    }
+    for v in values.iter_mut() {
+        if let Some(s) = projector(&mut **v).try_downcast_mut::<String>() {
+            *s = temp.clone();
+        }
+    }
+    true
+}
+
+/// "trigger_zone" for "scripts/trigger_zone.rhai" (known double extensions too).
+fn file_title(path: &str) -> &str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    for ext in [".material.ron", ".scn.ron"] {
+        if let Some(stem) = name.strip_suffix(ext) {
+            return stem;
+        }
+    }
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// The field's text and whether it points at nothing that exists.
+fn asset_label(value: &str, kind: AssetField, root: Option<&Path>) -> (egui::RichText, bool) {
+    let type_name = kind.label();
+    if value.trim().is_empty() {
+        return (egui::RichText::new(format!("None ({type_name})")).weak(), false);
+    }
+    let missing = kind != AssetField::Object
+        && root.is_some_and(|r| !r.join(value).is_file())
+        // A Spawner's primitive name ("cube") is no file.
+        && !(kind == AssetField::ModelOrPrefab && !value.contains('.'));
+    let title = if kind == AssetField::Object { value } else { file_title(value) };
+    let text = if missing {
+        egui::RichText::new(format!("Missing ({type_name}) {title}")).color(egui::Color32::from_rgb(235, 110, 100))
+    } else {
+        egui::RichText::new(format!("{} {title}  ({type_name})", kind.icon()))
+    };
+    (text, missing)
+}
+
+/// The field's frame; returns its response. `accept` says whether a hovering
+/// payload fits (green) or not (red).
+fn field_frame(ui: &mut egui::Ui, text: egui::RichText, accept: Option<bool>) -> egui::Response {
+    // Up to the panel's visible edge, leaving room for ⊙ (a grid cell's
+    // available width can be wider than the panel).
+    let visible = ui.clip_rect().right() - ui.cursor().min.x;
+    let width = (ui.available_width().min(visible) - 30.0).clamp(80.0, 520.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
+    // Named for the UI tree, so editor.ui_find / ui_click find it by its text.
+    let label = text.text().to_string();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    let visuals = ui.visuals();
+    let stroke = match accept {
+        Some(true) => egui::Stroke::new(1.5f32, egui::Color32::from_rgb(110, 200, 120)),
+        Some(false) => egui::Stroke::new(1.5f32, egui::Color32::from_rgb(220, 90, 80)),
+        None if resp.hovered() => visuals.widgets.hovered.bg_stroke,
+        None => visuals.widgets.inactive.bg_stroke,
+    };
+    ui.painter().rect(rect, 3.0, visuals.extreme_bg_color, stroke, egui::StrokeKind::Inside);
+    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), rect.width() - 10.0, egui::TextStyle::Body);
+    ui.painter().galley(egui::pos2(rect.left() + 5.0, rect.center().y - galley.size().y / 2.0), galley, visuals.text_color());
+    resp
+}
+
+fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
+    let mut changed = false;
+    if let Some(Picked::Text(picked)) = ui.ctx().data_mut(|d| d.remove_temp::<Picked>(id.with("picked"))) {
+        changed |= *value != picked;
+        *value = picked;
+    }
+    let root = ui.ctx().data(|d| d.get_temp::<PathBuf>(egui::Id::new(ROOT_ID)));
+    let (text, missing) = asset_label(value, kind, root.as_deref());
+    ui.horizontal(|ui| {
+        // What hovers: a file (Assets panel) or an object (Hierarchy).
+        let file = egui::DragAndDrop::payload::<AssetPayload>(ui.ctx());
+        let object = egui::DragAndDrop::payload::<super::hierarchy::DragEntity>(ui.ctx());
+        let fits = |p: &str| kind.accepts(p);
+        let pointer_over = ui.rect_contains_pointer(ui.available_rect_before_wrap());
+        let accept = if !pointer_over {
+            None
+        } else if let Some(f) = &file {
+            Some(fits(&f.relative))
+        } else if object.is_some() {
+            Some(kind == AssetField::Object)
+        } else {
+            None
+        };
+        let resp = field_frame(ui, text, accept);
+        if let Some(f) = resp.dnd_release_payload::<AssetPayload>()
+            && fits(&f.relative)
+        {
+            changed |= *value != f.relative;
+            *value = f.relative.clone();
+        }
+        if kind == AssetField::Object
+            && let Some(o) = resp.dnd_release_payload::<super::hierarchy::DragEntity>()
+            && let Some(name) = entity_name(&mut env, o.0)
+        {
+            changed |= *value != name;
+            *value = name;
+        }
+        let target = if kind == AssetField::Object { Target2::Name(value.clone()) } else { Target2::File(value.clone()) };
+        if !value.is_empty() {
+            let hint = if kind == AssetField::Object {
+                "Click: show it in the Hierarchy · Double-click: select it"
+            } else if missing {
+                "The file is not in the assets folder"
+            } else {
+                "Click: show it in the Assets panel · Double-click: open it"
+            };
+            let resp = resp.clone().on_hover_text(format!("{value}\n{hint}"));
+            if resp.double_clicked() {
+                push(ui, Action::Open(target.clone()));
+            } else if resp.clicked() {
+                push(ui, Action::Ping(target.clone()));
+            }
+        } else {
+            resp.clone().on_hover_text(if kind == AssetField::Object {
+                "Drop an object from the Hierarchy here, or pick one with ⊙"
+            } else {
+                "Drop a file from the Assets panel here, or pick one with ⊙"
+            });
+        }
+        resp.context_menu(|ui| {
+            if !value.is_empty() {
+                if ui.button(if kind == AssetField::Object { "Show in Hierarchy" } else { "Show in Assets" }).clicked() {
+                    push(ui, Action::Ping(target.clone()));
+                    ui.close();
+                }
+                if ui.button(if kind == AssetField::Object { "Select" } else { "Open" }).clicked() {
+                    push(ui, Action::Open(target.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(value.clone());
+                    ui.close();
+                }
+                if ui.button("Clear").clicked() {
+                    value.clear();
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
+        if ui.small_button("⊙").on_hover_text(format!("Select {}…", kind.label())).clicked() {
+            push(ui, Action::Pick { field: id, kind: PickKind::Asset(kind), current: value.clone() });
+        }
+    });
+    changed
+}
+
+/// The `Name` of `entity` through the inspector's world view (None without one).
+fn entity_name(env: &mut InspectorUi<'_, '_>, entity: Entity) -> Option<String> {
+    let registry = env.type_registry;
+    let world = env.context.world.as_mut()?;
+    match world.get_entity_component_reflect(entity, TypeId::of::<Name>(), registry).ok()? {
+        ReflectBorrow::Mutable(value) => value.downcast_ref::<Name>().map(|n| n.as_str().to_string()),
+        ReflectBorrow::Immutable(value) => value.downcast_ref::<Name>().map(|n| n.as_str().to_string()),
+    }
+}
+
+fn entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
+    let value = value.downcast_mut::<Entity>().expect("an Entity");
+    let mut changed = false;
+    if let Some(Picked::Entity(Some(picked))) = ui.ctx().data_mut(|d| d.remove_temp::<Picked>(id.with("picked"))) {
+        changed |= *value != picked;
+        *value = picked;
+    }
+    let exists = env.context.world.as_ref().is_none_or(|w| w.contains_entity(*value));
+    let text = if *value == Entity::PLACEHOLDER {
+        egui::RichText::new("None (Entity)").weak()
+    } else if !exists {
+        egui::RichText::new(format!("Missing (Entity) {value}")).color(egui::Color32::from_rgb(235, 110, 100))
+    } else {
+        let name = entity_name(&mut env, *value).unwrap_or_else(|| format!("Entity {value}"));
+        egui::RichText::new(format!("🧊 {name}  (Entity)"))
+    };
+    ui.horizontal(|ui| {
+        let hovering = ui.rect_contains_pointer(ui.available_rect_before_wrap())
+            && egui::DragAndDrop::has_payload_of_type::<super::hierarchy::DragEntity>(ui.ctx());
+        let resp = field_frame(ui, text, hovering.then_some(true));
+        if let Some(o) = resp.dnd_release_payload::<super::hierarchy::DragEntity>() {
+            changed |= *value != o.0;
+            *value = o.0;
+        }
+        if exists && *value != Entity::PLACEHOLDER {
+            let resp = resp.on_hover_text(format!("{value}\nClick: show it in the Hierarchy · Double-click: select it"));
+            if resp.double_clicked() {
+                push(ui, Action::Open(Target2::Entity(*value)));
+            } else if resp.clicked() {
+                push(ui, Action::Ping(Target2::Entity(*value)));
+            }
+        }
+        if ui.small_button("⊙").on_hover_text("Select an object…").clicked() {
+            push(ui, Action::Pick { field: id, kind: PickKind::Entity, current: value.to_bits().to_string() });
+        }
+    });
+    changed
+}
+
+fn entity_readonly(value: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, mut env: InspectorUi<'_, '_>) {
+    let value = *value.downcast_ref::<Entity>().expect("an Entity");
+    let name = entity_name(&mut env, value).unwrap_or_else(|| format!("Entity {value}"));
+    let resp = ui.add(egui::Label::new(format!("🧊 {name}")).sense(egui::Sense::click()));
+    if resp.on_hover_text(format!("{value}\nClick: show it in the Hierarchy")).clicked() {
+        push(ui, Action::Ping(Target2::Entity(value)));
+    }
+}
+
+fn entity_many(
+    ui: &mut egui::Ui,
+    _: &dyn Any,
+    _: egui::Id,
+    _: InspectorUi<'_, '_>,
+    _: &mut [&mut dyn PartialReflect],
+    _: &dyn ProjectorReflect,
+) -> bool {
+    ui.weak("(differs per object)");
+    false
+}
+
+// ---- after the Inspector drew -------------------------------------------------
+
+/// Before the Inspector draws: where the assets are (for "Missing").
+pub fn begin(ctx: &egui::Context, world: &World) {
+    let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
+    ctx.data_mut(|d| match root {
+        Some(r) => {
+            d.insert_temp(egui::Id::new(ROOT_ID), r);
+        }
+        None => {
+            d.remove::<PathBuf>(egui::Id::new(ROOT_ID));
+        }
+    });
+}
+
+/// Do what the fields asked for (with the whole world).
+pub fn process(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
+    let Some(Actions(actions)) = ctx.data_mut(|d| d.remove_temp::<Actions>(actions_id())) else { return };
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    for action in actions {
+        match action {
+            Action::Ping(Target2::File(path)) => ping_file(world, s, &path, now),
+            Action::Ping(target) => {
+                if let Some(e) = resolve(world, &target) {
+                    s.hierarchy.ping(world, e, now);
+                    s.open_tab(super::EditorTab::Hierarchy);
+                }
+            }
+            Action::Open(Target2::File(path)) => open_file(world, s, &path, now),
+            Action::Open(target) => {
+                if let Some(e) = resolve(world, &target) {
+                    world.resource_mut::<crate::state::Selection>().set(e);
+                }
+            }
+            Action::Pick { field, kind, current } => {
+                let inspected = world.resource::<crate::state::Selection>().primary();
+                s.picker = Some(Picker {
+                    field,
+                    kind,
+                    current,
+                    // Object names and entities live in the scene.
+                    scene_tab: matches!(kind, PickKind::Entity | PickKind::Asset(AssetField::Object)),
+                    search: String::new(),
+                    focus: true,
+                    files: None,
+                    scene: None,
+                    inspected,
+                });
+            }
+        }
+    }
+}
+
+/// The entity a target names (an object by `Name`: the first one in the scene).
+fn resolve(world: &mut World, target: &Target2) -> Option<Entity> {
+    match target {
+        Target2::Entity(e) => world.get_entity(*e).is_ok().then_some(*e),
+        Target2::Name(name) => {
+            let found = world.query_filtered::<(Entity, &Name), Without<EditorOnly>>().iter(world).find(|(_, n)| n.as_str() == name).map(|(e, _)| e);
+            if found.is_none() {
+                crate::state::set_status(world, format!("No object named \"{name}\" in the scene"));
+            }
+            found
+        }
+        Target2::File(_) => None,
+    }
+}
+
+/// Show a file in the Assets panel: its folder, highlighted for a moment.
+fn ping_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
+    let Some(root) = world.resource::<crate::state::EditorState>().mode.assets_dir() else { return };
+    if !root.join(path).is_file() {
+        crate::state::set_status(world, format!("{path} is not in the assets folder"));
+        return;
+    }
+    s.assets.current = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
+    s.assets.search.clear();
+    s.assets.ping = Some((path.to_string(), now));
+    s.assets.reset_ping_scroll();
+    s.open_tab(super::EditorTab::Assets);
+}
+
+/// Open a file the way its kind opens (as a double-click in the Assets panel
+/// does, but a model or image shows in the Inspector instead of being added).
+fn open_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
+    use editor_runtime::asset_field::{FileKind, file_kind};
+    let Some(root) = world.resource::<crate::state::EditorState>().mode.assets_dir() else { return };
+    let abs = root.join(path);
+    if !abs.is_file() {
+        crate::state::set_status(world, format!("{path} is not in the assets folder"));
+        return;
+    }
+    match file_kind(path) {
+        FileKind::Scene => super::request_open_scene(world, abs),
+        FileKind::Script | FileKind::Shader | FileKind::Data => super::code::request_open(world, abs, 1),
+        _ => {
+            ping_file(world, s, path, now);
+            world.resource_mut::<crate::state::Selection>().clear();
+            world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(path.to_string());
+        }
+    }
+}
+
+// ---- the picker ---------------------------------------------------------------
+
+/// Every file under `root` that `kind` takes (relative, forward slashes).
+fn matching_files(root: &Path, kind: AssetField) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(root) else { continue };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if !kind.accepts(&rel) {
+                continue;
+            }
+            // Object shaders and full-screen effects are both .wgsl.
+            if matches!(kind, AssetField::Shader | AssetField::Effect) {
+                let effect = std::fs::read_to_string(&path).is_ok_and(|t| editor_shaders::is_post_process_source(&t));
+                if effect != (kind == AssetField::Effect) {
+                    continue;
+                }
+            }
+            out.push(rel);
+            if out.len() >= 20_000 {
+                break;
+            }
+        }
+    }
+    out.sort_by_key(|p| p.to_lowercase());
+    out
+}
+
+/// The scene's side of a picker: its objects (for names and entities), or
+/// the files of `kind` its objects use.
+fn scene_entries(world: &mut World, kind: PickKind) -> Vec<(String, String, &'static str)> {
+    match kind {
+        PickKind::Entity | PickKind::Asset(AssetField::Object) => {
+            let mut out: Vec<(String, String, &'static str)> = world
+                .query_filtered::<(Entity, &Name), Without<EditorOnly>>()
+                .iter(world)
+                .map(|(e, n)| {
+                    let value = if kind == PickKind::Entity { e.to_bits().to_string() } else { n.as_str().to_string() };
+                    (value, n.as_str().to_string(), "🧊")
+                })
+                .collect();
+            out.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+            if kind != PickKind::Entity {
+                out.dedup_by(|a, b| a.0 == b.0);
+            }
+            out.truncate(20_000);
+            out
+        }
+        PickKind::Asset(field_kind) => {
+            let used = used_files(world, field_kind);
+            used.into_iter().map(|p| (p.clone(), p, field_kind.icon())).collect()
+        }
+    }
+}
+
+/// Files of `kind` that the scene's marked fields name.
+pub fn used_files(world: &mut World, kind: AssetField) -> Vec<String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let marked: Vec<(ReflectComponent, Vec<&'static str>)> = registry
+        .iter()
+        .filter_map(|r| {
+            let names: Vec<&'static str> =
+                AssetField::fields_of(r.type_info()).into_iter().filter(|(.., k)| *k == kind).map(|(_, n, _)| n).collect();
+            if names.is_empty() {
+                return None;
+            }
+            Some((r.data::<ReflectComponent>()?.clone(), names))
+        })
+        .collect();
+    let mut out = std::collections::BTreeSet::new();
+    let mut q = world.query_filtered::<EntityRef, Without<EditorOnly>>();
+    for er in q.iter(world) {
+        for (reflect, names) in &marked {
+            let Some(value) = reflect.reflect(er) else { continue };
+            let ReflectRef::Struct(s) = value.reflect_ref() else { continue };
+            for name in names {
+                if let Some(text) = s.field(name).and_then(|f| f.try_downcast_ref::<String>())
+                    && !text.trim().is_empty()
+                {
+                    out.insert(text.clone());
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The picker window (drawn after the panels).
+pub fn picker_window(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
+    let Some(picker) = s.picker.as_mut() else { return };
+    // It belongs to the object being inspected.
+    if world.resource::<crate::state::Selection>().primary() != picker.inspected {
+        s.picker = None;
+        return;
+    }
+    let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
+    if !picker.scene_tab && picker.files.is_none() {
+        picker.files = Some(match (picker.kind, &root) {
+            (PickKind::Asset(kind), Some(root)) if kind != AssetField::Object => matching_files(root, kind),
+            _ => Vec::new(),
+        });
+    }
+    if picker.scene_tab && picker.scene.is_none() {
+        picker.scene = Some(scene_entries(world, picker.kind));
+    }
+    let title = match picker.kind {
+        PickKind::Asset(kind) => format!("Select {}", kind.label()),
+        PickKind::Entity => "Select Object".to_string(),
+    };
+    let only_scene = matches!(picker.kind, PickKind::Entity | PickKind::Asset(AssetField::Object));
+    let mut open = true;
+    let mut close = false;
+    let mut picked: Option<String> = None;
+    egui::Window::new(title)
+        .id(egui::Id::new("object_picker"))
+        .open(&mut open)
+        .collapsible(false)
+        .default_size([360.0, 460.0])
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!only_scene, |ui| {
+                    if ui.selectable_label(!picker.scene_tab, "Assets").on_hover_text("Matching files in the project").clicked() {
+                        picker.scene_tab = false;
+                    }
+                });
+                let tip = if only_scene { "Objects in the open scene" } else { "Files the open scene's objects use" };
+                if ui.selectable_label(picker.scene_tab, "Scene").on_hover_text(tip).clicked() {
+                    picker.scene_tab = true;
+                }
+            });
+            let search = ui.add(egui::TextEdit::singleline(&mut picker.search).hint_text("🔍 Search").desired_width(f32::INFINITY));
+            if std::mem::take(&mut picker.focus) {
+                search.request_focus();
+            }
+            ui.separator();
+            let needle = picker.search.trim().to_lowercase();
+            let rows: Vec<(String, String, String, &'static str)> = if picker.scene_tab {
+                picker.scene.iter().flatten().map(|(v, label, icon)| (v.clone(), label.clone(), String::new(), *icon)).collect()
+            } else {
+                let icon = match picker.kind {
+                    PickKind::Asset(k) => k.icon(),
+                    PickKind::Entity => "🧊",
+                };
+                picker
+                    .files
+                    .iter()
+                    .flatten()
+                    .map(|p| {
+                        let dir = p.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+                        (p.clone(), file_title(p).to_string(), dir, icon)
+                    })
+                    .collect()
+            };
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let none = ui.selectable_label(picker.current.is_empty() || picker.current == Entity::PLACEHOLDER.to_bits().to_string(), "None");
+                if none.clicked() {
+                    picked = Some(String::new());
+                }
+                if none.double_clicked() {
+                    close = true;
+                }
+                let mut shown = 0;
+                for (value, label, dir, icon) in &rows {
+                    if !needle.is_empty() && !label.to_lowercase().contains(&needle) && !value.to_lowercase().contains(&needle) {
+                        continue;
+                    }
+                    shown += 1;
+                    let text = if dir.is_empty() { format!("{icon} {label}") } else { format!("{icon} {label}   {dir}") };
+                    let resp = ui.selectable_label(picker.current == *value, text);
+                    if resp.clicked() {
+                        picked = Some(value.clone());
+                    }
+                    if resp.double_clicked() {
+                        close = true;
+                    }
+                }
+                if shown == 0 {
+                    ui.weak(if rows.is_empty() && picker.scene_tab && !only_scene {
+                        "The scene uses none yet."
+                    } else if rows.is_empty() {
+                        "Nothing of this type in the project."
+                    } else {
+                        "Nothing matches the search."
+                    });
+                }
+            });
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                close = true;
+            }
+        });
+    if let Some(value) = picked {
+        // Applied at once, as in Unity; the field takes it on its next draw.
+        let value_for_field = match picker.kind {
+            PickKind::Entity => Picked::Entity(value.parse::<u64>().ok().and_then(Entity::try_from_bits)),
+            PickKind::Asset(_) => Picked::Text(value.clone()),
+        };
+        ctx.data_mut(|d| d.insert_temp(picker.field.with("picked"), value_for_field));
+        picker.current = value;
+    }
+    if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        s.picker = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_drop_known_extensions() {
+        assert_eq!(file_title("scripts/trigger_zone.rhai"), "trigger_zone");
+        assert_eq!(file_title("materials/gold.material.ron"), "gold");
+        assert_eq!(file_title("prefabs/lamp.scn.ron"), "lamp");
+        assert_eq!(file_title("noext"), "noext");
+    }
+
+    #[test]
+    fn marked_fields_get_options_and_drawers() {
+        let mut registry = TypeRegistry::default();
+        registry.register::<editor_runtime::Prefab>();
+        registry.register::<String>();
+        registry.register::<Entity>();
+        install_in(&mut registry);
+        let options = registry.get_type_data::<ReflectInspectorOptions>(TypeId::of::<editor_runtime::Prefab>()).expect("options");
+        let field = options.0.get(Target::Field(0)).and_then(|o| o.downcast_ref::<ObjectFieldOptions>()).expect("field 0");
+        assert_eq!(field.0, AssetField::Prefab);
+        assert!(registry.get_type_data::<InspectorEguiImpl>(TypeId::of::<String>()).is_some());
+    }
+}

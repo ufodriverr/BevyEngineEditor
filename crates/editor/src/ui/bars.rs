@@ -131,34 +131,9 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
 
 pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let standalone = world.resource::<EditorState>().mode.is_standalone();
+    // (The move / rotate / scale tools, Pivot / Center, Global / Local, snapping
+    // and 2D are in the Scene view's own bar, as in Unity.)
     ui.horizontal(|ui| {
-        {
-            let mut st = world.resource_mut::<EditorState>();
-            use commands::Cmd;
-            let ctx = ui.ctx().clone();
-            for (tool, label, tip) in [
-                (GizmoTool::Select, "🖱", commands::tip(&ctx, Cmd::ToolSelect)),
-                (GizmoTool::Translate, "↔", commands::tip(&ctx, Cmd::ToolMove)),
-                (GizmoTool::Rotate, "⟲", commands::tip(&ctx, Cmd::ToolRotate)),
-                (GizmoTool::Scale, "⛶", commands::tip(&ctx, Cmd::ToolScale)),
-            ] {
-                if ui.selectable_label(st.tool == tool, label).on_hover_text(tip).clicked() {
-                    st.tool = tool;
-                }
-            }
-            ui.separator();
-            let space = if st.local_space { "Local" } else { "Global" };
-            if ui.button(space).on_hover_text("Gizmo orientation (X)").clicked() {
-                st.local_space = !st.local_space;
-            }
-            ui.toggle_value(&mut st.snapping, "⊞ Snap").on_hover_text("Snap (hold Ctrl to toggle temporarily)");
-            ui.separator();
-            ui.toggle_value(&mut st.scene_2d, "2D").on_hover_text(
-                "2D Scene view: orthographic, looking down -Z at the XY plane (sprites); \
-                 right / middle drag pans, scroll zooms",
-            );
-        }
-
         // Play controls in the middle.
         let running = playmode::is_running(world);
         let sim = playmode::sim_state(world);

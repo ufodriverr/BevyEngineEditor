@@ -61,8 +61,19 @@ pub struct GameplayPlugin {
     pub assets_dir: PathBuf,
 }
 
+/// Project Settings ▸ Audio ▸ Volume (`project.ron`): Bevy's global volume,
+/// which sounds take when they start.
+fn apply_volume(settings: Option<Res<editor_runtime::project::GameSettings>>, volume: Option<ResMut<GlobalVolume>>) {
+    if let (Some(s), Some(mut volume)) = (settings, volume)
+        && s.is_changed()
+    {
+        volume.volume = bevy::audio::Volume::Linear(s.audio.volume.clamp(0.0, 1.0) as f32);
+    }
+}
+
 impl Plugin for GameplayPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(PreUpdate, apply_volume);
         if !app.world().contains_resource::<Messages<ScriptEvent>>() {
             app.add_message::<ScriptEvent>();
         }

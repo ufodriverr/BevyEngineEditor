@@ -44,6 +44,7 @@ use editor_runtime::named_fields::{NamedField, NamedFields};
 pub struct PostProcessShader {
     /// WGSL file relative to the assets folder, e.g. "shaders/post/vignette.wgsl".
     /// Empty = no effect.
+    #[reflect(@editor_runtime::AssetField::Effect)]
     pub shader: String,
     /// A color for the effect (`effect.color`): vignette edge, tint…
     pub color: Color,

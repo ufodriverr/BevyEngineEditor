@@ -69,6 +69,7 @@ pub const POST_PROCESS_TEMPLATE: &str = include_str!("post_template.wgsl");
 pub struct ShaderMaterial {
     /// WGSL file relative to the assets folder, e.g. "shaders/hologram.wgsl".
     /// Empty = built-in lit `color` x `texture` shader.
+    #[reflect(@editor_runtime::AssetField::Shader)]
     pub shader: String,
     /// Main color (`material.color`).
     pub color: Color,
@@ -79,6 +80,7 @@ pub struct ShaderMaterial {
     /// Four more free numbers (`material.extra_params.x/y/z/w`).
     pub extra_params: Vec4,
     /// Optional texture, e.g. "textures/brick.png" (`base_color()` / `sample_texture()`). Empty = none.
+    #[reflect(@editor_runtime::AssetField::Image)]
     pub texture: String,
     /// 0 = mirror, 1 = fully rough. Used by `shade()`.
     pub roughness: f32,

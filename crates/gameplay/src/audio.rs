@@ -15,6 +15,7 @@ use crate::{GameplaySystems, event_f32, event_str, event_target};
 #[reflect(Component, Default, Debug, Clone)]
 pub struct AudioSource3d {
     /// Path relative to the assets folder, e.g. "audio/ambient.ogg".
+    #[reflect(@editor_runtime::AssetField::Audio)]
     pub path: String,
     /// Linear volume (1 = as recorded, 0 = silent).
     pub volume: f32,

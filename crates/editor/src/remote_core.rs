@@ -474,7 +474,9 @@ pub fn m_screenshot(world: &mut World, params: Option<Value>) -> Result<Value, S
     let crop = if region == "window" || hidden {
         None
     } else {
-        let r = rect.ok_or("the Scene view is not visible; use region=window")?;
+        let r = rect.ok_or(
+            "the Scene view is not visible (another tab is in front of it): call editor.show_tab {\"tab\": \"scene\"} first, or use region=window",
+        )?;
         Some(((r.min.x * ppp) as u32, (r.min.y * ppp) as u32, (r.width() * ppp) as u32, (r.height() * ppp) as u32))
     };
     let window = world.resource::<crate::EditorWindow>().0;
