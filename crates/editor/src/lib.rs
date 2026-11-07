@@ -45,6 +45,7 @@ pub mod synthetic_input;
 pub mod ui_tree;
 pub mod code_map;
 pub mod thumbnails;
+pub mod type_source;
 pub mod type_uses;
 pub mod source_index;
 pub mod state;
@@ -217,6 +218,7 @@ impl Plugin for EditorPlugin {
         };
         app.insert_resource(source_index::SourceIndexer::start(source_roots))
             .init_resource::<ui::code::CodeNavRequest>()
+            .init_resource::<type_source::TypeSources>()
             .init_resource::<system_profiler::SystemTimes>()
             .init_resource::<session::TrackedWindow>()
             .init_resource::<material_ops::MaterialEdits>()

@@ -407,6 +407,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.recompile", crate::remote_world::m_recompile),
     ("editor.batch", crate::remote_world::m_batch),
     ("editor.find_symbol", crate::remote_code::m_find_symbol),
+    ("editor.type_source", crate::type_source::m_type_source),
     ("editor.find_references", crate::remote_code::m_find_references),
     ("editor.type_uses", crate::remote_code::m_type_uses),
     ("editor.code_map", crate::remote_code::m_code_map),

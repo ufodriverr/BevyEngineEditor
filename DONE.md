@@ -494,6 +494,13 @@ tests (`cargo test --workspace`) and the API smoke test
   title, the code index's folders). A `project.ron` saved in the Code tab or
   another program is adopted within a second. `editor.project_settings`
   reads it; smoke covers both.
+- Any component's source from the Inspector: 📄 opens a type outside the
+  index from its crate's folder, read-only: Bevy's (Cargo's registry, the
+  locked version) and the editor's own components (its workspace).
+  `editor.type_source {type}` gives the same for the LLM, and
+  `editor.read_source` reads those files. Checked: Vignette, Transform,
+  Handle<Image>, GameCamera, ColorAdjustments, PostProcessShader resolve;
+  GameCamera's 📄 opens components.rs at its definition.
 - Scripts: `after(2.0, "explode")`, `every(1.0, "tick")`, `cancel("tick")`
   (Unity's Invoke / InvokeRepeating / CancelInvoke; timers live on the
   object's `ScriptInstance`, so they go with it, a scene switch and Stop)

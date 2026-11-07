@@ -1266,6 +1266,13 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("read_source", ">" in src["text"] and src["total_lines"] > 0, "marked line in text")
             ok("read_source", src["start_line"] <= rhai["line"] <= src["end_line"], "window around line")
         ok("read_source", "not found" in call_err("read_source", {"path": "definitely_missing_file.rs"}), "missing file error")
+        # A type outside the index: Bevy's in Cargo's registry, the editor's own in its workspace.
+        ts = call("type_source", {"type": "Transform"})
+        ok("type_source", ts["origin"] == "crate" and ts["path"].replace("\\", "/").endswith("components/transform.rs"), f"{ts}")
+        src = call("read_source", {"path": ts["path"], "line": ts["line"], "context": 1})
+        ok("read_source", "struct Transform" in src["text"], "reads the crate source type_source named")
+        ok("type_source", call("type_source", {"type": "GameCamera"})["path"].replace("\\", "/").endswith("src/components.rs"), "the editor's own type")
+        ok("type_source", "no source" in call_err("type_source", {"type": "zzz_crate::Nope"}), "unknown type error")
         ok("find_symbol", isinstance(call("find_symbol", {"query": "zzzz_no_such_symbol"}), list), "empty result is a list")
         uses = call("type_uses", {"type": "MaterialSpec"})
         pulse = [u for u in uses["uses"] if u["rel"].endswith("material_pulse.rhai")]

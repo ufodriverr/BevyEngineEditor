@@ -318,13 +318,21 @@ pub fn m_read_source(world: &mut World, params: Option<Value>) -> Result<Value, 
         .assets_dir()
         .map(|a| a.join(path.trim().trim_start_matches(['/', '\\'])))
         .filter(|p| p.is_file());
+    // A crate's source file (Bevy's in Cargo's registry, the editor's own),
+    // as editor.type_source names them.
+    let mut crate_source = |p: &std::path::Path| {
+        p.is_file() && world.get_resource_or_insert_with(crate::type_source::TypeSources::default).is_crate_source(p)
+    };
+    let given = editor_runtime::project::absolute(std::path::Path::new(path.trim()));
+    let in_crate = (std::path::Path::new(path.trim()).is_absolute() && crate_source(&given)).then_some(given);
     let resolved = in_assets
+        .or(in_crate)
         .or_else(|| index.resolve_path(&path))
         .ok_or_else(|| format!("'{path}' not found in the indexed folders (or the name is ambiguous); use editor.find_symbol to get paths"))?;
     if !resolved.is_file() {
         return Err(format!("{} does not exist any more (the index catches up within seconds)", resolved.display()));
     }
-    if !index.contains_path(&resolved) {
+    if !index.contains_path(&resolved) && !crate_source(&resolved) {
         return Err(format!("{} is outside the indexed source folders", resolved.display()));
     }
     let text = std::fs::read_to_string(&resolved).map_err(|e| format!("{}: {e}", resolved.display()))?;
