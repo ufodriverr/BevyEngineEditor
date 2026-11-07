@@ -14,6 +14,7 @@ pub mod camera;
 pub mod camera_preview;
 pub mod helpers;
 pub mod game_build;
+pub mod game_screen;
 pub mod game_state;
 pub mod history;
 pub mod import;
@@ -348,6 +349,8 @@ impl Plugin for EditorPlugin {
     fn finish(&self, app: &mut App) {
         // After every plugin added its schedules to the main order.
         profiler::install(app);
+        // Inside the profiler's PreUpdate / Update phases.
+        game_screen::install(app);
         ui::widgets::register(app);
     }
 }

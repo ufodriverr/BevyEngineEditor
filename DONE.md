@@ -325,6 +325,13 @@ tests (`cargo test --workspace`) and the API smoke test
   camera's `Camera` (it has a viewport in the Game view) could not be
   written as JSON (`Range<f32>` lacked serde type data): now registered
   (`reflect_json::register_serde_gaps`).
+- The game's screen is the Game view (`game_screen.rs`, Unity's `Screen`):
+  while the game's per-frame code runs, its `Window` reports the Game view's
+  size and a cursor relative to it, and its cameras' viewports start at the
+  window's corner; everything is put back before `PostUpdate`. Capture
+  Kit's HUD scale (0.83 -> 0.48, from the view), nameplates and tooltips now
+  sit where they do in its own window; Game Menu clicks and Loading Screen
+  are unchanged.
 - Fixed: a new prefab instance could stop tracking overrides for good. When
   the prefab file's reload landed in the frame the instance first spawned,
   Bevy (rightly) did not respawn it, but the editor kept waiting for a

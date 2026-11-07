@@ -42,6 +42,7 @@ workspace.
 | Stop serialized the objects the game spawned while playing, only to despawn them (and warned about their run-time material handles) | the partial restore despawns objects the target scene doesn't have first |
 | The packaged game crashed at start: the player loaded its startup scene in `Startup`, which cleared the world the game had just built | the player loads it in `PostStartup` after that world is marked `GameSpawned`, like the editor |
 | Its herds are data (world.ron `spawns`), invisible while editing, and game systems can't draw while editing | `add_scene_gizmos` (Unity's `OnDrawGizmos`): `creatures::draw_herds` draws each herd as a ring on the ground in the Scene view. The herds stay in world.ron: its progression check needs them |
+| Its HUD was 1.7x too big in the Game view (`UiScale` from the editor window's size: 0.83 instead of 0.48), nameplates (`world_to_viewport`) sat 300 px right and 97 px below their creatures, tooltips the same distance from the cursor | the game's screen is the Game view while its code runs: the `Window` reports the view's size and a cursor relative to it, and the game cameras' viewports start at the window's corner (`game_screen.rs`) |
 | The packaged game found its `content/` tables only through its source folder | `content/` moved to `assets/content/`: packaged with the assets, listed in the Assets tab, editable in the Code tab |
 
 ## Still to do
