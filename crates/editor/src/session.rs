@@ -166,6 +166,13 @@ struct CameraPose {
     yaw: f32,
     pitch: f32,
     fly_speed: f32,
+    /// The 2D Scene view: on, its centre and height (0 in older sessions).
+    #[serde(default)]
+    two_d: bool,
+    #[serde(default)]
+    center_2d: [f32; 2],
+    #[serde(default)]
+    height_2d: f32,
 }
 
 /// What was restored at startup (used to skip the automatic "frame scene").
@@ -254,7 +261,11 @@ pub fn restore_session(world: &mut World) {
             cam.yaw = pose.yaw;
             cam.pitch = pose.pitch;
             cam.fly_speed = pose.fly_speed;
+            if pose.height_2d > 0.0 {
+                cam.view_2d = crate::camera::View2d { center: Vec2::from_array(pose.center_2d), height: pose.height_2d };
+            }
         }
+        world.resource_mut::<EditorState>().scene_2d = pose.two_d;
         world.get_resource_or_insert_with(SessionState::default).restored_camera = true;
         crate::project_ops::cancel_pending_frame(world);
     }
@@ -269,12 +280,16 @@ fn snapshot(world: &mut World) -> Option<String> {
             .map(|r| r.to_string_lossy().replace('\\', "/")),
         _ => None,
     };
+    let two_d = world.resource::<EditorState>().scene_2d;
     let camera = world.query::<&EditorCamera>().iter(world).next().map(|c| CameraPose {
         pivot: c.pivot.to_array(),
         distance: c.distance,
         yaw: c.yaw,
         pitch: c.pitch,
         fly_speed: c.fly_speed,
+        two_d,
+        center_2d: c.view_2d.center.to_array(),
+        height_2d: c.view_2d.height,
     });
     let window = world.get_resource::<TrackedWindow>().and_then(|t| t.0);
     let console = world

@@ -19,11 +19,13 @@ How it works: [docs/GAME_CODE.md](docs/GAME_CODE.md).
 2. **Alien Cake Addict** (`games/alien_cake_addict`, Bevy's showcase example,
    see its PORTING.md): runs with its own code, its state-built world shows
    while editing, game over → Stop → Play works with entity ids remapped.
-3. **Next: 2D.** Bevy's `breakout` showcase as port #3, which needs the editor
-   to handle 2D games: a game's `Camera2d` adopted as a game camera (2D
-   render graph), a 2D Scene view mode (orthographic, pan / zoom, XY grid),
-   sprite picking by bounds.
-4. Fix the gaps the first two script-built games logged
+3. **Breakout** (`games/breakout`, Bevy's showcase example, see its
+   PORTING.md): the first 2D game; the editor got a 2D Scene view, 2D game
+   cameras and sprite picking for it.
+4. **Next: 2D authoring.** Sprites as scene objects from the editor
+   (GameObject ▸ 2D Sprite, an image picker on `Sprite`, a 2D camera), so a
+   2D game can be built in the editor and not only in code.
+5. Fix the gaps the first two script-built games logged
    (games/capture_kit_scripted and games/arena_brawler FEEDBACK.md): children
    from scripts, data across scenes, HUD bars / images, world-space text,
    mouse look, create_prefab file name, …

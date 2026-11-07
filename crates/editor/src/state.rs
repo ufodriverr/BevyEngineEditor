@@ -198,6 +198,10 @@ pub struct EditorState {
     pub game_focus: bool,
     /// The transform gizmo is hovered or being dragged.
     pub gizmo_active: bool,
+    /// The Scene view is 2D (Unity's 2D mode): an orthographic `Camera2d`
+    /// looking down -Z, the grid on the XY plane, X/Y move handles, picking
+    /// by bounds (sprites).
+    pub scene_2d: bool,
     pub show_grid: bool,
     pub show_helpers: bool,
     /// Hide all editor panels (attached mode: play the game full-window).
@@ -232,6 +236,7 @@ impl EditorState {
             game_hovered: false,
             game_focus: false,
             gizmo_active: false,
+            scene_2d: false,
             show_grid: true,
             show_helpers: true,
             hidden: false,

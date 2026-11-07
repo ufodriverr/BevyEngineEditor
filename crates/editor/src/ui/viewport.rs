@@ -218,26 +218,22 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     if game_view {
         let game = game_view_chrome(ui, world, s, rect);
-        if !label.is_empty() {
-            painter.text(
-                game.left_top() + egui::vec2(10.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                label,
-                egui::FontId::proportional(14.0),
-                egui::Color32::from_white_alpha(200),
-            );
-        }
-        if sim == SimulationState::Playing {
-            let focus = world.resource::<EditorState>().game_focus;
-            let hint = if focus { "Esc gives the mouse back to the editor" } else { "Click the game to control it" };
-            painter.text(
-                game.left_top() + egui::vec2(10.0, 28.0),
-                egui::Align2::LEFT_TOP,
-                hint,
-                egui::FontId::proportional(12.0),
-                egui::Color32::from_white_alpha(if focus { 120 } else { 200 }),
-            );
-        }
+        // The state and the focus hint go in the Game view's bar, right-aligned,
+        // so the game's own UI (a score in the corner) stays uncovered.
+        let focus = world.resource::<EditorState>().game_focus;
+        let hint = match sim {
+            SimulationState::Playing if focus => " · Esc gives the mouse back to the editor",
+            SimulationState::Playing => " · Click the game to control it",
+            _ => "",
+        };
+        let status = if sim == SimulationState::Editing { "Camera preview" } else { label };
+        painter.text(
+            egui::pos2(rect.right() - 10.0, rect.top() + GAME_BAR_H * 0.5),
+            egui::Align2::RIGHT_CENTER,
+            format!("{status}{hint}"),
+            egui::FontId::proportional(12.0),
+            egui::Color32::from_white_alpha(if sim == SimulationState::Playing && !focus { 220 } else { 150 }),
+        );
         let has_cam = world
             .query::<&GameCamera>()
             .iter(world)
@@ -279,11 +275,16 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     {
         let view: DMat4 = cam_t.to_matrix().inverse().as_dmat4();
         let proj: DMat4 = camera.clip_from_view().as_dmat4();
-        let modes = match state.tool {
-            GizmoTool::Translate => GizmoMode::all_translate(),
-            GizmoTool::Rotate => GizmoMode::all_rotate(),
-            GizmoTool::Scale => GizmoMode::all_scale(),
-            GizmoTool::Select => GizmoMode::all_translate(),
+        let modes = match (state.tool, state.scene_2d) {
+            // 2D: the handles that stay in the XY plane.
+            (GizmoTool::Translate | GizmoTool::Select, true) => {
+                GizmoMode::TranslateX | GizmoMode::TranslateY | GizmoMode::TranslateXY
+            }
+            (GizmoTool::Rotate, true) => GizmoMode::RotateZ.into(),
+            (GizmoTool::Scale, true) => GizmoMode::ScaleX | GizmoMode::ScaleY | GizmoMode::ScaleXY,
+            (GizmoTool::Translate | GizmoTool::Select, false) => GizmoMode::all_translate(),
+            (GizmoTool::Rotate, false) => GizmoMode::all_rotate(),
+            (GizmoTool::Scale, false) => GizmoMode::all_scale(),
         };
         let ctrl = ui.input(|i| i.modifiers.ctrl);
         let snapping = state.snapping != ctrl;
@@ -425,7 +426,11 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     painter.text(
         rect.right_bottom() - egui::vec2(8.0, 6.0),
         egui::Align2::RIGHT_BOTTOM,
-        "RMB look + WASD fly · Alt+LMB orbit · MMB pan · wheel zoom · F frame",
+        if state.scene_2d {
+            "2D · RMB / MMB / Alt+LMB pan · wheel zoom · F frame"
+        } else {
+            "RMB look + WASD fly · Alt+LMB orbit · MMB pan · wheel zoom · F frame"
+        },
         egui::FontId::proportional(11.0),
         egui::Color32::from_white_alpha(90),
     );

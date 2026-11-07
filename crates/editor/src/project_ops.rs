@@ -107,6 +107,7 @@ pub fn reset_editor_camera(world: &mut World) {
     let mut q = world.query::<&mut EditorCamera>();
     for mut cam in q.iter_mut(world) {
         cam.look_from(Vec3::new(8.0, 6.0, 10.0), Vec3::ZERO);
+        cam.view_2d = default();
     }
 }
 
@@ -151,10 +152,26 @@ pub fn apply_pending_frame_scene(world: &mut World) {
 }
 
 fn frame_scene_now(world: &mut World) {
+    // Like Unity's 2D project mode: a scene whose primary cameras are all 2D
+    // opens in the 2D Scene view.
+    let cams: Vec<bool> = world
+        .query::<&editor_runtime::GameCamera>()
+        .iter(world)
+        .filter(|c| c.primary)
+        .map(|c| c.two_d)
+        .collect();
+    let two_d = !cams.is_empty() && cams.iter().all(|t| *t);
+    world.resource_mut::<EditorState>().scene_2d = two_d;
     let roots: Vec<Entity> = editor_runtime::scene::collect_scene_entities(world)
         .into_iter()
-        .filter(|e| world.get::<MeshPrimitive>(*e).is_some() || world.get::<GltfModel>(*e).is_some())
-        .filter(|e| !matches!(world.get::<MeshPrimitive>(*e), Some(MeshPrimitive::Plane { .. })))
+        .filter(|e| {
+            // 2D: everything with bounds (sprites); 3D: models and primitives but the ground.
+            if two_d {
+                return world.get::<Transform>(*e).is_some();
+            }
+            (world.get::<MeshPrimitive>(*e).is_some() || world.get::<GltfModel>(*e).is_some())
+                && !matches!(world.get::<MeshPrimitive>(*e), Some(MeshPrimitive::Plane { .. }))
+        })
         .collect();
     if roots.is_empty() || !ops::frame_entities(world, &roots) {
         reset_editor_camera(world);

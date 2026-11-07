@@ -101,7 +101,9 @@ cargo run -p player --release -- --project sample_project   # run the game witho
 
 Controls: right mouse + WASD to fly, Alt + left mouse to orbit, middle mouse to pan,
 wheel to zoom, F to frame, Q/W/E/R for tools, Ctrl+Z/Y undo/redo, Ctrl+S save,
-Ctrl+P play. Help ▸ Controls lists them all.
+Ctrl+P play. The toolbar's 2D button switches the Scene view to 2D (sprites;
+drag to pan, wheel zooms toward the cursor); a game whose cameras are all 2D
+opens that way. Help ▸ Controls lists them all.
 
 ## A project
 

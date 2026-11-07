@@ -144,6 +144,11 @@ pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
                 st.local_space = !st.local_space;
             }
             ui.toggle_value(&mut st.snapping, "⊞ Snap").on_hover_text("Snap (hold Ctrl to toggle temporarily)");
+            ui.separator();
+            ui.toggle_value(&mut st.scene_2d, "2D").on_hover_text(
+                "2D Scene view: orthographic, looking down -Z at the XY plane (sprites); \
+                 right / middle drag pans, scroll zooms",
+            );
         }
 
         // Play controls in the middle.

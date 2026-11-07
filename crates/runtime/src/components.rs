@@ -219,6 +219,10 @@ pub struct GameCamera {
     /// Vertical size of the view in world units when `orthographic` is on.
     pub ortho_height: f32,
     pub order: isize,
+    /// A 2D camera (Bevy's `Camera2d`: sprites and 2D meshes, always
+    /// orthographic, looking down -Z). Scenes saved without it load as 3D.
+    #[reflect(default)]
+    pub two_d: bool,
 }
 
 impl Default for GameCamera {
@@ -231,7 +235,88 @@ impl Default for GameCamera {
             orthographic: false,
             ortho_height: 10.0,
             order: 0,
+            two_d: false,
         }
+    }
+}
+
+impl GameCamera {
+    /// A 2D camera showing `height` world units vertically (z from -1000 to
+    /// 1000 in front of it, like Bevy's `Camera2d`).
+    pub fn new_2d(height: f32) -> Self {
+        Self { two_d: true, orthographic: true, ortho_height: height, near: -1000.0, far: 1000.0, ..default() }
+    }
+
+    /// The settings of a Bevy camera: a game's own (adopted) or one being
+    /// imported. Orthographic sizes that depend on the window (`WindowSize`,
+    /// Bevy's 2D default of one unit per pixel, and the `Auto*` / horizontal
+    /// modes) are measured against the game's window size `resolution`, so the
+    /// Game view shows what the game's window would.
+    pub fn from_camera(cam: &Camera, projection: Option<&Projection>, two_d: bool, resolution: Vec2) -> Self {
+        let mut gc = if two_d { Self::new_2d(resolution.y) } else { Self::default() };
+        gc.primary = cam.is_active;
+        gc.order = cam.order;
+        match projection {
+            Some(Projection::Perspective(p)) if !two_d => {
+                gc.fov_degrees = p.fov.to_degrees();
+                gc.near = p.near;
+                gc.far = p.far;
+            }
+            Some(Projection::Orthographic(o)) => {
+                gc.orthographic = true;
+                gc.near = o.near;
+                gc.far = o.far;
+                gc.ortho_height = visible_height(&o.scaling_mode, resolution) * o.scale;
+            }
+            _ => {}
+        }
+        gc
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+    use bevy::camera::ScalingMode;
+
+    fn ortho(mode: ScalingMode, scale: f32) -> Projection {
+        Projection::Orthographic(OrthographicProjection { scaling_mode: mode, scale, ..OrthographicProjection::default_2d() })
+    }
+
+    #[test]
+    fn adopted_2d_cameras_show_the_game_window() {
+        let res = Vec2::new(1280.0, 720.0);
+        let cam = Camera::default();
+        // Bevy's 2D default: one unit per pixel of the game's window.
+        let gc = GameCamera::from_camera(&cam, Some(&ortho(ScalingMode::WindowSize, 1.0)), true, res);
+        assert!(gc.two_d && gc.orthographic && gc.ortho_height == 720.0);
+        assert_eq!((gc.near, gc.far), (-1000.0, 1000.0));
+        let h = |mode, scale| GameCamera::from_camera(&cam, Some(&ortho(mode, scale)), true, res).ortho_height;
+        assert_eq!(h(ScalingMode::WindowSize, 0.5), 360.0, "zoomed in");
+        assert_eq!(h(ScalingMode::FixedVertical { viewport_height: 20.0 }, 1.0), 20.0);
+        assert_eq!(h(ScalingMode::FixedHorizontal { viewport_width: 1280.0 }, 1.0), 720.0);
+        assert_eq!(h(ScalingMode::AutoMin { min_width: 1600.0, min_height: 100.0 }, 1.0), 900.0);
+        assert_eq!(h(ScalingMode::AutoMax { max_width: 1600.0, max_height: 100.0 }, 1.0), 100.0);
+        // A 3D perspective camera keeps its lens.
+        let p = Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.5, far: 50.0, ..default() });
+        let gc = GameCamera::from_camera(&cam, Some(&p), false, res);
+        assert!(!gc.two_d && !gc.orthographic && (gc.fov_degrees - 1f32.to_degrees()).abs() < 1e-4 && gc.far == 50.0);
+    }
+}
+
+/// World units an orthographic projection shows vertically in a window of
+/// `resolution` pixels.
+fn visible_height(mode: &bevy::camera::ScalingMode, resolution: Vec2) -> f32 {
+    use bevy::camera::ScalingMode;
+    // Height per unit of width.
+    let tall = resolution.y / resolution.x.max(1.0);
+    match *mode {
+        ScalingMode::WindowSize => resolution.y,
+        ScalingMode::FixedVertical { viewport_height } => viewport_height,
+        ScalingMode::FixedHorizontal { viewport_width } => viewport_width * tall,
+        ScalingMode::AutoMin { min_width, min_height } => min_height.max(min_width * tall),
+        ScalingMode::AutoMax { max_width, max_height } => max_height.min(max_width * tall),
+        ScalingMode::Fixed { height, .. } => height,
     }
 }
 

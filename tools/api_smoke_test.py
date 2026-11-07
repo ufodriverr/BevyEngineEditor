@@ -446,7 +446,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         # The file watcher hot-reloads the new prefab (respawning the instance's children)
         # a moment after it is written: take entity ids after that.
         stem = path.split("/")[-1]
-        if wait_for(lambda: any(stem in e["message"] for e in call("logs", {"since": since, "filter": "Reloaded"})["entries"]), 3):
+        if wait_for(lambda: any(stem in e["message"] for e in call("logs", {"since": since, "filter": "Reloaded"})["entries"]), 10):
             time.sleep(0.5)  # the scene spawner respawns the children a frame or two after the reload
         try:
             def cylinder():
@@ -594,6 +594,13 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("camera", r["yaw"] == 30 and r["pitch"] == -20 and r["distance"] == 10, f"orbit params {r}")
         ok("camera", close(call("camera")["position"], r["position"]), "read back")
         ok("camera", call("info")["editor_camera"]["yaw"] == 30, "info shows the pose")
+        # The 2D Scene view: centre / height, look_at centres it, the 3D pose is kept.
+        r = call("camera", {"two_d": True, "center": [1, 2], "height": 50})
+        ok("camera", r["two_d"] and close(r["center_2d"], [1, 2]) and r["height_2d"] == 50, f"2D view {r}")
+        r = call("camera", {"look_at": [4, 5, 6]})
+        ok("camera", close(r["center_2d"], [4, 5]), f"2D look_at centres {r}")
+        r = call("camera", {"two_d": False})
+        ok("camera", not r["two_d"] and r["yaw"] == 30, f"back to 3D, pose kept {r}")
         call("camera", {"position": [5, 4, 7], "look_at": [0, 0.5, 0]})
     step("camera", camera)
 

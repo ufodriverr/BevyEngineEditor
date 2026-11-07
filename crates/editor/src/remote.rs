@@ -99,6 +99,13 @@ pub fn p_bool(params: &Option<Value>, key: &str) -> Option<bool> {
     p(params, key).and_then(|v| v.as_bool())
 }
 
+pub fn json_vec2(v: &Value) -> Result<Vec2, String> {
+    match v.as_array().map(|a| a.iter().map(|x| x.as_f64().map(|n| n as f32)).collect::<Option<Vec<f32>>>()) {
+        Some(Some(n)) if n.len() == 2 => Ok(Vec2::new(n[0], n[1])),
+        _ => Err(format!("expected [x, y], got {v}")),
+    }
+}
+
 pub fn json_vec3(v: &Value) -> Result<Vec3, String> {
     if let Some(a) = v.as_array() {
         if a.len() == 3 {

@@ -32,7 +32,6 @@ use bevy::ecs::schedule::{ConditionWithAccess, InternedScheduleLabel, ScheduleCo
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
-use bevy::camera::{Projection, ScalingMode};
 use bevy::ui::IsDefaultUiCamera;
 
 use crate::scene::{SceneComponentInfo, SceneComponentRegistry};
@@ -109,37 +108,29 @@ pub fn mark_game_spawned(
     }
 }
 
-/// A 3D camera the game's code spawned (adopted as a [`GameCamera`]).
+/// A 2D or 3D camera the game's code spawned (adopted as a [`GameCamera`]).
 #[derive(Component, Debug, Default)]
 pub struct GameOwnedCamera;
 
-/// The game's own 3D cameras become game cameras: they render into the Game
-/// view (full window in the player) and are switched on and off with it.
-/// (Derived data, not an edit: no undo step, the scene stays unmodified.)
+/// The game's own 2D and 3D cameras become game cameras: they render into the
+/// Game view (full window in the player) and are switched on and off with it.
+/// A 2D camera keeps showing the area the game's window would (see
+/// [`GameCamera::from_camera`]). (Derived data, not an edit: no undo step,
+/// the scene stays unmodified.)
+#[allow(clippy::type_complexity)]
 pub fn adopt_game_cameras(
     mut commands: Commands,
-    new: Query<(Entity, &Camera, Option<&Projection>), (With<Camera3d>, Without<GameCamera>, Without<EditorOnly>)>,
+    new: Query<
+        (Entity, &Camera, Option<&Projection>, Has<Camera2d>),
+        (Or<(With<Camera3d>, With<Camera2d>)>, Without<GameCamera>, Without<EditorOnly>),
+    >,
+    resolution: Option<Res<crate::project::GameResolution>>,
     mut derived: ResMut<crate::DerivedDataChanges>,
 ) {
-    for (entity, cam, projection) in &new {
+    let resolution = resolution.map(|r| *r).unwrap_or_default().0.as_vec2();
+    for (entity, cam, projection, two_d) in &new {
         derived.0 += 1;
-        let mut gc = GameCamera { primary: true, order: cam.order, ..default() };
-        match projection {
-            Some(Projection::Perspective(p)) => {
-                gc.fov_degrees = p.fov.to_degrees();
-                gc.near = p.near;
-                gc.far = p.far;
-            }
-            Some(Projection::Orthographic(o)) => {
-                gc.orthographic = true;
-                gc.near = o.near;
-                gc.far = o.far;
-                if let ScalingMode::FixedVertical { viewport_height } = o.scaling_mode {
-                    gc.ortho_height = viewport_height * o.scale;
-                }
-            }
-            _ => {}
-        }
+        let gc = GameCamera { primary: true, ..GameCamera::from_camera(cam, projection, two_d, resolution) };
         commands.entity(entity).insert((gc, GameOwnedCamera));
     }
 }

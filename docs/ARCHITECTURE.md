@@ -263,6 +263,21 @@ stay around 50 ms).
 * Camera `is_active` changes only in `Update` or earlier: changing it in
   `PostUpdate` (after Bevy built the directional-light cascades) crashes the
   renderer.
+* **2D** (`EditorState::scene_2d`, the toolbar's 2D button, Unity's 2D
+  mode): sprites and 2D meshes only draw through Bevy's 2D render path, so
+  `camera.rs::apply_scene_mode` turns the editor camera *entity* into a
+  `Camera2d` (orthographic, looking down -Z, `EditorCamera::view_2d`) and
+  back; every "the editor camera" query keeps working. `CameraRenderGraph`
+  is set explicitly, since Bevy only adds it when missing. In 2D, picking
+  tests the click point against each object's `Aabb` in its own space
+  (`picking.rs::pick_by_bounds`, topmost z wins), the gizmo offers only the
+  X/Y handles and Z rotation, the grid lies on XY with a step from the zoom,
+  and F frames the XY extent. A game camera works the same way
+  (`GameCamera::two_d`, `runtime/sync.rs::sync_game_cameras`); a game's own
+  `Camera2d` is adopted with its window-dependent size (Bevy's one unit per
+  pixel) measured against the project's window (`GameResolution`), so the
+  Game view shows what the game's window would. A scene whose primary
+  cameras are all 2D opens in 2D; the session remembers the mode.
 
 ## UI
 

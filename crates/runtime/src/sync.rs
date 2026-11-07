@@ -3,9 +3,12 @@
 use std::collections::HashMap;
 
 use bevy::camera::ScalingMode;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::core_pipeline::{Core2d, Core3d};
 use bevy::gltf::GltfAssetLabel;
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
+use bevy::render::camera::CameraRenderGraph;
 use bevy::world_serialization::{DynamicWorldRoot, WorldAssetRoot};
 
 use crate::components::*;
@@ -268,20 +271,21 @@ pub fn sync_models(
     }
 }
 
-/// Builds `Camera3d` + `Projection` for [`GameCamera`] entities.
+/// Builds `Camera3d` or `Camera2d` + `Projection` for [`GameCamera`] entities.
 pub fn sync_game_cameras(
     mut commands: Commands,
-    changed: Query<(Entity, &GameCamera, Option<&Camera>), Changed<GameCamera>>,
+    changed: Query<(Entity, &GameCamera, Option<&Camera>, Has<Camera2d>, Has<Camera3d>), Changed<GameCamera>>,
     mut removed: RemovedComponents<GameCamera>,
     still_has: Query<(), With<GameCamera>>,
 ) {
-    for (entity, cam, existing) in &changed {
-        let projection = if cam.orthographic {
+    for (entity, cam, existing, was_2d, was_3d) in &changed {
+        let projection = if cam.orthographic || cam.two_d {
+            let base = if cam.two_d { OrthographicProjection::default_2d() } else { OrthographicProjection::default_3d() };
             Projection::Orthographic(OrthographicProjection {
                 near: cam.near,
                 far: cam.far,
                 scaling_mode: ScalingMode::FixedVertical { viewport_height: cam.ortho_height.max(0.01) },
-                ..OrthographicProjection::default_3d()
+                ..base
             })
         } else {
             Projection::Perspective(PerspectiveProjection {
@@ -296,14 +300,28 @@ pub fn sync_game_cameras(
         // directional-light cascades, makes the renderer panic.
         let mut camera = existing.cloned().unwrap_or(Camera { is_active: false, ..default() });
         camera.order = cam.order;
-        commands.entity(entity).insert((Camera3d::default(), camera, projection));
+        let mut ec = commands.entity(entity);
+        // The render path comes from `CameraRenderGraph`, which Bevy adds only
+        // when missing: switching 2D <-> 3D sets it (and the kind's own
+        // tonemapping default) explicitly.
+        if cam.two_d {
+            ec.remove::<Camera3d>().insert((Camera2d, CameraRenderGraph::new(Core2d), camera, projection));
+            if was_3d {
+                ec.insert(Tonemapping::None);
+            }
+        } else {
+            ec.remove::<Camera2d>().insert((Camera3d::default(), CameraRenderGraph::new(Core3d), camera, projection));
+            if was_2d {
+                ec.insert(Tonemapping::default());
+            }
+        }
     }
     for entity in removed.read() {
         if still_has.contains(entity) {
             continue;
         }
         if let Ok(mut ec) = commands.get_entity(entity) {
-            ec.remove::<(Camera3d, Camera, Projection)>();
+            ec.remove::<(Camera3d, Camera2d, Camera, Projection)>();
         }
     }
 }

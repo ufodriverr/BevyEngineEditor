@@ -113,6 +113,11 @@ macro_rules! vec3 {
         concat!(r#"{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":""#, $d, r#""}"#)
     };
 }
+macro_rules! vec2 {
+    ($d:literal) => {
+        concat!(r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":""#, $d, r#""}"#)
+    };
+}
 macro_rules! vec3_or_entity {
     ($d:literal) => {
         concat!(r#"{"type":["array","integer","string"],"items":{"type":"number"},"description":""#, $d, r#""}"#)
@@ -423,15 +428,20 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.camera",
-        help: "Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch}. It \
-               orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. Call with no params to read it.",
+        help: "Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch, two_d, \
+               center_2d, height_2d}. In 3D it orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. \
+               two_d switches the Scene view to 2D (orthographic, looking down -Z, for sprites), where center and \
+               height (world units shown top to bottom) place it and look_at centres it. Call with no params to read it.",
         params_schema: schema!({
             "position": vec3!("Camera position [x, y, z]."),
-            "look_at": vec3_or_entity!("Point [x, y, z] or entity to look at (becomes the orbit pivot)."),
+            "look_at": vec3_or_entity!("Point [x, y, z] or entity to look at (becomes the orbit pivot; in 2D the centre)."),
             "pivot": vec3!("Orbit pivot [x, y, z]."),
             "distance": number!("Distance from the pivot."),
             "yaw": number!("Yaw in degrees around +Y (0 = looking toward -Z)."),
             "pitch": number!("Pitch in degrees (negative = looking down)."),
+            "two_d": boolean!("The 2D Scene view on or off (the toolbar's 2D button)."),
+            "center": vec2!("2D view centre [x, y]."),
+            "height": number!("2D view height in world units."),
         }),
         mutates: false,
     },

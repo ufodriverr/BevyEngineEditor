@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn camera_pose(cam: &EditorCamera) -> Value {
+pub(super) fn camera_pose(cam: &EditorCamera, two_d: bool) -> Value {
     json!({
         "position": vec3_json(cam.position()),
         "pivot": vec3_json(cam.pivot),
@@ -10,12 +10,16 @@ pub(super) fn camera_pose(cam: &EditorCamera) -> Value {
         "yaw": round4(cam.yaw.to_degrees()),
         "pitch": round4(cam.pitch.to_degrees()),
         "forward": vec3_json(cam.rotation() * Vec3::NEG_Z),
+        "two_d": two_d,
+        "center_2d": [round4(cam.view_2d.center.x), round4(cam.view_2d.center.y)],
+        "height_2d": round4(cam.view_2d.height),
     })
 }
 
 pub fn editor_camera_json(world: &mut World) -> Option<Value> {
+    let two_d = world.resource::<EditorState>().scene_2d;
     let mut q = world.query::<&EditorCamera>();
-    q.iter(world).next().map(camera_pose)
+    q.iter(world).next().map(|c| camera_pose(c, two_d))
 }
 
 /// A world point for a `[x, y, z]` or an entity reference (center of its bounds).
@@ -39,10 +43,32 @@ pub fn m_camera(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     let distance = p_f32(&params, "distance");
     let yaw = p_f32(&params, "yaw");
     let pitch = p_f32(&params, "pitch");
+    let center = p(&params, "center").map(json_vec2).transpose()?;
+    let height = p_f32(&params, "height");
+    if let Some(on) = p(&params, "two_d").and_then(Value::as_bool) {
+        world.resource_mut::<EditorState>().scene_2d = on;
+    }
+    let two_d = world.resource::<EditorState>().scene_2d;
     let mut q = world.query::<(&mut EditorCamera, &mut Transform)>();
     let Some((mut cam, mut transform)) = q.iter_mut(world).next() else {
         return Err("the editor camera does not exist".into());
     };
+    if two_d {
+        if let Some(target) = look_at {
+            cam.view_2d.center = target.truncate();
+        }
+        if let Some(c) = center {
+            cam.view_2d.center = c;
+        }
+        if let Some(h) = height {
+            cam.view_2d.height = h.clamp(0.01, 1.0e6);
+        }
+        let t = cam.scene_transform(true);
+        if *transform != t {
+            *transform = t;
+        }
+        return Ok(camera_pose(&cam, true));
+    }
     match (position, look_at) {
         (Some(pos), Some(target)) => {
             if (target - pos).length_squared() < 1e-8 {
@@ -80,5 +106,5 @@ pub fn m_camera(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     if *transform != t {
         *transform = t;
     }
-    Ok(camera_pose(&cam))
+    Ok(camera_pose(&cam, false))
 }

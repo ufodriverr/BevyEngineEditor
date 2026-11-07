@@ -5,11 +5,18 @@
 //! * Alt + left mouse: orbit around the pivot
 //! * Scroll: zoom toward the pivot
 //! * F: frame the selection
+//!
+//! In the 2D Scene view (the toolbar's 2D button, Unity's 2D mode) the same
+//! camera entity becomes a `Camera2d` looking down -Z: right / middle mouse
+//! (or Alt + left) drag pans, scroll zooms toward the cursor.
 
-use bevy::camera::{RenderTarget, Viewport};
+use bevy::camera::{RenderTarget, ScalingMode, Viewport};
 use bevy::camera::visibility::RenderLayers;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::core_pipeline::{Core2d, Core3d};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
+use bevy::render::camera::CameraRenderGraph;
 use bevy::window::{PrimaryWindow, WindowRef};
 use editor_runtime::EditorOnly;
 
@@ -28,6 +35,84 @@ pub struct EditorCamera {
     pub fly_speed: f32,
     #[reflect(ignore)]
     pub drag: Option<CameraDrag>,
+    /// The 2D Scene view (used while `EditorState::scene_2d` is on).
+    pub view_2d: View2d,
+}
+
+/// The 2D Scene view: looking down -Z at `center`, `height` world units tall.
+#[derive(Clone, Copy, Debug, Reflect, PartialEq)]
+pub struct View2d {
+    pub center: Vec2,
+    pub height: f32,
+}
+
+impl Default for View2d {
+    fn default() -> Self {
+        Self { center: Vec2::ZERO, height: 10.0 }
+    }
+}
+
+/// How far in front of and behind the 2D Scene view things are drawn.
+const DEPTH_2D: f32 = 10_000.0;
+
+#[cfg(test)]
+mod view_2d_tests {
+    use super::View2d;
+    use bevy::math::Vec2;
+
+    #[test]
+    fn zoom_keeps_the_point_under_the_cursor() {
+        let mut v = View2d { center: Vec2::new(10.0, 0.0), height: 100.0 };
+        // 50 points right of and 25 above the centre of a 200-point-tall view.
+        let offset = Vec2::new(50.0, -25.0);
+        let under = |v: &View2d| v.center + Vec2::new(offset.x, -offset.y) * v.height / 200.0;
+        let before = under(&v);
+        v.zoom_at(0.5, offset, 200.0);
+        assert_eq!(v.height, 50.0);
+        assert!((under(&v) - before).length() < 1e-4);
+    }
+
+    #[test]
+    fn frame_fits_width_or_height() {
+        let mut v = View2d::default();
+        v.frame(Vec2::new(-450.0, -300.0), Vec2::new(450.0, 300.0), 16.0 / 9.0);
+        assert_eq!(v.center, Vec2::ZERO);
+        assert!((v.height - 600.0 * 1.15).abs() < 1e-3, "tall enough for the height");
+        v.frame(Vec2::new(0.0, 0.0), Vec2::new(1000.0, 10.0), 2.0);
+        assert!((v.height - 500.0 * 1.15).abs() < 1e-3, "wide content: the width decides");
+    }
+}
+
+impl View2d {
+    pub fn transform(&self) -> Transform {
+        Transform::from_xyz(self.center.x, self.center.y, 0.0)
+    }
+
+    pub fn projection(&self) -> Projection {
+        Projection::Orthographic(OrthographicProjection {
+            near: -DEPTH_2D,
+            far: DEPTH_2D,
+            scaling_mode: ScalingMode::FixedVertical { viewport_height: self.height },
+            ..OrthographicProjection::default_2d()
+        })
+    }
+
+    /// Show the XY extent of the box `min..max` in a view `aspect` (width /
+    /// height) wide.
+    pub fn frame(&mut self, min: Vec2, max: Vec2, aspect: f32) {
+        let size = (max - min).max(Vec2::splat(0.01));
+        self.center = (min + max) * 0.5;
+        self.height = (size.y.max(size.x / aspect.max(0.01)) * 1.15).clamp(0.01, 1.0e6);
+    }
+
+    /// Zoom by `factor`, keeping the world point under `offset` (in points from
+    /// the centre of a view `view_height` points tall, y down) where it is.
+    pub fn zoom_at(&mut self, factor: f32, offset: Vec2, view_height: f32) {
+        let after = (self.height * factor).clamp(0.01, 1.0e6);
+        let to_world = |h: f32| Vec2::new(offset.x, -offset.y) * h / view_height.max(1.0);
+        self.center += to_world(self.height) - to_world(after);
+        self.height = after;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +131,7 @@ impl Default for EditorCamera {
             pitch: 0.0,
             fly_speed: 6.0,
             drag: None,
+            view_2d: View2d::default(),
         };
         cam.look_from(Vec3::new(8.0, 6.0, 10.0), Vec3::ZERO);
         cam
@@ -63,6 +149,11 @@ impl EditorCamera {
 
     pub fn transform(&self) -> Transform {
         Transform { translation: self.position(), rotation: self.rotation(), scale: Vec3::ONE }
+    }
+
+    /// The camera's transform in the 3D or the 2D Scene view.
+    pub fn scene_transform(&self, two_d: bool) -> Transform {
+        if two_d { self.view_2d.transform() } else { self.transform() }
     }
 
     /// Place the camera at `eye` looking at `target`.
@@ -202,18 +293,67 @@ pub fn free_cursor_without_game_focus(state: Res<EditorState>, mut cursors: Quer
     }
 }
 
+/// Update, before the controls: the editor camera is a `Camera2d` in the 2D
+/// Scene view and a `Camera3d` in the 3D one (sprites and 2D meshes only
+/// draw through Bevy's 2D render path). The same entity stays "the editor
+/// camera" for picking, gizmos and the API.
+pub fn apply_scene_mode(mut commands: Commands, state: Res<EditorState>, cams: Query<(Entity, &EditorCamera, Has<Camera2d>)>) {
+    for (entity, cam, is_2d) in &cams {
+        if is_2d == state.scene_2d {
+            continue;
+        }
+        let mut ec = commands.entity(entity);
+        // `CameraRenderGraph` is only added by Bevy when missing: set it here.
+        if state.scene_2d {
+            ec.remove::<Camera3d>().insert((
+                Camera2d,
+                CameraRenderGraph::new(Core2d),
+                Tonemapping::None,
+                cam.view_2d.projection(),
+                cam.view_2d.transform(),
+            ));
+        } else {
+            ec.remove::<Camera2d>().insert((
+                Camera3d::default(),
+                CameraRenderGraph::new(Core3d),
+                Tonemapping::default(),
+                Projection::Perspective(default()),
+                cam.transform(),
+            ));
+        }
+    }
+}
+
 pub fn editor_camera_controls(
-    mut cams: Query<(&mut EditorCamera, &mut Transform, &Projection)>,
+    mut cams: Query<(&mut EditorCamera, &mut Transform, &mut Projection)>,
     state: Res<EditorState>,
     input: Res<EditorInput>,
     time: Res<Time<Real>>,
+    cursor: crate::synthetic_input::EditorCursor,
 ) {
     let (mouse, keys, motion, scroll) = (&input.mouse, &input.keys, &input.motion, &input.scroll);
-    let Ok((mut cam, mut transform, projection)) = cams.single_mut() else { return };
+    let Ok((mut cam, mut transform, mut projection)) = cams.single_mut() else { return };
     if state.view != ViewMode::Scene || state.hidden {
         cam.drag = None;
         return;
     }
+    if state.scene_2d {
+        controls_2d(&mut cam, &state, &input, cursor.position());
+        let t = cam.view_2d.transform();
+        if *transform != t {
+            *transform = t;
+        }
+        // (Still perspective for the frame the mode switches in.)
+        let height = cam.view_2d.height;
+        if let Projection::Orthographic(o) = projection.as_ref()
+            && !matches!(o.scaling_mode, ScalingMode::FixedVertical { viewport_height } if viewport_height == height)
+            && let Projection::Orthographic(o) = projection.as_mut()
+        {
+            o.scaling_mode = ScalingMode::FixedVertical { viewport_height: height };
+        }
+        return;
+    }
+    let projection = projection.as_ref();
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
 
@@ -299,6 +439,37 @@ pub fn editor_camera_controls(
     let new_t = cam.transform();
     if *transform != new_t {
         *transform = new_t;
+    }
+}
+
+/// The 2D Scene view: right / middle mouse or Alt + left drag pans, scroll
+/// zooms toward the cursor.
+fn controls_2d(cam: &mut EditorCamera, state: &EditorState, input: &EditorInput, cursor: Option<Vec2>) {
+    let mouse = &input.mouse;
+    let alt = input.keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    if cam.drag.is_none()
+        && state.viewport_hovered
+        && !state.gizmo_active
+        && (mouse.just_pressed(MouseButton::Right)
+            || mouse.just_pressed(MouseButton::Middle)
+            || (mouse.just_pressed(MouseButton::Left) && alt))
+    {
+        cam.drag = Some(CameraDrag::Pan);
+    }
+    if cam.drag.is_some() && !mouse.any_pressed([MouseButton::Right, MouseButton::Middle, MouseButton::Left]) {
+        cam.drag = None;
+    }
+    let Some(rect) = state.viewport_rect else { return };
+    if cam.drag.is_some() {
+        let per_point = cam.view_2d.height / rect.height().max(1.0);
+        let d = input.motion.delta;
+        cam.view_2d.center += Vec2::new(-d.x, d.y) * per_point;
+    } else if state.viewport_hovered {
+        let lines = scroll_lines(&input.scroll);
+        if lines != 0.0 {
+            let offset = cursor.filter(|c| rect.contains(*c)).map_or(Vec2::ZERO, |c| c - rect.center());
+            cam.view_2d.zoom_at(0.85f32.powf(lines), offset, rect.height());
+        }
     }
 }
 
