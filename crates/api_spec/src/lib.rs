@@ -474,7 +474,9 @@ pub static METHODS: &[MethodSpec] = &[
                editor.screenshot region=window image), plus value, placeholder, checked and enabled=false where they \
                apply. Filter by text (case-insensitive; exact matches first, then prefix, then substring) and role. \
                Use it to find what to click instead of reading pixels off a screenshot; editor.ui_click / ui_drag \
-               also take a widget's text directly. The tree is only built while the API is in use: right after a \
+               also take a widget's text directly. The game's own Bevy UI in the Game view is listed too: role \
+               game_button (a Button, named by the text under it) and game_text, so a game's menus can be played \
+               by their text. The tree is only built while the API is in use: right after a \
                quiet period the first call may ask to be repeated.",
         params_schema: schema!({
             "text": string!("Only widgets whose text, value or placeholder contains this."),

@@ -1,5 +1,7 @@
 //! The editor UI as a list of widgets (role, text, where it is) for the LLM:
 //! `editor.ui_find`, and `editor.ui_click` with `target` instead of pixels.
+//! The game's own bevy_ui widgets in the Game view are listed too
+//! ([`game_widgets`]), so an LLM can play a game's menus by their text.
 //!
 //! Source: egui's AccessKit tree (always compiled into egui 0.34; nothing is
 //! sent to the OS here), plus each widget's visible rect from egui's
@@ -8,7 +10,7 @@
 //! in use: every API call keeps it on for [`KEEP_ON_SECS`]. The first call
 //! after a quiet period finds no tree yet and says to call again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 use bevy_egui::egui::{self, accesskit};
@@ -62,7 +64,7 @@ impl UiWidget {
     /// and numbers (their text is content), then plain text.
     pub fn tier(&self) -> u8 {
         match self.role {
-            "label" | "image" | "other" => 2,
+            "label" | "image" | "other" | "game_text" => 2,
             "text_input" | "number" => 1,
             _ => 0,
         }
@@ -184,11 +186,85 @@ pub fn widgets(world: &World) -> Result<Vec<UiWidget>, String> {
             checked: node.toggled().map(|t| t == accesskit::Toggled::True),
         });
     }
+    out.extend(game_widgets(world));
     out.sort_by(|a, b| {
         let row = |w: &UiWidget| (w.rect[1] / 8.0).round() as i32;
         row(a).cmp(&row(b)).then(a.rect[0].total_cmp(&b.rect[0]))
     });
     Ok(out)
+}
+
+/// The game's bevy_ui widgets on active cameras (the Game view while it
+/// shows them), in window pixels: `game_button` for a node with
+/// `Interaction` (a `Button`), named by the text under it, and `game_text`
+/// for the rest of its text. Node rects are physical pixels from the
+/// camera viewport's corner (as bevy_ui hit-tests them).
+fn game_widgets(world: &World) -> Vec<UiWidget> {
+    use bevy::text::TextSpan;
+    use bevy::ui::{ComputedNode, ComputedUiTargetCamera, Interaction, UiGlobalTransform, widget::Text};
+    let (Some(mut nodes), Some(mut cams), Some(mut kids), Some(mut texts)) = (
+        world.try_query::<(Entity, &ComputedNode, &UiGlobalTransform, &ComputedUiTargetCamera, &InheritedVisibility, Has<Interaction>, Has<Text>)>(),
+        world.try_query::<&Camera>(),
+        world.try_query::<&Children>(),
+        world.try_query::<(Option<&Text>, Option<&TextSpan>)>(),
+    ) else {
+        return Vec::new();
+    };
+    // Visible nodes on an active camera, with that camera's viewport corner.
+    let shown: Vec<(Entity, [f32; 4], bool, bool)> = nodes
+        .iter(world)
+        .filter(|(_, node, _, _, vis, ..)| vis.get() && node.size().cmpgt(Vec2::ZERO).all())
+        .filter_map(|(e, node, t, target, _, clickable, text)| {
+            let cam = cams.get(world, target.get()?).ok().filter(|c| c.is_active)?;
+            let corner = cam.viewport.as_ref().map_or(Vec2::ZERO, |v| v.physical_position.as_vec2());
+            let (c, s) = (t.translation + corner, node.size());
+            Some((e, [c.x - s.x * 0.5, c.y - s.y * 0.5, s.x, s.y], clickable, text))
+        })
+        .collect();
+    // The text of `root` and everything under it (spans included); `seen`
+    // collects the text nodes used.
+    let mut text_under = |root: Entity, seen: &mut HashSet<Entity>| {
+        let mut parts = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Ok((text, span)) = texts.get(world, e)
+                && let Some(s) = text.map(|t| t.0.as_str()).or(span.map(|s| s.0.as_str()))
+                && !s.trim().is_empty()
+            {
+                parts.push(s.trim().to_string());
+                seen.insert(e);
+            }
+            if let Ok(children) = kids.get(world, e) {
+                stack.extend(children.iter().rev());
+            }
+        }
+        parts.join(" ")
+    };
+    let widget = |role: &'static str, text: String, rect: [f32; 4]| UiWidget {
+        role,
+        text,
+        value: None,
+        placeholder: None,
+        rect,
+        enabled: true,
+        checked: None,
+    };
+    let mut out = Vec::new();
+    let mut named = HashSet::new();
+    for &(e, rect, clickable, _) in &shown {
+        if clickable {
+            out.push(widget("game_button", text_under(e, &mut named), rect));
+        }
+    }
+    for &(e, rect, _, is_text) in &shown {
+        if is_text && !named.contains(&e) {
+            let text = text_under(e, &mut HashSet::new());
+            if !text.is_empty() {
+                out.push(widget("game_text", text, rect));
+            }
+        }
+    }
+    out
 }
 
 /// How well `w` matches `query` (lower is better), `None` = no match.
