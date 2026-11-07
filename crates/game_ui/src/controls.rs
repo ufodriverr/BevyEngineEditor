@@ -12,6 +12,7 @@ use bevy::ui::{Checked, ComputedUiTargetCamera, InteractionDisabled, UiGlobalTra
 use bevy::ui_widgets::{Activate, Button as ButtonWidget, Checkbox, ValueChange};
 use editor_runtime::SimulationState;
 
+use crate::events::UiAction;
 use crate::rect::RectTransform;
 
 /// A button (Unity's Button with a colour tint). With a [`crate::UiImage`]
@@ -30,6 +31,9 @@ pub struct UiButton {
     pub highlighted_color: Color,
     pub pressed_color: Color,
     pub disabled_color: Color,
+    /// What a click does, in order (Unity's On Click ()): call a script
+    /// function, show / hide an object, load a scene.
+    pub on_click: Vec<UiAction>,
 }
 
 impl Default for UiButton {
@@ -40,6 +44,7 @@ impl Default for UiButton {
             highlighted_color: Color::srgb(0.96, 0.96, 0.96),
             pressed_color: Color::srgb(0.78, 0.78, 0.78),
             disabled_color: Color::srgba(0.78, 0.78, 0.78, 0.5),
+            on_click: Vec::new(),
         }
     }
 }
@@ -57,11 +62,14 @@ pub struct UiToggle {
     /// checkmark; Unity's "Graphic").
     #[reflect(@editor_runtime::AssetField::Object)]
     pub checkmark: String,
+    /// What a change does, in order (Unity's On Value Changed); a called
+    /// function gets is_on.
+    pub on_value_changed: Vec<UiAction>,
 }
 
 impl Default for UiToggle {
     fn default() -> Self {
-        Self { is_on: true, interactable: true, checkmark: "Checkmark".into() }
+        Self { is_on: true, interactable: true, checkmark: "Checkmark".into(), on_value_changed: Vec::new() }
     }
 }
 
@@ -87,6 +95,9 @@ pub struct UiSlider {
     /// follow the value).
     #[reflect(@editor_runtime::AssetField::Object)]
     pub handle: String,
+    /// What a change does, in order (Unity's On Value Changed); a called
+    /// function gets the value.
+    pub on_value_changed: Vec<UiAction>,
 }
 
 impl Default for UiSlider {
@@ -99,6 +110,7 @@ impl Default for UiSlider {
             interactable: true,
             fill: "Fill".into(),
             handle: "Handle".into(),
+            on_value_changed: Vec::new(),
         }
     }
 }

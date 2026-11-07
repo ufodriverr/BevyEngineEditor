@@ -18,6 +18,8 @@
 //!   state) and text (a runtime child lines it up in the rectangle).
 //! - [`controls`]: buttons, toggles, sliders on `bevy_ui_widgets`; while
 //!   playing they send [`UiEvent`]s.
+//! - [`events`]: their `on_click` / `on_value_changed` lists (Unity's
+//!   UnityEvent): call a script function, show / hide, load a scene.
 //!
 //! GameObject ▸ UI (and `editor.spawn` kinds `ui_canvas`, `ui_button`…)
 //! make ready-made objects ([`templates`]).
@@ -27,6 +29,7 @@
 
 pub mod canvas;
 pub mod controls;
+pub mod events;
 pub mod graphic;
 pub mod layout;
 pub mod rect;
@@ -40,6 +43,7 @@ use editor_runtime::scene::SceneAppExt;
 
 pub use canvas::{CanvasScale, CanvasScaleMode, UiCanvas};
 pub use controls::{UiButton, UiEvent, UiSlider, UiToggle};
+pub use events::{UiAction, UiActionKind, UiCall, UiValue};
 pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
 pub use layout::{LayoutKind, UiLayoutGroup, UiPadding};
 pub use rect::{RectTransform, UiAlignment};
@@ -52,6 +56,9 @@ pub enum GameUiSystems {
     /// Scales, nodes, text, images and controls (after Bevy UI knows each
     /// canvas's target size, before it measures text and lays out).
     Sync,
+    /// `Update`: the controls' event lists run (what they send as
+    /// [`UiCall`]s goes to scripts after this).
+    Events,
 }
 
 pub struct GameUiPlugin;
@@ -68,6 +75,9 @@ impl Plugin for GameUiPlugin {
             .register_scene_component::<UiSlider>(CATEGORY)
             .register_scene_component::<UiLayoutGroup>(CATEGORY)
             .register_type::<CanvasScale>()
+            .register_type::<UiAction>()
+            .register_type::<UiActionKind>()
+            .add_message::<UiCall>()
             // The runtime's RectTransform doesn't know Bevy UI; a UI object
             // is a Bevy UI node.
             .register_required_components::<RectTransform, Node>();
@@ -95,6 +105,7 @@ impl Plugin for GameUiPlugin {
                 .chain()
                 .in_set(GameUiSystems::Sync),
         )
-        .add_systems(PostUpdate, sync::pivot_transforms.in_set(UiSystems::PostLayout));
+        .add_systems(PostUpdate, sync::pivot_transforms.in_set(UiSystems::PostLayout))
+        .add_systems(Update, events::run_event_lists.in_set(GameUiSystems::Events));
     }
 }

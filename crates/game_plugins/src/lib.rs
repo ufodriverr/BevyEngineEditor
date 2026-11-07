@@ -27,19 +27,35 @@ impl PluginGroup for GamePlugins {
     }
 }
 
-/// UI controls call their object's script: a button `on_click()`, a toggle
-/// `on_value_changed(is_on)`, a slider `on_value_changed(value)`. (The UI
-/// crate doesn't know about scripts; this joins the two.)
+/// UI controls call scripts: their own object's `on_click()` /
+/// `on_value_changed(value)`, and the functions their event lists name.
+/// (The UI crate doesn't know about scripts; this joins the two.)
 struct UiScripts;
 
 impl Plugin for UiScripts {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, ui_events_to_scripts.before(editor_scripting::RunScripts));
+        app.add_systems(
+            Update,
+            ui_events_to_scripts.after(editor_game_ui::GameUiSystems::Events).before(editor_scripting::RunScripts),
+        );
     }
 }
 
-fn ui_events_to_scripts(mut events: MessageReader<editor_game_ui::UiEvent>, mut calls: MessageWriter<editor_scripting::ScriptCall>) {
-    use editor_game_ui::UiEvent;
+fn ui_events_to_scripts(
+    mut events: MessageReader<editor_game_ui::UiEvent>,
+    mut listed: MessageReader<editor_game_ui::UiCall>,
+    mut calls: MessageWriter<editor_scripting::ScriptCall>,
+) {
+    use editor_game_ui::{UiEvent, UiValue};
+    // Functions the controls' event lists name (On Click, On Value Changed).
+    for c in listed.read() {
+        let args = match c.value {
+            Some(UiValue::Bool(b)) => vec![serde_json::json!(b)],
+            Some(UiValue::Number(n)) => vec![serde_json::json!(n)],
+            None => vec![],
+        };
+        calls.write(editor_scripting::ScriptCall { entity: c.entity, function: c.function.clone(), args });
+    }
     for ev in events.read() {
         let (entity, function, args) = match *ev {
             UiEvent::Clicked { entity } => (entity, "on_click", vec![]),

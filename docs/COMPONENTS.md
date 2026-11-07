@@ -366,10 +366,17 @@ Values are whole canvas pixels; one undo step per drag.
 | `RectTransform` | RectTransform | `anchor_min` / `anchor_max` (fractions of the parent, y up), `pivot`, `anchored_position`, `size_delta` (the size when the anchors are together; added to their distance when apart), `rotation` (degrees), `scale`; pixels are canvas pixels. The Inspector shows it as Unity's Rect Transform card (instead of Transform): Pos X / Y and Width / Height, or Left / Right / Top / Bottom on a stretched axis, and the anchor presets grid (Shift: also the pivot, Alt: also the position); anchor and pivot edits keep the rectangle in place. UI objects have no 3D gizmo. |
 | `UiImage` | Image | `sprite` (image asset; empty = a rectangle of `color`), `color`, `slice_border` (9-slice pixels), `raycast_target` (clicks stop here). |
 | `UiText` | Text | `text`, `font` (asset; empty = default), `font_size`, `color`, `alignment` (9 ways), `wrap`. |
-| `UiButton` | Button | `interactable`, `normal` / `highlighted` / `pressed` / `disabled_color` tint the object's UiImage. A click while playing calls the object's script `on_click()`. |
-| `UiToggle` | Toggle | `is_on`, `interactable`, `checkmark` (name of the child shown while on). A click flips it and calls `on_value_changed(is_on)`. |
-| `UiSlider` | Slider | `min`, `max`, `value`, `whole_numbers`, `interactable`, `fill` / `handle` (names of the children that follow the value). Dragging calls `on_value_changed(value)`. |
+| `UiButton` | Button | `interactable`, `normal` / `highlighted` / `pressed` / `disabled_color` tint the object's UiImage. A click while playing calls the object's script `on_click()` and runs `on_click`, a list of actions (below). |
+| `UiToggle` | Toggle | `is_on`, `interactable`, `checkmark` (name of the child shown while on). A click flips it, calls `on_value_changed(is_on)` and runs the `on_value_changed` list. |
+| `UiSlider` | Slider | `min`, `max`, `value`, `whole_numbers`, `interactable`, `fill` / `handle` (names of the children that follow the value). Dragging calls `on_value_changed(value)` and runs the `on_value_changed` list. |
 | `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | `kind`, `padding`, `spacing`, `child_alignment`, `child_force_expand`, `cell_size` and `columns` (grid). The children's anchors are then unused; `size_delta` is their size. |
+
+Event lists (Unity's On Click () / On Value Changed, no code needed): each
+entry is a `target` object (by name; empty = the control itself) and an
+`action`: `CallFunction` (`function` of the target's script; toggles and
+sliders pass their value), `SetActive` / `SetInactive` / `ToggleActive`
+(show or hide it and what is under it), `LoadScene` (`scene`). They run in
+order while playing.
 
 Runtime parts (not saved): the canvas's `CanvasScale`, a text's content
 node (`UiTextParts` → an editor-only child), Bevy's `Node`, `ImageNode` and
