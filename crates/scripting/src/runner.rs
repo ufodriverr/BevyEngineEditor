@@ -18,9 +18,10 @@ fn screen_snapshot(world: &mut World) -> ScreenSnapshot {
     ScreenSnapshot { cursor, size, camera }
 }
 
-/// Snapshot the scripts' view of the entities `F` matches into `out`
-/// (name, family, transform, color, visibility).
-fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &mut HashMap<u64, EntityData>) {
+/// Snapshot the scripts' view of the entities `F` matches (only those in
+/// `only`, when given) into `out` (name, family, transform, color,
+/// visibility, tag).
+fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &mut HashMap<u64, EntityData>, only: Option<&[Entity]>) {
     let mut q = world.query_filtered::<
         (
             Entity,
@@ -34,7 +35,18 @@ fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &
         ),
         (Without<EditorOnly>, F),
     >();
-    for (e, name, t, mat, vis, parent, children, tag) in q.iter(world) {
+    let world: &World = world;
+    #[allow(clippy::type_complexity)]
+    let mut put = |(e, name, t, mat, vis, parent, children, tag): (
+        Entity,
+        Option<&Name>,
+        &Transform,
+        Option<&MaterialSpec>,
+        Option<&Visibility>,
+        Option<&ChildOf>,
+        Option<&Children>,
+        Option<&editor_runtime::Tag>,
+    )| {
         out.insert(
             e.to_bits(),
             EntityData {
@@ -54,6 +66,10 @@ fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &
                 ..default()
             },
         );
+    };
+    match only {
+        Some(list) => q.iter_many(world, list.iter().copied()).for_each(&mut put),
+        None => q.iter(world).for_each(&mut put),
     }
 }
 
@@ -130,7 +146,7 @@ pub fn run_scripts(world: &mut World) {
     }
     if scripted.is_empty() {
         // This run still advances the change ticks: rebuild the snapshot whole next time.
-        world.resource_mut::<ScriptHost>().snapshot_full_at = f64::NEG_INFINITY;
+        world.resource_mut::<ScriptHost>().snapshot_stale = true;
         return;
     }
     for (e, _, has_instance) in &scripted {
@@ -160,18 +176,16 @@ pub fn run_scripts(world: &mut World) {
             g.recording = None;
         }
         let mut hit: Option<ScriptTrace> = None;
-        // The entity snapshot is kept across frames: rebuilt whole at Play,
-        // after a scene switch and twice a second (for what change detection
-        // can't see: a removed MaterialSpec, an unparented child at the same
-        // place); otherwise only what changed since the scripts last ran is
-        // refreshed (0.73 ms a frame for 3000 objects when it was rebuilt
-        // every frame).
-        let scene_now = world.get_resource::<SceneSwitch>().map(|s| s.current.clone()).unwrap_or_default();
-        let full_snapshot = now - host.snapshot_full_at >= 0.5 || now < host.snapshot_full_at || host.snapshot_scene != scene_now;
-        if full_snapshot {
-            host.snapshot_full_at = now;
-            host.snapshot_scene = scene_now;
-        }
+        // The entity snapshot is kept across frames: rebuilt whole when stale
+        // (see `snapshot_stale`); otherwise only what changed since the
+        // scripts last ran, plus what lost a part (`SnapshotRemovals`: change
+        // detection doesn't see removals), is refreshed (0.73 ms a frame for
+        // 3000 objects when it was rebuilt every frame). A scene switch needs
+        // nothing more: its despawns leave the snapshot below, its spawns
+        // are new.
+        let full_snapshot = std::mem::take(&mut host.snapshot_stale);
+        let removed: Vec<Entity> =
+            world.get_resource_mut::<crate::SnapshotRemovals>().map(|mut r| std::mem::take(&mut r.0)).unwrap_or_default();
         {
             let mut ctx = lock(&host.ctx);
             ctx.destroy.clear();
@@ -188,7 +202,7 @@ pub fn run_scripts(world: &mut World) {
             ctx.quit = false;
             if full_snapshot {
                 ctx.entities.clear();
-                snapshot_entities::<()>(world, &mut ctx.entities);
+                snapshot_entities::<()>(world, &mut ctx.entities, None);
             } else {
                 // Last frame's placeholders for instantiated objects, and what is gone.
                 let transform = world.component_id::<Transform>();
@@ -201,7 +215,10 @@ pub fn run_scripts(world: &mut World) {
                             })
                         })
                 });
-                snapshot_entities::<SnapshotChanged>(world, &mut ctx.entities);
+                snapshot_entities::<SnapshotChanged>(world, &mut ctx.entities, None);
+                if !removed.is_empty() {
+                    snapshot_entities::<()>(world, &mut ctx.entities, Some(&removed));
+                }
             }
             let keys = world.resource::<ButtonInput<KeyCode>>();
             ctx.keys_down = keys.get_pressed().map(|k| format!("{k:?}")).collect();
@@ -509,7 +526,7 @@ pub(super) fn reset_scripts(
     host.state_refreshed = f64::NEG_INFINITY;
     host.inbox.clear();
     host.play_start = None;
-    host.snapshot_full_at = f64::NEG_INFINITY;
+    host.snapshot_stale = true;
     let mut ctx = lock(&host.ctx);
     ctx.globals.clear();
     ctx.entities.clear();

@@ -524,11 +524,12 @@ functions and runs the hooked one only while breakpoints are set.
   Each script's variables move into the snapshot and back (no per-frame deep
   copy), the per-frame maps use Bevy's foldhash `HashMap`, and only objects a
   script changed are written back. The entity snapshot is kept between frames:
-  rebuilt whole at Play, after a scene switch and twice a second (for what change
-  detection can't see, like a removed `MaterialSpec`), otherwise only entities
-  whose `Transform`, `GlobalTransform`, `Name`, `MaterialSpec`, `Visibility`,
-  `ChildOf` or `Children` changed since the scripts last ran are refreshed (an
-  exclusive system's `Changed` is relative to its own last run).
+  rebuilt whole when marked stale (Stop, a run without scripts), otherwise only
+  entities whose `Transform`, `GlobalTransform`, `Name`, `MaterialSpec`,
+  `Visibility`, `ChildOf`, `Children` or `Tag` changed since the scripts last
+  ran are refreshed (an exclusive system's `Changed` is relative to its own
+  last run), plus those that lost one of them: change detection doesn't see a
+  removal, so observers list them (`SnapshotRemovals`).
 * Shadow maps: the Profiler counts the game's shadow-casting lights and the
   maps they render a frame (`profiler::shadow_casters`): 6 per point light,
   1 per spot light, one per cascade of a directional light. The arena's 7
