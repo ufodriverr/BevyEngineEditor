@@ -7,13 +7,14 @@ use editor_runtime::create_menu::{CreateMenuAppExt, CreateMenuItem};
 use crate::canvas::UiCanvas;
 use crate::controls::{UiButton, UiSlider, UiToggle};
 use crate::graphic::{UiImage, UiText};
+use crate::dropdown::UiDropdown;
 use crate::input::UiInputField;
 use crate::layout::{LayoutKind, UiLayoutGroup, UiPadding};
 use crate::scroll::UiScrollView;
 use crate::rect::{RectTransform, UiAlignment};
 
 pub(crate) fn build(app: &mut App) {
-    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 9] = [
+    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 10] = [
         ("Canvas", "ui_canvas", |w, _| spawn_canvas(w)),
         ("Panel", "ui_panel", panel),
         ("Image", "ui_image", image),
@@ -23,6 +24,7 @@ pub(crate) fn build(app: &mut App) {
         ("Slider", "ui_slider", slider),
         ("Input Field", "ui_input_field", input_field),
         ("Scroll View", "ui_scroll_view", scroll_view),
+        ("Dropdown", "ui_dropdown", dropdown),
     ];
     for (label, kind, spawn) in items {
         app.add_create_menu_item(CreateMenuItem { menu: "UI", label, kind, spawn });
@@ -182,6 +184,16 @@ fn input_field(world: &mut World, context: Option<Entity>) -> Entity {
         "Input Field",
         Some(parent),
         (RectTransform::at(Vec2::splat(0.5), Vec2::new(480.0, 72.0)), UiImage::default(), UiInputField::default()),
+    )
+}
+
+fn dropdown(world: &mut World, context: Option<Entity>) -> Entity {
+    let parent = ui_parent(world, context);
+    object(
+        world,
+        "Dropdown",
+        Some(parent),
+        (RectTransform::at(Vec2::splat(0.5), Vec2::new(400.0, 64.0)), UiImage::default(), UiDropdown::default()),
     )
 }
 

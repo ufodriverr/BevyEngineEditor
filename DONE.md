@@ -579,6 +579,14 @@ tests (`cargo test --workspace`) and the API smoke test
     stripped ColliderOf before Collider, leaving a stale broad-phase proxy.
     runtime::play::StopCleanup lets physics remove its colliders first; the
     API smoke test now plays a CCD ball through a sensor three times.
+  - editor.input_actions (bindings and live values for an LLM).
+    KeyboardController and CharacterController3d read the Move / Jump /
+    Crouch actions (gamepad sticks, rebinding; a half-tilted stick walks at
+    half speed). Checked live (W walks both, Space jumps, C lowers).
+  - UI Dropdown (GameObject > UI > Dropdown, ui/dropdown.rs): caption and
+    chevron, a list over every canvas, a full-screen Blocker that closes it
+    like Unity's, option highlight on hover, on_value_changed(index) list
+    and script hook; Stop closes an open list. Checked live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

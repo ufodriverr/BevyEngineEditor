@@ -20,6 +20,7 @@
 //!   playing they send [`UiEvent`]s.
 //! - [`input`]: input fields on Bevy's `EditableText`.
 //! - [`scroll`]: scroll views (wheel and drag).
+//! - [`dropdown`]: dropdowns (a list that opens over everything).
 //! - [`events`]: their `on_click` / `on_value_changed` lists (Unity's
 //!   UnityEvent): call a script function, show / hide, load a scene.
 //!
@@ -32,6 +33,7 @@
 pub mod canvas;
 pub mod controls;
 pub mod events;
+pub mod dropdown;
 pub mod graphic;
 pub mod input;
 pub mod layout;
@@ -49,6 +51,7 @@ pub use canvas::{CanvasScale, CanvasScaleMode, UiCanvas};
 pub use controls::{UiButton, UiEvent, UiSlider, UiToggle};
 pub use events::{UiAction, UiActionKind, UiCall, UiValue};
 pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
+pub use dropdown::UiDropdown;
 pub use input::{InputContentType, UiInputField};
 pub use layout::{LayoutKind, UiLayoutGroup, UiPadding};
 pub use rect::{RectTransform, UiAlignment};
@@ -81,6 +84,7 @@ impl Plugin for GameUiPlugin {
             .register_scene_component::<UiSlider>(CATEGORY)
             .register_scene_component::<UiInputField>(CATEGORY)
             .register_scene_component::<UiScrollView>(CATEGORY)
+            .register_scene_component::<UiDropdown>(CATEGORY)
             .register_scene_component::<UiLayoutGroup>(CATEGORY)
             .register_type::<CanvasScale>()
             .register_type::<UiAction>()
@@ -93,6 +97,7 @@ impl Plugin for GameUiPlugin {
         controls::build(app);
         input::build(app);
         scroll::build(app);
+        dropdown::build(app);
         templates::build(app);
         app.configure_sets(
             PostUpdate,
@@ -109,6 +114,8 @@ impl Plugin for GameUiPlugin {
                 controls::sync_controls,
                 sync::sync_nodes,
                 input::sync_inputs,
+                dropdown::sync_dropdowns,
+                dropdown::highlight_items,
                 graphic::sync_pickable,
                 graphic::paint,
                 graphic::unpaint,

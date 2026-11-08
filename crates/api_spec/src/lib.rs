@@ -226,7 +226,7 @@ pub static METHODS: &[MethodSpec] = &[
                SpriteRenderer (path = its image, color = its tint, size in world units; drawn by 2D cameras), \
                camera_2d a 2D game camera. kind=prefab places an instance of the prefab file at path (its overrides \
                are tracked; see editor.prefab_overrides). UI kinds (GameObject ▸ UI) make ready-made UI objects: \
-               ui_canvas, ui_panel, ui_image, ui_text, ui_button, ui_toggle, ui_slider, ui_input_field, ui_scroll_view; they go under parent when it \
+               ui_canvas, ui_panel, ui_image, ui_text, ui_button, ui_toggle, ui_slider, ui_input_field, ui_scroll_view, ui_dropdown; they go under parent when it \
                is a canvas or inside one, else under the first canvas (one is made when there is none). \
                Returns {id, name}.",
         params_schema: schema!({
@@ -234,7 +234,7 @@ pub static METHODS: &[MethodSpec] = &[
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
                 "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite",
                 "prefab", "ui_canvas", "ui_panel", "ui_image", "ui_text", "ui_button", "ui_toggle", "ui_slider",
-                "ui_input_field", "ui_scroll_view"
+                "ui_input_field", "ui_scroll_view", "ui_dropdown"
             ]),
             "name": string!("Entity name (default: derived from kind)."),
             "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),

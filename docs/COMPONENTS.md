@@ -271,7 +271,7 @@ One per scene.
 | `Rotator` | `axis` (Y), `degrees_per_second` (90) | Spins around a local axis. |
 | `Oscillator` | `axis` (Y), `amplitude` (0.5), `frequency_hz` (0.5) | Sine-wave motion around the start position. |
 | `Mover` | `velocity` (0) | Constant world-space velocity. |
-| `KeyboardController` | `speed` (5), `face_movement` (true), `allow_vertical` (false) | WASD / arrows on XZ; Space/Shift or E/Q up/down. |
+| `KeyboardController` | `speed` (5), `face_movement` (true), `allow_vertical` (false) | The project's Move input action (WASD, arrows, left stick) on XZ; Jump / Crouch (Space / C, gamepad South / East) up / down. Rebind them in Project Settings ▸ Input. |
 | `FollowTarget` | `target` (name), `offset` (0,5,10), `smoothing` (5), `look_at` (true) | Follows another entity by name, optionally looking at it. |
 
 Type paths: `editor_runtime::components::<Name>`.
@@ -349,8 +349,8 @@ objects with a **RectTransform** plus what they show or do. They are
 ordinary scene objects (Hierarchy, undo, prefabs, the API) and show in the
 Game view while editing too; controls react only while playing.
 GameObject ▸ UI ▸ Canvas / Panel / Image / Text / Button / Toggle / Slider /
-Input Field / Scroll View (`editor.spawn` kinds `ui_canvas` …
-`ui_scroll_view`) makes ready-made ones, a
+Input Field / Scroll View / Dropdown (`editor.spawn` kinds `ui_canvas` …
+`ui_dropdown`) makes ready-made ones, a
 Canvas first when there is none. `editor.ui_layout` lists every UI object's
 rectangle on screen.
 
@@ -374,6 +374,7 @@ place freely). Values are whole canvas pixels; one undo step per drag.
 | `UiSlider` | Slider | `min`, `max`, `value`, `whole_numbers`, `interactable`, `fill` / `handle` (names of the children that follow the value). Dragging calls `on_value_changed(value)` and runs the `on_value_changed` list. |
 | `UiInputField` | Input Field | `text`, `placeholder` (grey while empty), `character_limit` (0 = none), `content_type` (Standard, IntegerNumber, DecimalNumber, Alphanumeric), `font_size`, `text_color`, `placeholder_color`, `interactable`; on Bevy's `EditableText` (selection, clipboard, IME). Typing while playing sets `text`, calls `on_value_changed(text)` and runs the `on_value_changed` list; leaving the field calls `on_end_edit(text)` and runs `on_end_edit`. |
 | `UiScrollView` | Scroll View (Scroll Rect + Viewport) | `horizontal`, `vertical`, `drag_to_scroll`. Clips and scrolls its child ("Content"), which sits at the top, as wide as the view (vertical scrolling) and grows with what it holds, at least its own RectTransform size (Unity's Content Size Fitter). The mouse wheel and dragging scroll it while playing. |
+| `UiDropdown` | Dropdown | `options` (texts), `value` (the chosen index), `interactable`, `font_size`, `text_color`, `list_color`, `item_highlight_color`, `item_height`. The caption shows the chosen option; while playing a click opens the list over all UI, a click on an option picks it (runs `on_value_changed`, scripts get `on_value_changed(index)`), a click anywhere else closes it (Unity's Blocker). Stop closes an open list. |
 | `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | `kind`, `padding`, `spacing`, `child_alignment`, `child_force_expand`, `cell_size` and `columns` (grid). The children's anchors are then unused; `size_delta` is their size. |
 
 Event lists (Unity's On Click () / On Value Changed, no code needed): each

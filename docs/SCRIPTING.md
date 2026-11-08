@@ -12,7 +12,8 @@ While the game is playing (▶ Play in the editor, or in a built game):
   `on_trigger` and their `_exit` versions run when those happen,
 * on a UI object (GameObject ▸ UI): `fn on_click()` when its button is
   clicked, `fn on_value_changed(value)` when its toggle (true / false),
-  slider (a number) or input field (the text) changes, `fn on_end_edit(text)`
+  slider (a number), input field (the text) or dropdown (the option's
+  index) changes, `fn on_end_edit(text)`
   when its input field loses the focus (an On Click / On Value Changed list in the
   Inspector can also call any function of a script by name), and
   functions named in `after(..)` / `every(..)` when they are due,

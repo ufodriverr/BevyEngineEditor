@@ -53,6 +53,7 @@ fn ui_events_to_scripts(
             Some(UiValue::Bool(b)) => vec![serde_json::json!(b)],
             Some(UiValue::Number(n)) => vec![serde_json::json!(n)],
             Some(UiValue::Text(t)) => vec![serde_json::json!(t)],
+            Some(UiValue::Int(i)) => vec![serde_json::json!(i)],
             None => vec![],
         };
         calls.write(editor_scripting::ScriptCall { entity: c.entity, function: c.function.clone(), args });
@@ -64,6 +65,7 @@ fn ui_events_to_scripts(
             UiEvent::ValueChanged { entity, value } => (*entity, "on_value_changed", vec![serde_json::json!(value)]),
             UiEvent::TextChanged { entity, text } => (*entity, "on_value_changed", vec![serde_json::json!(text)]),
             UiEvent::EndEdit { entity, text } => (*entity, "on_end_edit", vec![serde_json::json!(text)]),
+            UiEvent::OptionChosen { entity, index } => (*entity, "on_value_changed", vec![serde_json::json!(index)]),
         };
         calls.write(editor_scripting::ScriptCall { entity, function: function.into(), args });
     }
