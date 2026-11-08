@@ -27,6 +27,11 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("mouse_pressed", &["button"]),
     ("mouse_just_pressed", &["button"]),
     ("axis", &["negative_key", "positive_key"]),
+    ("action_pressed", &["action"]),
+    ("action_just_pressed", &["action"]),
+    ("action_just_released", &["action"]),
+    ("action_value", &["action"]),
+    ("action_vector", &["action"]),
     ("lock_cursor", &["locked"]),
     ("after", &["seconds", "function"]),
     ("every", &["seconds", "function"]),
@@ -173,6 +178,11 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("mouse_pressed", "True while a mouse button is held: Left, Right or Middle."),
     ("mouse_just_pressed", "True on the frame a mouse button went down: Left, Right or Middle."),
     ("axis", "-1, 0 or +1 from two keys, e.g. axis(\"A\", \"D\") for left / right."),
+    ("action_pressed", "True while an input action (Project Settings > Input: Jump, Attack, Sprint...) is pressed by any of its keys, mouse or gamepad buttons, e.g. action_pressed(\"Jump\"). Prefer actions over keys: rebinding and gamepads need no script change."),
+    ("action_just_pressed", "True on the frame an input action was pressed, e.g. action_just_pressed(\"Jump\")."),
+    ("action_just_released", "True on the frame an input action was let go."),
+    ("action_value", "A Button or Axis input action's value: 0..1 for a button (triggers are analog), -1..1 for an axis."),
+    ("action_vector", "A Vector2 input action's direction as vec3(x, y, 0), x right and y up, each -1..1, e.g. action_vector(\"Move\") from WASD, arrows or the left stick. \"Look\" gives the mouse movement in pixels (y up) or the right stick."),
     ("mouse_delta", "How far the mouse moved this frame in pixels, as vec3(x, y, 0) with y down; for mouse-look. Zero while the game doesn't have the input focus."),
     ("lock_cursor", "Lock and hide the cursor for mouse-look (true) or free it (false). In the editor the cursor is freed whenever the game loses the input focus (Escape)."),
     ("mouse_position", "The cursor in the game's window as vec3(x, y, 0), pixels from the top left (Bevy's convention; Unity's Input.mousePosition counts from the bottom), or () when it is outside. In the editor: the Game view, in the game's own pixels."),
@@ -336,6 +346,16 @@ impl ScriptHost {
             engine.register_fn("mouse_just_pressed", move |b: &str| {
                 lock(&c).mouse_just.iter().any(|m| m.eq_ignore_ascii_case(b))
             });
+            let c = ctx.clone();
+            engine.register_fn("action_pressed", move |a: &str| action(&lock(&c), a).map(|s| s.pressed));
+            let c = ctx.clone();
+            engine.register_fn("action_just_pressed", move |a: &str| action(&lock(&c), a).map(|s| s.just_pressed));
+            let c = ctx.clone();
+            engine.register_fn("action_just_released", move |a: &str| action(&lock(&c), a).map(|s| s.just_released));
+            let c = ctx.clone();
+            engine.register_fn("action_value", move |a: &str| action(&lock(&c), a).map(|s| s.value.x as f64));
+            let c = ctx.clone();
+            engine.register_fn("action_vector", move |a: &str| action(&lock(&c), a).map(|s| Vec3::new(s.value.x, s.value.y, 0.0)));
             let c = ctx.clone();
             engine.register_fn("axis", move |neg: &str, pos: &str| {
                 let g = lock(&c);
@@ -848,4 +868,13 @@ fn add_timer(ctx: &Shared, seconds: f64, f: &str, repeat: bool) {
     // A repeating timer needs a step, or it would never move past `now`.
     let every = repeat.then_some(seconds.max(0.001));
     g.timers.entry(id).or_default().push(ScriptTimer { function: f.to_string(), due: now + seconds, every });
+}
+
+/// An input action by name, or an error naming the project's actions.
+fn action<'a>(g: &'a Ctx, name: &str) -> Result<&'a editor_runtime::input_actions::ActionState, Box<EvalAltResult>> {
+    g.actions.iter().find(|a| a.name == name).ok_or_else(|| {
+        let names: Vec<&str> = g.actions.iter().map(|a| a.name.as_str()).collect();
+        let has = if names.is_empty() { "no actions".to_string() } else { names.join(", ") };
+        err(format!("no input action named '{name}'; Project Settings > Input has: {has}"))
+    })
 }

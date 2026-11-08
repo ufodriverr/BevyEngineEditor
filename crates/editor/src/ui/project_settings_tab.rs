@@ -32,6 +32,7 @@ const WINDOW_PRESETS: &[(u32, u32, &str)] = &[
 pub enum SettingsCategory {
     #[default]
     Player,
+    Input,
     Physics,
     Time,
     Audio,
@@ -39,12 +40,19 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 5] =
-        [SettingsCategory::Player, SettingsCategory::Physics, SettingsCategory::Time, SettingsCategory::Audio, SettingsCategory::Editor];
+    pub const ALL: [SettingsCategory; 6] = [
+        SettingsCategory::Player,
+        SettingsCategory::Input,
+        SettingsCategory::Physics,
+        SettingsCategory::Time,
+        SettingsCategory::Audio,
+        SettingsCategory::Editor,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             SettingsCategory::Player => "Player",
+            SettingsCategory::Input => "Input",
             SettingsCategory::Physics => "Physics",
             SettingsCategory::Time => "Time",
             SettingsCategory::Audio => "Audio",
@@ -55,6 +63,7 @@ impl SettingsCategory {
     fn about(self) -> &'static str {
         match self {
             SettingsCategory::Player => "The built game: its name, first scene and window.",
+            SettingsCategory::Input => "Named actions (Move, Jump…) and the keys, mouse and gamepad controls that drive them.",
             SettingsCategory::Physics => "The physics world (avian3d) in Play and in the built game.",
             SettingsCategory::Time => "How time runs while the game plays.",
             SettingsCategory::Audio => "Sound for the whole game.",
@@ -75,6 +84,7 @@ pub struct ProjectSettingsTab {
     /// The scenes to pick the startup scene from (listed when the tab opens).
     scenes: Option<Vec<String>>,
     new_dir: String,
+    input: super::input_settings::InputPage,
 }
 
 /// Show the tab (next to the Inspector, like Unity's), on `category` (None:
@@ -92,7 +102,7 @@ fn list_scenes(world: &World) -> Vec<String> {
 }
 
 /// A finished edit: a drag let go, a text field left (or Enter), a click.
-fn finished(r: &egui::Response) -> bool {
+pub(super) fn finished(r: &egui::Response) -> bool {
     r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus())
 }
 
@@ -128,7 +138,10 @@ pub fn project_settings_tab(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
                     ui.strong(st.category.label());
                     ui.weak(st.category.about());
                     ui.add_space(4.0);
-                    commit |= category_ui(ui, st, &mut shown);
+                    commit |= match st.category {
+                        SettingsCategory::Input => super::input_settings::input_ui(ui, world, &mut st.input, &mut shown.input),
+                        _ => category_ui(ui, st, &mut shown),
+                    };
                 })
                 .response;
             // The line between them (a Separator would take all the height it
@@ -260,6 +273,8 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             done |= finished(&ui.add(egui::Slider::new(&mut c.audio.volume, 0.0..=1.0).max_decimals(2)));
             ui.end_row();
         }
+        // Its own page (input_settings.rs).
+        SettingsCategory::Input => {}
         SettingsCategory::Editor => {
             ui.label("Source folders").on_hover_text(
                 "More code folders indexed with the project (Code tab, Code Map, Ctrl+K): absolute, or relative to the project folder",

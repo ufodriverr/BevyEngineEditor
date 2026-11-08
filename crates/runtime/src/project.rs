@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::input_actions::InputSettings;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct ProjectConfig {
@@ -31,6 +33,8 @@ pub struct ProjectConfig {
     pub physics: PhysicsSettings,
     pub time: TimeSettings,
     pub audio: AudioSettings,
+    /// Named input actions (Unity's Input System): see `input_actions`.
+    pub input: InputSettings,
 }
 
 /// Unity's Project Settings ▸ Physics.
@@ -81,17 +85,24 @@ impl Default for AudioSettings {
 
 /// The game-wide settings of `project.ron` that systems apply (inserted by the
 /// editor and the player): gravity (physics crate), fixed timestep and time
-/// scale ([`crate::play::apply_time_settings`]), volume (gameplay crate).
+/// scale ([`crate::play::apply_time_settings`]), volume (gameplay crate),
+/// input actions ([`crate::input_actions`]).
 #[derive(bevy::prelude::Resource, Clone, Debug, PartialEq, Default)]
 pub struct GameSettings {
     pub physics: PhysicsSettings,
     pub time: TimeSettings,
     pub audio: AudioSettings,
+    pub input: InputSettings,
 }
 
 impl From<&ProjectConfig> for GameSettings {
     fn from(config: &ProjectConfig) -> Self {
-        Self { physics: config.physics.clone(), time: config.time.clone(), audio: config.audio.clone() }
+        Self {
+            physics: config.physics.clone(),
+            time: config.time.clone(),
+            audio: config.audio.clone(),
+            input: config.input.clone(),
+        }
     }
 }
 
@@ -108,6 +119,7 @@ impl Default for ProjectConfig {
             physics: PhysicsSettings::default(),
             time: TimeSettings::default(),
             audio: AudioSettings::default(),
+            input: InputSettings::default(),
         }
     }
 }

@@ -203,6 +203,10 @@ pub fn run_scripts(world: &mut World) {
             let keys = world.resource::<ButtonInput<KeyCode>>();
             ctx.keys_down = keys.get_pressed().map(|k| format!("{k:?}")).collect();
             ctx.keys_just = keys.get_just_pressed().map(|k| format!("{k:?}")).collect();
+            ctx.actions = world
+                .get_resource::<editor_runtime::input_actions::InputActions>()
+                .map(|a| a.states().to_vec())
+                .unwrap_or_default();
             let mouse = world.resource::<ButtonInput<MouseButton>>();
             ctx.mouse_down = mouse.get_pressed().map(|b| format!("{b:?}")).collect();
             ctx.mouse_just = mouse.get_just_pressed().map(|b| format!("{b:?}")).collect();
