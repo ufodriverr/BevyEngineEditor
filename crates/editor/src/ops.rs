@@ -198,6 +198,8 @@ pub fn spawn_object(
     if let Some(p) = parent
         && world.get_entity(p).is_ok()
     {
+        // On a model object: under its glTF scene root, with its top nodes.
+        let p = editor_runtime::prefab_overrides::content_root(world, p);
         world.entity_mut(id).insert(ChildOf(p));
     }
     id
@@ -271,6 +273,22 @@ pub fn reparent(world: &mut World, e: Entity, new_parent: Option<Entity>, index:
     if world.get_entity(e).is_err() {
         return Err(format!("entity {e} does not exist"));
     }
+    // A part of a prefab instance or model stays where the file puts it (Unity
+    // doesn't move them either): moved, it would be saved twice.
+    if let Some((owner, _)) = editor_runtime::prefab_overrides::part_of(world, e) {
+        let (kind, way_out) = if world.get::<editor_runtime::Prefab>(owner).is_some() {
+            ("prefab instance", " (or unpack the instance)")
+        } else {
+            ("model", "")
+        };
+        return Err(format!(
+            "{} is part of the {kind} {}: its place comes from the file. Add a new object under it instead{way_out}.",
+            entity_label(world, e),
+            entity_label(world, owner)
+        ));
+    }
+    // Onto a model object: under its glTF scene root, where its top nodes are.
+    let new_parent = new_parent.map(|p| editor_runtime::prefab_overrides::content_root(world, p));
     if let Some(p) = new_parent {
         if world.get_entity(p).is_err() {
             return Err(format!("parent {p} does not exist"));
@@ -592,4 +610,127 @@ pub fn reflect_component<'w>(
     drop(registry);
     // SAFETY: `ptr` points to a component of type `type_id`, matching `from_ptr`.
     Some(unsafe { from_ptr.as_reflect(ptr) })
+}
+
+/// Unity's GameObject > Align With View and Move To View.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewAlign {
+    /// The Scene view camera's position and rotation (Ctrl+Shift+F).
+    AlignWithView,
+    /// The point the Scene view looks at (orbits around); the rotation stays
+    /// (Ctrl+Alt+F).
+    MoveToView,
+}
+
+/// The world pose an object gets: `view` is the Scene view camera, `pivot`
+/// the point it looks at, `current` the object's world transform (its scale
+/// stays).
+pub fn view_pose(how: ViewAlign, view: Transform, pivot: Vec3, current: Transform) -> Transform {
+    match how {
+        ViewAlign::AlignWithView => Transform { translation: view.translation, rotation: view.rotation, scale: current.scale },
+        ViewAlign::MoveToView => Transform { translation: pivot, ..current },
+    }
+}
+
+/// Place `entities` at the Scene view ([`ViewAlign`]); a child's local
+/// transform is worked out from its parent, and an object under another of
+/// them follows that one. In the 2D Scene view objects keep their depth (z).
+/// Returns how many were placed; the caller commits history.
+pub fn align_to_view(world: &mut World, entities: &[Entity], how: ViewAlign) -> usize {
+    let two_d = world.resource::<EditorState>().scene_2d;
+    let (view, pivot) = {
+        let mut q = world.query::<&EditorCamera>();
+        let Some(cam) = q.iter(world).next() else { return 0 };
+        (cam.scene_transform(two_d), if two_d { cam.view_2d.center.extend(0.0) } else { cam.pivot })
+    };
+    let mut placed = 0;
+    for &e in entities {
+        if world.get_entity(e).is_err() || world.get::<Transform>(e).is_none() {
+            continue;
+        }
+        if entities.iter().any(|&other| other != e && is_ancestor_or_self(world, other, e)) {
+            continue;
+        }
+        let current = compute_global_transform(world, e).compute_transform();
+        let mut target = view_pose(how, view, pivot, current);
+        if two_d {
+            target.translation.z = current.translation.z;
+        }
+        let local = match world.get::<ChildOf>(e).map(|c| c.parent()) {
+            Some(p) => GlobalTransform::from(target).reparented_to(&compute_global_transform(world, p)),
+            None => target,
+        };
+        if let Some(mut t) = world.get_mut::<Transform>(e) {
+            *t = local;
+            placed += 1;
+        }
+    }
+    placed
+}
+
+/// `editor.align_with_view`: Align With View (or Move To View) for the
+/// given objects, else the selected ones.
+pub fn m_align_with_view(world: &mut World, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    use crate::remote::{p, p_str, resolve_entity, vec3_json};
+    let how = match p_str(&params, "mode").as_deref() {
+        None | Some("align") => ViewAlign::AlignWithView,
+        Some("move") => ViewAlign::MoveToView,
+        Some(other) => return Err(format!("unknown mode '{other}' (align or move)")),
+    };
+    let entities: Vec<Entity> = match p(&params, "entities").and_then(|v| v.as_array()).cloned() {
+        Some(list) => list.iter().map(|v| resolve_entity(world, v)).collect::<Result<_, _>>()?,
+        None => world.resource::<Selection>().entities.clone(),
+    };
+    if entities.is_empty() {
+        return Err("nothing to place (pass 'entities' or select objects)".into());
+    }
+    let count = align_to_view(world, &entities, how);
+    let placed: Vec<serde_json::Value> = entities
+        .iter()
+        .filter(|e| world.get_entity(**e).is_ok())
+        .map(|&e| {
+            let t = compute_global_transform(world, e).compute_transform();
+            let (y, x, z) = t.rotation.to_euler(EulerRot::YXZ);
+            serde_json::json!({
+                "entity": e.to_bits(),
+                "name": entity_label(world, e),
+                "position": vec3_json(t.translation),
+                "rotation": vec3_json(Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())),
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "placed": count, "objects": placed }))
+}
+
+#[cfg(test)]
+mod view_align_tests {
+    use super::*;
+
+    #[test]
+    fn align_takes_the_views_pose_and_move_only_its_point() {
+        let view = Transform::from_xyz(1.0, 2.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let current = Transform::from_xyz(9.0, 9.0, 9.0).with_scale(Vec3::splat(2.0)).with_rotation(Quat::from_rotation_y(1.0));
+        let aligned = view_pose(ViewAlign::AlignWithView, view, Vec3::new(5.0, 0.0, 5.0), current);
+        assert_eq!(aligned.translation, view.translation);
+        assert_eq!(aligned.rotation, view.rotation);
+        assert_eq!(aligned.scale, Vec3::splat(2.0), "the scale stays");
+        let moved = view_pose(ViewAlign::MoveToView, view, Vec3::new(5.0, 0.0, 5.0), current);
+        assert_eq!(moved.translation, Vec3::new(5.0, 0.0, 5.0));
+        assert_eq!(moved.rotation, current.rotation, "the rotation stays");
+    }
+
+    #[test]
+    fn a_child_gets_the_world_pose_through_its_parent() {
+        let mut world = World::new();
+        world.insert_resource(EditorState::new(crate::state::EditorMode::Attached));
+        let mut cam = EditorCamera::default();
+        cam.look_from(Vec3::new(0.0, 5.0, 10.0), Vec3::ZERO);
+        world.spawn(cam.clone());
+        let parent = world.spawn(Transform::from_xyz(10.0, 0.0, 0.0).with_scale(Vec3::splat(2.0))).id();
+        let child = world.spawn((Transform::default(), ChildOf(parent))).id();
+        assert_eq!(align_to_view(&mut world, &[child], ViewAlign::AlignWithView), 1);
+        let got = compute_global_transform(&world, child).compute_transform();
+        assert!((got.translation - cam.position()).length() < 1e-3, "{got:?}");
+        assert!(got.rotation.angle_between(cam.rotation()) < 1e-3);
+    }
 }

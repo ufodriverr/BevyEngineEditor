@@ -119,6 +119,9 @@ fn queue(world: &mut World, frames: Vec<Frame>) -> Value {
     json!({ "queued_frames": queued, "pending_frames": s.pending() })
 }
 
+/// Frames `editor.ui_click` holds the button down by default, as a real click does.
+const CLICK_HOLD_FRAMES: usize = 2;
+
 pub fn m_ui_click(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let (at, target) = match p_str(&params, "target") {
         Some(query) => {
@@ -128,7 +131,8 @@ pub fn m_ui_click(world: &mut World, params: Option<Value>) -> Result<Value, Str
         }
         None => (point(world, &params, "x", "y").map_err(|e| format!("{e}, or give 'target' (a widget's text)"))?, None),
     };
-    let frames = synth::click(at, button(&params)?, p_bool(&params, "double").unwrap_or(false), &modifiers(&params)?);
+    let hold = params.as_ref().and_then(|p| p.get("hold")).and_then(Value::as_u64).map_or(CLICK_HOLD_FRAMES, |h| h.min(120) as usize);
+    let frames = synth::click(at, button(&params)?, p_bool(&params, "double").unwrap_or(false), hold, &modifiers(&params)?);
     let mut result = queue(world, frames);
     if let Some(w) = target {
         result["clicked"] = widget_json(&w);

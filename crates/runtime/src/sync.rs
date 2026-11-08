@@ -315,16 +315,21 @@ pub fn respawn_instances(world: &mut World) {
     // the old outer instance and then parent the inner one to an entity it
     // just despawned, which panics (bevy_world_serialization 0.19.1,
     // world_asset_spawner.rs:517).
+    // An object added to an instance (an instance itself, or holding one) was
+    // just parked on its instance by `detach_added` and survives the outer
+    // respawn: what it holds respawns on its own.
     let is_root = |world: &World, e: Entity| world.get::<WorldAssetRoot>(e).is_some() || world.get::<DynamicWorldRoot>(e).is_some();
+    let added = |world: &World, e: Entity| world.get::<crate::prefab_overrides::PrefabAttach>(e).is_some();
     let roots: Vec<Entity> = roots
         .into_iter()
         .filter(|&e| {
-            let mut parent = world.get::<ChildOf>(e).map(|c| c.parent());
-            while let Some(p) = parent {
+            let mut cur = e;
+            while !added(world, cur) {
+                let Some(p) = world.get::<ChildOf>(cur).map(|c| c.parent()) else { break };
                 if is_root(world, p) {
                     return false;
                 }
-                parent = world.get::<ChildOf>(p).map(|c| c.parent());
+                cur = p;
             }
             true
         })

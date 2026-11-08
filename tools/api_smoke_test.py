@@ -864,7 +864,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         x, y, w, h = call("info")["scene_view_rect"]
         # The sky at the top of the Scene view: nothing to pick, so the selection clears.
         r = call("ui_click", {"x": x + w * 0.5, "y": y + h * 0.04})
-        ok("ui_click", r["queued_frames"] == 2, f"{r}")
+        ok("ui_click", r["queued_frames"] == 4, f"press, held 2 frames, release: {r}")
         ok("ui_click", ui_idle() and wait_for(lambda: call("info")["selection"] == [], 5), "click on empty sky cleared the selection")
         ok("ui_click", "required" in call_err("ui_click", {"x": 10}), "missing y error")
         # By a widget's text: the Hierarchy row selects the object.
@@ -1068,6 +1068,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("joints", wait_for(lambda: call("info")["simulation"] == "Playing"), "playing")
             ok("joints", wait_for(lambda: any("joint broke" in e["message"] for e in call("logs", {"since": since})["entries"]), 5),
                "a weight breaks its weak joint (on_joint_break)")
+            # The break comes within a few frames of Play: give the hinge time to swing.
+            wait_for(lambda: abs(entity("SmokeHinge")["transform"]["rotation"][1]) > 5, 3)
             t = entity("SmokeHinge")["transform"]
             yaw = math.radians(t["rotation"][1])
             edge = [t["position"][0] - 0.5 * math.cos(yaw), t["position"][2] + 0.5 * math.sin(yaw)]
@@ -1486,6 +1488,50 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("open_scene", "not found" in call_err("open_scene", {"path": "scenes/_smoke/missing"}), "missing scene error")
     step("save_scene", save_open)
 
+    # --- a playing game's UI takes real (held) clicks in the Game view ----------------------
+    def game_ui_clicks():
+        # Session 4: a press held for frames, as a real click is, lost its
+        # release to the editor, so the UI demo's controls never fired.
+        call("open_scene", {"path": "scenes/ui_demo.scn.ron", "discard": True})
+        try:
+            call("set_view", {"view": "game"})
+            call("play")
+            wait_for(lambda: call("info")["simulation"] == "Playing")
+
+            def game_text(text):
+                try:
+                    return [w for w in call("ui_find", {"text": text})["widgets"] if w["role"] == "game_text" and w["text"] == text]
+                except Exception:
+                    return []
+
+            def logged(since, text):
+                return any(text in e["message"] for e in call("logs", {"since": since})["entries"])
+
+            def held_click(widget):
+                x, y = widget["center"]
+                call("ui_click", {"x": x, "y": y, "hold": 4})
+                return ui_idle()
+
+            ok("ui_click", wait_for(lambda: bool(game_text("Normal")), 5), "the demo's dropdown shows")
+            since = call("logs", {"limit": 1})["next_seq"]
+            held_click(game_text("Normal")[0])
+            ok("ui_click", wait_for(lambda: bool(game_text("Hard")), 5), "a held click opens the game's dropdown")
+            hard = game_text("Hard")
+            if hard:
+                held_click(hard[0])
+                ok("ui_click", wait_for(lambda: logged(since, "Difficulty: Hard"), 5), "picking an option reaches the script")
+            start = game_text("Start")
+            ok("ui_click", bool(start), "the Start button shows")
+            if start:
+                held_click(start[0])
+                ok("ui_click", wait_for(lambda: logged(since, "starts on Hard"), 5), "a held click on Start runs its On Click")
+        finally:
+            call("set_view", {"view": "scene"})
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            call("open_scene", {"path": scratch, "discard": True})
+    step("ui_click", game_ui_clicks)
+
     # --- panels, profiler, code navigation ------------------------------------------------
     def show_tab():
         for tab in ["profiler", "code", "code_map", "console", "assets"]:
@@ -1611,6 +1657,78 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
                 shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
     step("import_files", session3)
+
+    # --- Session 4: model parts, extract, texture settings, clip fields, Assets panel --------
+    def session4():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_s4")
+        moved_to = None
+        align = None
+        try:
+            fox, tex, ctrl = "_smoke_s4/Fox.glb", "_smoke_s4/checker.png", "_smoke_s4/fox.animator.ron"
+            srcs = [os.path.join(assets_dir, *p) for p in (("models", "Fox.glb"), ("textures", "checker.png"), ("animators", "fox.animator.ron"))]
+            r = call("import_files", {"paths": srcs, "folder": "_smoke_s4"})
+            ok("import_files", sorted(r["imported"]) == sorted([fox, tex, ctrl]), f"{r}")
+
+            # A model's parts (Unity's sub-assets), and copies that can be edited.
+            subs = call("model_sub_assets", {"path": fox})["sub_assets"]
+            kinds = {(s["kind"], s["name"]) for s in subs}
+            ok("model_sub_assets", ("Clip", "Walk") in kinds and {k for k, _ in kinds} >= {"Clip", "Material", "Mesh", "Skeleton"}, f"{sorted(kinds)}")
+            r = call("duplicate_sub_asset", {"model": fox, "kind": "Clip", "name": "Walk"})
+            ok("duplicate_sub_asset", r["file"] == "_smoke_s4/Walk.anim.glb" and r["clip_ref"] == "_smoke_s4/Walk.anim.glb#Walk" and os.path.isfile(os.path.join(d, "Walk.anim.glb")), f"{r}")
+            clips = [s["name"] for s in call("model_sub_assets", {"path": r["file"]})["sub_assets"] if s["kind"] == "Clip"]
+            ok("duplicate_sub_asset", clips == ["Walk"], f"the clip file holds that clip: {clips}")
+            r = call("extract_textures", {"path": fox})
+            ok("extract_textures", bool(r["textures"]) and all(os.path.isfile(os.path.join(assets_dir, t["file"])) for t in r["textures"]), f"{r}")
+            r = call("extract_materials", {"path": fox})
+            ok("extract_materials", bool(r["materials"]) and os.path.isfile(os.path.join(assets_dir, r["remap_file"]))
+               and all(os.path.isfile(os.path.join(assets_dir, m["file"])) for m in r["materials"]), f"{r}")
+            remap = call("model_sub_assets", {"path": fox})["remap"]
+            ok("model_sub_assets", bool(remap), f"the slots are remapped to the extracted files: {remap}")
+
+            # Texture Import Settings (Bevy's .meta file beside the image).
+            r = call("texture_settings", {"path": tex})
+            ok("texture_settings", r["settings_file"] is None and r["settings"]["filter_mode"] == "Trilinear", f"{ {k: r[k] for k in ('settings_file', 'settings')} }")
+            r = call("set_texture_settings", {"path": tex, "filter_mode": "Point", "max_size": 32})
+            ok("set_texture_settings", r["settings"]["filter_mode"] == "Point" and r["settings"]["max_size"] == 32
+               and os.path.isfile(os.path.join(d, "checker.png.meta")), f"{r['settings']}")
+            ok("set_texture_settings", "max_size" in call_err("set_texture_settings", {"path": tex, "max_size": 300}), "bad max size error")
+
+            # Clip fields: the picker's list, a state's Motion by reference.
+            r = call("clip_choices", {"controller": ctrl})
+            ok("clip_choices", any(ref.endswith("#Walk") for ref in r["references"]) and r["groups"], f"{r['references'][:6]}")
+            r = call("set_state_motion", {"path": ctrl, "state": "Run", "model": fox, "clip": "Run"})
+            ok("set_state_motion", r["motion"]["clip"] == fox + "#Run" and r["motion"]["warning"] is None, f"{r}")
+            with open(os.path.join(d, "fox.animator.ron"), encoding="utf-8") as f:
+                ok("set_state_motion", '"_smoke_s4/Fox.glb#Run"' in f.read(), "saved as a full reference")
+
+            # The Assets panel: multi-select, a model's parts as rows.
+            call("show_tab", {"tab": "assets"})
+            r = call("select_assets", {"paths": [fox, tex]})
+            ok("select_assets", r["selected"] == [fox, tex] and r["active"] == tex, f"{r}")
+            r = call("expand_model", {"path": fox, "expanded": True})
+            ok("expand_model", r["expanded"] is True and any(s["kind"] == "Clip" for s in r["sub_assets"]), f"{ {k: r[k] for k in ('path', 'expanded')} }")
+            part_rows = lambda: [row for row in call("assets_rows")["rows"] if row.get("sub_asset")]
+            ok("assets_rows", wait_for(lambda: bool(part_rows()), 5), "the model's parts are rows under it")
+            ok("select_assets", call("select_assets", {"paths": []})["selected"] == [], "[] deselects")
+
+            # GameObject > Align With View.
+            align = call("spawn", {"kind": "cube", "name": "SmokeAlign"})["id"]
+            cam = call("camera")
+            r = call("align_with_view", {"entities": [align]})
+            ok("align_with_view", r["placed"] == 1 and close(r["objects"][0]["position"], cam["position"], 1e-2), f"{r} vs camera {cam['position']}")
+        finally:
+            if align is not None:
+                call("delete", {"entity": align})
+            call("expand_model", {"path": "models/Fox.glb", "expanded": False})
+            call("inspect_asset", {"path": "models/Fox.glb"})
+            if os.path.isdir(d):
+                r = call("delete_asset", {"path": "_smoke_s4"})
+                moved_to = r["moved_to"]
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+            call("show_tab", {"tab": "scene"})
+    step("model_sub_assets", session4)
 
     def build():
         if args.skip_build:

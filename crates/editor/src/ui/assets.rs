@@ -8,14 +8,25 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 
 use super::EditorUiState;
+use super::inspector::InspectedAsset;
+use super::rename::RenameEnd;
+use crate::model_extract::{SubAsset, SubAssetKind};
 use crate::state::EditorState;
 
-/// Drag payload for files dragged out of the Assets panel.
+/// Drag payload for files dragged out of the Assets panel. Dragging one file
+/// of a multi-selection drags them all (Unity): a drop target that takes
+/// several reads the panel's selection ([`AssetBrowserState::selection`]).
 #[derive(Clone, Debug)]
 pub struct AssetPayload {
     /// Path relative to the assets folder, with forward slashes.
     pub relative: String,
 }
+
+/// Drag payload for a model's part (a clip, material, mesh, texture or its
+/// skeleton) dragged from under its model in the Assets panel, as Unity
+/// drags a model's clips out of the Project window: clip fields take it.
+#[derive(Clone, Debug)]
+pub struct SubAssetPayload(pub SubAsset);
 
 #[derive(Default)]
 pub struct AssetBrowserState {
@@ -57,6 +68,114 @@ pub struct AssetBrowserState {
     /// Where each folder was drawn this UI pass (tree and listing), for files
     /// dropped from the OS (`asset_import`): (rectangle in points, folder).
     drop_targets: Vec<(egui::Rect, PathBuf)>,
+    /// The files and folders picked in the listing (relative to assets/), in
+    /// the order they were picked: the last is the active one, the one the
+    /// Inspector shows (Unity's active object). Read it through
+    /// [`Self::selection`].
+    selected: Vec<String>,
+    /// Where a Shift+click range starts: the row last clicked without Shift.
+    range_anchor: Option<String>,
+    /// A model's part clicked in the listing (the Inspector shows its model).
+    selected_sub: Option<SubAsset>,
+    /// Models shown expanded in the listing (their parts as rows under
+    /// them, like Unity's Project window); not saved.
+    expanded_models: std::collections::HashSet<String>,
+    /// The parts of the expanded models (read once, until files change).
+    sub_assets: std::collections::HashMap<String, Vec<SubAsset>>,
+    /// Where the Rename row was drawn this UI pass (a press outside it keeps
+    /// the name: `ui::rename`).
+    pub(crate) rename_rect: Option<egui::Rect>,
+    pub new_scene_name: Option<String>,
+    /// The listing's rows as drawn this UI pass (`editor.assets_rows`).
+    drawn_rows: Vec<DrawnRow>,
+}
+
+/// A row of the listing as drawn (for `editor.assets_rows`).
+#[derive(Clone, Debug)]
+struct DrawnRow {
+    rect: egui::Rect,
+    /// The file or folder (for a part: its model), relative to assets/.
+    path: String,
+    is_dir: bool,
+    selected: bool,
+    /// A model: whether its parts are shown (None: not a model).
+    expanded: Option<bool>,
+    /// A model's open / close arrow.
+    arrow: Option<egui::Rect>,
+    /// A model's part.
+    sub: Option<SubAsset>,
+    /// Inside the panel's visible area (a click there reaches it).
+    visible: bool,
+}
+
+/// How a click picks rows (Unity's Project window).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickPick {
+    /// A plain click: that row alone.
+    Only,
+    /// Ctrl+click: add it, or take it out.
+    Toggle,
+    /// Shift+click: the rows from the range anchor to it, in listing order.
+    Range,
+}
+
+impl ClickPick {
+    pub fn from_modifiers(m: egui::Modifiers) -> Self {
+        if m.shift {
+            ClickPick::Range
+        } else if m.command || m.ctrl {
+            ClickPick::Toggle
+        } else {
+            ClickPick::Only
+        }
+    }
+}
+
+/// The selection after a click on `clicked` (`current`: the selection, the
+/// active one last; `order`: the listing's rows in order; `anchor`: where a
+/// Shift range starts). The clicked row ends up last (active), except when
+/// Ctrl+click takes it out.
+pub fn picked(current: &[String], order: &[String], anchor: Option<&str>, clicked: &str, pick: ClickPick) -> Vec<String> {
+    match pick {
+        ClickPick::Only => vec![clicked.to_string()],
+        ClickPick::Toggle => {
+            let mut rows: Vec<String> = current.iter().filter(|r| *r != clicked).cloned().collect();
+            if rows.len() == current.len() {
+                rows.push(clicked.to_string());
+            }
+            rows
+        }
+        ClickPick::Range => {
+            let at = |r: &str| order.iter().position(|o| o == r);
+            let (Some(a), Some(b)) = (anchor.and_then(at), at(clicked)) else { return vec![clicked.to_string()] };
+            let (lo, hi) = (a.min(b), a.max(b));
+            let mut rows: Vec<String> = order[lo..=hi].iter().filter(|r| *r != clicked).cloned().collect();
+            rows.push(clicked.to_string());
+            rows
+        }
+    }
+}
+
+/// `paths` without those inside another of them (a folder takes its files
+/// along when it moves or is deleted), each once.
+pub fn outermost(paths: &[String]) -> Vec<String> {
+    let inside = |p: &str, folder: &str| p.len() > folder.len() && p.starts_with(folder) && p.as_bytes()[folder.len()] == b'/';
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        if !out.contains(p) && !paths.iter().any(|q| inside(p, q)) {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+/// Where `from` goes when dropped on `folder` ("" = assets/ itself), or None
+/// when it is there already or would go into itself.
+pub fn move_target(from: &str, folder: &str) -> Option<String> {
+    let name = from.rsplit('/').next().unwrap_or(from);
+    let to = if folder.is_empty() { name.to_string() } else { format!("{folder}/{name}") };
+    let into_itself = folder == from || folder.starts_with(&format!("{from}/"));
+    (to != from && !into_itself).then_some(to)
 }
 
 impl AssetBrowserState {
@@ -65,6 +184,43 @@ impl AssetBrowserState {
         self.cache = None;
         self.tree = None;
         self.folders.clear();
+        self.sub_assets.clear();
+    }
+
+    /// What is selected in the panel: the files and folders picked (the
+    /// active one last) while the active one is still the file the Inspector
+    /// shows (`inspected`) or the selected folder; else just that one
+    /// (something else chose it: an import, a search, a ping). Empty while a
+    /// model's part is selected.
+    pub fn selection(&self, inspected: Option<&str>) -> Vec<String> {
+        if self.sub_selected(inspected).is_some() {
+            return Vec::new();
+        }
+        let Some(active) = inspected.or(self.selected_folder.as_deref()) else { return Vec::new() };
+        if self.selected.last().is_some_and(|last| last == active) { self.selected.clone() } else { vec![active.to_string()] }
+    }
+
+    /// The model part selected in the listing, while the Inspector shows its model.
+    pub fn sub_selected(&self, inspected: Option<&str>) -> Option<&SubAsset> {
+        self.selected_sub.as_ref().filter(|sub| self.selected.is_empty() && inspected == Some(sub.model.as_str()))
+    }
+
+    /// The Rename row is open.
+    pub(crate) fn rename_open(&self) -> bool {
+        self.rename_to.is_some()
+    }
+
+    /// The parts of model `model` (read once, until files change). An empty
+    /// list is not kept: the model may still be being read.
+    fn sub_assets_of(&mut self, world: &mut World, model: &str) -> Vec<SubAsset> {
+        if let Some(list) = self.sub_assets.get(model) {
+            return list.clone();
+        }
+        let list = crate::model_extract::sub_assets(world, model);
+        if !list.is_empty() {
+            self.sub_assets.insert(model.to_string(), list.clone());
+        }
+        list
     }
 
     /// Show folder `rel` (relative to assets/), its parents open in the tree.
@@ -92,6 +248,7 @@ impl AssetBrowserState {
     /// hidden panel has none).
     pub fn begin_ui_pass(&mut self) {
         self.drop_targets.clear();
+        self.drawn_rows.clear();
     }
 
     /// Folder `folder` (relative to assets/) was drawn at `rect`.
@@ -261,15 +418,32 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         s.assets.invalidate();
     }
     let create_script = prompt_row(ui, "New script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
-    let rename_label = format!("Rename {}:", s.assets.renaming.as_deref().unwrap_or(""));
-    if let Some((name, _)) = prompt_row(ui, &rename_label, &mut s.assets.rename_to, &[("Rename", "")])
+    let label = rename_label(s.assets.renaming.as_deref().unwrap_or(""));
+    let row = ui.scope(|ui| prompt_row(ui, &label, &mut s.assets.rename_to, &[("Rename", "")]));
+    if s.assets.rename_to.is_some() {
+        // A press outside the row keeps the name (`ui::rename`).
+        s.assets.rename_rect = Some(row.response.rect);
+    }
+    if let Some((name, _)) = row.inner
         && let Some(from) = s.assets.renaming.take()
     {
-        let to = match from.rsplit_once('/') {
-            Some((dir, _)) => format!("{dir}/{}", name.trim()),
-            None => name.trim().to_string(),
-        };
-        queue_move(s, from, to);
+        commit_rename(s, from, &name);
+    }
+    if s.assets.rename_to.is_none() {
+        // Cancel closed the row.
+        s.assets.renaming = None;
+    }
+    if let Some((name, _)) = prompt_row(ui, "New scene:", &mut s.assets.new_scene_name, &[("Create", "")]) {
+        let dir2 = dir.clone();
+        s.queue(move |w| {
+            if let Some(path) = crate::project_ops::new_scene_file(w, &dir2, &name)
+                && let Some(rel) = crate::project_ops::assets_relative(w, &path)
+            {
+                w.resource_mut::<crate::state::Selection>().clear();
+                w.resource_mut::<InspectedAsset>().0 = Some(rel);
+            }
+        });
+        s.assets.invalidate();
     }
     let create_material = prompt_row(ui, "New material:", &mut s.assets.new_material_name, &[("Create", "")]).map(|(n, _)| n);
     if let Some((name, _)) = prompt_row(ui, "New physics material:", &mut s.assets.new_physics_material_name, &[("Create", "")]) {
@@ -348,13 +522,29 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_tree_scroll").show(ui, |ui| {
                 folder_node(ui, world, s, &assets_root, PathBuf::new(), "Assets", 0);
             });
+            // A click on empty space deselects (Unity).
+            if background.clicked() {
+                deselect(world, s);
+            }
             background.context_menu(|ui| background_menu(ui, s, &dir));
         });
     }
-    // The listing's empty space: right-click for Create / Import (like Unity's Project window).
+    // The listing's empty space: a click deselects, right-click for Create /
+    // Import (like Unity's Project window).
     let files_rect = ui.available_rect_before_wrap();
     let background = ui.interact(files_rect, ui.id().with("assets_files_background"), egui::Sense::click());
+    if background.clicked() {
+        deselect(world, s);
+    }
     background.context_menu(|ui| background_menu(ui, s, &dir));
+    let inspected = world.resource::<InspectedAsset>().0.clone();
+    let selection = s.assets.selection(inspected.as_deref());
+    let sub_selected = s.assets.sub_selected(inspected.as_deref()).cloned();
+    let rel_of = |entry: &FileEntry| {
+        entry.path.strip_prefix(&assets_root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| entry.name.clone())
+    };
+    // The rows in listing order (a Shift+click range follows it).
+    let order: Vec<String> = entries.iter().map(rel_of).collect();
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_scroll").show(ui, |ui| {
         if !s.assets.current.as_os_str().is_empty() {
             let mut up = s.assets.current.clone();
@@ -376,42 +566,71 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         }
             for entry in entries {
-                let rel = entry
-                    .path
-                    .strip_prefix(&assets_root)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| entry.name.clone());
-                let inspected = if entry.is_dir {
-                    s.assets.selected_folder.as_deref() == Some(rel.as_str())
-                } else {
-                    world.resource::<super::inspector::InspectedAsset>().0.as_deref() == Some(rel.as_str())
-                };
+                let rel = rel_of(&entry);
+                let selected = selection.contains(&rel);
+                // A model shows its parts (clips, materials...) under it in the list (Unity).
+                let model = !entry.is_dir && is_model(&entry.name);
+                let expanded = model && s.assets.expanded_models.contains(&rel);
+                let mut arrow = None;
                 let resp = if grid {
-                    asset_tile(ui, world, &entry, &rel, inspected, tile)
+                    asset_tile(ui, world, &entry, &rel, selected, tile)
                 } else {
                     let shown = if searching { rel.as_str() } else { entry.name.as_str() };
                     let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), shown);
-                    ui.add(egui::Button::selectable(inspected, label).sense(egui::Sense::click_and_drag()))
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if model {
+                            let r = ui
+                                .add(egui::Button::new(if expanded { "⏷" } else { "⏵" }).frame(false).min_size(egui::vec2(14.0, 0.0)))
+                                .on_hover_text(if expanded {
+                                    "Hide the model's parts"
+                                } else {
+                                    "Show the model's parts: materials, meshes, its skeleton and clips"
+                                });
+                            if r.clicked() {
+                                set_expanded(s, &rel, !expanded);
+                            }
+                            arrow = Some(r.rect);
+                        } else {
+                            ui.add_space(16.0);
+                        }
+                        ui.add(egui::Button::selectable(selected, label).sense(egui::Sense::click_and_drag()))
+                    })
+                    .inner
                 };
-                // Click a file: show it in the Inspector (like Unity's Project window).
-                if resp.clicked() && !entry.is_dir {
-                    world.resource_mut::<crate::state::Selection>().clear();
-                    world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.clone());
-                    s.assets.selected_folder = None;
-                } else if resp.clicked() {
-                    select_folder(world, s, Some(rel.clone()));
+                // Click: show it in the Inspector (like Unity's Project window);
+                // Ctrl+click adds or takes out, Shift+click picks a range.
+                if resp.clicked() {
+                    let pick = ui.input(|i| ClickPick::from_modifiers(i.modifiers));
+                    let rows = picked(&selection, &order, s.assets.range_anchor.as_deref(), &rel, pick);
+                    if pick != ClickPick::Range {
+                        s.assets.range_anchor = Some(rel.clone());
+                    }
+                    select_rows(world, s, rows, &assets_root);
                 }
+                s.assets.drawn_rows.push(DrawnRow {
+                    rect: resp.rect,
+                    path: rel.clone(),
+                    is_dir: entry.is_dir,
+                    selected,
+                    expanded: model.then_some(expanded),
+                    arrow,
+                    sub: None,
+                    visible: ui.is_rect_visible(resp.rect),
+                });
                 let resp = match (entry.is_dir, grid) {
                     (true, false) => resp,
                     (true, true) => resp.on_hover_text(&entry.name),
                     (false, _) => resp.on_hover_text(format!("{rel}\n{} KB", entry.size / 1024 + 1)),
                 };
-                // Drop a file on a folder: move it there (references follow).
+                // Drop a file on a folder: move it there (references follow);
+                // one of several selected files: all of them.
                 if entry.is_dir {
                     s.assets.add_drop_target(ui, resp.rect, PathBuf::from(&rel));
-                    if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
-                        let name = p.relative.rsplit('/').next().unwrap_or(&p.relative).to_string();
-                        queue_move(s, p.relative.clone(), format!("{rel}/{name}"));
+                    if egui::DragAndDrop::has_payload_of_type::<AssetPayload>(ui.ctx())
+                        && let Some(p) = resp.dnd_release_payload::<AssetPayload>()
+                    {
+                        drop_on_folder(s, &p.relative, &rel, &selection);
                     } else if resp.dnd_hover_payload::<AssetPayload>().is_some() {
                         drop_highlight(ui, resp.rect);
                     }
@@ -508,8 +727,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         ui.close();
                     }
                     ui.separator();
-                    rename_delete_items(ui, world, s, &rel, &entry.name);
+                    rename_delete_items(ui, world, s, &rel, &entry.name, &selection);
                 });
+                if expanded && !grid {
+                    sub_asset_rows(ui, world, s, &rel, sub_selected.as_ref());
+                }
             }
         });
     });
@@ -537,14 +759,274 @@ const TWO_COLUMNS_MIN: f32 = 420.0;
 
 /// Move a file or folder (after the UI pass) and say what was updated.
 fn queue_move(s: &mut EditorUiState, from: String, to: String) {
+    queue_moves(s, vec![(from, to)]);
+}
+
+/// Move files and folders (after the UI pass): one status line says what
+/// moved and what was updated.
+fn queue_moves(s: &mut EditorUiState, moves: Vec<(String, String)>) {
+    if moves.is_empty() {
+        return;
+    }
     s.queue(move |w| {
-        let msg = match crate::asset_ops::move_asset(w, &from, &to) {
-            Ok(m) => crate::asset_ops::summary(&from, &to, &m),
-            Err(e) => e,
+        let mut done = Vec::new();
+        let mut errors = Vec::new();
+        for (from, to) in &moves {
+            match crate::asset_ops::move_asset(w, from, to) {
+                Ok(m) => done.push(crate::asset_ops::summary(from, to, &m)),
+                Err(e) => errors.push(e),
+            }
+        }
+        let msg = if moves.len() == 1 {
+            done.into_iter().chain(errors).next().unwrap_or_default()
+        } else {
+            let failed = errors.first().map(|e| format!("; {} failed: {e}", errors.len())).unwrap_or_default();
+            format!("Moved {} of {} items{failed}", done.len(), moves.len())
         };
         crate::state::set_status(w, msg);
     });
     s.assets.invalidate();
+}
+
+/// A file dragged from the panel was dropped on folder `folder`: it moves
+/// there; when it is one of several selected, they all do (Unity).
+fn drop_on_folder(s: &mut EditorUiState, dragged: &str, folder: &str, selection: &[String]) {
+    let group = if selection.len() > 1 && selection.iter().any(|r| r == dragged) { outermost(selection) } else { vec![dragged.to_string()] };
+    let moves = group.into_iter().filter_map(|from| move_target(&from, folder).map(|to| (from, to))).collect();
+    queue_moves(s, moves);
+}
+
+/// The Rename row's label for `rel` (also its name field's id).
+fn rename_label(rel: &str) -> String {
+    format!("Rename {rel}:")
+}
+
+/// Rename `from` (relative to assets/) to `name` in its folder, unless the
+/// name is empty or the same.
+fn commit_rename(s: &mut EditorUiState, from: String, name: &str) {
+    let name = name.trim();
+    let old = from.rsplit('/').next().unwrap_or(&from);
+    if name.is_empty() || name == old {
+        return;
+    }
+    let to = match from.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{name}"),
+        None => name.to_string(),
+    };
+    queue_move(s, from, to);
+}
+
+/// End the Rename row (`ui::rename`: a press outside it keeps the typed
+/// name, Escape the old one).
+pub(crate) fn end_rename(ctx: &egui::Context, s: &mut EditorUiState, end: RenameEnd) {
+    let (from, name) = (s.assets.renaming.take(), s.assets.rename_to.take());
+    if let Some(from) = &from {
+        // The next Rename row of this file selects its name again.
+        ctx.data_mut(|d| d.remove::<bool>(prompt_id(&rename_label(from))));
+    }
+    if let (RenameEnd::Keep, Some(from), Some(name)) = (end, from, name) {
+        commit_rename(s, from, &name);
+    }
+}
+
+/// Pick these rows (files and folders relative to assets/, the active one
+/// last): the Inspector shows the active file (a folder: nothing), like Unity.
+fn select_rows(world: &mut World, s: &mut EditorUiState, rows: Vec<String>, root: &Path) {
+    s.assets.selected_sub = None;
+    match rows.last() {
+        None => {
+            s.assets.selected_folder = None;
+            world.resource_mut::<InspectedAsset>().0 = None;
+        }
+        Some(active) if root.join(active).is_dir() => {
+            s.assets.selected_folder = Some(active.clone());
+            world.resource_mut::<InspectedAsset>().0 = None;
+        }
+        Some(active) => {
+            world.resource_mut::<crate::state::Selection>().clear();
+            world.resource_mut::<InspectedAsset>().0 = Some(active.clone());
+            s.assets.selected_folder = None;
+        }
+    }
+    s.assets.selected = rows;
+}
+
+/// A click on the panel's empty space: nothing selected in it (Unity).
+fn deselect(world: &mut World, s: &mut EditorUiState) {
+    s.assets.range_anchor = None;
+    s.assets.selected_sub = None;
+    s.assets.selected.clear();
+    s.assets.selected_folder = None;
+    world.resource_mut::<InspectedAsset>().0 = None;
+}
+
+/// Show or hide model `model`'s parts under it.
+fn set_expanded(s: &mut EditorUiState, model: &str, open: bool) {
+    if open {
+        s.assets.expanded_models.insert(model.to_string());
+    } else {
+        s.assets.expanded_models.remove(model);
+    }
+}
+
+/// The icon of a model's part (icons the panel already uses).
+pub fn sub_asset_icon(kind: SubAssetKind) -> &'static str {
+    match kind {
+        SubAssetKind::Clip => "▶",
+        SubAssetKind::Material => "🎨",
+        SubAssetKind::Mesh => "◼",
+        SubAssetKind::Texture => "🖼",
+        SubAssetKind::Skeleton => "○",
+    }
+}
+
+/// "clip", "material"... for messages.
+pub fn sub_asset_kind_name(kind: SubAssetKind) -> &'static str {
+    match kind {
+        SubAssetKind::Clip => "clip",
+        SubAssetKind::Material => "material",
+        SubAssetKind::Mesh => "mesh",
+        SubAssetKind::Texture => "texture",
+        SubAssetKind::Skeleton => "skeleton",
+    }
+}
+
+/// The rows of an expanded model's parts, under its row: click shows the
+/// model in the Inspector, drag takes the part (a clip onto a clip field),
+/// Ctrl+D / right-click > Duplicate (make editable) copies it into a file.
+fn sub_asset_rows(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, model: &str, selected: Option<&SubAsset>) {
+    let subs = s.assets.sub_assets_of(world, model);
+    if subs.is_empty() {
+        ui.horizontal(|ui| {
+            ui.add_space(34.0);
+            ui.weak("No parts yet (the model is still being read, or it has none)");
+        });
+        // Nothing tells the panel when a model has been read: look again shortly.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+        return;
+    }
+    for sub in subs {
+        let is_selected = selected == Some(&sub);
+        let resp = ui
+            .horizontal(|ui| {
+                ui.add_space(34.0);
+                let label = format!("{} {}", sub_asset_icon(sub.kind), sub.name);
+                ui.add(egui::Button::selectable(is_selected, label).sense(egui::Sense::click_and_drag()))
+            })
+            .inner;
+        if resp.clicked() {
+            world.resource_mut::<crate::state::Selection>().clear();
+            world.resource_mut::<InspectedAsset>().0 = Some(sub.model.clone());
+            s.assets.selected_folder = None;
+            s.assets.selected.clear();
+            s.assets.selected_sub = Some(sub.clone());
+        }
+        resp.dnd_set_drag_payload(SubAssetPayload(sub.clone()));
+        s.assets.drawn_rows.push(DrawnRow {
+            rect: resp.rect,
+            path: sub.model.clone(),
+            is_dir: false,
+            selected: is_selected,
+            expanded: None,
+            arrow: None,
+            sub: Some(sub.clone()),
+            visible: ui.is_rect_visible(resp.rect),
+        });
+        let kind = sub_asset_kind_name(sub.kind);
+        let resp = resp.on_hover_text(format!(
+            "The {kind} '{}' of {}: part of the model, read-only.\nDrag it onto a field, or Duplicate (make editable) for a file of its own.",
+            sub.name, sub.model
+        ));
+        resp.context_menu(|ui| {
+            let mut button = egui::Button::new("Duplicate (make editable)");
+            if let Some(k) = super::commands::key_text(ui.ctx(), super::commands::Cmd::Duplicate) {
+                button = button.shortcut_text(k);
+            }
+            if ui.add(button).on_hover_text("Copy it into a file of its own next to the model, to edit and reuse").clicked() {
+                let sub2 = sub.clone();
+                s.queue(move |w| {
+                    let _ = duplicate_sub_asset(w, &sub2);
+                });
+                ui.close();
+            }
+            if let Some(reference) = sub.clip_ref()
+                && ui.button("Copy clip reference").on_hover_text(format!("{reference}: what clip fields store")).clicked()
+            {
+                ui.ctx().copy_text(reference);
+                ui.close();
+            }
+        });
+    }
+}
+
+/// Copy a model's part into a file of its own (`model_extract::duplicate`),
+/// select the new file and say so. Returns its path relative to assets/.
+pub(crate) fn duplicate_sub_asset(world: &mut World, sub: &SubAsset) -> Result<String, String> {
+    let kind = sub_asset_kind_name(sub.kind);
+    match crate::model_extract::duplicate(world, sub) {
+        Ok(rel) => {
+            if let Some(mut ui) = world.get_resource_mut::<EditorUiState>() {
+                ui.assets.invalidate();
+            }
+            super::request(world, super::UiRequest::ShowAsset(rel.clone()));
+            crate::state::set_status(world, format!("Duplicated the {kind} '{}' of {} as {rel}: this copy can be edited", sub.name, sub.model));
+            Ok(rel)
+        }
+        Err(e) => {
+            crate::state::set_status(world, format!("Could not duplicate the {kind} '{}': {e}", sub.name));
+            Err(e)
+        }
+    }
+}
+
+/// Ctrl+D with the Assets panel last clicked: duplicate the selected model
+/// part. False when none is selected (Ctrl+D then duplicates objects).
+pub(crate) fn duplicate_selected(world: &mut World, s: &mut EditorUiState) -> bool {
+    let inspected = world.resource::<InspectedAsset>().0.clone();
+    let Some(sub) = s.assets.sub_selected(inspected.as_deref()).cloned() else { return false };
+    s.queue(move |w| {
+        let _ = duplicate_sub_asset(w, &sub);
+    });
+    true
+}
+
+/// Delete with the Assets panel last clicked: ask to delete what is selected
+/// there (one confirmation for all). False when nothing is.
+pub(crate) fn delete_selected(world: &mut World, s: &mut EditorUiState) -> bool {
+    let inspected = world.resource::<InspectedAsset>().0.clone();
+    let selection = outermost(&s.assets.selection(inspected.as_deref()));
+    if selection.is_empty() {
+        return false;
+    }
+    open_delete_dialog(world, s, selection);
+    true
+}
+
+/// The Delete dialog for `rels` (relative to assets/), with what uses them.
+fn open_delete_dialog(world: &mut World, s: &mut EditorUiState, rels: Vec<String>) {
+    let mut used_by: Vec<String> = Vec::new();
+    let mut named_in: Vec<String> = Vec::new();
+    for rel in &rels {
+        match crate::asset_ops::uses(world, rel) {
+            Ok(u) => {
+                for x in u.data {
+                    if !used_by.contains(&x) && !rels.contains(&x) {
+                        used_by.push(x);
+                    }
+                }
+                for x in u.code {
+                    if !named_in.contains(&x) {
+                        named_in.push(x);
+                    }
+                }
+            }
+            Err(e) => {
+                crate::state::set_status(world, e);
+                return;
+            }
+        }
+    }
+    s.dialog = super::Dialog::DeleteAsset { rels, used_by, named_in };
 }
 
 /// A folder that takes the file being dragged over it.
@@ -580,10 +1062,13 @@ fn folder_node(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, root
             s.assets.show_folder(rel.clone());
             select_folder(world, s, (!is_root).then(|| folder.clone()));
         }
-        // Drop a file on a folder: move it there (references follow).
-        if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
-            let file = p.relative.rsplit('/').next().unwrap_or(&p.relative).to_string();
-            queue_move(s, p.relative.clone(), if is_root { file } else { format!("{folder}/{file}") });
+        // Drop a file on a folder: move it there (references follow); one of
+        // several selected files: all of them.
+        if egui::DragAndDrop::has_payload_of_type::<AssetPayload>(ui.ctx())
+            && let Some(p) = resp.dnd_release_payload::<AssetPayload>()
+        {
+            let selection = s.assets.selection(world.resource::<InspectedAsset>().0.as_deref());
+            drop_on_folder(s, &p.relative, &folder, &selection);
         } else if resp.dnd_hover_payload::<AssetPayload>().is_some() {
             drop_highlight(ui, resp.rect);
         }
@@ -603,7 +1088,8 @@ fn folder_node(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, root
             }
             if !is_root {
                 ui.separator();
-                rename_delete_items(ui, world, s, &folder, name);
+                let selection = s.assets.selection(world.resource::<InspectedAsset>().0.as_deref());
+                rename_delete_items(ui, world, s, &folder, name, &selection);
             }
         });
     });
@@ -618,8 +1104,10 @@ fn folder_node(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, root
 /// renames it; None for the assets folder itself). The Inspector lets go of
 /// the file it showed.
 fn select_folder(world: &mut World, s: &mut EditorUiState, folder: Option<String>) {
+    s.assets.selected = folder.iter().cloned().collect();
+    s.assets.selected_sub = None;
     s.assets.selected_folder = folder;
-    world.resource_mut::<super::inspector::InspectedAsset>().0 = None;
+    world.resource_mut::<InspectedAsset>().0 = None;
 }
 
 /// Right-click on empty space (the listing or the tree): for the shown folder `dir`.
@@ -661,16 +1149,17 @@ fn folder_actions(ui: &mut egui::Ui, s: &mut EditorUiState, folder: &str) {
 }
 
 /// Rename… and Delete… for a file or folder (`rel` relative to assets/).
-fn rename_delete_items(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, name: &str) {
+/// When it is one of several selected (`selection`), Delete… deletes them
+/// all after one confirmation (Unity).
+fn rename_delete_items(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, name: &str, selection: &[String]) {
     if ui.button("Rename…").on_hover_text("Scenes, prefabs and materials that use it are updated").clicked() {
         start_rename(s, rel, name);
         ui.close();
     }
-    if ui.button("Delete…").clicked() {
-        match crate::asset_ops::uses(world, rel) {
-            Ok(u) => s.dialog = super::Dialog::DeleteAsset { rel: rel.to_string(), used_by: u.data, named_in: u.code },
-            Err(e) => crate::state::set_status(world, e),
-        }
+    let group = if selection.len() > 1 && selection.iter().any(|r| r == rel) { outermost(selection) } else { vec![rel.to_string()] };
+    let label = if group.len() > 1 { format!("Delete {} items…", group.len()) } else { "Delete…".to_string() };
+    if ui.button(label).clicked() {
+        open_delete_dialog(world, s, group);
         ui.close();
     }
 }
@@ -686,7 +1175,7 @@ fn start_rename(s: &mut EditorUiState, rel: &str, name: &str) {
 /// Rename…; scenes, prefabs and materials that use it are updated).
 pub(crate) fn start_rename_selected(world: &mut World, s: &mut EditorUiState) {
     let Some(root) = world.resource::<EditorState>().mode.assets_dir() else { return };
-    let file = world.resource::<super::inspector::InspectedAsset>().0.clone();
+    let file = world.resource::<InspectedAsset>().0.clone();
     let target = file.or_else(|| s.assets.selected_folder.clone()).filter(|rel| !rel.is_empty() && root.join(rel).exists());
     let Some(rel) = target else { return };
     let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
@@ -705,6 +1194,9 @@ pub(crate) fn reveal(world: &mut World, s: &mut EditorUiState, rel: &str) {
         select_folder(world, s, Some(rel.to_string()));
     } else {
         s.assets.selected_folder = None;
+        s.assets.selected_sub = None;
+        s.assets.selected = vec![rel.to_string()];
+        s.assets.range_anchor = Some(rel.to_string());
         world.resource_mut::<crate::state::Selection>().clear();
         world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.to_string());
     }
@@ -942,6 +1434,14 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         ui.close();
     }
     ui.separator();
+    if ui
+        .button("🎬 Scene")
+        .on_hover_text("A new scene file with a sun, a camera, the environment and a ground, like File > New Scene; double-click it to open it")
+        .clicked()
+    {
+        s.assets.new_scene_name = Some("new_scene".into());
+        ui.close();
+    }
     if ui.button("📜 Script").on_hover_text("A commented .rhai template; drag it onto an object").clicked() {
         s.assets.new_script_name = Some("new_script".into());
         ui.close();
@@ -968,9 +1468,35 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
     }
 }
 
+/// The project's file types whose extension has two parts.
+const COMPOUND_EXTENSIONS: &[&str] =
+    &[".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
+
+/// Characters of a file name before its extension (all of it when it has
+/// none): "wolf.animator.ron" -> 4, "idle 1.anim.glb" -> 6, "v1.2.png" -> 4.
+pub(crate) fn name_part_len(name: &str) -> usize {
+    let compound = COMPOUND_EXTENSIONS.iter().find_map(|ext| {
+        let cut = name.len().checked_sub(ext.len()).filter(|&c| c > 0)?;
+        name.get(cut..).is_some_and(|tail| tail.eq_ignore_ascii_case(ext)).then(|| &name[..cut])
+    });
+    let stem = match compound {
+        Some(stem) => stem,
+        None => match name.rfind('.') {
+            Some(dot) if dot > 0 => &name[..dot],
+            _ => name,
+        },
+    };
+    stem.chars().count()
+}
+
+/// The name field of the row labelled `label` (it keeps whether the row just opened under this id).
+fn prompt_id(label: &str) -> egui::Id {
+    egui::Id::new(("assets_name_prompt", label))
+}
+
 fn prompt_row(ui: &mut egui::Ui, label: &str, slot: &mut Option<String>, creates: &[(&str, &str)]) -> Option<(String, usize)> {
     let name = slot.as_mut()?;
-    let id = egui::Id::new(("assets_name_prompt", label));
+    let id = prompt_id(label);
     let mut choice: Option<Option<usize>> = None;
     ui.horizontal(|ui| {
         ui.label(label);
@@ -978,7 +1504,8 @@ fn prompt_row(ui: &mut egui::Ui, label: &str, slot: &mut Option<String>, creates
         let opened = ui.data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(id), true));
         if opened {
             field.response.request_focus();
-            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()));
+            // Like Unity: the name is selected, not its extension, so typing keeps the file's type.
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name_part_len(name)));
             field.state.cursor.set_char_range(Some(all));
             field.state.store(ui.ctx(), id);
         }
@@ -1002,4 +1529,198 @@ fn prompt_row(ui: &mut egui::Ui, label: &str, slot: &mut Option<String>, creates
     ui.data_mut(|d| d.remove::<bool>(id));
     let name = slot.take()?;
     choice.map(|i| (name, i))
+}
+
+// --- Remote API ------------------------------------------------------------
+
+fn clean_rel(v: &str) -> String {
+    v.trim().trim_start_matches("assets/").replace('\\', "/").trim_end_matches('/').to_string()
+}
+
+fn sub_asset_json(sub: &SubAsset) -> serde_json::Value {
+    serde_json::json!({
+        "model": sub.model,
+        // As editor.model_sub_assets names kinds ("Clip", "Material" ...).
+        "kind": sub.kind.label(),
+        "name": sub.name,
+        "clip_ref": sub.clip_ref(),
+    })
+}
+
+/// What the Assets panel has selected, for the API.
+fn selection_json(world: &World) -> serde_json::Value {
+    let inspected = world.resource::<InspectedAsset>().0.clone();
+    let s = world.resource::<EditorUiState>();
+    let selection = s.assets.selection(inspected.as_deref());
+    serde_json::json!({
+        "selected": selection,
+        "active": selection.last(),
+        "sub_asset": s.assets.sub_selected(inspected.as_deref()).map(sub_asset_json),
+    })
+}
+
+/// `editor.select_assets`: select files and folders in the Assets panel (the
+/// last one active, shown in the Inspector), as clicks with Ctrl would.
+pub fn m_select_assets(world: &mut World, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let root = world.resource::<EditorState>().mode.assets_dir().ok_or("no project is open")?;
+    if let Some(list) = crate::remote::p(&params, "paths") {
+        let list = list.as_array().ok_or("'paths' must be an array of paths relative to assets/")?;
+        let mut rows: Vec<String> = Vec::new();
+        for v in list {
+            let rel = clean_rel(v.as_str().ok_or("'paths' must hold strings")?);
+            if rel.is_empty() || rel.split('/').any(|c| c == "..") || !root.join(&rel).exists() {
+                return Err(format!("'{rel}' is not a file or folder under assets/ (see editor.list_assets)"));
+            }
+            if !rows.contains(&rel) {
+                rows.push(rel);
+            }
+        }
+        world.resource_scope::<EditorUiState, _>(|world, mut s| {
+            s.assets.range_anchor = rows.last().cloned();
+            select_rows(world, &mut s, rows, &root);
+            // Delete / F2 / Ctrl+D act on the Assets panel now, as after a click there.
+            s.key_focus = super::EditorTab::Assets;
+            s.open_tab(super::EditorTab::Assets);
+        });
+    }
+    Ok(selection_json(world))
+}
+
+/// `editor.assets_rows`: the Assets panel's listing as last drawn.
+pub fn m_assets_rows(world: &mut World, _params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let s = world.resource::<EditorUiState>();
+    let ppp = s.pixels_per_point;
+    let rect = |r: egui::Rect| serde_json::json!([r.min.x * ppp, r.min.y * ppp, r.width() * ppp, r.height() * ppp]);
+    let rows: Vec<serde_json::Value> = s
+        .assets
+        .drawn_rows
+        .iter()
+        .map(|r| {
+            let kind = match (&r.sub, r.is_dir, r.expanded) {
+                (Some(_), _, _) => "sub_asset",
+                (None, true, _) => "folder",
+                (None, false, Some(_)) => "model",
+                (None, false, None) => "file",
+            };
+            serde_json::json!({
+                "kind": kind,
+                "path": r.path,
+                "selected": r.selected,
+                "expanded": r.expanded,
+                "rect": rect(r.rect),
+                "arrow_rect": r.arrow.map(rect),
+                "sub_asset": r.sub.as_ref().map(sub_asset_json),
+                "visible": r.visible,
+            })
+        })
+        .collect();
+    let folder = s.assets.current.to_string_lossy().replace('\\', "/");
+    let grid = s.assets.grid;
+    let mut out = selection_json(world);
+    out["folder"] = serde_json::json!(folder);
+    out["grid"] = serde_json::json!(grid);
+    out["rows"] = serde_json::json!(rows);
+    Ok(out)
+}
+
+/// `editor.expand_model`: show (or hide) a model's parts under its row.
+pub fn m_expand_model(world: &mut World, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let root = world.resource::<EditorState>().mode.assets_dir().ok_or("no project is open")?;
+    let rel = clean_rel(&crate::remote::p_str(&params, "path").ok_or("missing 'path' (a model relative to assets/)")?);
+    if !is_model(&rel) || !root.join(&rel).is_file() {
+        return Err(format!("'{rel}' is not a model file under assets/"));
+    }
+    let open = crate::remote::p_bool(&params, "expanded").unwrap_or(true);
+    {
+        let mut s = world.resource_mut::<EditorUiState>();
+        set_expanded(&mut s, &rel, open);
+        if open {
+            // Show the model's folder, where its row is.
+            s.assets.search.clear();
+            s.assets.show_folder(Path::new(&rel).parent().map(Path::to_path_buf).unwrap_or_default());
+        }
+        s.open_tab(super::EditorTab::Assets);
+    }
+    let parts: Vec<serde_json::Value> = crate::model_extract::sub_assets(world, &rel).iter().map(sub_asset_json).collect();
+    let grid = world.resource::<EditorUiState>().assets.grid;
+    Ok(serde_json::json!({ "path": rel, "expanded": open, "sub_assets": parts, "list_view": !grid }))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn rename_selects_the_name_not_the_extension() {
+        assert_eq!(name_part_len("wolf.animator.ron"), 4);
+        assert_eq!(name_part_len("idle 1.anim.glb"), 6);
+        assert_eq!(name_part_len("v1.2.png"), 4);
+        assert_eq!(name_part_len("new_animator"), 12);
+        assert_eq!(name_part_len(".gitignore"), 10);
+        assert_eq!(name_part_len("Wolf.FBX"), 4);
+    }
+
+    #[test]
+    fn clicks_pick_like_unitys_project_window() {
+        let order = v(&["a", "b", "c", "d", "e"]);
+        // A plain click: that one.
+        assert_eq!(picked(&v(&["a", "b"]), &order, Some("a"), "c", ClickPick::Only), v(&["c"]));
+        // Ctrl+click adds (active last) and takes out.
+        assert_eq!(picked(&v(&["a"]), &order, Some("a"), "c", ClickPick::Toggle), v(&["a", "c"]));
+        assert_eq!(picked(&v(&["a", "c"]), &order, Some("c"), "a", ClickPick::Toggle), v(&["c"]));
+        // Shift+click: the range from the anchor, in listing order, the clicked one active.
+        assert_eq!(picked(&v(&["b"]), &order, Some("b"), "d", ClickPick::Range), v(&["b", "c", "d"]));
+        assert_eq!(picked(&v(&["d"]), &order, Some("d"), "b", ClickPick::Range), v(&["c", "d", "b"]));
+        // No anchor in this listing: just the clicked one.
+        assert_eq!(picked(&[], &order, Some("zzz"), "b", ClickPick::Range), v(&["b"]));
+    }
+
+    #[test]
+    fn modifiers_pick() {
+        assert_eq!(ClickPick::from_modifiers(egui::Modifiers::NONE), ClickPick::Only);
+        assert_eq!(ClickPick::from_modifiers(egui::Modifiers::CTRL), ClickPick::Toggle);
+        assert_eq!(ClickPick::from_modifiers(egui::Modifiers::SHIFT), ClickPick::Range);
+    }
+
+    #[test]
+    fn a_folder_takes_its_files_along() {
+        assert_eq!(outermost(&v(&["models", "models/a.glb", "models2/b.glb", "x.png", "x.png"])), v(&["models", "models2/b.glb", "x.png"]));
+    }
+
+    #[test]
+    fn moves_into_a_folder() {
+        assert_eq!(move_target("models/a.glb", "props").as_deref(), Some("props/a.glb"));
+        assert_eq!(move_target("models/a.glb", "").as_deref(), Some("a.glb"));
+        // Already there, or a folder into itself: nothing.
+        assert_eq!(move_target("models/a.glb", "models"), None);
+        assert_eq!(move_target("models", "models"), None);
+        assert_eq!(move_target("models", "models/sub"), None);
+        // A sibling whose name starts the same is no "inside".
+        assert_eq!(move_target("models", "models2").as_deref(), Some("models2/models"));
+    }
+
+    #[test]
+    fn the_selection_follows_the_active_asset() {
+        let mut s = AssetBrowserState { selected: v(&["a.png", "b.png"]), ..Default::default() };
+        assert_eq!(s.selection(Some("b.png")), v(&["a.png", "b.png"]));
+        // Something else showed another file (an import, a search): just that one.
+        assert_eq!(s.selection(Some("c.png")), v(&["c.png"]));
+        assert!(s.selection(None).is_empty());
+        // A folder active.
+        s.selected = v(&["a.png", "dir"]);
+        s.selected_folder = Some("dir".into());
+        assert_eq!(s.selection(None), v(&["a.png", "dir"]));
+        // A model's part: no file row is selected.
+        s.selected.clear();
+        s.selected_folder = None;
+        s.selected_sub = Some(SubAsset { model: "m.fbx".into(), kind: SubAssetKind::Clip, name: "run".into() });
+        assert!(s.selection(Some("m.fbx")).is_empty());
+        assert!(s.sub_selected(Some("m.fbx")).is_some());
+        assert!(s.sub_selected(Some("other.fbx")).is_none());
+    }
 }

@@ -8,7 +8,11 @@
 //! or `"models/Fox.glb#Run"` ([`parse_clip_ref`]). A plain name keeps meaning
 //! the object's own clip. The clip name is found like an own clip
 //! ([`find_clip`]: exact, any case, the part after the last `|` of an FBX
-//! take, or its number).
+//! take, or its number). The editor stores every clip it picks as a
+//! reference, also one of the object's own model, so a controller works on
+//! any model (Unity's Motion names one clip asset). A reference to the very
+//! model file the object shows plays its own clip directly, nothing
+//! retargeted ([`own_model_clip`]).
 //!
 //! **How a clip plays on another skeleton.** Bevy binds a clip's curves to
 //! entities by [`AnimationTargetId`], a hash of the node names from the
@@ -33,6 +37,12 @@
 //!   pose in model space, so bones with other local axes and proportions
 //!   work; the hips move by the source's hips motion scaled by the ratio of
 //!   the hips heights. The clip is resampled at [`HUMANOID_FPS`].
+//!
+//! **Renamed parts.** Both kinds match the nodes as the model *files* name
+//! them. A part renamed in a scene (a model instance override) keeps its
+//! file name as `ModelNodeName`, and its `AnimationTargetId` was set from
+//! the file's names when it spawned, so the model's own clips, Generic and
+//! Humanoid retargeting all keep animating it; the new name is only a label.
 //!
 //! **Rig settings** ([`RigSettings`]) live in `<model path>.rig.ron` next to
 //! the model (`models/char_grunt.fbx.rig.ron`, `models/Fox.glb.rig.ron`), are
@@ -239,6 +249,26 @@ pub fn model_source(assets: Option<&Path>, file: &str) -> String {
         return source;
     }
     file
+}
+
+/// Whether a reference's model (`"models/wolf.fbx"`, as the user sees it)
+/// is the model file an object shows (its `GltfModel` path: a GLB / glTF,
+/// or an FBX's generated GLB). Both sides go through [`model_file`].
+pub fn names_model_file(assets: Option<&Path>, reference_model: &str, object_model: &str) -> bool {
+    let file = |p: &str| model_file(assets, p).unwrap_or_else(|_| normalize(p));
+    let object = file(object_model);
+    !object.is_empty() && file(reference_model) == object
+}
+
+/// The short-circuit for a clip reference to the object's own model
+/// (`"models/wolf.fbx#run"` on an object showing `models/wolf.fbx`): the
+/// clip name to play from its own clips, directly. None for a plain name
+/// (already an own clip) and for another model's clip (retargeted).
+pub fn own_model_clip<'a>(reference: &'a str, assets: Option<&Path>, object_model: &str) -> Option<&'a str> {
+    match parse_clip_ref(reference) {
+        ClipRef::Other { model, clip } if names_model_file(assets, model, object_model) => Some(clip),
+        _ => None,
+    }
 }
 
 /// The project's assets folder, for the files Bevy's asset server doesn't
@@ -1363,13 +1393,25 @@ pub fn first_player(world: &World, model_root: Entity) -> Option<Entity> {
     descendants(world, model_root).into_iter().find(|e| world.get::<AnimationPlayer>(*e).is_some())
 }
 
+/// A spawned model part's name in the model file: renaming a part in the
+/// scene (a model override) does not change what animates it.
+fn file_name(world: &World, e: Entity) -> Option<&str> {
+    match world.get::<crate::prefab_overrides::ModelNodeName>(e) {
+        Some(n) => Some(n.0.as_str()),
+        None => world.get::<Name>(e).map(|n| n.as_str()),
+    }
+}
+
 /// The entity the model's glTF scene spawned under `model_root` (its
 /// children are the skeleton's top nodes).
 fn instance_scene_root(world: &World, model_root: Entity, sk: &Skeleton) -> Option<Entity> {
+    // Marked when the scene spawned.
+    if let Some(scene) = crate::prefab_overrides::model_scene_root(world, model_root) {
+        return Some(scene);
+    }
     let tops: Vec<&str> = sk.nodes.iter().filter(|n| n.parent.is_none()).map(|n| n.name.as_str()).collect();
     let holds_tops = |e: Entity| {
-        let names: HashSet<&str> =
-            children_of(world, e).into_iter().filter_map(|c| world.get::<Name>(c).map(|n| n.as_str())).collect();
+        let names: HashSet<&str> = children_of(world, e).into_iter().filter_map(|c| file_name(world, c)).collect();
         !tops.is_empty() && tops.iter().all(|t| names.contains(t))
     };
     // Bevy spawns the glTF scene's own root entity under the object; the
@@ -1390,7 +1432,7 @@ pub fn ensure_player(world: &mut World, model_root: Entity) -> Option<Entity> {
     let tops: HashSet<&str> = sk.nodes.iter().filter(|n| n.parent.is_none()).map(|n| n.name.as_str()).collect();
     let top = children_of(world, scene)
         .into_iter()
-        .filter(|e| world.get::<Name>(*e).is_some_and(|n| tops.contains(n.as_str())))
+        .filter(|e| file_name(world, *e).is_some_and(|n| tops.contains(n)))
         .max_by_key(|e| descendants(world, *e).len())?;
     world.entity_mut(top).insert(AnimationPlayer::default());
     Some(top)
@@ -1407,8 +1449,9 @@ fn ensure_targets(world: &mut World, model_root: Entity, sk: &Skeleton) -> Resul
     let mut add: Vec<(Entity, Option<AnimationTargetId>)> = Vec::new();
     let mut stack: Vec<(Entity, Vec<String>)> = children_of(world, scene).into_iter().map(|e| (e, Vec::new())).collect();
     while let Some((e, mut path)) = stack.pop() {
-        let Some(name) = world.get::<Name>(e) else { continue };
-        path.push(name.as_str().to_string());
+        // The file's names: Bevy's target ids are a hash of them.
+        let Some(name) = file_name(world, e) else { continue };
+        path.push(name.to_string());
         let id = AnimationTargetId::from_iter(path.iter());
         if !ids.contains(&id) {
             continue;
@@ -1875,6 +1918,31 @@ mod tests {
         assert_eq!(model_file(None, "models/Fox.glb").unwrap(), "models/Fox.glb");
         assert!(model_file(None, "models/wolf.fbx").is_err());
         assert_eq!(model_source(None, "models/Fox.glb"), "models/Fox.glb");
+    }
+
+    #[test]
+    fn a_reference_to_the_own_model_plays_the_own_clip() {
+        // GLB models: the same file, written either way.
+        assert_eq!(own_model_clip("models/Fox.glb#Run", None, "models/Fox.glb"), Some("Run"));
+        assert_eq!(own_model_clip("./models\\Fox.glb#Run", None, "models/Fox.glb"), Some("Run"));
+        assert_eq!(own_model_clip("models/Fox.glb#Run", None, "models/Wolf.glb"), None, "another model: retargeted");
+        assert_eq!(own_model_clip("Run", None, "models/Fox.glb"), None, "a plain name is an own clip already");
+        assert_eq!(own_model_clip("models/Fox.glb#Run", None, ""), None);
+        // An FBX reference and the object's generated GLB (through the FBX index).
+        let dir = std::env::temp_dir().join(format!("retarget_own_clip_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        record_fbx_import(&dir, "models/WolfCorrupted/creature_wolf_corrupted.fbx", "e4e3").unwrap();
+        record_fbx_import(&dir, "models/Wolf/creature_wolf.fbx", "dff6").unwrap();
+        let corrupted_glb = generated_fbx_glb("e4e3");
+        let wolf_glb = generated_fbx_glb("dff6");
+        let reference = "models/WolfCorrupted/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|idle";
+        assert_eq!(own_model_clip(reference, Some(&dir), &corrupted_glb), Some("WolfCorrupted_Rig|idle"));
+        assert_eq!(own_model_clip(reference, Some(&dir), &wolf_glb), None, "the wolf retargets the corrupted wolf's clip");
+        assert!(names_model_file(Some(&dir), "models/Wolf/creature_wolf.fbx", "models/Wolf/creature_wolf.fbx"));
+        let _ = std::fs::remove_file(dir.join(FBX_INDEX_FILE));
+        let _ = std::fs::remove_dir(dir.join(GENERATED_FBX_DIR));
+        let _ = std::fs::remove_dir(dir.join("_imported"));
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

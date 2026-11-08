@@ -41,7 +41,13 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
-            .set(AssetPlugin { file_path: assets.to_string_lossy().to_string(), ..default() })
+            .set(AssetPlugin {
+                file_path: assets.to_string_lossy().to_string(),
+                // Per-asset `.meta` files (copied by Build) carry the Texture
+                // Import Settings, as in the editor (editor_runtime::texture_import).
+                meta_check: bevy::asset::AssetMetaCheck::Always,
+                ..default()
+            })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: config.name.clone(),

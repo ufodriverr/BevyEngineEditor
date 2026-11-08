@@ -46,7 +46,7 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   re-reads everything by hand.
 * **FBX models like Unity's** – drop an `.fbx` into assets/ and use it like a
   `.glb`: drag it into the Scene view or the Hierarchy, `editor.spawn` it,
-  play its takes with `ModelAnimation` (clip = the take's name). The editor
+  play its takes with `ModelAnimation` (pick the take in its clip field). The editor
   converts it (ufbx) into a GLB in Y-up metres with the hierarchy, materials
   and embedded or nearby PNG/JPEG textures, skinning, blend shapes and one
   clip per take; scenes store that GLB, so renaming the FBX keeps them
@@ -59,6 +59,26 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   clip and it plays there, with play / pause, a timeline to scrub,
   "0:12 (50.4%) Frame 12" and a speed slider; drop another model on it to
   see the clip on that model.
+* **Model sub-assets, extract and duplicate like Unity's** – a model's
+  materials, embedded textures, meshes, skeleton root and clips are listed as
+  its sub-assets (`editor.model_sub_assets`). The Materials tab's *Extract
+  Textures...* writes the embedded textures out as images, *Extract
+  Materials...* writes editable `.material.ron` files and remaps the model's
+  slots to them (`<model>.materials.ron`, shipped with builds: every object
+  showing the model and the built game use them); a slot takes any material
+  file dropped on it, *Remove remap* goes back. *Duplicate (make editable)* on
+  a clip writes `<clip>.anim.glb` (the skeleton and that clip, keys copied
+  exactly), which every clip field, the Animator and retargeting take.
+* **Texture Import Settings like Unity's** – select a `.png` / `.jpg`: Texture
+  Type (Default, Normal map, Sprite (2D and UI)), sRGB, Alpha Source, Alpha Is
+  Transparency, Read/Write, Generate Mip Maps, Wrap Mode (per axis), Filter
+  Mode, Aniso Level and Max Size, with Revert / Apply. They live in Bevy's own
+  `<image>.meta` file, so the editor and the built game load the image the
+  same way; Apply reloads it everywhere it is used. Unity settings Bevy can't
+  do (compression, mip streaming…) are greyed out with the reason. The preview
+  at the bottom has RGB / R / G / B / A buttons, a checkerboard behind
+  transparency and the loaded size line ("256x256 RGBA8 sRGB, 9 mips, 341.3
+  KB"). For an LLM: `editor.texture_settings`, `editor.set_texture_settings`.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.
@@ -79,6 +99,26 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   objects that use the file are updated (scripts that name it are listed);
   Delete lists what uses it and keeps it in `.editor/deleted/`. For an LLM:
   `editor.move_asset`, `editor.asset_uses`, `editor.delete_asset`.
+* **Multi-select in Assets** – click picks one file or folder, Ctrl+click adds
+  or takes one out, Shift+click picks the range in the listing's order; the
+  Inspector shows the last one clicked. Dragging one of them onto a folder
+  moves them all, Delete… (or the Delete key) deletes them all after one
+  confirmation, and a click on empty space (listing or tree) deselects.
+  For an LLM: `editor.select_assets`, `editor.assets_rows`.
+* **Models expand like Unity's** – the arrow on a `.fbx` / `.glb` / `.gltf`
+  row lists its parts under it: materials, meshes, the skeleton's root and
+  every clip. Click one to inspect the model, drag a clip onto a clip field,
+  and Ctrl+D or right-click > Duplicate (make editable) copies it into a file
+  of its own (a clip an animation file, a material a `.material.ron`, a
+  texture an image) and selects it. For an LLM: `editor.expand_model`,
+  `editor.duplicate_sub_asset`.
+* **Drop a file on the Inspector** – with an object selected, drop an
+  Animator Controller, script, material, physics material, sound, shader,
+  effect (on a camera), image or model on its Inspector: the component the
+  file belongs to is added and given the file (Animator, Script,
+  AudioSource3d, ShaderMaterial, PostProcessShader, GltfModel...), or the one
+  it has gets it; one undo step. While dragging, the panel's outline says
+  whether it takes the file and what will happen.
 * **Import by drag and drop** – drag files or folders from Explorer onto the
   editor: they are copied into the Assets panel folder under the mouse (a
   folder in the tree or in the listing, which lights up while you drag),
@@ -86,14 +126,20 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   everything in them, a taken name gets Unity's number (`rock 1.glb`), FBX
   models are converted right away, and the first copy is selected.
   Right-click in the Assets panel (empty space, a folder or a file) for
-  Unity's menu: Create (folder, script, material, shader, Animator
+  Unity's menu: Create (folder, scene, script, material, shader, Animator
   Controller, physics material…), **Import New Asset…** (the OS's file
   picker, several files at once), Show in Explorer, Refresh, and on an item
   Rename… / Delete…. For an LLM: `editor.import_files`, `editor.drop_files`.
 * **F2 renames** in the panel you clicked last, like Unity: in the Hierarchy
-  the selected object's row becomes a text field (Enter or a click elsewhere
-  keeps the name as one undo step, Escape cancels); in the Assets panel the
-  selected file or folder gets the Rename row (what uses it is updated).
+  the selected object's row becomes a text field; in the Assets panel the
+  selected file or folder gets the Rename row (what uses it is updated). Any
+  rename (also an Animator state's) ends like Unity's: Enter or a mouse press
+  anywhere else (another asset, the Scene view, the Hierarchy, the
+  Inspector) keeps the name as one undo step, Escape cancels.
+* **Align With View** – GameObject ▸ Align With View (Ctrl+Shift+F) puts the
+  selected objects at the Scene view camera's position and rotation; Move To
+  View (Ctrl+Alt+F) moves them to the point the view looks at. One undo step.
+  For an LLM: `editor.align_with_view`.
 - **UI like Unity's** (GameObject ▸ UI): Canvas (with its scaler),
   RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider and
   layout groups, saved as scene objects and shown in the Game view while
@@ -133,17 +179,31 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   Int / Bool / Trigger parameters, states with clips, transitions from a state
   or Any State with conditions, crossfades and exit times. Edited in the
   **Animator window**, a node graph like Unity's (orange default state, Entry /
-  Any State / Exit, transition arrows; create states from any model's clips,
-  Make Transition, drag, pan, zoom; the running state and its progress show
+  Any State / Exit, transition arrows; create states from any model's clips
+  or by dropping a clip on the graph, Make Transition, drag, pan, zoom; the running state and its progress show
   live with the parameters, which can be set while playing), or as lists in
   the Inspector; every edit is undoable. Scripts set the parameters
   (`anim_set_float("Speed", 3.0)`, `anim_trigger("Jump")`). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#animator--editor_gameplayanimatoranimator).
+* **Clip fields like Unity's** – a state's Motion and `ModelAnimation.clip`
+  are object fields for an animation clip: "idle  (creature_wolf.fbx)", drop a
+  clip (or a model) from the Assets panel on it, or ☉ for a searchable picker
+  with every clip in the project, the object's own model's first. Picked clips
+  are stored as `"<model>#<clip>"`, so a controller plays on any model (other
+  models' clips are retargeted); a plain clip name a model lacks gets a
+  warning and a one-click Fix. See
+  [docs/COMPONENTS.md](docs/COMPONENTS.md#the-clip-field).
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
   scene file; instances update when the prefab changes, and can be unpacked.
   Changes made inside an instance are saved as overrides (like Unity), including
   objects added to it or deleted from it, with Revert and Apply (write them into
   the prefab for every instance).
+* **Models are instances like Unity's** – a placed model shows the file's
+  nodes directly under it (no extra "Scene0" level). Renaming a bone, moving or
+  hiding a part, adding a collider or script to a part are saved with the scene
+  as model overrides and survive reload, reimport and Play / Stop; each
+  overridden component gets a blue bar and Revert, the model object Revert all.
+  Renamed bones keep animating (animation binds by the file's names).
 * **Game view** – like Unity's: aspect menu (Free, 16:9, 16:10, 4:3, 21:9,
   9:16, 1920x1080, 1280x720, 1080x1920; letterboxed, fixed sizes pixel-exact),
   Maximize, Maximize On Play and a Stats box (FPS, resolution, visible meshes,

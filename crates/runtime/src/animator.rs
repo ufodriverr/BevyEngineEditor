@@ -79,7 +79,10 @@ pub struct AnimatorParameter {
 #[reflect(Default, Debug, PartialEq, Clone)]
 pub struct ControllerState {
     pub name: String,
-    /// The clip: its name in the model file, or its number ("0", "1"…).
+    /// The clip (Unity's Motion): a reference `"<model path>#<clip name>"`
+    /// (what the editor stores: it plays on any model, retargeted when the
+    /// object shows another model), or a plain name / number ("0", "1"…) of
+    /// the object's own model's clip (older files).
     pub clip: String,
     /// Playback speed (1 = normal; the Animator's own speed multiplies it).
     pub speed: f32,

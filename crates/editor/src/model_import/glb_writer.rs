@@ -461,16 +461,12 @@ pub fn write_glb(doc: &ModelDoc, generator: &str) -> Result<Vec<u8>, String> {
         animations.push(json!({ "name": a.name, "channels": channels, "samplers": samplers }));
     }
 
-    while b.bin.len() % 4 != 0 {
-        b.bin.push(0);
-    }
     let nodes: Vec<Value> = doc.nodes.iter().map(node_json).collect();
     let mut doc_json = json!({
         "asset": { "version": "2.0", "generator": generator },
         "scene": 0,
         "scenes": [{ "nodes": [doc.root] }],
         "nodes": nodes,
-        "buffers": [{ "byteLength": b.bin.len() }],
         "bufferViews": b.views,
         "accessors": b.accessors,
     });
@@ -490,11 +486,23 @@ pub fn write_glb(doc: &ModelDoc, generator: &str) -> Result<Vec<u8>, String> {
         doc_json["samplers"] = json!([{ "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 }]);
     }
 
+    frame_glb(doc_json, b.bin)
+}
+
+/// A glTF document and its one binary buffer as a GLB: `buffers` is set to
+/// that buffer, the buffer padded with zeros and the JSON with spaces to 4
+/// bytes. (Also for documents built elsewhere, e.g. a clip copied out of a
+/// model by `model_extract`.)
+pub fn frame_glb(mut doc_json: Value, mut bin: Vec<u8>) -> Result<Vec<u8>, String> {
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    doc_json["buffers"] = json!([{ "byteLength": bin.len() }]);
     let mut json_bytes = serde_json::to_vec(&doc_json).map_err(|e| e.to_string())?;
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(b' ');
     }
-    let total = 12 + 8 + json_bytes.len() + 8 + b.bin.len();
+    let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
     if total > u32::MAX as usize {
         return Err(format!("the model is too big for a GLB file ({} MB)", total / 1_000_000));
     }
@@ -505,9 +513,9 @@ pub fn write_glb(doc: &ModelDoc, generator: &str) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
     out.extend_from_slice(b"JSON");
     out.extend_from_slice(&json_bytes);
-    out.extend_from_slice(&(b.bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
     out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&b.bin);
+    out.extend_from_slice(&bin);
     Ok(out)
 }
 

@@ -6,9 +6,11 @@
 //!
 //! Pan with the middle button or Alt + left drag, zoom with the wheel (about
 //! the pointer), drag nodes, drag on empty space to box-select. Right-click
-//! empty space: Create State; right-click a state: Make Transition, Set as
-//! Layer Default State, Rename, Delete. Delete deletes the selection, F2
-//! renames, Esc cancels Make Transition.
+//! empty space: Create State (Empty, or From Clip…: the clip picker);
+//! right-click a state: Make Transition, Set as Layer Default State, Rename,
+//! Delete. Delete deletes the selection, F2 renames, Esc cancels Make
+//! Transition. A clip dropped from the Assets panel (a model's clip, or a
+//! model: its first clip) makes a state that plays it, as in Unity.
 //!
 //! Which controller it shows: the selected object's Animator's, else the one
 //! opened last ([`open`]: Window > Animator, a double-click in Assets, the
@@ -166,6 +168,9 @@ pub struct AnimatorWindow {
     gesture: Gesture,
     /// A state being renamed in the graph: (its name, the text typed).
     renaming: Option<(String, String)>,
+    /// Where the rename field was drawn this UI pass (a press outside it
+    /// keeps the name: `ui::rename`).
+    pub(crate) rename_rect: Option<egui::Rect>,
     menu: Option<MenuTarget>,
     /// The graph was clicked last: Delete, F2 and Esc go to it (a click
     /// anywhere else ends it).
@@ -243,6 +248,25 @@ pub fn state_renamed(world: &mut World, old: &str, new: &str) {
     }
 }
 
+/// Whether a state is being renamed in the graph.
+pub(crate) fn rename_open(world: &World) -> bool {
+    world.get_resource::<AnimatorWindow>().is_some_and(|w| w.renaming.is_some())
+}
+
+/// End the graph's state rename (`ui::rename`: a press outside its field
+/// keeps the typed name, Escape the old one).
+pub(crate) fn end_rename(world: &mut World, end: super::rename::RenameEnd) {
+    let Some((old, text)) = world.get_resource_mut::<AnimatorWindow>().and_then(|mut w| w.renaming.take()) else { return };
+    if end == super::rename::RenameEnd::Cancel {
+        return;
+    }
+    let Some((rel, object)) = shown(world) else { return };
+    let Some(c) = crate::animator_ops::current(world, &rel) else { return };
+    world.resource_scope::<AnimatorWindow, _>(|world, mut win| {
+        apply(world, &mut *win, &rel, object, &c, vec![Action::Rename(old, text)]);
+    });
+}
+
 /// The Inspector shows something else (an object, an asset): the graph's
 /// selection ends, like Unity's.
 pub fn clear_selection(world: &mut World) {
@@ -263,6 +287,34 @@ pub fn inspector(ui: &mut egui::Ui, world: &mut World) -> bool {
         GraphItem::Arrow { from, to } => super::inspector::animator_view::arrow_page(ui, world, &rel, from, to),
     });
     true
+}
+
+/// A state that plays `clip` (a reference), made at graph point `at` of the
+/// controller `rel` (the clip picker's Create State > From Clip…): one undo
+/// step; it becomes the selection.
+pub(crate) fn create_state_from_clip(world: &mut World, rel: &str, clip: &str, at: Vec2) {
+    let rel = normalize(rel);
+    let Some(c) = crate::animator_ops::current(world, &rel) else { return };
+    world.get_resource_or_insert_with(AnimatorWindow::default);
+    world.resource_scope::<AnimatorWindow, _>(|world, mut win| {
+        let object = win.object;
+        let create = Action::CreateState { name: crate::animator_ops::state_name_for_clip(clip), clip: clip.to_string(), at };
+        apply(world, &mut win, &rel, object, &c, vec![create]);
+    });
+}
+
+/// The clip a payload dropped on the graph gives: a model's clip row, or a
+/// model file's first clip. Only looks (a drop takes the payload).
+fn dropped_clip(ctx: &egui::Context, world: &mut World) -> Option<String> {
+    if let Some(sub) = egui::DragAndDrop::payload::<super::assets::SubAssetPayload>(ctx) {
+        return sub.0.clip_ref();
+    }
+    let file = egui::DragAndDrop::payload::<super::assets::AssetPayload>(ctx)?;
+    if !crate::model_import::is_model_file(&file.relative) {
+        return None;
+    }
+    let all = crate::animator_ops::all_models(world);
+    crate::animator_ops::first_clip_ref(&file.relative, &all)
 }
 
 /// A graph edit asked for while drawing, done after.
@@ -456,6 +508,18 @@ fn canvas(
         win.focused = ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| canvas.contains(p));
     }
 
+    // A clip dragged from the Assets panel: a state that plays it, where it is let go.
+    if bg.contains_pointer()
+        && egui::DragAndDrop::has_any_payload(ui.ctx())
+        && let Some(clip) = dropped_clip(ui.ctx(), world)
+    {
+        ui.painter().rect_stroke(canvas.shrink(1.0), 0.0, egui::Stroke::new(1.5f32, egui::Color32::from_rgb(110, 200, 120)), egui::StrokeKind::Inside);
+        if ui.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            let at = ui.input(|i| i.pointer.latest_pos()).map(to_graph).unwrap_or(view.pan);
+            actions.push(Action::CreateState { name: crate::animator_ops::state_name_for_clip(&clip), clip, at });
+        }
+    }
     // Empty space and arrows.
     if bg.clicked() {
         let making = matches!(win.gesture, Gesture::MakeTransition { .. });
@@ -603,8 +667,10 @@ fn canvas(
         if renaming {
             if let Some((old, text)) = win.renaming.as_mut() {
                 let r = ui.put(n.rect.shrink(4.0), egui::TextEdit::singleline(text).font(egui::FontId::proportional(text_size.clamp(9.0, 20.0))));
+                win.rename_rect = Some(r.rect);
                 if r.lost_focus() {
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    // (Escape taken here, so it doesn't also clear the selection.)
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                         actions.push(Action::Rename(old.clone(), old.clone()));
                     } else {
                         actions.push(Action::Rename(old.clone(), text.clone()));
@@ -739,47 +805,14 @@ fn canvas(
                     actions.push(Action::CreateState { name: "New State".into(), clip: String::new(), at: *at });
                     ui.close();
                 }
-                ui.menu_button("From Clip", |ui| {
-                    let choices = crate::animator_ops::clip_choices(world, rel);
-                    if choices.own.is_empty() {
-                        ui.weak("No object plays this controller yet.");
-                    }
-                    for clip in &choices.own {
-                        if ui.button(clip.as_str()).clicked() {
-                            let name = clip.rsplit('|').next().unwrap_or(clip).to_string();
-                            actions.push(Action::CreateState { name, clip: clip.clone(), at: *at });
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    ui.menu_button("Other models", |ui| {
-                        if choices.others.is_empty() {
-                            ui.weak("No other model files under assets/");
-                        }
-                        for m in &choices.others {
-                            let file = m.path.rsplit('/').next().unwrap_or(&m.path);
-                            ui.menu_button(file, |ui| match &m.clips {
-                                None => {
-                                    ui.weak("Not imported yet: add it to a scene or press Reimport in its Inspector.");
-                                }
-                                Some(list) if list.is_empty() => {
-                                    ui.weak("No animation clips");
-                                }
-                                Some(list) => {
-                                    for clip in list {
-                                        if ui.button(clip.as_str()).clicked() {
-                                            let name = clip.rsplit('|').next().unwrap_or(clip).to_string();
-                                            actions.push(Action::CreateState { name, clip: crate::animator_ops::clip_ref(&m.path, clip), at: *at });
-                                            ui.close();
-                                        }
-                                    }
-                                }
-                            })
-                            .response
-                            .on_hover_text(m.path.as_str());
-                        }
-                    });
-                });
+                if ui
+                    .button("From Clip…")
+                    .on_hover_text("Pick a clip of any model in the project (the ones of the objects using this controller first); or drop a clip from the Assets panel on the graph")
+                    .clicked()
+                {
+                    super::clip_field::open_for_new_state(world, rel, *at);
+                    ui.close();
+                }
             });
         }
         Some(MenuTarget::Arrow(item)) => {

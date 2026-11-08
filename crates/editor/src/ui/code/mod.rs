@@ -517,7 +517,9 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let focused = ui.memory(|m| m.focused());
     let ours_focused = focused.is_some_and(|f| ids.contains(&f));
     if ours_focused || ui.rect_contains_pointer(ui.max_rect()) {
-        if st.open.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
+        // (Exactly Ctrl+F: Ctrl+Shift+F / Ctrl+Alt+F are Align With View / Move To View.)
+        let plain_ctrl = ui.input(|i| !i.modifiers.shift && !i.modifiers.alt);
+        if st.open.is_some() && plain_ctrl && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
             st.find_open = true;
             st.find_focus = true;
         }

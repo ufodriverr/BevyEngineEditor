@@ -180,6 +180,7 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
         Some(o) if o.0 == AssetField::Layer => layer_field(ui, value, id),
         // Outside an event row: the inspected object's script.
         Some(o) if o.0 == AssetField::ScriptFunction => function_field(ui, value, id, "", 160.0),
+        Some(o) if o.0 == AssetField::AnimationClip => super::clip_field::reflected_field(ui, value, id),
         Some(o) => asset_field(ui, value, o.0, id, env),
         None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
         None => ui.text_edit_singleline(value).changed(),
@@ -189,6 +190,9 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
 fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) {
     let value = value.downcast_ref::<String>().expect("a String");
     match options.downcast_ref::<ObjectFieldOptions>() {
+        Some(o) if o.0 == AssetField::AnimationClip => {
+            ui.label(super::clip_field::readonly_text(ui.ctx(), value));
+        }
         Some(o) => {
             let (text, _) = asset_label(value, o.0, None, None);
             ui.label(text);
@@ -263,7 +267,7 @@ fn asset_label(value: &str, kind: AssetField, root: Option<&Path>, fbx: Option<&
 
 /// The field's frame; returns its response. `accept` says whether a hovering
 /// payload fits (green) or not (red).
-fn field_frame(ui: &mut egui::Ui, text: egui::RichText, accept: Option<bool>) -> egui::Response {
+pub(super) fn field_frame(ui: &mut egui::Ui, text: egui::RichText, accept: Option<bool>) -> egui::Response {
     // Up to the panel's visible edge, leaving room for ☉. Not the available
     // width: in a grid cell that is last frame's column width, which this
     // field and ☉ make wider, so the field grew every frame (slid sideways).
@@ -707,9 +711,17 @@ fn script_functions(world: &mut World, target: &str) -> FunctionList {
     }
 }
 
-/// Before the Inspector draws: where the assets are (for "Missing") and the
-/// project's collision layers (for Layer fields).
-pub fn begin(ctx: &egui::Context, world: &World) {
+/// Show a file in the Assets panel after the Inspector drew (a clip
+/// field's model).
+pub(super) fn ping_later(ui: &egui::Ui, path: &str) {
+    push(ui, Action::Ping(Target2::File(path.to_string())));
+}
+
+/// Before the Inspector draws: where the assets are (for "Missing"), the
+/// project's collision layers (for Layer fields) and the inspected object's
+/// clips (for clip fields).
+pub fn begin(ctx: &egui::Context, world: &mut World) {
+    super::clip_field::begin(ctx, world);
     let layers = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.physics.layers.clone()).unwrap_or_default();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAYERS_ID), layers));
     let sources = world.get_resource::<crate::model_import::FbxImports>().map(|i| i.sources()).unwrap_or_default();

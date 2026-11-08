@@ -12,9 +12,10 @@ pub(super) struct TreeCtx {
 }
 
 pub(super) fn tree_children(world: &World, e: Entity, all: bool) -> Vec<Entity> {
-    let Some(children) = world.get::<Children>(e) else { return Vec::new() };
-    children
-        .iter()
+    // A model's glTF scene root ("Scene0", not a node of the file) is
+    // skipped: its children are listed under the model, as the Hierarchy shows them.
+    editor_runtime::prefab_overrides::shown_children(world, e)
+        .into_iter()
         .filter(|c| if all { !is_noise(world, *c) } else { is_scene_entity(world, *c) })
         .collect()
 }
@@ -41,7 +42,8 @@ pub(super) fn tree_node(world: &World, e: Entity, ctx: &mut TreeCtx, depth: usiz
     let kids = tree_children(world, e, ctx.all);
     let mut children = Vec::new();
     if !ctx.all && world.get::<GltfModel>(e).is_some() {
-        // Model contents are generated from the file, not saved; list them with all=true.
+        // Model parts come from the file (their changes are overrides saved
+        // with the model, see editor.prefab_overrides); list them with all=true.
         if !kids.is_empty() {
             node.insert("model_children".into(), json!(kids.len()));
         }
@@ -132,6 +134,8 @@ pub fn m_find(world: &mut World, params: Option<Value>) -> Result<Value, String>
     let mut q = world.query_filtered::<(Entity, Option<&Name>), (Without<EditorOnly>, Without<IsResource>, Without<Observer>)>();
     let mut hits: Vec<Entity> = q
         .iter(world)
+        // (A model's glTF scene root is not an object of the scene.)
+        .filter(|(e, _)| world.get::<editor_runtime::prefab_overrides::ModelSceneRoot>(*e).is_none())
         .map(|(e, n)| (e, n, world.get_entity(e).is_ok_and(|er| crate::ops::is_scene_object(&er))))
         .filter(|(_, _, scene)| !scene_only || *scene)
         .filter(|(_, n, _)| match &name {
@@ -194,11 +198,10 @@ pub fn m_entity(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     components.sort_by(|a, b| {
         b["saved"].as_bool().cmp(&a["saved"].as_bool()).then(a["short"].as_str().cmp(&b["short"].as_str()))
     });
-    let parent = world.get::<ChildOf>(e).map(|c| entity_ref_json(world, c.parent()));
-    let children: Vec<Value> = world
-        .get::<Children>(e)
-        .map(|c| c.iter().map(|c| entity_ref_json(world, c)).collect())
-        .unwrap_or_default();
+    // (Without a model's glTF scene root in between, as the Hierarchy shows it.)
+    let parent = editor_runtime::prefab_overrides::shown_parent(world, e).map(|p| entity_ref_json(world, p));
+    let children: Vec<Value> =
+        editor_runtime::prefab_overrides::shown_children(world, e).into_iter().map(|c| entity_ref_json(world, c)).collect();
     let mut out = json!({
         "id": e.to_bits(),
         "name": ops::entity_label(world, e),

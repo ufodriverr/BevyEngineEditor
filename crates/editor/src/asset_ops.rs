@@ -212,6 +212,22 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
     {
         warn!("{from}'s rig settings did not move along ({e})");
     }
+    // And its material remap (`<model>.materials.ron`).
+    let remap = remap_file_of(&src);
+    if !is_dir
+        && remap.is_file()
+        && let Err(e) = std::fs::rename(&remap, remap_file_of(&dst))
+    {
+        warn!("{from}'s material remap did not move along ({e})");
+    }
+    // Bevy's `.meta` file (an image's Texture Import Settings) goes along too.
+    let meta = editor_runtime::texture_import::meta_path(&src);
+    if !is_dir
+        && meta.is_file()
+        && let Err(e) = std::fs::rename(&meta, editor_runtime::texture_import::meta_path(&dst))
+    {
+        warn!("{from}'s import settings (.meta) did not move along ({e})");
+    }
 
     let mut moved = Moved::default();
     // The open scene's objects (not an undo step: the files moved too).
@@ -309,6 +325,18 @@ pub fn delete_asset(world: &mut World, rel: &str) -> Result<PathBuf, String> {
     {
         warn!("{rel}'s rig settings were not deleted with it: {e}");
     }
+    let remap = remap_file_of(&src);
+    if remap.is_file()
+        && let Err(e) = std::fs::rename(&remap, remap_file_of(&dst))
+    {
+        warn!("{rel}'s material remap was not deleted with it: {e}");
+    }
+    let meta = editor_runtime::texture_import::meta_path(&src);
+    if meta.is_file()
+        && let Err(e) = std::fs::rename(&meta, editor_runtime::texture_import::meta_path(&dst))
+    {
+        warn!("{rel}'s import settings (.meta) were not deleted with it: {e}");
+    }
     let inspected = world.resource::<crate::ui::inspector::InspectedAsset>().0.clone();
     if inspected.is_some_and(|i| i == rel || i.starts_with(&format!("{rel}/"))) {
         world.resource_mut::<crate::ui::inspector::InspectedAsset>().0 = None;
@@ -340,6 +368,13 @@ pub fn summary(from: &str, to: &str, m: &Moved) -> String {
 fn rig_file_of(model: &Path) -> PathBuf {
     let mut s = model.as_os_str().to_owned();
     s.push(editor_runtime::retarget::RIG_SUFFIX);
+    PathBuf::from(s)
+}
+
+/// `models/wolf.fbx` -> `models/wolf.fbx.materials.ron` beside it (see `editor_runtime::model_materials`).
+fn remap_file_of(model: &Path) -> PathBuf {
+    let mut s = model.as_os_str().to_owned();
+    s.push(editor_runtime::model_materials::REMAP_SUFFIX);
     PathBuf::from(s)
 }
 

@@ -182,10 +182,9 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 s.dialog = Dialog::Build { status };
             }
         }
-        Dialog::DeleteAsset { rel, used_by, named_in } => {
+        Dialog::DeleteAsset { rels, used_by, named_in } => {
             let mut confirmed = false;
             let m = egui::Modal::new(egui::Id::new("delete_asset")).show(ctx, |ui| {
-                ui.heading(format!("Delete {rel}?"));
                 let list = |ui: &mut egui::Ui, items: &[String]| {
                     for item in items.iter().take(12) {
                         ui.label(format!("  • {item}"));
@@ -194,6 +193,15 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                         ui.weak(format!("  … and {} more", items.len() - 12));
                     }
                 };
+                match rels.as_slice() {
+                    [rel] => {
+                        ui.heading(format!("Delete {rel}?"));
+                    }
+                    _ => {
+                        ui.heading(format!("Delete {} items?", rels.len()));
+                        list(ui, &rels);
+                    }
+                }
                 if used_by.is_empty() {
                     ui.label("No scene, prefab or material in the project uses it.");
                 } else {
@@ -215,11 +223,21 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 });
             });
             if confirmed {
-                let rel = rel.clone();
+                let rels = rels.clone();
                 s.queue(move |w| {
-                    let msg = match crate::asset_ops::delete_asset(w, &rel) {
-                        Ok(dst) => format!("Deleted {rel} (kept in {})", dst.display()),
-                        Err(e) => e,
+                    let mut deleted = Vec::new();
+                    let mut errors = Vec::new();
+                    for rel in &rels {
+                        match crate::asset_ops::delete_asset(w, rel) {
+                            Ok(dst) => deleted.push(format!("Deleted {rel} (kept in {})", dst.display())),
+                            Err(e) => errors.push(e),
+                        }
+                    }
+                    let msg = if rels.len() == 1 {
+                        deleted.into_iter().chain(errors).next().unwrap_or_default()
+                    } else {
+                        let failed = errors.first().map(|e| format!("; {} failed: {e}", errors.len())).unwrap_or_default();
+                        format!("Deleted {} of {} items (kept in .editor/deleted/){failed}", deleted.len(), rels.len())
                     };
                     crate::state::set_status(w, msg);
                 });
@@ -284,6 +302,7 @@ pub(super) const HELP_LINES: &[(&str, &str)] = &[
     ("2D (toolbar)", "2D Scene view: right / middle / Alt+left drag pans, wheel zooms toward the cursor"),
     ("Ctrl (while dragging)", "Snap"),
     ("Click / Ctrl+click", "Select / add to selection"),
+    ("Assets: Ctrl+click / Shift+click", "Add a file or take it out / pick a range; a click on empty space deselects"),
     ("Ctrl+K: > o: a: c:", "Search only commands / objects / assets / code"),
     ("Code tab: click a line number / F9", "Script breakpoint on / off (stops while playing)"),
     ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),

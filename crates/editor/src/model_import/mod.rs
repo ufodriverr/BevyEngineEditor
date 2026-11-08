@@ -60,10 +60,17 @@ pub fn is_sidecar(name: &str) -> bool {
 }
 
 /// Not shown in the Assets panel, its search and pickers: the generated
-/// folder, the sidecars and the models' rig settings (like Unity's Library
-/// folder and .meta files; rig settings are edited in the model's Rig tab).
+/// folder, the sidecars, the models' rig settings and material remaps, and
+/// Bevy's `.meta` files (texture import settings) (like Unity's Library folder
+/// and .meta files; rig settings are edited in the model's Rig tab, remaps in
+/// its Materials tab, texture settings in the image's Inspector).
 pub fn is_hidden_entry(name: &str, is_dir: bool) -> bool {
-    (is_dir && name == GENERATED_DIR) || (!is_dir && (is_sidecar(name) || editor_runtime::retarget::is_rig_file(name)))
+    (is_dir && name == GENERATED_DIR)
+        || (!is_dir
+            && (is_sidecar(name)
+                || editor_runtime::retarget::is_rig_file(name)
+                || editor_runtime::model_materials::is_remap_file(name)
+                || editor_runtime::texture_import::is_meta_file(name)))
 }
 
 /// Left out of a built game: the player loads the generated GLBs.
@@ -434,6 +441,20 @@ impl FbxImports {
     pub fn sources(&self) -> HashMap<String, String> {
         self.owners.iter().map(|(id, source)| (generated_path(id), source.clone())).collect()
     }
+
+    /// The FBX a generated GLB (relative to assets/) was imported from.
+    pub fn source_of(&self, glb: &str) -> Option<&str> {
+        self.owners.iter().find(|(id, _)| generated_path(id) == glb).map(|(_, source)| source.as_str())
+    }
+}
+
+/// The model file a user knows for `path` (a `GltfModel` path): the FBX it
+/// was imported from, else `path` itself.
+pub fn shown_model_path(world: &World, path: &str) -> String {
+    world
+        .get_resource::<FbxImports>()
+        .and_then(|i| i.source_of(path))
+        .map_or_else(|| path.to_string(), str::to_string)
 }
 
 #[derive(Clone, Debug)]
@@ -621,6 +642,8 @@ pub fn prepare_for_build(world: &mut World) -> Result<(), String> {
 pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
     // The Inspector's model facts (stats, clips, saved settings) read these files.
     info::files_changed(world, changed);
+    // A material remap changed on disk: spawned models apply it again.
+    crate::model_extract::files_changed(world, changed);
     let Some(paths) = ProjectPaths::of(world) else { return };
     let mut todo = BTreeSet::new();
     {
@@ -686,6 +709,8 @@ mod tests {
         assert!(is_sidecar("fox.glb.import.ron") && is_sidecar("fox.gltf.import.ron") && !is_sidecar("x.png.import.ron"));
         assert!(is_hidden_entry("_imported", true) && !is_hidden_entry("_imported", false));
         assert!(is_hidden_entry("fox.glb.import.ron", false));
+        assert!(is_hidden_entry("fox.glb.materials.ron", false) && !is_hidden_entry("fox.material.ron", false));
+        assert!(is_hidden_entry("grass.png.meta", false));
         assert!(is_authoring_only("x.fbx") && is_authoring_only("x.fbx.import.ron") && !is_authoring_only("x.glb"));
         assert_eq!(sidecar_of(Path::new("a/robot.fbx")), PathBuf::from("a/robot.fbx.import.ron"));
         assert_eq!(generated_path("abc"), "_imported/fbx/abc/model.glb");

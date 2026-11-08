@@ -25,10 +25,12 @@ pub mod import;
 pub mod input_debug;
 pub mod log_capture;
 pub mod material_ops;
+pub mod model_extract;
 pub mod model_import;
 pub mod multi_edit;
 pub mod ops;
 pub mod picking;
+pub mod pointer_capture;
 pub mod playmode;
 pub mod prefab_ops;
 pub mod presets;
@@ -58,6 +60,8 @@ pub mod synthetic_input;
 pub mod ui_tree;
 pub mod code_map;
 pub mod thumbnails;
+pub mod texture_preview;
+pub mod texture_settings;
 pub mod type_source;
 pub mod type_uses;
 pub mod source_index;
@@ -322,6 +326,8 @@ impl Plugin for EditorPlugin {
                 .before(editor_runtime::input_actions::InputActionSystems),
         );
         app.add_systems(PostUpdate, camera::free_cursor_without_game_focus);
+        // Replaces bevy_egui's capture for the editor's context (see the module).
+        app.add_systems(PostUpdate, pointer_capture::capture_editor_pointer);
         ui::build_hierarchy(app);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
         app.init_resource::<ui_tree::UiTree>()
@@ -427,6 +433,9 @@ fn setup_editor(
         editor_runtime::EditorView,
         Camera2d,
         PrimaryEguiContext,
+        // pointer_capture blocks the game's picking instead, leaving the playing
+        // game its Game view.
+        bevy_egui::EguiContextSettings { capture_pointer_input: false, ..default() },
         RenderLayers::none(),
         Camera {
             order: 1000,

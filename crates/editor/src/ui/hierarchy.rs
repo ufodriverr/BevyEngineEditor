@@ -14,6 +14,7 @@ use bevy_egui::egui;
 use editor_runtime::EditorOnly;
 
 use super::EditorUiState;
+use super::rename::RenameEnd;
 use crate::ops;
 use crate::state::{EditorState, Selection};
 
@@ -24,6 +25,9 @@ pub struct HierarchyState {
     scene_collapsed: bool,
     pub expanded: HashSet<Entity>,
     pub renaming: Option<(Entity, String, bool)>,
+    /// Where the rename field was drawn this UI pass (a press outside it
+    /// keeps the name: `ui::rename`).
+    pub(crate) rename_rect: Option<egui::Rect>,
     /// Cached root list, rebuilt when [`roots_signature`] changes or a
     /// cached root is gone.
     roots_cache: Vec<Entity>,
@@ -89,7 +93,8 @@ struct Row {
 /// Is this entity shown in the hierarchy?
 fn visible_entity(world: &World, e: Entity, show_all: bool) -> bool {
     let Ok(er) = world.get_entity(e) else { return false };
-    if er.contains::<EditorOnly>() || er.contains::<IsResource>() {
+    // (A model's scene root never shows; its children take its place.)
+    if er.contains::<EditorOnly>() || er.contains::<IsResource>() || er.contains::<editor_runtime::prefab_overrides::ModelSceneRoot>() {
         return false;
     }
     if show_all {
@@ -106,10 +111,9 @@ fn shown_children(world: &World, e: Entity, show_all: bool) -> Vec<Entity> {
     if !show_all && let Some(root) = crate::prefab_ops::merged_root(world, e) {
         return shown_children(world, root, show_all);
     }
-    match world.get::<Children>(e) {
-        Some(children) => children.iter().filter(|c| visible_entity(world, *c, show_all)).collect(),
-        None => Vec::new(),
-    }
+    // A model's glTF scene root ("Scene0", not a node of the file) is
+    // skipped: its children show under the model object, like Unity.
+    editor_runtime::prefab_overrides::shown_children(world, e).into_iter().filter(|c| visible_entity(world, *c, show_all)).collect()
 }
 
 /// Counts the changes that can change the Hierarchy's roots and search
@@ -358,19 +362,14 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                         field.state.store(ui.ctx(), field.response.id);
                         *first = false;
                     }
-                    // Enter or a click elsewhere keeps the name (one undo step), Escape cancels.
+                    // Enter keeps the name (one undo step), Escape cancels; a
+                    // press anywhere else keeps it too (`ui::rename`).
                     if field.response.lost_focus() {
                         // Taken here, so Escape doesn't also clear the selection.
                         let cancelled = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                        let unchanged = world.get::<Name>(e).is_some_and(|n| n.as_str() == buf.as_str());
-                        if !cancelled && !unchanged {
-                            let name = buf.clone();
-                            s.actions.push(Box::new(move |w: &mut World| {
-                                let _ = ops::rename(w, e, &name);
-                                crate::history::commit(w, "Rename");
-                            }));
-                        }
-                        s.hierarchy.renaming = None;
+                        end_rename(world, s, if cancelled { RenameEnd::Cancel } else { RenameEnd::Keep });
+                    } else {
+                        s.hierarchy.rename_rect = Some(field.response.rect);
                     }
                     return;
                 }
@@ -383,8 +382,13 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 if dim {
                     text = text.italics();
                 }
-                if world.get::<editor_runtime::Prefab>(e).is_some() {
+                // Prefab and model instances in blue, like Unity.
+                if world.get::<editor_runtime::Prefab>(e).is_some() || world.get::<editor_runtime::GltfModel>(e).is_some() {
                     text = text.color(egui::Color32::from_rgb(120, 175, 255));
+                }
+                // A part of an instance with overrides (renamed, moved, ...): bold.
+                if !dim && !editor_runtime::prefab_overrides::object_overrides(world, e).is_empty() {
+                    text = text.strong();
                 }
                 if hidden {
                     text = text.weak();
@@ -530,6 +534,19 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         s.queue(move |w| match ops::reparent(w, child, parent, index) {
             Ok(()) => crate::history::commit(w, label),
             Err(e) => crate::state::set_status(w, e),
+        });
+    }
+}
+
+/// End the inline rename: keep the typed name (one undo step) or leave the
+/// old one.
+pub(crate) fn end_rename(world: &World, s: &mut EditorUiState, end: RenameEnd) {
+    let Some((e, name, _)) = s.hierarchy.renaming.take() else { return };
+    let unchanged = world.get::<Name>(e).is_some_and(|n| n.as_str() == name);
+    if end == RenameEnd::Keep && !unchanged && world.get_entity(e).is_ok() {
+        s.queue(move |w| {
+            let _ = ops::rename(w, e, &name);
+            crate::history::commit(w, "Rename");
         });
     }
 }

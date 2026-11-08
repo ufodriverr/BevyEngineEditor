@@ -2,8 +2,9 @@
 
 mod actions;
 pub mod animator_window;
-mod assets;
+pub(crate) mod assets;
 mod bars;
+mod clip_field;
 mod commands;
 mod completion;
 pub mod code;
@@ -25,6 +26,7 @@ mod input_debugger;
 mod physics_debugger;
 mod profiler;
 mod quick_search;
+mod rename;
 pub mod widgets;
 mod ui_edit;
 mod viewport;
@@ -113,9 +115,9 @@ pub enum Dialog {
     ConfirmDiscard { then: PendingAfterConfirm },
     /// The open scene file changed outside the editor while it had unsaved edits.
     SceneChangedOnDisk { path: PathBuf },
-    /// Delete a file or folder in assets/ (it goes to .editor/deleted/),
-    /// listing what uses it.
-    DeleteAsset { rel: String, used_by: Vec<String>, named_in: Vec<String> },
+    /// Delete files and folders in assets/ (they go to .editor/deleted/),
+    /// listing what uses them: one confirmation for a multi-selection.
+    DeleteAsset { rels: Vec<String>, used_by: Vec<String>, named_in: Vec<String> },
     Build { status: String },
     Help,
     About,
@@ -470,6 +472,8 @@ pub fn editor_ui_system(world: &mut World) {
             }
             // What the tabs asked for while they drew.
             ui_state.apply_tab_requests();
+            // A press outside a rename field (or Escape) ends the rename, in every panel.
+            rename::end_renames(&ctx, world, &mut ui_state);
             // If the Scene tab isn't visible, the 3D view has nowhere to render.
             let scene_visible = ui_state
                 .dock
@@ -487,6 +491,7 @@ pub fn editor_ui_system(world: &mut World) {
         let t = std::time::Instant::now();
         quick_search::show(&ctx, world, &mut ui_state);
         object_field::picker_window(&ctx, world, &mut ui_state);
+        clip_field::picker_window(&ctx, world);
         ui_state.tab_ms.push(("Quick search", ms_since(t)));
         let t = std::time::Instant::now();
         commands::handle_keys(&ctx, world, &mut ui_state);

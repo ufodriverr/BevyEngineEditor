@@ -46,9 +46,11 @@ pub use schedules::*;
 // ---------------------------------------------------------------------------
 
 /// "Parent/Child" path of an entity (names, or labels for unnamed entities).
+/// A model's glTF scene root is skipped ("Wolf/Armature/Hips"), as the
+/// Hierarchy shows it.
 pub fn entity_path(world: &World, e: Entity) -> String {
     let mut parts = vec![ops::entity_label(world, e)];
-    let mut cur = world.get::<ChildOf>(e).map(|c| c.parent());
+    let mut cur = editor_runtime::prefab_overrides::shown_parent(world, e);
     let mut guard = 0;
     while let Some(p) = cur {
         guard += 1;
@@ -56,7 +58,7 @@ pub fn entity_path(world: &World, e: Entity) -> String {
             break;
         }
         parts.push(ops::entity_label(world, p));
-        cur = world.get::<ChildOf>(p).map(|c| c.parent());
+        cur = editor_runtime::prefab_overrides::shown_parent(world, p);
     }
     parts.reverse();
     parts.join("/")
