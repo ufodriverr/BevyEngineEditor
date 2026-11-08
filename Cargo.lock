@@ -3046,6 +3046,7 @@ dependencies = [
  "bevy",
  "editor_physics",
  "editor_runtime",
+ "notify-debouncer-full",
  "rhai",
  "serde",
  "serde_json",

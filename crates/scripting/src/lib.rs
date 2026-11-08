@@ -20,7 +20,6 @@
 use bevy::platform::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
 
 use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
@@ -31,6 +30,7 @@ use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, 
 mod components;
 mod debug;
 pub mod params;
+mod watch;
 #[cfg(feature = "physics")]
 mod physics;
 
@@ -145,6 +145,9 @@ pub struct ScriptRoot(pub PathBuf);
 pub struct ScriptingPlugin {
     /// Assets folder that script paths are relative to.
     pub assets_dir: PathBuf,
+    /// Reload a script when its file changes (the editor; a built game reads
+    /// each script once). See `watch`.
+    pub hot_reload: bool,
 }
 
 /// Entities that lost a part the scripts' snapshot reads (a material, a
@@ -163,6 +166,11 @@ fn note_removal<B: Bundle>(remove: On<Remove, B>, state: Option<Res<State<Simula
 impl Plugin for ScriptingPlugin {
     fn build(&self, app: &mut App) {
         let host = ScriptHost::new();
+        if self.hot_reload
+            && let Some(w) = watch::start(&self.assets_dir)
+        {
+            app.insert_resource(w);
+        }
         // What scripts can call, for the editor's completion.
         let api = host.api();
         app.register_scene_component::<Script>("Scripting")
@@ -173,6 +181,7 @@ impl Plugin for ScriptingPlugin {
             .add_message::<ScriptCall>()
             .register_type::<ScriptState>()
             .init_resource::<params::ParamCache>()
+            .add_systems(Update, watch::apply_script_file_changes.before(params::sync_script_params).before(RunScripts))
             .add_systems(Update, params::sync_script_params)
             .init_resource::<ScriptBreakpoints>()
             .init_resource::<ScriptDebugSession>()
@@ -373,7 +382,8 @@ pub struct ScriptHost {
     ctx: Shared,
     /// Breakpoints and the recording in progress (see `debug`).
     dbg: debug::DebugHandle,
-    asts: HashMap<String, (AST, Option<SystemTime>, f64)>,
+    /// Compiled scripts (or why they don't compile), until their file changes.
+    asts: HashMap<String, Result<AST, String>>,
     errors_logged: HashMap<String, String>,
     /// Per entity: smoothed script time (ms) and the latest error (for [`ScriptState`]).
     cost_ms: HashMap<Entity, f32>,
@@ -503,19 +513,29 @@ impl ScriptHost {
         }
     }
 
-    /// Get (compile / hot-reload) the AST for a script path.
-    fn ast(&mut self, root: &std::path::Path, path: &str, now: f64) -> Result<AST, String> {
-        let full = root.join(path);
-        if let Some((ast, mtime, checked)) = self.asts.get_mut(path) {
-            if now - *checked < 0.5 {
-                return Ok(ast.clone());
-            }
-            *checked = now;
-            let current = std::fs::metadata(&full).and_then(|m| m.modified()).ok();
-            if current == *mtime {
-                return Ok(ast.clone());
+    /// Forget the compiled `paths` (their files changed): the next use reads
+    /// them again.
+    pub(crate) fn forget(&mut self, paths: &[String]) {
+        for p in paths {
+            if self.asts.remove(p).is_some() {
+                info!(target: "script", "{p} changed: reloading");
             }
         }
+    }
+
+    /// The AST for a script path: compiled on first use and kept (an error
+    /// too) until the file changes ([`ScriptHost::forget`]).
+    fn ast(&mut self, root: &std::path::Path, path: &str) -> Result<AST, String> {
+        if let Some(cached) = self.asts.get(path) {
+            return cached.clone();
+        }
+        let compiled = self.compile(root, path);
+        self.asts.insert(path.to_string(), compiled.clone());
+        compiled
+    }
+
+    fn compile(&mut self, root: &std::path::Path, path: &str) -> Result<AST, String> {
+        let full = root.join(path);
         let source = std::fs::read_to_string(&full).map_err(|e| format!("{}: {e}", full.display()))?;
         let mut ast = self.engine.compile(&source).map_err(|e| format!("{path}: {e}"))?;
         // Breakpoints match by source name.
@@ -525,17 +545,12 @@ impl ScriptHost {
         for l in editor_runtime::script_lint::lint(&source) {
             warn!(target: "script", "{path}:{}:{}: {}", l.line, l.column, l.message);
         }
-        let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).ok();
         #[cfg(feature = "physics")]
         if source.contains("raycast") {
             self.raycast_paths.insert(path.to_string());
         } else {
             self.raycast_paths.remove(path);
         }
-        if self.asts.contains_key(path) {
-            info!(target: "script", "reloaded {path}");
-        }
-        self.asts.insert(path.to_string(), (ast.clone(), mtime, now));
         self.errors_logged.remove(path);
         Ok(ast)
     }

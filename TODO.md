@@ -22,8 +22,10 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
    roots and search (observers on ChildOf / Transform / Node / Name /
    EditorOnly / IsResource add and remove); the scripts' entity snapshot
    (rebuilt whole only when marked stale; removals noted by observers).
-   Left: the Systems list capture every 2 s, code_errors' log read,
-   scripts' param cache (0.5 s).
+   Script hot reload (compiled scripts and their params): an OS watch on
+   the assets folder, on in the editor, off in a built game; the 0.5 s
+   file checks are gone. Left: the Systems list capture every 2 s,
+   code_errors' log read.
 
 ## Roadmap: engine features (Unity parity)
 
