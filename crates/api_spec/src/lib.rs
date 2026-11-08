@@ -768,9 +768,24 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.physics_debug",
+        help: "The Physics Debugger (Window > Physics Debugger, Unity's Physics Debugger): what the Scene view draws \
+               (settings: show_colliders and its filters show_static / show_dynamic / show_kinematic / show_triggers / \
+               show_sleeping, show_contacts for contact points and normals while playing), the simulation's size (stats: \
+               dynamic / kinematic / static / sleeping bodies, colliders, triggers, pairs with overlapping bounds, \
+               touching pairs, contact points, joints; zero while editing) and, with entity, that body's state (body: \
+               kind, mass, center_of_mass, linear_velocity, speed, angular_velocity, sleeping, colliders, contacts: \
+               [{other, points, impulse, penetration}] hardest push first; null when it has no simulated body).",
+        params_schema: schema!({
+            "entity": entity!("A body, or one of its colliders (optional)."),
+            "settings": any!("Object of the draw settings to change, e.g. {show_contacts: true}.")
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "code", "code_map", "project_settings"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "code", "code_map", "project_settings"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {

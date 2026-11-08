@@ -20,6 +20,7 @@ pub mod game_code;
 pub mod input_actions;
 pub mod material_asset;
 pub mod named_fields;
+pub mod physics_debug;
 pub mod physics_material;
 pub mod play;
 pub mod prefab_overrides;

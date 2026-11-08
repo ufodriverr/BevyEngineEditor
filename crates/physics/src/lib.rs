@@ -18,6 +18,7 @@
 //! toggled with [`PhysicsDebugSettings::show_colliders`]. See `docs/PHYSICS.md`.
 
 mod character;
+mod debug;
 mod gizmos;
 mod joints;
 mod shapes;
@@ -179,19 +180,9 @@ impl Default for Collider3d {
     }
 }
 
-/// Runtime settings for physics debugging (not saved).
-#[derive(Resource, Reflect, Clone, Debug)]
-#[reflect(Resource, Default)]
-pub struct PhysicsDebugSettings {
-    /// Draw collider wireframes in the editor's Scene view.
-    pub show_colliders: bool,
-}
-
-impl Default for PhysicsDebugSettings {
-    fn default() -> Self {
-        Self { show_colliders: true }
-    }
-}
+/// What the Scene view draws (the Physics Debugger's settings; defined in
+/// the runtime crate so the editor can use them without this crate).
+pub use editor_runtime::physics_debug::PhysicsDebugSettings;
 
 /// Runtime marker: avian body components were inserted from [`RigidBody3d`].
 #[derive(Component, Clone, Copy, Debug)]
@@ -234,6 +225,7 @@ impl Plugin for PhysicsPlugin {
             .init_resource::<PhysicsDebugSettings>()
             .init_gizmo_group::<gizmos::ColliderGizmos>()
             .init_gizmo_group::<joints::JointGizmos>();
+        debug::build(app);
 
         app.configure_sets(
             Update,
@@ -264,7 +256,10 @@ impl Plugin for PhysicsPlugin {
                 Update,
                 character::run_character_controllers.in_set(PhysicsSetupSystems::Characters),
             )
-            .add_systems(PostUpdate, (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders, joints::draw_joints));
+            .add_systems(
+                PostUpdate,
+                (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders, joints::draw_joints, debug::draw_contacts),
+            );
     }
 }
 

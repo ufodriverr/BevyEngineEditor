@@ -108,6 +108,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   and line a message names.
 * **Profiler** – the most expensive systems (with jump-to-code), per-phase frame timings (First, PreUpdate, Update, PostUpdate,
   render wait), editor UI cost, entity/asset counts, CPU and memory.
+* **Physics Debugger** – collider filters (static / dynamic / kinematic /
+  triggers / sleeping), contact points and normals, body and contact counts
+  while playing, and the selected body's mass, velocities and contacts.
 * **Physics** – Unity-style `RigidBody3d`, `Collider3d` and
   `CharacterController3d` powered by avian3d, collider gizmos, and physics in
   scripts (velocity, impulses, raycasts, collision callbacks). See

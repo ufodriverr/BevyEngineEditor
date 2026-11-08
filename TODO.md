@@ -51,9 +51,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
   motors, break force, on_joint_break, Scene view gizmos) and collision
   layers with the Layer Collision Matrix (Project Settings ▸ Physics,
   raycast_layers) and physics materials as assets (*.physics.ron, combine
-  modes, hot reload) done; to do: a physics debugger (contacts, sleeping,
-  forces), layers for the character's own casts and for script overlap
-  queries.
+  modes, hot reload) and the Physics Debugger (filters, contacts, stats,
+  selected body) done; to do: layers for the character's own casts and for
+  script overlap queries, physics queries in the debugger (cast a ray /
+  shape from the Scene view).
 - ☑ Tags (Unity's Tags & Layers ▸ Tags): project list, the Inspector's
   Tag row, find_with_tag / this.tag, editor.find {tag}.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the

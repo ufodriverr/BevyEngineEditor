@@ -3,10 +3,11 @@
 //! colliders near the Scene camera ([`draw_play_colliders`]).
 
 use avian3d::parry::shape::{SharedShape, Triangle, TypedShape};
-use avian3d::prelude::{Collider, ColliderAabb, ColliderOf, Sensor, Sleeping};
+use avian3d::prelude::{Collider, ColliderAabb, ColliderOf, RigidBody, Sensor, Sleeping};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
+use editor_runtime::physics_debug::DebugBodyKind;
 use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive, SimulationState};
 
 use crate::shapes::{ShapeDesc, describe};
@@ -17,6 +18,7 @@ const SENSOR_COLOR: Color = Color::srgb(0.95, 0.85, 0.3);
 const CHARACTER_COLOR: Color = Color::srgb(0.3, 0.75, 1.0);
 const MESH_COLOR: Color = Color::srgba(0.35, 0.95, 0.45, 0.6);
 const SLEEPING_COLOR: Color = Color::srgb(0.22, 0.6, 0.3);
+const KINEMATIC_COLOR: Color = Color::srgb(0.5, 0.62, 1.0);
 
 /// While playing, colliders farther than this from the Scene camera are not drawn.
 const DRAW_DISTANCE: f32 = 150.0;
@@ -72,9 +74,23 @@ pub fn draw_authoring_colliders(
     }
     for (e, col, gt, prim, is_model, rb, aabb, is_sprite) in &q {
         let dynamic = rb.is_some_and(|r| r.kind == BodyKind::Dynamic);
+        let kind = match rb.map(|r| r.kind) {
+            Some(BodyKind::Dynamic) => DebugBodyKind::Dynamic,
+            Some(BodyKind::Kinematic) => DebugBodyKind::Kinematic,
+            _ => DebugBodyKind::Static,
+        };
+        if !settings.shows(kind, col.sensor, false) {
+            continue;
+        }
         let sprite = aabb.filter(|_| is_sprite).map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0));
         let (desc, center) = describe(col, prim, sprite, is_model, dynamic);
-        let color = if col.sensor { SENSOR_COLOR } else { COLLIDER_COLOR };
+        let color = if col.sensor {
+            SENSOR_COLOR
+        } else if kind == DebugBodyKind::Kinematic {
+            KINEMATIC_COLOR
+        } else {
+            COLLIDER_COLOR
+        };
         let (scale, rotation, _) = gt.to_scale_rotation_translation();
         let world_center = gt.transform_point(center);
         let iso = Isometry3d::new(world_center, rotation);
@@ -115,7 +131,7 @@ pub fn draw_authoring_colliders(
             }
         }
     }
-    for (cc, gt) in &characters {
+    for (cc, gt) in characters.iter().filter(|_| settings.show_kinematic) {
         let radius = cc.radius.max(0.01);
         let length = (cc.height - 2.0 * radius).max(0.0);
         let (scale, rotation, _) = gt.to_scale_rotation_translation();
@@ -141,7 +157,7 @@ pub fn draw_play_colliders(
     state: Res<State<SimulationState>>,
     cameras: Query<(&Camera, &RenderLayers, &GlobalTransform)>,
     colliders: Query<(Entity, &Collider, &GlobalTransform, Option<&ColliderAabb>, Option<&ColliderOf>, Has<Sensor>)>,
-    sleeping: Query<(), With<Sleeping>>,
+    bodies: Query<(&RigidBody, Has<Sleeping>)>,
     mut gizmos: Gizmos<ColliderGizmos>,
 ) {
     if !settings.show_colliders || *state.get() == SimulationState::Editing {
@@ -157,10 +173,18 @@ pub fn draw_play_colliders(
         if aabb.is_some_and(|a| eye.distance(eye.clamp(a.min, a.max)) > DRAW_DISTANCE) {
             continue;
         }
+        // A collider without a body is static (Unity's rule, applied at Play).
+        let (kind, asleep) =
+            bodies.get(of.map_or(e, |o| o.body)).map_or((DebugBodyKind::Static, false), |(rb, s)| (crate::debug::kind_of(rb), s));
+        if !settings.shows(kind, sensor, asleep) {
+            continue;
+        }
         d.color = if sensor {
             SENSOR_COLOR
-        } else if sleeping.contains(of.map_or(e, |o| o.body)) {
+        } else if asleep {
             SLEEPING_COLOR
+        } else if kind == DebugBodyKind::Kinematic {
+            KINEMATIC_COLOR
         } else {
             COLLIDER_COLOR
         };

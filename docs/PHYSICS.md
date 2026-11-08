@@ -175,8 +175,31 @@ heightfields and big triangle meshes only the cells within 40 m, under a
 line budget. Avian's own `PhysicsDebugPlugin` isn't used: it took 36 ms a
 frame on Capture Kit's terrain and resets rigid-body mesh visibility
 whenever a gizmo setting changes. Toggle them with **Window ▸ Show Physics
-Colliders** (`editor_physics::PhysicsDebugSettings::show_colliders`). Games
-built with the player have no layer-31 camera, so nothing is drawn there.
+Colliders** (`PhysicsDebugSettings::show_colliders`). Games built with the
+player have no layer-31 camera, so nothing is drawn there.
+
+## Physics Debugger (Unity's Window ▸ Analysis ▸ Physics Debugger)
+
+**Window ▸ Physics Debugger** (or `editor.show_tab {tab: "physics_debugger"}`):
+
+- **Scene view**: colliders on / off, filtered by Static, Dynamic,
+  Kinematic (blue; character controllers count here), Triggers and
+  Sleeping; **Contacts** draws contact points (red) and their normals
+  (yellow, longer for a harder push) near the Scene camera while playing,
+  under a budget. Off by default.
+- **Simulation** (while playing): dynamic / kinematic / static bodies and
+  how many sleep, colliders and triggers, pairs with overlapping bounds and
+  touching pairs, contact points, joints.
+- **Selected body**: kind, mass, center of mass, velocity and speed,
+  angular velocity, sleeping, its colliders, and what it touches (points,
+  impulse, overlap), hardest push first; click a name to select it.
+
+The contract lives in the runtime crate (`editor_runtime::physics_debug`):
+`PhysicsDebugSettings` (what is drawn) and `PhysicsDebugQueries`, one-shot
+systems the physics crate registers (`stats`, `body`). The panel and
+`editor.physics_debug {entity?, settings?}` run them when they want
+numbers, so nothing is measured while nobody looks, and the editor needs
+no dependency on the physics crate.
 
 ## Scripting
 

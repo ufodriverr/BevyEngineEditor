@@ -17,6 +17,7 @@ pub mod layout;
 pub mod object_field;
 pub mod input_settings;
 pub mod project_settings_tab;
+mod physics_debugger;
 mod profiler;
 mod quick_search;
 pub mod widgets;
@@ -65,6 +66,7 @@ pub enum EditorTab {
     Systems,
     Resources,
     Profiler,
+    PhysicsDebugger,
     Code,
     CodeMap,
     ProjectSettings,
@@ -81,6 +83,7 @@ impl EditorTab {
             EditorTab::Systems => "⚙ Systems",
             EditorTab::Resources => "🗄 Resources",
             EditorTab::Profiler => "📈 Profiler",
+            EditorTab::PhysicsDebugger => "◎ Physics Debugger",
             EditorTab::Code => "📄 Code",
             EditorTab::CodeMap => "🗺 Code Map",
             EditorTab::ProjectSettings => "⚙ Project Settings",
@@ -234,10 +237,12 @@ impl EditorUiState {
             self.toggle_maximize();
         }
         if self.dock.find_tab(&tab).is_none() {
-            // Where a closed one opens: Project Settings next to the
-            // Inspector (Unity), the rest in the focused group.
+            // Where a closed one opens: Project Settings and the Physics
+            // Debugger next to the Inspector (Unity; the debugger draws in
+            // the Scene view, which has to stay visible), the rest in the
+            // focused group.
             let near = match tab {
-                EditorTab::ProjectSettings => self.dock.find_tab(&EditorTab::Inspector),
+                EditorTab::ProjectSettings | EditorTab::PhysicsDebugger => self.dock.find_tab(&EditorTab::Inspector),
                 _ => None,
             };
             match near.and_then(|p| self.dock.leaf_mut(p.node_path()).ok()) {
@@ -505,6 +510,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Systems => world_panels::systems_tab(ui, self.world, self.ui),
             EditorTab::Resources => world_panels::resources_tab(ui, self.world, self.ui),
             EditorTab::Profiler => profiler::profiler_tab(ui, self.world, self.ui),
+            EditorTab::PhysicsDebugger => physics_debugger::physics_debugger_tab(ui, self.world, self.ui),
             EditorTab::Code => code::code_tab(ui, self.world, self.ui),
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
             EditorTab::ProjectSettings => project_settings_tab::project_settings_tab(ui, self.world, self.ui),
