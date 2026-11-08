@@ -30,4 +30,16 @@ should open them (`--source <folder>`, or attached) and explain their code.
   Profiler showing where time goes.
 - **Shipped:** a release build in `dist/BevyEngineEditor/` that runs on its own.
 
+## The owner's final test
+
+What the owner will need for sure (2026-11-08): trigger collisions and
+collision events, Static and Dynamic rigid bodies, raycasts, terrain, a
+built-in level designer (scatter objects with a brush and random values,
+objects that follow curves; curves in general), NavMesh, ProBuilder-like
+modeling ("mini Blender": create meshes, boolean operations), an IK system
+(foot planting, hands / head following targets, multi-chain IK), "and many
+more". Every tool has to be usable by the owner in the UI and by an LLM
+through `editor.*`. Porting base mechanics of the owner's games into the
+engine (an arena shooter, the creature-capture kit) shows what is missing.
+
 Progress: [DONE.md](DONE.md). Next steps: [TODO.md](TODO.md).
