@@ -587,6 +587,11 @@ tests (`cargo test --workspace`) and the API smoke test
     chevron, a list over every canvas, a full-screen Blocker that closes it
     like Unity's, option highlight on hover, on_value_changed(index) list
     and script hook; Stop closes an open list. Checked live.
+  - Input fields end their edit on a click anywhere else (Unity's
+    deselect; Bevy kept the focus until another text box took it).
+  - Sample scene scenes/ui_demo.scn.ron: a settings menu with every control
+    (name, difficulty, volume, fullscreen, Start / Back) wired by event
+    lists to one script. Played through live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

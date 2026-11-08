@@ -84,7 +84,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Standard component library** – audio sources, glTF animation playback,
   camera effects (HDR, bloom, tonemapping, fog), HUD text, CPU particles,
   lifetimes and spawners, all scriptable. Every built-in component is listed in
-  [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`.
+  [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`,
+  and `scenes/ui_demo.scn.ron` for the game UI (a settings menu).
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
   scene file; instances update when the prefab changes, and can be unpacked.
   Changes made inside an instance are saved as overrides (like Unity), including
