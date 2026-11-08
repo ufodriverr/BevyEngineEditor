@@ -14,6 +14,13 @@
 //! comes from keys or a gamepad (Bevy's `InputFocusVisible`). An opened
 //! dropdown's chosen option takes the focus, and the dropdown gets it back
 //! when the list closes (both from the list's own open / close events).
+//!
+//! Like Unity's: holding a direction repeats the step (after
+//! [`REPEAT_DELAY`], then every [`REPEAT_RATE`], in real time so a paused
+//! game's menu still moves); a control that isn't interactable is skipped
+//! (it is a target only while [`navigable`]); [`UiNavigation`] on a control
+//! sets its mode (Automatic, Horizontal, Vertical, None, Explicit with named
+//! neighbours).
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
@@ -28,6 +35,7 @@ use editor_runtime::SimulationState;
 use editor_runtime::input_actions::InputActions;
 
 use crate::controls::{UiButton, UiEvent, UiSlider, UiToggle};
+use editor_runtime::AssetField;
 use crate::dropdown::{UiDropdown, UiDropdownItem, UiDropdownOpen};
 use crate::input::{UiInputField, UiInputParts, UiInputText};
 
@@ -39,17 +47,159 @@ pub const CANCEL: &str = "Cancel";
 /// The outline of the focused control.
 const FOCUS_COLOR: Color = Color::srgb(1.0, 0.8, 0.25);
 
+/// A held direction repeats its step after this long (seconds, Unity's
+/// move repeat delay) ...
+pub const REPEAT_DELAY: f64 = 0.5;
+/// ... and then this often (Unity's move repeat rate).
+pub const REPEAT_RATE: f64 = 0.1;
+
+/// How keys and a gamepad move the focus from a control (Unity's
+/// Selectable ▸ Navigation). A control without it is Automatic.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
+#[reflect(Component, Default, Debug, Clone)]
+#[type_path = "editor_game_ui"]
+pub struct UiNavigation {
+    pub mode: UiNavigationMode,
+    /// Explicit: the control Up moves to (its name; empty: none).
+    #[reflect(@AssetField::Object)]
+    pub select_on_up: String,
+    /// Explicit: the control Down moves to.
+    #[reflect(@AssetField::Object)]
+    pub select_on_down: String,
+    /// Explicit: the control Left moves to.
+    #[reflect(@AssetField::Object)]
+    pub select_on_left: String,
+    /// Explicit: the control Right moves to.
+    #[reflect(@AssetField::Object)]
+    pub select_on_right: String,
+}
+
+impl UiNavigation {
+    /// The Explicit neighbour that way.
+    fn neighbour(&self, dir: CompassOctant) -> &str {
+        match dir {
+            CompassOctant::North => &self.select_on_up,
+            CompassOctant::South => &self.select_on_down,
+            CompassOctant::West => &self.select_on_left,
+            CompassOctant::East => &self.select_on_right,
+            _ => "",
+        }
+    }
+}
+
+/// Unity's Navigation modes.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[reflect(Default, Debug, Clone)]
+#[type_path = "editor_game_ui"]
+pub enum UiNavigationMode {
+    /// To the nearest control that way on screen.
+    #[default]
+    Automatic,
+    /// Automatic, left and right only.
+    Horizontal,
+    /// Automatic, up and down only.
+    Vertical,
+    /// Never: the focus doesn't move from it, and others don't move to it
+    /// (a click still selects it).
+    None,
+    /// To the named control set for each way (`select_on_up` ...).
+    Explicit,
+}
+
+/// A control navigation can select (Unity's Selectable).
+pub(crate) trait Selectable: Component {
+    fn interactable(&self) -> bool;
+}
+
+impl Selectable for UiButton {
+    fn interactable(&self) -> bool {
+        self.interactable
+    }
+}
+impl Selectable for UiToggle {
+    fn interactable(&self) -> bool {
+        self.interactable
+    }
+}
+impl Selectable for UiSlider {
+    fn interactable(&self) -> bool {
+        self.interactable
+    }
+}
+impl Selectable for UiDropdown {
+    fn interactable(&self) -> bool {
+        self.interactable
+    }
+}
+impl Selectable for UiInputField {
+    fn interactable(&self) -> bool {
+        self.interactable
+    }
+}
+
+/// Whether the focus can move to a control: interactable, and its
+/// navigation isn't None (Unity's FindSelectable skips both).
+pub fn navigable(interactable: bool, nav: Option<&UiNavigation>) -> bool {
+    interactable && nav.is_none_or(|n| n.mode != UiNavigationMode::None)
+}
+
+/// A held Navigate direction (Unity's move repeat). There is no event for
+/// "held this long", so time decides; one enum, its transitions in
+/// [`NavHold::step`].
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum NavHold {
+    /// No direction held.
+    #[default]
+    Idle,
+    /// `dir` held; the next repeat step is due at `next_at` (real seconds).
+    Held { dir: CompassOctant, next_at: f64 },
+}
+
+impl NavHold {
+    /// The step to take this frame for the direction now held (`None`:
+    /// released). A new direction steps at once; the same one again after
+    /// the delay, then at the rate.
+    pub fn step(&mut self, held: Option<CompassOctant>, now: f64) -> Option<CompassOctant> {
+        match (*self, held) {
+            (_, None) => {
+                *self = NavHold::Idle;
+                None
+            }
+            (NavHold::Held { dir, next_at }, Some(d)) if dir == d => {
+                if now < next_at {
+                    return None;
+                }
+                // Timed from this step (Unity's): a long frame makes one
+                // step, not several to catch up.
+                *self = NavHold::Held { dir, next_at: now + REPEAT_RATE };
+                Some(d)
+            }
+            (_, Some(d)) => {
+                *self = NavHold::Held { dir: d, next_at: now + REPEAT_DELAY };
+                Some(d)
+            }
+        }
+    }
+}
+
 pub(crate) fn build(app: &mut App) {
     if !app.is_plugin_added::<DirectionalNavigationPlugin>() {
         app.add_plugins(DirectionalNavigationPlugin);
     }
     app.init_resource::<InputFocus>()
         .init_resource::<InputFocusVisible>()
-        .add_observer(|add: On<Add, UiButton>, mut c: Commands| navigable(&mut c, add.entity))
-        .add_observer(|add: On<Add, UiToggle>, mut c: Commands| navigable(&mut c, add.entity))
-        .add_observer(|add: On<Add, UiSlider>, mut c: Commands| navigable(&mut c, add.entity))
-        .add_observer(|add: On<Add, UiDropdown>, mut c: Commands| navigable(&mut c, add.entity))
-        .add_observer(|add: On<Add, UiInputField>, mut c: Commands| navigable(&mut c, add.entity))
+        .init_resource::<NavHold>()
+        .add_systems(
+            Update,
+            (
+                sync_navigable::<UiButton>,
+                sync_navigable::<UiToggle>,
+                sync_navigable::<UiSlider>,
+                sync_navigable::<UiDropdown>,
+                sync_navigable::<UiInputField>,
+            )
+                .before(navigate_ui),
+        )
         .add_observer(outline_on_focus)
         .add_observer(unoutline_on_blur)
         .add_observer(focus_open_list)
@@ -58,8 +208,30 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(OnEnter(SimulationState::Editing), clear_focus);
 }
 
-fn navigable(commands: &mut Commands, e: Entity) {
-    commands.entity(e).try_insert(AutoDirectionalNavigation::default());
+/// A control is a navigation target (Bevy's `AutoDirectionalNavigation`)
+/// while [`navigable`]: on its own and its UiNavigation's changes.
+#[allow(clippy::type_complexity)]
+fn sync_navigable<T: Selectable>(
+    mut commands: Commands,
+    changed: Query<(Entity, &T, Option<&UiNavigation>, Has<AutoDirectionalNavigation>), Or<(Changed<T>, Changed<UiNavigation>)>>,
+    mut removed: RemovedComponents<UiNavigation>,
+    controls: Query<(&T, Has<AutoDirectionalNavigation>)>,
+) {
+    let mut set = |e: Entity, wanted: bool, has: bool| {
+        if wanted && !has {
+            commands.entity(e).try_insert(AutoDirectionalNavigation::default());
+        } else if !wanted && has {
+            commands.entity(e).try_remove::<AutoDirectionalNavigation>();
+        }
+    };
+    for (e, control, nav, has) in &changed {
+        set(e, navigable(control.interactable(), nav), has);
+    }
+    for e in removed.read() {
+        if let Ok((control, has)) = controls.get(e) {
+            set(e, navigable(control.interactable(), None), has);
+        }
+    }
 }
 
 /// Which way a Navigate value points: four ways, like Unity's.
@@ -88,9 +260,11 @@ pub(crate) fn navigate_ui(
     mut commands: Commands,
     actions: Res<InputActions>,
     state: Res<State<SimulationState>>,
+    (time, mut hold): (Res<Time<Real>>, ResMut<NavHold>),
     mut nav: AutoDirectionalNavigator,
     mut visible: ResMut<InputFocusVisible>,
-    controls: Query<(Entity, &UiGlobalTransform, &InheritedVisibility), With<AutoDirectionalNavigation>>,
+    controls: Query<(Entity, &UiGlobalTransform, &InheritedVisibility, Option<&Name>), With<AutoDirectionalNavigation>>,
+    modes: Query<&UiNavigation>,
     toggles: Query<&UiToggle>,
     mut sliders: Query<&mut UiSlider>,
     dropdowns: Query<&UiDropdown>,
@@ -102,7 +276,7 @@ pub(crate) fn navigate_ui(
     if *state.get() != SimulationState::Playing {
         return;
     }
-    let step = if actions.just_pressed(NAVIGATE) { octant(actions.vector(NAVIGATE)) } else { None };
+    let step = hold.step(octant(actions.vector(NAVIGATE)), time.elapsed_secs_f64());
     let (submit, cancel) = (actions.just_pressed(SUBMIT), actions.just_pressed(CANCEL));
     if step.is_none() && !submit && !cancel {
         return;
@@ -147,7 +321,9 @@ pub(crate) fn navigate_ui(
         return;
     }
 
-    let focused = focus.filter(|f| controls.contains(*f));
+    // A control the focus doesn't move from (None) keeps it; one that is no
+    // longer a target (disabled) passes it on as if nothing were focused.
+    let focused = focus.filter(|f| controls.contains(*f) || modes.get(*f).is_ok_and(|m| m.mode == UiNavigationMode::None));
     if let Some(dir) = step {
         match focused {
             Some(f) if matches!(dir, CompassOctant::East | CompassOctant::West) && sliders.contains(f) => {
@@ -159,15 +335,33 @@ pub(crate) fn navigate_ui(
                     events.write(UiEvent::ValueChanged { entity: f, value: v });
                 }
             }
-            // Nothing that way: the focus stays.
-            Some(_) => {
-                let _ = nav.navigate(dir);
+            Some(f) => {
+                let vertical = matches!(dir, CompassOctant::North | CompassOctant::South);
+                match modes.get(f).map(|m| (m.mode, m)) {
+                    Ok((UiNavigationMode::None, _)) => {}
+                    Ok((UiNavigationMode::Horizontal, _)) if vertical => {}
+                    Ok((UiNavigationMode::Vertical, _)) if !vertical => {}
+                    Ok((UiNavigationMode::Explicit, m)) => {
+                        let name = m.neighbour(dir);
+                        let target = controls
+                            .iter()
+                            .find(|(_, _, v, n)| v.get() && !name.is_empty() && n.is_some_and(|n| n.as_str() == name))
+                            .map(|(e, ..)| e);
+                        if let Some(e) = target {
+                            focus_on(&mut nav, e);
+                        }
+                    }
+                    // Nothing that way: the focus stays.
+                    _ => {
+                        let _ = nav.navigate(dir);
+                    }
+                }
             }
             // Nothing focused yet: the top-left visible control (Unity's first selected).
             None => {
                 let first = controls
                     .iter()
-                    .filter(|(_, _, v)| v.get())
+                    .filter(|(_, _, v, _)| v.get())
                     .min_by(|a, b| {
                         let (pa, pb) = (a.1.translation, b.1.translation);
                         pa.y.total_cmp(&pb.y).then(pa.x.total_cmp(&pb.x))
@@ -254,14 +448,16 @@ fn unoutline_on_blur(lost: On<FocusLost>, focusable: Query<(), Focusable>, mut c
     }
 }
 
-/// Stop: no control keeps the focus or its outline.
+/// Stop: no control keeps the focus or its outline; no direction is held.
 fn clear_focus(
     mut focus: ResMut<InputFocus>,
     mut visible: ResMut<InputFocusVisible>,
+    mut hold: ResMut<NavHold>,
     outlined: Query<Entity, (With<Outline>, Focusable)>,
     mut commands: Commands,
 ) {
     focus.clear();
+    *hold = NavHold::Idle;
     if visible.0 {
         visible.0 = false;
     }
@@ -285,5 +481,34 @@ mod tests {
         assert_eq!(slider_step(&s), 1.0);
         let s = UiSlider { min: 0.0, max: 1.0, ..default() };
         assert!((slider_step(&s) - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_held_direction_repeats_like_unity() {
+        let mut hold = NavHold::default();
+        let (e, n) = (Some(CompassOctant::East), Some(CompassOctant::North));
+        assert_eq!(hold.step(e, 0.0), e, "the press steps at once");
+        assert_eq!(hold.step(e, 0.3), None, "then waits the delay");
+        assert_eq!(hold.step(e, 0.5), e, "repeats after it");
+        assert_eq!(hold.step(e, 0.55), None);
+        assert_eq!(hold.step(e, 0.6), e, "then at the rate");
+        assert_eq!(hold.step(e, 5.0), e, "a long frame makes one step");
+        assert_eq!(hold.step(e, 5.01), None, "and the next comes a rate later");
+        assert_eq!(hold.step(n, 5.02), n, "a new direction steps at once");
+        assert_eq!(hold.step(None, 5.03), None);
+        assert_eq!(hold, NavHold::Idle);
+        assert_eq!(hold.step(n, 5.04), n, "pressed again: at once");
+    }
+
+    #[test]
+    fn disabled_and_none_controls_are_no_targets() {
+        let none = UiNavigation { mode: UiNavigationMode::None, ..default() };
+        let explicit = UiNavigation { mode: UiNavigationMode::Explicit, select_on_up: "Start".into(), ..default() };
+        assert!(navigable(true, None));
+        assert!(!navigable(false, None));
+        assert!(!navigable(true, Some(&none)));
+        assert!(navigable(true, Some(&explicit)), "others still reach an explicit one");
+        assert_eq!(explicit.neighbour(CompassOctant::North), "Start");
+        assert_eq!(explicit.neighbour(CompassOctant::East), "");
     }
 }

@@ -4,7 +4,9 @@
 //! shows, in pixels of a window screenshot (what `editor.ui_click` takes):
 //! an LLM checks and clicks a layout without reading a screenshot.
 
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
+use bevy::ui::auto_directional_navigation::AutoDirectionalNavigation;
 use bevy::ui::{ComputedNode, ComputedStackIndex, ComputedUiRenderTargetInfo, UiGlobalTransform};
 use editor_runtime::EditorOnly;
 use serde_json::{Value, json};
@@ -27,9 +29,10 @@ pub fn m_ui_layout(world: &mut World, params: Option<Value>) -> Result<Value, St
         &ComputedUiRenderTargetInfo,
         &InheritedVisibility,
         Has<Transform>,
+        Has<AutoDirectionalNavigation>,
     ), Without<EditorOnly>>();
     let mut nodes: Vec<(u32, Value)> = Vec::new();
-    for (e, name, node, stack, gt, info, visible, scene_object) in q.iter(world) {
+    for (e, name, node, stack, gt, info, visible, scene_object, navigable) in q.iter(world) {
         let stack = stack.map_or(0, |s| s.0);
         if !all && !scene_object {
             continue;
@@ -59,12 +62,19 @@ pub fn m_ui_layout(world: &mut World, params: Option<Value>) -> Result<Value, St
                 "window_rect": window,
                 "visible": visible.get() && size.x > 0.0 && size.y > 0.0,
                 "stack": stack,
+                "navigable": navigable,
             }),
         ));
     }
     // Back to front: the last one under a point is the one a click hits.
     nodes.sort_by_key(|(stack, _)| *stack);
+    let shown = world.get_resource::<InputFocusVisible>().is_some_and(|v| v.0);
+    let focus = world.get_resource::<InputFocus>().and_then(InputFocus::get).map(|e| {
+        let name = world.get::<Name>(e).map(|n| n.as_str().to_string()).unwrap_or_default();
+        json!({ "id": e.to_bits(), "name": name, "shown": shown })
+    });
     Ok(json!({
+        "focus": focus,
         "game_view": game_rect.map(|r| json!([r.min.x * ppp, r.min.y * ppp, r.width() * ppp, r.height() * ppp])),
         "nodes": nodes.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
     }))
