@@ -161,7 +161,7 @@ pub fn run_scripts(world: &mut World) {
         // Compile first, so we know which physics data the scripts need.
         #[cfg(feature = "physics")]
         let needs_colliders = scripted.iter().any(|(_, path, _)| {
-            !path.is_empty() && host.ast(&root, path).is_ok() && host.raycast_paths.contains(path)
+            !path.is_empty() && host.ast(&root, path).is_ok() && host.collider_query_paths.contains(path)
         });
         #[cfg(feature = "physics")]
         let collisions = physics::collect_collisions(world);
@@ -204,6 +204,10 @@ pub fn run_scripts(world: &mut World) {
                 && (full_snapshot || s.is_changed())
             {
                 ctx.scenes_in_build = s.scenes_in_build.clone();
+                #[cfg(feature = "physics")]
+                {
+                    ctx.phys.layers = s.physics.clone();
+                }
             }
             ctx.scene_request = None;
             ctx.quit = false;

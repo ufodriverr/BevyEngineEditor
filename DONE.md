@@ -655,6 +655,13 @@ tests (`cargo test --workspace`) and the API smoke test
     and contacts; editor.physics_debug. The settings and one-shot query
     systems moved to runtime::physics_debug (the editor no longer reaches
     the physics crate's settings by reflection type path).
+  - Script overlap queries (Unity's OverlapSphere / OverlapBox /
+    CheckSphere, plus _layers forms; bounds first, then parry's exact
+    test). The character controller moves only against the layers its
+    layer collides with (checked live: a Default character fell through a
+    Water floor the matrix ignores, a UI one stood on it). Scripts get the
+    project's layers when the settings change, not by comparing them with
+    their last copy every frame.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

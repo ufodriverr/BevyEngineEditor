@@ -9,6 +9,8 @@
 //! let hit = raycast(origin, dir, max_distance);          // or raycast(origin, dir, max, ignore_entity)
 //! let hit = raycast_layers(origin, dir, max, ["Default", "Enemy"]);  // only those layers
 //! if hit.hit { print(hit.entity.name + " at " + hit.distance); }
+//! for e in overlap_sphere(this.position, 3.0) { }      // colliders inside a sphere
+//! overlap_box(center, vec3(1, 2, 1)) / check_sphere(center, r) / ..._layers(.., ["Enemy"])
 //! this.move(dir); this.jump(); this.grounded            // CharacterController3d
 //! fn on_collision(other) { }   // a collision started
 //! fn on_trigger(other) { }     // a sensor overlap started
@@ -17,6 +19,7 @@
 
 use bevy::platform::collections::HashMap;
 
+use avian3d::collision::collider::contact_query;
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -35,6 +38,12 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("apply_torque", "Turn a rigid body for this frame (world space; call it every frame)."),
     ("raycast", "Cast a ray: #{ hit, point, normal, distance, entity } (entity is () when nothing was hit); optionally an entity to ignore. Hits every layer but Ignore Raycast (Unity's default)."),
     ("raycast_layers", "raycast that hits only colliders on these layers (Project Settings > Physics > Layers), e.g. raycast_layers(origin, dir, 50.0, [\"Enemy\"]); optionally an entity to ignore."),
+    ("overlap_sphere", "The colliders inside a sphere, as an array of objects (Unity's Physics.OverlapSphere); every layer but Ignore Raycast, triggers included."),
+    ("overlap_sphere_layers", "overlap_sphere on these layers only, e.g. overlap_sphere_layers(this.position, 5.0, [\"Enemy\"])."),
+    ("overlap_box", "The colliders inside an axis-aligned box given by its center and half size (Unity's Physics.OverlapBox)."),
+    ("overlap_box_layers", "overlap_box on these layers only."),
+    ("check_sphere", "Whether any collider is inside a sphere (Unity's Physics.CheckSphere)."),
+    ("check_sphere_layers", "check_sphere on these layers only."),
     ("move", "Character controller: walk in a direction this frame (world space)."),
     ("jump", "Character controller: jump when standing on something."),
     ("grounded", "Character controller: true while standing on something."),
@@ -51,6 +60,12 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("raycast", &["origin", "direction", "max_distance", "ignore"]),
     ("raycast_layers", &["origin", "direction", "max_distance", "layers"]),
     ("raycast_layers", &["origin", "direction", "max_distance", "layers", "ignore"]),
+    ("overlap_sphere", &["center", "radius"]),
+    ("overlap_sphere_layers", &["center", "radius", "layers"]),
+    ("overlap_box", &["center", "half_extents"]),
+    ("overlap_box_layers", &["center", "half_extents", "layers"]),
+    ("check_sphere", &["center", "radius"]),
+    ("check_sphere_layers", &["center", "radius", "layers"]),
 ];
 
 #[derive(Default, Clone, Debug)]
@@ -74,6 +89,8 @@ pub(crate) struct PhysCtx {
     /// Snapshot of all colliders for `raycast` (only filled when a script
     /// uses it), with their layer bits.
     pub colliders: Vec<(u64, Collider, Position, Rotation, u32)>,
+    /// Their bounds, for the overlap queries' first test (same order).
+    pub bounds: Vec<ColliderAabb>,
     /// The project's layers (names → bits) and what `raycast` hits.
     pub layers: editor_runtime::project::PhysicsSettings,
 }
@@ -264,8 +281,81 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
     engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array, ignore: ScriptEntity| {
         Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max, Some(ignore.id), Some(m2(&layers)?)))
     });
+    let m2 = mask_for.clone();
     engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array, ignore: ScriptEntity| {
-        Ok::<_, Box<rhai::EvalAltResult>>(cast(o, d, max as f64, Some(ignore.id), Some(mask_for(&layers)?)))
+        Ok::<_, Box<rhai::EvalAltResult>>(cast(o, d, max as f64, Some(ignore.id), Some(m2(&layers)?)))
+    });
+    register_overlaps(engine, &c, mask_for);
+}
+
+/// The colliders a shape at `center` overlaps (bounds first, then the exact
+/// test), on the layers in `mask` (default: all but Ignore Raycast), at most
+/// `limit` of them.
+fn overlapping(phys: &PhysCtx, shape: &Collider, center: Vec3, mask: Option<u32>, limit: usize) -> Vec<u64> {
+    let mask = mask.unwrap_or_else(|| phys.layers.raycast_mask());
+    let area = shape.aabb(center, Rotation::IDENTITY);
+    let mut out = Vec::new();
+    for ((id, col, pos, rot, bits), bounds) in phys.colliders.iter().zip(&phys.bounds) {
+        if bits & mask == 0 || !bounds.intersects(&area) {
+            continue;
+        }
+        if contact_query::intersection_test(shape, Position(center), Rotation::IDENTITY, col, *pos, *rot).unwrap_or(false) {
+            out.push(*id);
+            if out.len() == limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn entities(ids: Vec<u64>) -> rhai::Array {
+    ids.into_iter().map(|id| Dynamic::from(ScriptEntity { id })).collect()
+}
+
+/// overlap_sphere / overlap_box / check_sphere and their `_layers` forms.
+fn register_overlaps(
+    engine: &mut Engine,
+    c: &Shared,
+    mask_for: impl Fn(&rhai::Array) -> Result<u32, Box<rhai::EvalAltResult>> + Clone + Send + Sync + 'static,
+) {
+    type R<T> = Result<T, Box<rhai::EvalAltResult>>;
+    let sphere = |r: f64| Collider::sphere((r as f32).max(0.0));
+    let cuboid = |h: Vec3| Collider::cuboid(h.x.abs() * 2.0, h.y.abs() * 2.0, h.z.abs() * 2.0);
+    let cc = c.clone();
+    engine.register_fn("overlap_sphere", move |p: Vec3, r: f64| entities(overlapping(&lock(&cc).phys, &sphere(r), p, None, usize::MAX)));
+    let cc = c.clone();
+    engine.register_fn("overlap_sphere", move |p: Vec3, r: i64| entities(overlapping(&lock(&cc).phys, &sphere(r as f64), p, None, usize::MAX)));
+    let (cc, m) = (c.clone(), mask_for.clone());
+    engine.register_fn("overlap_sphere_layers", move |p: Vec3, r: f64, layers: rhai::Array| -> R<rhai::Array> {
+        let mask = m(&layers)?;
+        Ok(entities(overlapping(&lock(&cc).phys, &sphere(r), p, Some(mask), usize::MAX)))
+    });
+    let (cc, m) = (c.clone(), mask_for.clone());
+    engine.register_fn("overlap_sphere_layers", move |p: Vec3, r: i64, layers: rhai::Array| -> R<rhai::Array> {
+        let mask = m(&layers)?;
+        Ok(entities(overlapping(&lock(&cc).phys, &sphere(r as f64), p, Some(mask), usize::MAX)))
+    });
+    let cc = c.clone();
+    engine.register_fn("overlap_box", move |p: Vec3, half: Vec3| entities(overlapping(&lock(&cc).phys, &cuboid(half), p, None, usize::MAX)));
+    let (cc, m) = (c.clone(), mask_for.clone());
+    engine.register_fn("overlap_box_layers", move |p: Vec3, half: Vec3, layers: rhai::Array| -> R<rhai::Array> {
+        let mask = m(&layers)?;
+        Ok(entities(overlapping(&lock(&cc).phys, &cuboid(half), p, Some(mask), usize::MAX)))
+    });
+    let cc = c.clone();
+    engine.register_fn("check_sphere", move |p: Vec3, r: f64| !overlapping(&lock(&cc).phys, &sphere(r), p, None, 1).is_empty());
+    let cc = c.clone();
+    engine.register_fn("check_sphere", move |p: Vec3, r: i64| !overlapping(&lock(&cc).phys, &sphere(r as f64), p, None, 1).is_empty());
+    let (cc, m) = (c.clone(), mask_for.clone());
+    engine.register_fn("check_sphere_layers", move |p: Vec3, r: f64, layers: rhai::Array| -> R<bool> {
+        let mask = m(&layers)?;
+        Ok(!overlapping(&lock(&cc).phys, &sphere(r), p, Some(mask), 1).is_empty())
+    });
+    let (cc, m) = (c.clone(), mask_for);
+    engine.register_fn("check_sphere_layers", move |p: Vec3, r: i64, layers: rhai::Array| -> R<bool> {
+        let mask = m(&layers)?;
+        Ok(!overlapping(&lock(&cc).phys, &sphere(r as f64), p, Some(mask), 1).is_empty())
     });
 }
 
@@ -285,16 +375,13 @@ pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: 
         b.grounded = s.grounded;
     }
     ctx.phys.colliders.clear();
+    ctx.phys.bounds.clear();
     if with_colliders {
         // A collider without CollisionLayers is on the first layer (avian's default too).
-        let mut q = world.query::<(Entity, &Collider, &Position, &Rotation, Option<&CollisionLayers>)>();
-        ctx.phys
-            .colliders
-            .extend(q.iter(world).map(|(e, c, p, r, l)| (e.to_bits(), c.clone(), *p, *r, l.map_or(1, |l| l.memberships.0))));
-        if let Some(s) = world.get_resource::<editor_runtime::project::GameSettings>()
-            && ctx.phys.layers != s.physics
-        {
-            ctx.phys.layers = s.physics.clone();
+        let mut q = world.query::<(Entity, &Collider, &Position, &Rotation, Option<&CollisionLayers>, &ColliderAabb)>();
+        for (e, c, p, r, l, aabb) in q.iter(world) {
+            ctx.phys.colliders.push((e.to_bits(), c.clone(), *p, *r, l.map_or(1, |l| l.memberships.0)));
+            ctx.phys.bounds.push(*aabb);
         }
     }
 }

@@ -81,14 +81,21 @@ pub fn run_character_controllers(
     time: Res<Time>,
     actions: Res<editor_runtime::input_actions::InputActions>,
     mut q: Query<
-        (Entity, &CharacterController3d, &mut Transform, Option<&mut CharacterState>, Option<&ChildOf>),
+        (
+            Entity,
+            &CharacterController3d,
+            &mut Transform,
+            Option<&mut CharacterState>,
+            Option<&ChildOf>,
+            Option<&CollisionLayers>,
+        ),
         Without<EditorOnly>,
     >,
     parents: Query<&GlobalTransform>,
     move_and_slide: MoveAndSlide,
 ) {
     let dt = time.delta_secs();
-    for (e, cc, mut transform, state, child_of) in &mut q {
+    for (e, cc, mut transform, state, child_of, layers) in &mut q {
         let radius = cc.radius.max(0.01);
         let length = (cc.height - 2.0 * radius).max(0.0);
         let Some(mut state) = state else {
@@ -135,7 +142,9 @@ pub fn run_character_controllers(
 
         let min_ground_dot = cc.max_slope_degrees.to_radians().cos();
         let mut grounded = false;
-        let filter = SpatialQueryFilter::from_excluded_entities([e]);
+        // Only what its layer collides with (the Layer Collision Matrix);
+        // the layers are set by `sync_collision_layers`.
+        let filter = SpatialQueryFilter::from_mask(layers.map_or(LayerMask::ALL, |l| l.filters)).with_excluded_entities([e]);
         // The cast runs in world space; a controller under a moved or turned
         // parent (a prefab instance) converts through the parent's transform.
         let parent = child_of.and_then(|c| parents.get(c.parent()).ok()).map(|g| g.compute_transform()).unwrap_or_default();

@@ -52,9 +52,11 @@ HUD components, games' own bevy_ui code runs and is clickable.
   layers with the Layer Collision Matrix (Project Settings ▸ Physics,
   raycast_layers) and physics materials as assets (*.physics.ron, combine
   modes, hot reload) and the Physics Debugger (filters, contacts, stats,
-  selected body) done; to do: layers for the character's own casts and for
-  script overlap queries, physics queries in the debugger (cast a ray /
-  shape from the Scene view).
+  selected body), script overlap queries (overlap_sphere / overlap_box /
+  check_sphere, with layers) and the character controller on its layer's
+  matrix row done; to do: physics queries in the debugger (cast a ray /
+  shape from the Scene view), a rotated overlap_box, sphere / capsule casts
+  for scripts.
 - ☑ Tags (Unity's Tags & Layers ▸ Tags): project list, the Inspector's
   Tag row, find_with_tag / this.tag, editor.find {tag}.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
@@ -92,8 +94,9 @@ scripts, 2D physics on sprites, gravity / timestep in Project Settings.
   break force; Scene view gizmos.
 - ✅ Layers and the Layer Collision Matrix (Project Settings ▸ Physics), Tags.
 - ✅ Physics materials as assets (friction, bounciness, combine modes).
-- ☐ Forces / impulses in the Inspector while playing, a physics debugger
-  (contacts, sleeping bodies).
+- ✅ Physics Debugger (filters, contacts, counts, the selected body),
+  overlap queries for scripts.
+- ☐ Forces / impulses in the Inspector while playing.
 
 **M4. Project and build.** ✅ Tags & Layers, Quality (shadows; vsync on
 Player), Build Settings (Scenes In Build, load_scene(index)). ☐ Asset import
