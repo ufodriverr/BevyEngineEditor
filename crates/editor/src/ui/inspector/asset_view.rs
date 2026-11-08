@@ -118,6 +118,8 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             ui.weak("Drag it onto an object with a Collider3d, or pick it in the collider's Material field.");
         } else if editor_runtime::animator::is_animator_file(&name) {
             super::animator_view::controller_editor(ui, world, rel);
+        } else if crate::model_import::is_fbx(&name) {
+            fbx_inspector(ui, world, s, rel);
         } else if crate::ui::assets::is_image(&name) {
             image_preview(ui, world, s, rel);
         } else if crate::ui::assets::is_script(&name) {
@@ -149,6 +151,71 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
                 crate::project_ops::open_in_file_manager(path.parent().unwrap_or(&path));
             }
         });
+    });
+}
+
+/// An FBX model, like Unity's model import settings: what the import found,
+/// its clips (the names `ModelAnimation` plays), warnings, the settings and Reimport.
+fn fbx_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str) {
+    use crate::model_import::{FbxImports, ImportStatus};
+    ui.label(egui::RichText::new("FBX Model").strong())
+        .on_hover_text("Imported into a GLB that scenes, play mode and builds use (like Unity's model importer)");
+    let status = world.get_resource::<FbxImports>().and_then(|i| i.status.get(rel)).cloned();
+    match status {
+        None => {
+            ui.weak("Not imported yet: it imports when you add it to the scene or press Reimport.");
+        }
+        Some(ImportStatus::Failed { error, last_good }) => {
+            ui.colored_label(egui::Color32::from_rgb(230, 110, 110), format!("Import failed: {error}"));
+            if last_good.is_some() {
+                ui.weak("The last good import is still used.");
+            }
+        }
+        Some(ImportStatus::Ready { glb, settings, report }) => {
+            ui.weak(report.source.as_str());
+            ui.label(format!(
+                "{} meshes · {} triangles · {} materials · {} textures · {} bones · {} blend shapes",
+                report.meshes, report.triangles, report.materials, report.textures, report.joints, report.morph_targets
+            ));
+            if report.clips.is_empty() {
+                ui.weak("No animation clips");
+            } else {
+                ui.label("Animation clips (ModelAnimation's Clip):");
+                for (name, seconds) in &report.clips {
+                    ui.horizontal(|ui| {
+                        ui.monospace(name.as_str());
+                        ui.weak(format!("{seconds:.2} s"));
+                    });
+                }
+            }
+            if !report.warnings.is_empty() {
+                egui::CollapsingHeader::new(format!("⚠ {} warnings", report.warnings.len())).id_salt(("fbx_warnings", rel)).show(ui, |ui| {
+                    for w in &report.warnings {
+                        ui.label(w.as_str());
+                    }
+                });
+            }
+            let mut edited = settings;
+            let animation = ui.checkbox(&mut edited.import_animation, "Import Animation").on_hover_text("Each take becomes a clip");
+            let shapes = ui.checkbox(&mut edited.import_blend_shapes, "Import Blend Shapes").on_hover_text("Blend shapes become morph targets");
+            if animation.changed() || shapes.changed() {
+                let r = rel.to_string();
+                s.queue(move |w| crate::model_import::apply_settings(w, &r, edited));
+            }
+            ui.weak(format!("Generated: {glb}")).on_hover_text("What objects made from this model load (scenes store this path)");
+        }
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Add to scene").clicked() {
+            let r = rel.to_string();
+            s.queue(move |w| {
+                crate::project_ops::spawn_asset(w, &r, None);
+            });
+        }
+        if ui.button("Reimport").on_hover_text("Convert the FBX again").clicked() {
+            let r = rel.to_string();
+            s.queue(move |w| crate::model_import::reimport(w, &r));
+        }
     });
 }
 

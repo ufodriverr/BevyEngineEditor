@@ -49,7 +49,8 @@ pub fn m_list_assets(world: &mut World, params: Option<Value>) -> Result<Value, 
             }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
+            // Generated FBX imports and their sidecars are the editor's business (spawn the .fbx).
+            if name.starts_with('.') || crate::model_import::is_hidden_entry(&name, path.is_dir()) {
                 continue;
             }
             let Ok(rel) = path.strip_prefix(&root) else { continue };

@@ -223,7 +223,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.spawn",
         help: "Spawn a new entity in the scene and select it. Mesh kinds (cube, sphere, plane, cylinder, capsule, cone, \
                torus) get their own StandardMaterial; color sets its base color (or the light color for lights). \
-               kind=model loads a glTF scene from path. environment adds sky/ambient lighting. kind=sprite is a 2D \
+               kind=model loads a glTF scene from path (an .fbx loads the GLB it is imported to). environment adds sky/ambient lighting. kind=sprite is a 2D \
                SpriteRenderer (path = its image, color = its tint, size in world units; drawn by 2D cameras), \
                camera_2d a 2D game camera. kind=prefab places an instance of the prefab file at path (its overrides \
                are tracked; see editor.prefab_overrides). UI kinds (GameObject ▸ UI) make ready-made UI objects: \
@@ -243,7 +243,7 @@ pub static METHODS: &[MethodSpec] = &[
             "scale": r#"{"type":["array","number"],"items":{"type":"number"},"description":"[x, y, z], or one number for uniform scale."}"#,
             "parent": entity!("Parent entity (default: scene root)."),
             "color": color!("Base color for meshes, light color for lights."),
-            "path": string!("kind=model: glTF/GLB path relative to the project's assets/ folder, e.g. 'models/tree.glb'; kind=sprite: its image, e.g. 'sprites/ship.png'; kind=prefab: the prefab file, e.g. 'prefabs/Lamp.scn.ron'."),
+            "path": string!("kind=model: glTF/GLB/FBX path relative to the project's assets/ folder, e.g. 'models/tree.glb' (an FBX is imported to a generated GLB first, like a drop in the Scene view); kind=sprite: its image, e.g. 'sprites/ship.png'; kind=prefab: the prefab file, e.g. 'prefabs/Lamp.scn.ron'."),
             "size": vec2!("kind=sprite: size in world units [w, h] (default: the image's size in pixels, or a square a fifth of the 2D view)."),
             "select": boolean!("Select the new entity (default true)."),
         }, required: ["kind"]),

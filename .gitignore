@@ -15,3 +15,6 @@ target-*/
 /games/*/_shots/
 /games/*/screenshots/
 /sample_project/*.png
+# FBX import output (editor model_import): rebuilt from each .fbx and its .import.ron
+**/assets/_imported/
+**/.cache/fbx/

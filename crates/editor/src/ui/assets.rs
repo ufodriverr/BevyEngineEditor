@@ -107,7 +107,7 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         "⚙"
     } else if n.ends_with(".scn.ron") || n.ends_with(".scn") {
         "🎬"
-    } else if n.ends_with(".glb") || n.ends_with(".gltf") {
+    } else if n.ends_with(".glb") || n.ends_with(".gltf") || n.ends_with(".fbx") {
         "📦"
     } else if n.ends_with(".png") || n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".ktx2") || n.ends_with(".hdr") {
         "🖼"
@@ -129,7 +129,8 @@ fn read_dir(dir: &Path) -> Vec<FileEntry> {
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
             let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name.ends_with(".meta") {
+            // Generated FBX imports and their settings stay out of sight, like Unity's Library and .meta files.
+            if name.starts_with('.') || name.ends_with(".meta") || crate::model_import::is_hidden_entry(&name, meta.is_dir()) {
                 return None;
             }
             Some(FileEntry { name, path: e.path(), is_dir: meta.is_dir(), size: meta.len(), modified: meta.modified().ok() })
@@ -326,7 +327,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         if entries.is_empty() && searching {
             ui.weak(format!("Nothing in the project's assets matches \"{}\".", s.assets.search.trim()));
         } else if entries.is_empty() {
-            ui.weak("Empty folder. Drop .glb/.gltf models, textures and scenes into the project's assets folder.");
+            ui.weak("Empty folder. Drop .glb/.gltf/.fbx models, textures and scenes into the project's assets folder.");
         }
         let layout = if grid { egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true) } else { *ui.layout() };
         ui.with_layout(layout, |ui| {
@@ -682,9 +683,9 @@ fn paint_material_ball(painter: &egui::Painter, r: egui::Rect, m: &editor_runtim
     }
 }
 
+/// A model file: glTF / GLB, or FBX (placed as its generated GLB).
 pub fn is_model(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    n.ends_with(".glb") || n.ends_with(".gltf")
+    crate::model_import::is_model_file(name)
 }
 
 pub fn is_scene(name: &str) -> bool {

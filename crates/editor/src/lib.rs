@@ -22,6 +22,7 @@ pub mod import;
 pub mod input_debug;
 pub mod log_capture;
 pub mod material_ops;
+pub mod model_import;
 pub mod multi_edit;
 pub mod ops;
 pub mod picking;
@@ -238,6 +239,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<animator_ops::AnimatorEdits>()
             // An Animator Controller edit still being typed is written when the editor closes.
             .add_systems(Last, animator_ops::flush_now.run_if(on_message::<AppExit>).after(playmode::stop_on_game_exit))
+            .init_resource::<model_import::FbxImports>()
             .init_resource::<log_capture::ConsolePrefs>()
             .add_systems(Last, log_capture::error_pause)
             // Before anything that reacts to AppExit: bevy_winit's despawn_windows
@@ -291,9 +293,10 @@ impl Plugin for EditorPlugin {
         app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid, ui::object_field::install, ui::adopt_create_items));
         if standalone {
             // After a ported game's Startup world is marked (game_code::mark_game_spawned).
+            // FBX models are imported first: the scene points at their GLBs.
             app.add_systems(
                 PostStartup,
-                (load_startup_scene, session::restore_session, game_build::restore_after_recompile)
+                (model_import::prepare_all, load_startup_scene, session::restore_session, game_build::restore_after_recompile)
                     .chain()
                     .after(editor_runtime::game_code::mark_game_spawned),
             );

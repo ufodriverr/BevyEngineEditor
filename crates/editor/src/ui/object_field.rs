@@ -280,13 +280,24 @@ fn field_frame(ui: &mut egui::Ui, text: egui::RichText, accept: Option<bool>) ->
     resp
 }
 
+/// An FBX given to a model field names its generated GLB, what Bevy loads
+/// (unchanged when the FBX was never imported).
+fn fbx_to_generated(file: String, kind: AssetField, root: Option<&Path>) -> String {
+    let model_field = matches!(kind, AssetField::Model | AssetField::ModelOrPrefab);
+    match root {
+        Some(root) if model_field && crate::model_import::is_fbx(&file) => crate::model_import::generated_for(root, &file).unwrap_or(file),
+        _ => file,
+    }
+}
+
 fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
     let mut changed = false;
+    let root = ui.ctx().data(|d| d.get_temp::<PathBuf>(egui::Id::new(ROOT_ID)));
     if let Some(Picked::Text(picked)) = ui.ctx().data_mut(|d| d.remove_temp::<Picked>(id.with("picked"))) {
+        let picked = fbx_to_generated(picked, kind, root.as_deref());
         changed |= *value != picked;
         *value = picked;
     }
-    let root = ui.ctx().data(|d| d.get_temp::<PathBuf>(egui::Id::new(ROOT_ID)));
     let (text, missing) = asset_label(value, kind, root.as_deref());
     ui.horizontal(|ui| {
         // What hovers: a file (Assets panel) or an object (Hierarchy).
@@ -307,8 +318,9 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui
         if let Some(f) = resp.dnd_release_payload::<AssetPayload>()
             && fits(&f.relative)
         {
-            changed |= *value != f.relative;
-            *value = f.relative.clone();
+            let dropped = fbx_to_generated(f.relative.clone(), kind, root.as_deref());
+            changed |= *value != dropped;
+            *value = dropped;
         }
         if kind == AssetField::Object
             && let Some(o) = resp.dnd_release_payload::<super::hierarchy::DragEntity>()
@@ -808,7 +820,8 @@ fn matching_files(root: &Path, kind: AssetField) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
+            // Generated FBX imports are picked through their .fbx.
+            if name.starts_with('.') || crate::model_import::is_hidden_entry(&name, path.is_dir()) {
                 continue;
             }
             if path.is_dir() {

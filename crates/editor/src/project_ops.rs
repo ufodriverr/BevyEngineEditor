@@ -337,6 +337,8 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> 
     std::fs::copy(project_dir.join(editor_runtime::project::PROJECT_FILE), out_dir.join(editor_runtime::project::PROJECT_FILE))
         .or_else(|_| editor_runtime::project::save_project(out_dir, &cfg).map(|_| 0).map_err(std::io::Error::other))
         .map_err(|e| format!("copy project.ron: {e}"))?;
+    // FBX models ship as their generated GLBs (imported now if missing or stale).
+    crate::model_import::prepare_for_build(world)?;
     let src_assets = editor_runtime::project::assets_dir(&project_dir);
     let dst_assets = out_dir.join("assets");
     copy_dir(&src_assets, &dst_assets).map_err(|e| format!("copy assets: {e}"))?;
@@ -344,6 +346,8 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> 
     Ok(game_exe)
 }
 
+/// Copy the assets folder, without authoring-only files (FBX sources and
+/// their import settings: the game loads the generated GLBs).
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -352,7 +356,7 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         let target = dst.join(entry.file_name());
         if p.is_dir() {
             copy_dir(&p, &target)?;
-        } else {
+        } else if !crate::model_import::is_authoring_only(&entry.file_name().to_string_lossy()) {
             std::fs::copy(&p, &target)?;
         }
     }
@@ -362,9 +366,17 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// Spawn an asset (model) into the scene; returns the new entity.
 pub fn spawn_asset(world: &mut World, rel: &str, position: Option<Vec3>) -> Option<Entity> {
     let lower = rel.to_ascii_lowercase();
-    if lower.ends_with(".glb") || lower.ends_with(".gltf") {
+    if crate::model_import::is_model_file(&lower) {
+        // An FBX places its generated GLB (imported now if needed).
+        let model = match crate::model_import::resolve_model(world, rel) {
+            Ok(m) => m,
+            Err(e) => {
+                set_status(world, e);
+                return None;
+            }
+        };
         let transform = position.map(Transform::from_translation);
-        let e = ops::spawn_object(world, SpawnKind::Model(rel.to_string()), None, transform, None);
+        let e = ops::spawn_object(world, SpawnKind::Model(model.path), model.name, transform, None);
         world.resource_mut::<Selection>().set(e);
         crate::history::commit(world, "Add Model");
         set_status(world, format!("Added {rel}"));
@@ -724,8 +736,15 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
             }
             None => set_status(world, format!("{label} has no MaterialSpec or SpriteRenderer to put the image on")),
         }
-    } else if lower.ends_with(".glb") || lower.ends_with(".gltf") {
-        let e = ops::spawn_object(world, SpawnKind::Model(rel.to_string()), None, None, Some(target));
+    } else if crate::model_import::is_model_file(&lower) {
+        let model = match crate::model_import::resolve_model(world, rel) {
+            Ok(m) => m,
+            Err(e) => {
+                set_status(world, e);
+                return;
+            }
+        };
+        let e = ops::spawn_object(world, SpawnKind::Model(model.path), model.name, None, Some(target));
         world.resource_mut::<Selection>().set(e);
         crate::history::commit(world, "Add Model");
         set_status(world, format!("Added {rel} under {label}"));

@@ -1,0 +1,47 @@
+(
+    parameters: [
+        (name: "Speed", default: Float(0.0)),
+        (name: "Grounded", default: Bool(true)),
+        (name: "Jump", default: Trigger(false)),
+    ],
+    states: [
+        (name: "Idle", clip: "Survey", speed: 1.0, looped: true),
+        (name: "Walk", clip: "Walk", speed: 1.0, looped: true),
+        (name: "Run", clip: "Run", speed: 1.0, looped: true),
+    ],
+    default_state: "Idle",
+    transitions: [
+        (
+            from: State("Idle"),
+            to: "Walk",
+            conditions: [(parameter: "Speed", test: Greater(0.1))],
+            duration: 0.2,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: State("Walk"),
+            to: "Run",
+            conditions: [(parameter: "Speed", test: Greater(2.5))],
+            duration: 0.2,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: State("Run"),
+            to: "Walk",
+            conditions: [(parameter: "Speed", test: Less(2.5))],
+            duration: 0.2,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: State("Walk"),
+            to: "Idle",
+            conditions: [(parameter: "Speed", test: Less(0.1))],
+            duration: 0.25,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+    ],
+)
