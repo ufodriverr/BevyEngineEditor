@@ -255,6 +255,37 @@ pub fn m_project_settings(world: &mut World, _params: Option<Value>) -> Result<V
     }))
 }
 
+/// `editor.input_actions`: the project's input actions with their bindings
+/// and what each reads now (live while playing with the Game view focus).
+pub fn m_input_actions(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    use editor_runtime::input_actions::InputActions;
+    let playing = world
+        .get_resource::<State<editor_runtime::SimulationState>>()
+        .is_some_and(|s| *s.get() != editor_runtime::SimulationState::Editing);
+    let focus = world.resource::<EditorState>().game_focus;
+    let actions = world.get_resource::<InputActions>().ok_or("the runtime's input actions are missing")?;
+    let list: Vec<Value> = actions
+        .settings()
+        .actions
+        .iter()
+        .zip(actions.states())
+        .map(|(a, s)| {
+            json!({
+                "name": a.name,
+                "kind": a.kind,
+                "bindings": a.bindings,
+                "pressed": s.pressed,
+                "value": [s.value.x, s.value.y],
+            })
+        })
+        .collect();
+    let mut out = json!({"actions": list, "dead_zone": actions.settings().dead_zone, "playing": playing, "game_focus": focus});
+    if !(playing && focus) {
+        out["note"] = json!("Values move only while playing with the Game view focus (editor.ui_key presses reach the game then).");
+    }
+    Ok(out)
+}
+
 pub fn m_set_project_settings(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let (_, config) = current(world)?;
     let Some(Value::Object(patch)) = params else {

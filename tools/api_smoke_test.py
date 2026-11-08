@@ -239,6 +239,19 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("set_project_settings", "unknown setting" in err, f"an unknown key is refused: {err}")
             r = call("set_project_settings", {"window_width": s["window_width"]})
             ok("set_project_settings", r["changed"] == ["window_width"], "set back")
+            acts = call("input_actions")
+            jump = [a for a in acts["actions"] if a["name"] == "Jump"]
+            ok("input_actions", jump and {"Key": "Space"} in jump[0]["bindings"] and jump[0]["pressed"] is False,
+               f"Unity's default actions: {[a['name'] for a in acts['actions']]}")
+            moved = [dict(a, bindings=[{"Key": "KeyJ"}]) if a["name"] == "Jump" else a for a in s["input"]["actions"]]
+            r = call("set_project_settings", {"input": {"actions": moved}})
+            ok("set_project_settings", r["changed"] == ["input"] and
+               [a for a in call("input_actions")["actions"] if a["name"] == "Jump"][0]["bindings"] == [{"Key": "KeyJ"}],
+               f"rebinding Jump reaches the running actions: {r['changed']}")
+            err = call_err("set_project_settings", {"input": {"actions": moved + [moved[0]]}})
+            ok("set_project_settings", "two input actions" in err, f"a duplicate action name is refused: {err}")
+            r = call("set_project_settings", {"input": s["input"]})
+            ok("set_project_settings", r["changed"] == ["input"], "input set back")
             # Another program edits the file: the OS tells the editor (file watcher).
             edited = open(path, encoding="utf-8", newline="").read()
             with open(path, "w", encoding="utf-8", newline="") as f:
