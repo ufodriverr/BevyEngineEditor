@@ -203,6 +203,7 @@ impl Plugin for PhysicsPlugin {
         // No PhysicsDebugPlugin: the editor draws colliders itself (gizmos.rs).
         app.add_plugins(PhysicsPlugins::default());
         app.add_systems(PreUpdate, apply_gravity);
+        editor_runtime::play::StopCleanup::add(app, remove_play_colliders);
 
         app.register_scene_component::<RigidBody3d>("Physics")
             .register_scene_component::<Collider3d>("Physics")
@@ -230,6 +231,20 @@ impl Plugin for PhysicsPlugin {
                 character::run_character_controllers.in_set(PhysicsSetupSystems::Characters),
             )
             .add_systems(PostUpdate, (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders));
+    }
+}
+
+/// Stop: take off the colliders Play built from [`Collider3d`] before the
+/// editor strips the rest of what Play added. Stripped one component at a
+/// time, `ColliderOf` could go before `Collider`: avian then moves the
+/// collider to its standalone tree under a key the entity doesn't get, and
+/// removing `Collider` afterwards leaves that proxy behind. The next Play
+/// adds a second one, and the collider "touches itself" (a sensor reports
+/// itself, CCD asserts). Colliders a game made before Play stay.
+fn remove_play_colliders(world: &mut World) {
+    let built: Vec<Entity> = world.query_filtered::<Entity, (With<Collider>, With<PhysicsColliderApplied>)>().iter(world).collect();
+    for e in built {
+        world.entity_mut(e).remove::<Collider>();
     }
 }
 
