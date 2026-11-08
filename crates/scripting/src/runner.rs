@@ -238,6 +238,7 @@ pub fn run_scripts(world: &mut World) {
                 .get_resource::<editor_runtime::input_actions::InputActions>()
                 .map(|a| a.states().to_vec())
                 .unwrap_or_default();
+            crate::player::snapshot(world, &mut ctx.player, full_snapshot);
             let mouse = world.resource::<ButtonInput<MouseButton>>();
             ctx.mouse_down = mouse.get_pressed().map(|b| format!("{b:?}")).collect();
             ctx.mouse_just = mouse.get_just_pressed().map(|b| format!("{b:?}")).collect();
@@ -470,7 +471,9 @@ pub fn run_scripts(world: &mut World) {
         let scene_request = ctx.scene_request.take();
         let quit = std::mem::take(&mut ctx.quit);
         let cursor_lock = ctx.cursor_lock.take();
+        let player_requests = std::mem::take(&mut ctx.player.requests);
         drop(ctx);
+        crate::player::apply(world, player_requests);
         // `lock_cursor(..)`: in the editor the lock only holds while the game
         // has the Game view focus (see the editor's free_cursor_without_game_focus).
         if let Some(on) = cursor_lock {

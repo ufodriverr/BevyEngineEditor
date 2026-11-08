@@ -357,11 +357,51 @@ pub fn m_input_actions(world: &mut World, _params: Option<Value>) -> Result<Valu
             })
         })
         .collect();
-    let mut out = json!({"actions": list, "dead_zone": actions.settings().dead_zone, "playing": playing, "game_focus": focus});
+    let rebinding = match actions.rebinding() {
+        editor_runtime::input_actions::Rebinding::Listening(p) => json!(p),
+        editor_runtime::input_actions::Rebinding::Idle => Value::Null,
+    };
+    let mut out = json!({
+        "actions": list,
+        "dead_zone": actions.settings().dead_zone,
+        "overrides": actions.overrides(),
+        "rebinding": rebinding,
+        "playing": playing,
+        "game_focus": focus,
+    });
     if !(playing && focus) {
         out["note"] = json!("Values move only while playing with the Game view focus (editor.ui_key presses reach the game then).");
     }
     Ok(out)
+}
+
+/// `editor.player_prefs`: the editor's player prefs (what `prefs_set` keeps,
+/// and the player's rebound controls); `clear` empties them like Edit ▸
+/// Clear All PlayerPrefs.
+pub fn m_player_prefs(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use editor_runtime::player_prefs::{PlayerPrefs, PrefValue};
+    let mut prefs = world.get_resource_mut::<PlayerPrefs>().ok_or("this editor has no player prefs")?;
+    if params.as_ref().and_then(|p| p.get("clear")).and_then(Value::as_bool) == Some(true) {
+        prefs.delete_all();
+        prefs.save()?;
+    }
+    let values: serde_json::Map<String, Value> = prefs
+        .iter()
+        .map(|(k, v)| {
+            let v = match v {
+                PrefValue::Int(i) => json!(i),
+                PrefValue::Float(f) => json!(f),
+                PrefValue::Text(s) => json!(s),
+                PrefValue::Bool(b) => json!(b),
+            };
+            (k.to_string(), v)
+        })
+        .collect();
+    Ok(json!({
+        "file": prefs.path().map(|p| p.display().to_string()),
+        "values": values,
+        "unsaved": prefs.unsaved(),
+    }))
 }
 
 pub fn m_set_project_settings(world: &mut World, params: Option<Value>) -> Result<Value, String> {

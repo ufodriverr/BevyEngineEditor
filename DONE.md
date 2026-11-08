@@ -662,6 +662,17 @@ tests (`cargo test --workspace`) and the API smoke test
     Water floor the matrix ignores, a UI one stood on it). Scripts get the
     project's layers when the settings change, not by comparing them with
     their last copy every frame.
+  - Player prefs (Unity's PlayerPrefs): runtime::player_prefs, a RON file
+    (the editor's in <project>/.editor, a built game's in the user's data
+    folder), saved by prefs_save() and on exit; scripts' prefs_* functions;
+    Edit ▸ Clear All PlayerPrefs; editor.player_prefs.
+  - Rebinding while playing (Unity's interactive rebinding / binding
+    overrides): an explicit Rebinding state (Idle / Listening) in
+    InputActions, overrides over the project's bindings kept in the player
+    prefs, applied on entering Play, cleared on Stop; the ActionRebound
+    message; scripts' start_rebind / binding_name / reset_bindings…
+    Checked live with synthetic keys: K replaced Space without the
+    rebinding press jumping, the override came back on the next Play.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

@@ -917,6 +917,13 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("resources", "note" in r and isinstance(r["resources"], list), "game-only listing")
     step("resources", resources)
 
+    def player_prefs():
+        r = call("player_prefs")
+        ok("player_prefs", r["file"].endswith("player_prefs.ron") and isinstance(r["values"], dict), f"{r}")
+        r = call("input_actions")
+        ok("player_prefs", r["overrides"] == [] and r["rebinding"] is None, "no overrides while editing")
+    step("player_prefs", player_prefs)
+
     # --- play mode ----------------------------------------------------------------------
     def play():
         call("set_component", {"entity": "SmokeCube", "component": "Mover", "value": {"velocity": [2, 0, 0]}})

@@ -22,6 +22,7 @@ pub enum Cmd {
     ProjectSettings,
     RecompileGame,
     OpenProjectFolder,
+    ClearPlayerPrefs,
     Exit,
     Undo,
     Redo,
@@ -103,6 +104,7 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
     c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
     c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
+    c(Cmd::ClearPlayerPrefs, "Clear All PlayerPrefs", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),
     c(Cmd::Undo, "Undo", &[k(CTRL, Key::Z)], Editing),
@@ -241,6 +243,19 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
                     crate::state::set_status(w, format!("Recompile: {e}"));
                 }
             });
+        }
+        Cmd::ClearPlayerPrefs => {
+            let status = match world.get_resource_mut::<editor_runtime::player_prefs::PlayerPrefs>() {
+                Some(mut prefs) => {
+                    prefs.delete_all();
+                    match prefs.save() {
+                        Ok(()) => "Cleared the player prefs (and saved controls)".to_string(),
+                        Err(e) => format!("Could not clear the player prefs: {e}"),
+                    }
+                }
+                None => "No player prefs in this editor".to_string(),
+            };
+            crate::state::set_status(world, status);
         }
         Cmd::OpenProjectFolder => {
             if let Some(dir) = world.resource::<EditorState>().mode.project_dir().cloned() {

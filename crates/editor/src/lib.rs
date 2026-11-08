@@ -176,6 +176,11 @@ impl Plugin for EditorPlugin {
             app.insert_resource(editor_runtime::project::GameResolution::from(config));
             app.insert_resource(editor_runtime::project::GameSettings::from(config));
         }
+        // The editor's player prefs, apart from a built game's (Unity keeps them apart too).
+        if let EditorMode::Standalone { project_dir, .. } = &self.mode {
+            let path = project_dir.join(".editor").join("player_prefs.ron");
+            app.insert_resource(editor_runtime::player_prefs::PlayerPrefs::load(path));
+        }
         if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
         }

@@ -69,6 +69,12 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     .insert_resource(StartupScene(assets.join(&scene_rel)))
     .insert_resource(editor_runtime::project::GameResolution::from(&config))
     .insert_resource(editor_runtime::project::GameSettings::from(&config))
+    // Player prefs in the user's data folder (Unity's PlayerPrefs location).
+    .insert_resource(
+        editor_runtime::player_prefs::user_prefs_path(&config.name)
+            .map(editor_runtime::player_prefs::PlayerPrefs::load)
+            .unwrap_or_default(),
+    )
     .add_systems(First, track_screen_size)
     .insert_resource(editor_runtime::scene_switch::SceneSwitch::with_current(&scene_rel))
     .insert_state(SimulationState::Playing)

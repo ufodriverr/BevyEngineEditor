@@ -63,9 +63,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
   runtime InputActions, script functions, Project Settings ▸ Input with
   Listen and live values, editor.input_actions, KeyboardController and
   CharacterController3d on the Move / Jump actions, UI keyboard / gamepad
-  navigation with Navigate / Submit / Cancel (done); to do: rebinding from
-  scripts, held-direction repeat in UI navigation, skipping
-  non-interactable controls, explicit per-control neighbours.
+  navigation with Navigate / Submit / Cancel, rebinding while playing with
+  overrides kept in player prefs (done); to do: an input debugger panel,
+  held-direction repeat in UI navigation, skipping non-interactable
+  controls, explicit per-control neighbours.
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
 - ◐ Editing UI in the Game view: select / move / resize with handles and
@@ -84,7 +85,9 @@ HUD components, games' own bevy_ui code runs and is clickable.
   bindings for keyboard, mouse and gamepad, axes and 2D composites.
 - ✅ Scripts read actions (`action_pressed("Jump")`, `action_vector("Move")`).
 - ✅ Gamepads (Bevy's gilrs), UI navigation (Navigate / Submit / Cancel).
-- ☐ Rebinding from scripts at runtime, an input debugger panel.
+- ✅ Rebinding while playing (start_rebind, overrides in player prefs),
+  player prefs (Unity's PlayerPrefs) for scripts.
+- ☐ An input debugger panel (devices and their controls' live values).
 
 **M3. Physics, the rest.** Now: ✅ RigidBody3d (kinds, mass, damping,
 gravity scale, axis locks, CCD), Collider3d (box, sphere, capsule, cylinder,

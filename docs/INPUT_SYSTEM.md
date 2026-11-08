@@ -65,8 +65,23 @@ add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
   `action_vector("Move")` (a vec3 with z = 0). An unknown name is an error
   naming the defined actions.
 - Rust game code: `Res<InputActions>` with the same methods.
-- Rebinding at runtime: `rebind_action("Jump", 0, "KeyJ")` changes a binding
-  for the session (Unity's PerformInteractiveRebinding comes later).
+- Rebinding while playing (Unity's interactive rebinding and binding
+  overrides): `start_rebind("Jump", 0)` waits for the next key or mouse
+  button (for a gamepad binding: gamepad button; Escape cancels) and binds
+  it instead; `start_rebind("Move", 0, "up")` changes one key of a
+  composite (parts up / down / left / right, negative / positive).
+  `is_rebinding()`, `cancel_rebind()`, `binding_name("Jump", 0)` ("Space",
+  "W/A/S/D", "Left Mouse", "Gamepad South"), `binding_count`,
+  `reset_binding("Jump", 0)`, `reset_bindings()`. Sticks, axes and mouse
+  movement aren't rebound.
+- The project's bindings never change: the player's overrides sit on top,
+  are kept in the player prefs (`input.binding_overrides`) and applied
+  when Play starts (a built game: at start); Stop goes back to the
+  project's (what Project Settings shows). While a rebind waits its action
+  reads nothing, and the press that ends it starts no action.
+- Rust: `InputActions::start_rebind`, `override_binding`, `reset_binding`,
+  `reset_all`, `project_settings()` (without overrides); the
+  `ActionRebound` message says when a rebind finished or was cancelled.
 
 ## Editor
 
@@ -74,7 +89,8 @@ add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
   add / remove / reorder; a binding is a picker of key / mouse / gamepad
   controls, with "Listen" to take the next key or button pressed.
 - While playing, each action shows its live value (an input debugger).
-- `editor.input_actions` (list with live values) and the settings API
+- `editor.input_actions` (list with live values, the player's overrides,
+  the rebind waiting for a press), `editor.player_prefs` and the settings API
   (`editor.set_project_settings {input: ...}`) for an LLM.
 
 ## Phases

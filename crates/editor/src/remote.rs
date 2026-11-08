@@ -389,6 +389,7 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.delete_asset", crate::asset_ops::m_delete_asset),
     ("editor.profiler", crate::remote_core::m_profiler),
     ("editor.physics_debug", crate::remote_world::m_physics_debug),
+    ("editor.player_prefs", crate::project_settings::m_player_prefs),
     ("editor.screenshot", crate::remote_core::m_screenshot),
     ("editor.ui_find", crate::remote_ui::m_ui_find),
     ("editor.ui_click", crate::remote_ui::m_ui_click),

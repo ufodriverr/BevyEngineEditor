@@ -2,7 +2,10 @@
 //! bound to keys, mouse and gamepad in Project Settings ▸ Input
 //! (`project.ron`'s `input`), read by name by scripts (`action_pressed`) and
 //! game code ([`InputActions`]). Rebinding or adding a gamepad needs no
-//! script change. See `docs/INPUT_SYSTEM.md`.
+//! script change. Players can rebind keys and buttons while playing
+//! ([`InputActions::start_rebind`], scripts' `start_rebind`): the overrides
+//! are kept in the player prefs and applied over the project's bindings.
+//! See `docs/INPUT_SYSTEM.md`.
 
 use std::collections::HashMap;
 
@@ -12,6 +15,8 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::play::SimulationState;
+use crate::player_prefs::{PlayerPrefs, PrefValue};
 use crate::project::GameSettings;
 
 /// What an action reports (Unity's Action Type / Control Type).
@@ -144,10 +149,16 @@ pub struct ActionState {
 /// actions stay idle while the editor has the keyboard.
 #[derive(Resource, Debug, Clone)]
 pub struct InputActions {
+    /// The project's bindings (Project Settings ▸ Input).
+    base: InputSettings,
+    /// The player's replacements (while playing; see [`OVERRIDES_PREF`]).
+    overrides: Vec<BindingOverride>,
+    /// `base` with the overrides: what the actions read.
     settings: InputSettings,
     /// One per action, in the settings' order (always rebuilt with them).
     states: Vec<ActionState>,
     by_name: HashMap<String, usize>,
+    rebinding: Rebinding,
 }
 
 impl Default for InputActions {
@@ -163,13 +174,108 @@ pub struct InputActionSystems;
 
 impl InputActions {
     pub fn new(settings: InputSettings) -> Self {
-        let mut a = Self { settings: InputSettings { actions: Vec::new(), dead_zone: 0.0 }, states: Vec::new(), by_name: HashMap::new() };
+        let empty = InputSettings { actions: Vec::new(), dead_zone: 0.0 };
+        let mut a = Self {
+            base: empty.clone(),
+            overrides: Vec::new(),
+            settings: empty,
+            states: Vec::new(),
+            by_name: HashMap::new(),
+            rebinding: Rebinding::Idle,
+        };
         a.set_settings(settings);
         a
     }
 
-    /// New bindings; actions that keep their name keep their state.
+    /// The project's new bindings (the player's overrides stay on top);
+    /// actions that keep their name keep their state.
     pub fn set_settings(&mut self, settings: InputSettings) {
+        self.base = settings;
+        self.rebuild();
+    }
+
+    /// The project's bindings, without the player's overrides.
+    pub fn project_settings(&self) -> &InputSettings {
+        &self.base
+    }
+
+    pub fn overrides(&self) -> &[BindingOverride] {
+        &self.overrides
+    }
+
+    /// Replace every override (e.g. the saved ones when Play starts).
+    pub fn set_overrides(&mut self, overrides: Vec<BindingOverride>) {
+        self.overrides = overrides;
+        self.rebuild();
+    }
+
+    /// Bind `binding` instead of the project's at `path` (a key or mouse
+    /// button for a key / mouse binding, a key for a composite's part, a
+    /// gamepad button for a gamepad button).
+    pub fn override_binding(&mut self, path: BindingPath, binding: Binding) -> Result<(), String> {
+        let fits = matches!(
+            (rebindable(&self.base, &path)?, &binding),
+            (Accepts::Key, Binding::Key(_))
+                | (Accepts::KeyOrMouse, Binding::Key(_) | Binding::MouseButton(_))
+                | (Accepts::GamepadButton, Binding::GamepadButton(_))
+        );
+        if !fits {
+            return Err(format!("{} can't replace '{}' binding {}", binding_label(&binding), path.action, path.index));
+        }
+        self.overrides.retain(|o| o.path != path);
+        self.overrides.push(BindingOverride { path, binding });
+        self.rebuild();
+        Ok(())
+    }
+
+    /// The project's own binding again (every part of a composite). Returns
+    /// whether an override went.
+    pub fn reset_binding(&mut self, action: &str, index: usize) -> bool {
+        let before = self.overrides.len();
+        self.overrides.retain(|o| !(o.path.action == action && o.path.index == index));
+        let changed = self.overrides.len() != before;
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Every binding back to the project's. Returns whether any changed.
+    pub fn reset_all(&mut self) -> bool {
+        let changed = !self.overrides.is_empty();
+        if changed {
+            self.overrides.clear();
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Wait for the next press to bind at `path` ([`Rebinding::Listening`]);
+    /// [`Self::update`] finishes it and reports an [`ActionRebound`].
+    pub fn start_rebind(&mut self, path: BindingPath) -> Result<(), String> {
+        rebindable(&self.base, &path)?;
+        self.rebinding = Rebinding::Listening(path);
+        Ok(())
+    }
+
+    /// Stop waiting; the cancelled rebind's report, if one was waiting.
+    pub fn cancel_rebind(&mut self) -> Option<ActionRebound> {
+        match std::mem::take(&mut self.rebinding) {
+            Rebinding::Listening(path) => Some(ActionRebound { path, binding: None }),
+            Rebinding::Idle => None,
+        }
+    }
+
+    pub fn rebinding(&self) -> &Rebinding {
+        &self.rebinding
+    }
+
+    /// `base` with the overrides, and the states to match.
+    fn rebuild(&mut self) {
+        let mut settings = self.base.clone();
+        for o in &self.overrides {
+            apply_override(&mut settings, o);
+        }
         let old: HashMap<String, ActionState> = self.states.drain(..).map(|s| (s.name.clone(), s)).collect();
         self.states = settings
             .actions
@@ -223,10 +329,44 @@ impl InputActions {
         self.get(name).map_or(Vec2::ZERO, |s| s.value)
     }
 
-    /// Set every action from this frame's devices.
-    pub fn update(&mut self, devices: &Devices) {
+    /// Set every action from this frame's devices; a rebind that finished
+    /// this frame is returned. The action being rebound reads nothing, and
+    /// the press that ends a rebind starts no action (Unity disables the
+    /// action while it listens).
+    pub fn update(&mut self, devices: &Devices) -> Option<ActionRebound> {
+        let mut finished = None;
+        if let Rebinding::Listening(path) = &self.rebinding {
+            match rebindable(&self.base, path) {
+                // The project's bindings changed under it.
+                Err(_) => finished = Some(ActionRebound { path: path.clone(), binding: None }),
+                Ok(accepts) => {
+                    if let Some(binding) = first_press(devices, accepts) {
+                        finished = Some(ActionRebound { path: path.clone(), binding });
+                    }
+                }
+            }
+        }
+        if let Some(done) = &finished {
+            self.rebinding = Rebinding::Idle;
+            if let Some(b) = &done.binding
+                && let Err(e) = self.override_binding(done.path.clone(), b.clone())
+            {
+                warn!("rebind: {e}");
+            }
+        }
+        let listening = match &self.rebinding {
+            Rebinding::Listening(p) => Some(p.action.clone()),
+            Rebinding::Idle => None,
+        };
         let dead_zone = self.settings.dead_zone as f32;
         for (action, state) in self.settings.actions.iter().zip(self.states.iter_mut()) {
+            if listening.as_deref() == Some(action.name.as_str()) {
+                state.just_pressed = false;
+                state.just_released = state.pressed;
+                state.pressed = false;
+                state.value = Vec2::ZERO;
+                continue;
+            }
             let value = action_value(action, devices, dead_zone);
             let pressed = match action.kind {
                 ActionKind::Button => value.x >= PRESS_POINT,
@@ -235,13 +375,233 @@ impl InputActions {
             // An action is a device of its own: like Bevy's ButtonInput, its
             // edges are where its own state changes this update. (Polled:
             // sticks and triggers report levels, not events.)
-            state.just_pressed = pressed && !state.pressed;
+            state.just_pressed = pressed && !state.pressed && finished.is_none();
             state.just_released = !pressed && state.pressed;
             state.pressed = pressed;
             state.value = value;
         }
+        finished
     }
 }
+
+/// Whether `path` names a binding a player can rebind (a key, mouse or
+/// gamepad button, or one key of a composite).
+pub fn check_rebind(settings: &InputSettings, path: &BindingPath) -> Result<(), String> {
+    rebindable(settings, path).map(|_| ())
+}
+
+/// Keep the overrides in the player prefs ([`OVERRIDES_PREF`]; none: the key goes).
+pub fn store_overrides(actions: &InputActions, prefs: &mut PlayerPrefs) {
+    if actions.overrides.is_empty() {
+        prefs.delete(OVERRIDES_PREF);
+    } else {
+        match ron::to_string(&actions.overrides) {
+            Ok(text) => prefs.set(OVERRIDES_PREF, PrefValue::Text(text)),
+            Err(e) => error!("input overrides: {e}"),
+        }
+    }
+}
+
+/// The overrides kept in the player prefs (none when missing or unreadable).
+pub fn saved_overrides(prefs: &PlayerPrefs) -> Vec<BindingOverride> {
+    match prefs.get(OVERRIDES_PREF) {
+        Some(PrefValue::Text(text)) => ron::from_str(text).unwrap_or_else(|e| {
+            warn!("{OVERRIDES_PREF}: {e}; using the project's bindings");
+            Vec::new()
+        }),
+        _ => Vec::new(),
+    }
+}
+
+/// Entering Play (a built game starts there): the player's saved overrides.
+fn apply_saved_overrides(mut actions: ResMut<InputActions>, prefs: Option<Res<PlayerPrefs>>) {
+    let saved = prefs.map(|p| saved_overrides(&p)).unwrap_or_default();
+    actions.set_overrides(saved);
+}
+
+/// Back to editing: the project's own bindings (what Project Settings shows),
+/// and no rebind left waiting.
+fn clear_overrides(mut actions: ResMut<InputActions>, mut rebound: MessageWriter<ActionRebound>) {
+    if let Some(m) = actions.cancel_rebind() {
+        rebound.write(m);
+    }
+    actions.set_overrides(Vec::new());
+}
+
+// ---- Rebinding (Unity's binding overrides and interactive rebinding) ----------------
+
+/// A part of a two- or four-key binding.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Up,
+    Down,
+    Left,
+    Right,
+    Negative,
+    Positive,
+}
+
+impl Part {
+    pub fn parse(name: &str) -> Option<Part> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "up" => Part::Up,
+            "down" => Part::Down,
+            "left" => Part::Left,
+            "right" => Part::Right,
+            "negative" => Part::Negative,
+            "positive" => Part::Positive,
+            _ => return None,
+        })
+    }
+}
+
+/// Which binding of which action (and which key of a composite).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BindingPath {
+    pub action: String,
+    pub index: usize,
+    pub part: Option<Part>,
+}
+
+/// A binding the player replaced (Unity's binding override). The project's
+/// own bindings stay as they are; overrides are kept in the player prefs
+/// (key [`OVERRIDES_PREF`]) and applied while playing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct BindingOverride {
+    pub path: BindingPath,
+    pub binding: Binding,
+}
+
+/// The player prefs key holding the overrides (RON).
+pub const OVERRIDES_PREF: &str = "input.binding_overrides";
+
+/// Interactive rebinding (Unity's PerformInteractiveRebinding).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Rebinding {
+    #[default]
+    Idle,
+    /// Waiting for the next key / button press for this binding (Escape cancels).
+    Listening(BindingPath),
+}
+
+/// A rebind finished: the new binding, or `None` when it was cancelled.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct ActionRebound {
+    pub path: BindingPath,
+    pub binding: Option<Binding>,
+}
+
+/// What may replace a binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Accepts {
+    /// A key (a composite's part).
+    Key,
+    /// A key or a mouse button (Unity's Keyboard&Mouse scheme).
+    KeyOrMouse,
+    GamepadButton,
+}
+
+/// Whether `path` names a binding the player can rebind, and with what.
+fn rebindable(settings: &InputSettings, path: &BindingPath) -> Result<Accepts, String> {
+    let action = settings
+        .actions
+        .iter()
+        .find(|a| a.name == path.action)
+        .ok_or_else(|| format!("no input action named '{}'", path.action))?;
+    let binding = action
+        .bindings
+        .get(path.index)
+        .ok_or_else(|| format!("'{}' has {} binding(s); index {} is past them", action.name, action.bindings.len(), path.index))?;
+    match (binding, path.part) {
+        (Binding::Key(_) | Binding::MouseButton(_), None) => Ok(Accepts::KeyOrMouse),
+        (Binding::GamepadButton(_), None) => Ok(Accepts::GamepadButton),
+        (Binding::Composite2d { .. }, Some(Part::Up | Part::Down | Part::Left | Part::Right)) => Ok(Accepts::Key),
+        (Binding::Axis1d { .. }, Some(Part::Negative | Part::Positive)) => Ok(Accepts::Key),
+        (Binding::Composite2d { .. }, _) => Err(format!("'{}' binding {} is four keys: name the part (up, down, left, right)", action.name, path.index)),
+        (Binding::Axis1d { .. }, _) => Err(format!("'{}' binding {} is two keys: name the part (negative, positive)", action.name, path.index)),
+        (_, Some(_)) => Err(format!("'{}' binding {} has no parts", action.name, path.index)),
+        (other, None) => Err(format!("'{}' binding {} ({}) is a stick, axis or the mouse's movement: only keys and buttons are rebound", action.name, path.index, binding_label(other))),
+    }
+}
+
+/// `settings` with `o` applied (unchanged when it no longer fits).
+fn apply_override(settings: &mut InputSettings, o: &BindingOverride) {
+    let Some(b) = settings.actions.iter_mut().find(|a| a.name == o.path.action).and_then(|a| a.bindings.get_mut(o.path.index)) else {
+        return;
+    };
+    match (b, o.path.part, &o.binding) {
+        (Binding::Composite2d { up, down, left, right }, Some(part), Binding::Key(k)) => match part {
+            Part::Up => *up = *k,
+            Part::Down => *down = *k,
+            Part::Left => *left = *k,
+            Part::Right => *right = *k,
+            Part::Negative | Part::Positive => {}
+        },
+        (Binding::Axis1d { negative, positive }, Some(part), Binding::Key(k)) => match part {
+            Part::Negative => *negative = *k,
+            Part::Positive => *positive = *k,
+            _ => {}
+        },
+        (b @ (Binding::Key(_) | Binding::MouseButton(_)), None, new @ (Binding::Key(_) | Binding::MouseButton(_))) => *b = new.clone(),
+        (b @ Binding::GamepadButton(_), None, new @ Binding::GamepadButton(_)) => *b = new.clone(),
+        _ => {}
+    }
+}
+
+fn key_label(k: KeyCode) -> String {
+    let s = format!("{k:?}");
+    s.strip_prefix("Key").or_else(|| s.strip_prefix("Digit")).map(str::to_string).unwrap_or(s)
+}
+
+/// A binding as a player reads it: "Space", "W/A/S/D", "Left Mouse", "Gamepad South".
+pub fn binding_label(b: &Binding) -> String {
+    match b {
+        Binding::Key(k) => key_label(*k),
+        Binding::MouseButton(m) => format!("{m:?} Mouse"),
+        Binding::GamepadButton(g) => format!("Gamepad {g:?}"),
+        Binding::GamepadAxis(a) => format!("Gamepad {a:?}"),
+        Binding::Axis1d { negative, positive } => format!("{}/{}", key_label(*negative), key_label(*positive)),
+        Binding::Composite2d { up, down, left, right } => {
+            format!("{}/{}/{}/{}", key_label(*up), key_label(*left), key_label(*down), key_label(*right))
+        }
+        Binding::GamepadStick(s) => format!("Gamepad {s:?} Stick"),
+        Binding::MouseDelta => "Mouse Movement".into(),
+        Binding::MouseScroll => "Mouse Wheel".into(),
+    }
+}
+
+/// One key of a composite as a player reads it.
+pub fn part_label(b: &Binding, part: Part) -> Option<String> {
+    match (b, part) {
+        (Binding::Composite2d { up, .. }, Part::Up) => Some(key_label(*up)),
+        (Binding::Composite2d { down, .. }, Part::Down) => Some(key_label(*down)),
+        (Binding::Composite2d { left, .. }, Part::Left) => Some(key_label(*left)),
+        (Binding::Composite2d { right, .. }, Part::Right) => Some(key_label(*right)),
+        (Binding::Axis1d { negative, .. }, Part::Negative) => Some(key_label(*negative)),
+        (Binding::Axis1d { positive, .. }, Part::Positive) => Some(key_label(*positive)),
+        _ => None,
+    }
+}
+
+/// The first control pressed this frame that `accepts` takes (Escape: cancel).
+fn first_press(d: &Devices, accepts: Accepts) -> Option<Option<Binding>> {
+    if d.keys.just_pressed(KeyCode::Escape) {
+        return Some(None);
+    }
+    match accepts {
+        Accepts::Key => d.keys.get_just_pressed().next().map(|k| Some(Binding::Key(*k))),
+        Accepts::KeyOrMouse => d
+            .keys
+            .get_just_pressed()
+            .next()
+            .map(|k| Some(Binding::Key(*k)))
+            .or_else(|| d.mouse.get_just_pressed().next().map(|m| Some(Binding::MouseButton(*m)))),
+        Accepts::GamepadButton => {
+            d.gamepads.iter().find_map(|p| p.get_just_pressed().next().copied()).map(|g| Some(Binding::GamepadButton(g)))
+        }
+    }
+}
+
 
 /// This frame's input devices, as the actions read them.
 pub struct Devices<'a> {
@@ -326,10 +686,11 @@ pub fn update_input_actions(
     motion: Option<Res<AccumulatedMouseMotion>>,
     scroll: Option<Res<AccumulatedMouseScroll>>,
     gamepads: Query<&Gamepad>,
+    mut rebound: MessageWriter<ActionRebound>,
+    prefs: Option<ResMut<PlayerPrefs>>,
 ) {
     if let Some(s) = settings
         && s.is_changed()
-        && actions.settings != s.input
     {
         actions.set_settings(s.input.clone());
     }
@@ -347,13 +708,23 @@ pub fn update_input_actions(
         scroll_lines,
         gamepads: gamepads.iter().collect(),
     };
-    actions.update(&devices);
+    if let Some(done) = actions.update(&devices) {
+        if done.binding.is_some()
+            && let Some(mut prefs) = prefs
+        {
+            store_overrides(&actions, &mut prefs);
+        }
+        rebound.write(done);
+    }
 }
 
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<InputActions>()
+        .add_message::<ActionRebound>()
         .configure_sets(PreUpdate, InputActionSystems.after(InputSystems))
-        .add_systems(PreUpdate, update_input_actions.in_set(InputActionSystems));
+        .add_systems(PreUpdate, update_input_actions.in_set(InputActionSystems))
+        .add_systems(OnEnter(SimulationState::Playing), apply_saved_overrides)
+        .add_systems(OnEnter(SimulationState::Editing), clear_overrides);
 }
 
 #[cfg(test)]
@@ -405,6 +776,53 @@ mod tests {
         s.actions.retain(|a| a.name != "Move");
         actions.set_settings(s);
         assert!(actions.pressed("Jump") && actions.get("Move").is_none());
+    }
+
+    #[test]
+    fn rebinding_takes_the_next_press_and_overrides_the_project() {
+        let mut actions = InputActions::new(InputSettings::default());
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        let jump = BindingPath { action: "Jump".into(), index: 0, part: None };
+        assert!(actions.start_rebind(BindingPath { action: "Move".into(), index: 0, part: None }).is_err(), "a composite needs a part");
+        assert!(actions.start_rebind(BindingPath { action: "Look".into(), index: 0, part: None }).is_err(), "mouse movement isn't rebound");
+        actions.start_rebind(jump.clone()).unwrap();
+        keys.press(KeyCode::KeyJ);
+        let done = actions.update(&devices(&keys, &mouse)).expect("finished");
+        assert_eq!(done.binding, Some(Binding::Key(KeyCode::KeyJ)));
+        assert!(!actions.just_pressed("Jump"), "the rebinding press starts nothing");
+        assert_eq!(actions.settings().actions.iter().find(|a| a.name == "Jump").unwrap().bindings[0], Binding::Key(KeyCode::KeyJ));
+        assert_eq!(actions.project_settings(), &InputSettings::default(), "the project's bindings stay");
+        keys.release(KeyCode::KeyJ);
+        keys.clear();
+        actions.update(&devices(&keys, &mouse));
+        keys.press(KeyCode::KeyJ);
+        actions.update(&devices(&keys, &mouse));
+        assert!(actions.just_pressed("Jump"), "J jumps now");
+        // One key of WASD; Escape cancels.
+        let up = BindingPath { action: "Move".into(), index: 0, part: Some(Part::Up) };
+        actions.override_binding(up.clone(), Binding::Key(KeyCode::KeyI)).unwrap();
+        assert_eq!(actions.settings().actions[0].bindings[0], Binding::Composite2d { up: KeyCode::KeyI, down: KeyCode::KeyS, left: KeyCode::KeyA, right: KeyCode::KeyD });
+        actions.start_rebind(up).unwrap();
+        keys.clear();
+        keys.press(KeyCode::Escape);
+        assert_eq!(actions.update(&devices(&keys, &mouse)).unwrap().binding, None);
+        assert!(actions.reset_binding("Jump", 0) && actions.reset_all() && !actions.reset_all());
+        assert_eq!(actions.settings(), &InputSettings::default());
+        assert_eq!(binding_label(&actions.settings().actions[0].bindings[0]), "W/A/S/D");
+    }
+
+    #[test]
+    fn overrides_round_trip_through_the_prefs() {
+        let mut actions = InputActions::new(InputSettings::default());
+        actions.override_binding(BindingPath { action: "Jump".into(), index: 1, part: None }, Binding::GamepadButton(GamepadButton::North)).unwrap();
+        assert!(actions.override_binding(BindingPath { action: "Jump".into(), index: 1, part: None }, Binding::Key(KeyCode::KeyK)).is_err());
+        let mut prefs = PlayerPrefs::default();
+        store_overrides(&actions, &mut prefs);
+        assert_eq!(saved_overrides(&prefs), actions.overrides());
+        actions.reset_all();
+        store_overrides(&actions, &mut prefs);
+        assert!(!prefs.has(OVERRIDES_PREF));
     }
 
     #[test]
