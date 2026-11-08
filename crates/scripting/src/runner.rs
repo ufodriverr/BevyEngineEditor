@@ -30,14 +30,16 @@ fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &
             Option<&Visibility>,
             Option<&ChildOf>,
             Option<&Children>,
+            Option<&editor_runtime::Tag>,
         ),
         (Without<EditorOnly>, F),
     >();
-    for (e, name, t, mat, vis, parent, children) in q.iter(world) {
+    for (e, name, t, mat, vis, parent, children, tag) in q.iter(world) {
         out.insert(
             e.to_bits(),
             EntityData {
                 name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
+                tag: tag.map_or(editor_runtime::UNTAGGED, |t| t.0.as_str()).to_string(),
                 parent: parent.map(|p| p.parent().to_bits()),
                 children: children.map(|c| c.iter().map(|c| c.to_bits()).collect()).unwrap_or_default(),
                 transform: *t,
@@ -66,6 +68,7 @@ type SnapshotChanged = Or<(
     Changed<Visibility>,
     Changed<ChildOf>,
     Changed<Children>,
+    Changed<editor_runtime::Tag>,
 )>;
 
 pub(super) fn has_fn(ast: &AST, name: &str) -> bool {
@@ -391,9 +394,11 @@ pub fn run_scripts(world: &mut World) {
         }
         // Only what a script changed (most of the snapshot is untouched).
         // (The snapshot is kept for the next frame, so the flags are reset.)
-        for (id, data) in ctx.entities.iter_mut().filter(|(_, d)| d.dirty_transform || d.dirty_color || d.dirty_visible) {
-            let (transform, color, visible) = (data.dirty_transform, data.dirty_color, data.dirty_visible);
-            (data.dirty_transform, data.dirty_color, data.dirty_visible) = (false, false, false);
+        for (id, data) in
+            ctx.entities.iter_mut().filter(|(_, d)| d.dirty_transform || d.dirty_color || d.dirty_visible || d.dirty_tag)
+        {
+            let (transform, color, visible, tag) = (data.dirty_transform, data.dirty_color, data.dirty_visible, data.dirty_tag);
+            (data.dirty_transform, data.dirty_color, data.dirty_visible, data.dirty_tag) = (false, false, false, false);
             let entity = match spawned.get(id) {
                 Some(e) => *e,
                 None => match Entity::try_from_bits(*id) {
@@ -412,6 +417,13 @@ pub fn run_scripts(world: &mut World) {
                 && let Some(mut v) = ec.get_mut::<Visibility>()
             {
                 *v = if data.visible { Visibility::Inherited } else { Visibility::Hidden };
+            }
+            if tag {
+                if data.tag.is_empty() || data.tag == editor_runtime::UNTAGGED {
+                    ec.remove::<editor_runtime::Tag>();
+                } else {
+                    ec.insert(editor_runtime::Tag(data.tag.clone()));
+                }
             }
         }
         #[cfg(feature = "physics")]

@@ -609,6 +609,12 @@ tests (`cargo test --workspace`) and the API smoke test
     also when the settings change while playing; raycast skips Ignore
     Raycast, raycast_layers picks layers. Checked live (a Ghost ball falls
     through the Default ground, rays skip / pick the Ignore Raycast cube).
+  - Tags like Unity's: project.ron `tags` (Untagged, Respawn, Finish,
+    MainCamera, Player, GameController), Project Settings ▸ Tags, the Tag
+    component set from the Inspector header (all selected objects; Add
+    Tag… opens the settings), scripts' find_with_tag / this.tag (get and
+    set), editor.find {tag}. Checked live (API, find, script retag, Stop
+    restores).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

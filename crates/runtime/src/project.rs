@@ -35,6 +35,14 @@ pub struct ProjectConfig {
     pub audio: AudioSettings,
     /// Named input actions (Unity's Input System): see `input_actions`.
     pub input: InputSettings,
+    /// The tags objects can have (Unity's Tags & Layers ▸ Tags); the first,
+    /// "Untagged", is what an object without a tag has.
+    pub tags: Vec<String>,
+}
+
+/// Unity's built-in tags (EditorOnly aside: here that is a component).
+pub fn default_tags() -> Vec<String> {
+    ["Untagged", "Respawn", "Finish", "MainCamera", "Player", "GameController"].map(String::from).to_vec()
 }
 
 /// Unity's Project Settings ▸ Physics.
@@ -188,6 +196,7 @@ impl Default for ProjectConfig {
             time: TimeSettings::default(),
             audio: AudioSettings::default(),
             input: InputSettings::default(),
+            tags: default_tags(),
         }
     }
 }

@@ -204,6 +204,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({
             "name": string!("Case-insensitive substring of the entity name."),
             "component": string!("Only entities with this component (short name like 'PointLight' or full type path)."),
+            "tag": string!("Only objects with this tag (the Inspector's Tag; 'Untagged' = none set)."),
             "all": boolean!("Also entities that are not scene objects: windows, observers and other bookkeeping (the Hierarchy's All toggle)."),
             "limit": integer!("Maximum results (default 100)."),
         }),
@@ -647,7 +648,8 @@ pub static METHODS: &[MethodSpec] = &[
             "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
             "audio": any!("{volume: 0..1 (default 1)}."),
-            "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings).")
+            "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings)."),
+            "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag).")
         }),
         mutates: false,
     },

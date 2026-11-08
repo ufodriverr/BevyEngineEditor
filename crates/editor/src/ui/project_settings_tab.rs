@@ -34,16 +34,18 @@ pub enum SettingsCategory {
     Player,
     Input,
     Physics,
+    Tags,
     Time,
     Audio,
     Editor,
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 6] = [
+    pub const ALL: [SettingsCategory; 7] = [
         SettingsCategory::Player,
         SettingsCategory::Input,
         SettingsCategory::Physics,
+        SettingsCategory::Tags,
         SettingsCategory::Time,
         SettingsCategory::Audio,
         SettingsCategory::Editor,
@@ -53,6 +55,7 @@ impl SettingsCategory {
         match self {
             SettingsCategory::Player => "Player",
             SettingsCategory::Input => "Input",
+            SettingsCategory::Tags => "Tags",
             SettingsCategory::Physics => "Physics",
             SettingsCategory::Time => "Time",
             SettingsCategory::Audio => "Audio",
@@ -64,6 +67,7 @@ impl SettingsCategory {
         match self {
             SettingsCategory::Player => "The built game: its name, first scene and window.",
             SettingsCategory::Input => "Named actions (Move, Jump…) and the keys, mouse and gamepad controls that drive them.",
+            SettingsCategory::Tags => "Labels objects carry (the Inspector's Tag) that scripts find them by.",
             SettingsCategory::Physics => "The physics world (avian3d) in Play and in the built game.",
             SettingsCategory::Time => "How time runs while the game plays.",
             SettingsCategory::Audio => "Sound for the whole game.",
@@ -312,6 +316,36 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
         }
         // Its own page (input_settings.rs).
         SettingsCategory::Input => {}
+        SettingsCategory::Tags => {
+            ui.label("Tags").on_hover_text(
+                "Unity's Tags: pick one in the Inspector under an object's name; scripts use find_with_tag(\"Enemy\") and this.tag",
+            );
+            ui.vertical(|ui| {
+                let mut remove = None;
+                for i in 0..c.tags.len() {
+                    ui.horizontal(|ui| {
+                        let r = ui.add_enabled(i > 0, egui::TextEdit::singleline(&mut c.tags[i]).desired_width(wide - 40.0));
+                        done |= finished(&r);
+                        if i > 0 && ui.small_button("✖").on_hover_text("Remove this tag (objects keep theirs)").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    c.tags.remove(i);
+                    done = true;
+                }
+                if ui.button("+ Tag").clicked() {
+                    let mut n = c.tags.len();
+                    while c.tags.iter().any(|t| *t == format!("Tag {n}")) {
+                        n += 1;
+                    }
+                    c.tags.push(format!("Tag {n}"));
+                    done = true;
+                }
+            });
+            ui.end_row();
+        }
         SettingsCategory::Editor => {
             ui.label("Source folders").on_hover_text(
                 "More code folders indexed with the project (Code tab, Code Map, Ctrl+K): absolute, or relative to the project folder",

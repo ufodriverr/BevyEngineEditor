@@ -47,6 +47,7 @@ fn is_hidden_component(type_id: Option<TypeId>) -> bool {
         || t == TypeId::of::<ChildOf>()
         || t == TypeId::of::<Children>()
         || t == TypeId::of::<Visibility>()
+        || t == TypeId::of::<editor_runtime::Tag>()
         || t == TypeId::of::<editor_runtime::EditorOnly>()
         || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabOverrides>()
         || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabAttach>()
@@ -235,6 +236,46 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 world.resource_mut::<History>().request_commit("Rename");
             }
         });
+        // Unity's Tag under the name (for every selected object).
+        let tags = crate::project_settings::current(world)
+            .map(|(_, c)| c.tags)
+            .unwrap_or_else(|_| editor_runtime::project::default_tags());
+        let tag_of = |world: &World, t: Entity| {
+            world.get::<editor_runtime::Tag>(t).map(|t| t.0.clone()).unwrap_or_else(|| editor_runtime::UNTAGGED.to_string())
+        };
+        let current = tag_of(world, e);
+        let same = targets.iter().all(|t| tag_of(world, *t) == current);
+        let mut picked = None;
+        let mut add_tag = false;
+        ui.horizontal(|ui| {
+            ui.label("Tag").on_hover_text("What scripts find this object by: find_with_tag(\"Player\"), this.tag");
+            let shown = if same { current.clone() } else { "—".to_string() };
+            egui::ComboBox::from_id_salt("inspector_tag").selected_text(shown).show_ui(ui, |ui| {
+                for t in &tags {
+                    if ui.selectable_label(same && *t == current, t).clicked() {
+                        picked = Some(t.clone());
+                    }
+                }
+                ui.separator();
+                if ui.button("Add Tag…").clicked() {
+                    add_tag = true;
+                }
+            });
+        });
+        if let Some(t) = picked {
+            for &target in &targets {
+                let mut ec = world.entity_mut(target);
+                if t == editor_runtime::UNTAGGED {
+                    ec.remove::<editor_runtime::Tag>();
+                } else {
+                    ec.insert(editor_runtime::Tag(t.clone()));
+                }
+            }
+            world.resource_mut::<History>().request_commit("Set Tag");
+        }
+        if add_tag {
+            super::project_settings_tab::open(s, world, Some(super::project_settings_tab::SettingsCategory::Tags));
+        }
         ui.horizontal(|ui| {
             ui.weak(format!("Entity {}  (id {})", e, e.to_bits()));
             if let Some(p) = world.get::<ChildOf>(e).map(|c| c.parent()) {

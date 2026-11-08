@@ -188,6 +188,8 @@ impl Plugin for ScriptingPlugin {
 #[derive(Clone, Debug, Default)]
 struct EntityData {
     name: String,
+    /// Its `Tag` ("Untagged" without one): `this.tag`, `find_with_tag`.
+    tag: String,
     /// The parent and the children (ids), for `this.parent`, `this.children`, `this.child(..)`.
     parent: Option<u64>,
     children: Vec<u64>,
@@ -204,6 +206,7 @@ struct EntityData {
     dirty_transform: bool,
     dirty_color: bool,
     dirty_visible: bool,
+    dirty_tag: bool,
 }
 
 impl EntityData {

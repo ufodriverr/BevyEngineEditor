@@ -143,6 +143,11 @@ pub fn m_find(world: &mut World, params: Option<Value>) -> Result<Value, String>
     if let Some(cid) = component {
         hits.retain(|e| world.get_entity(*e).is_ok_and(|er| er.contains_id(cid)));
     }
+    if let Some(tag) = p_str(&params, "tag") {
+        hits.retain(|e| {
+            world.get::<editor_runtime::Tag>(*e).map_or(editor_runtime::UNTAGGED, |t| t.0.as_str()) == tag.as_str()
+        });
+    }
     hits.sort_by_key(|e| e.index());
     Ok(Value::Array(
         hits.into_iter()
