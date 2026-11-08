@@ -147,6 +147,19 @@ pub struct ScriptingPlugin {
     pub assets_dir: PathBuf,
 }
 
+/// Entities that lost a part the scripts' snapshot reads (a material, a
+/// parent or children, a name, visibility, a tag) while playing. Change
+/// detection doesn't see a removal, so observers note them (the events) and
+/// the next script run refreshes them.
+#[derive(Resource, Default)]
+pub(crate) struct SnapshotRemovals(pub(crate) Vec<Entity>);
+
+fn note_removal<B: Bundle>(remove: On<Remove, B>, state: Option<Res<State<SimulationState>>>, mut removals: ResMut<SnapshotRemovals>) {
+    if state.is_some_and(|s| *s.get() != SimulationState::Editing) {
+        removals.0.push(remove.entity);
+    }
+}
+
 impl Plugin for ScriptingPlugin {
     fn build(&self, app: &mut App) {
         let host = ScriptHost::new();
@@ -163,6 +176,13 @@ impl Plugin for ScriptingPlugin {
             .add_systems(Update, params::sync_script_params)
             .init_resource::<ScriptBreakpoints>()
             .init_resource::<ScriptDebugSession>()
+            .init_resource::<SnapshotRemovals>()
+            .add_observer(note_removal::<MaterialSpec>)
+            .add_observer(note_removal::<ChildOf>)
+            .add_observer(note_removal::<Children>)
+            .add_observer(note_removal::<Name>)
+            .add_observer(note_removal::<Visibility>)
+            .add_observer(note_removal::<editor_runtime::Tag>)
             .add_systems(OnEnter(SimulationState::Editing), (reset_scripts, |mut s: ResMut<ScriptDebugSession>| s.clear()));
         // Scripts see physics bodies the frame play starts (and drive characters before they move).
         #[cfg(feature = "physics")]
@@ -363,10 +383,11 @@ pub struct ScriptHost {
     inbox: HashMap<u64, Vec<(String, Dynamic, u64)>>,
     /// `time()` when Play started; reset when leaving Play.
     play_start: Option<f64>,
-    /// When the scripts' entity snapshot was last rebuilt whole, and for which
-    /// scene (in between only changed entities are refreshed).
-    snapshot_full_at: f64,
-    snapshot_scene: String,
+    /// The next run rebuilds the scripts' entity snapshot whole: set at Stop
+    /// (so the next Play starts fresh) and after a run without scripts (its
+    /// change ticks went by unseen). Otherwise only what changed, and what
+    /// lost a part ([`SnapshotRemovals`]), is refreshed.
+    snapshot_stale: bool,
     /// Scripts that call `raycast` (they need a collider snapshot each frame).
     #[cfg(feature = "physics")]
     raycast_paths: std::collections::HashSet<String>,
@@ -465,8 +486,7 @@ impl ScriptHost {
             errors_logged: HashMap::new(),
             inbox: HashMap::new(),
             play_start: None,
-            snapshot_full_at: f64::NEG_INFINITY,
-            snapshot_scene: String::new(),
+            snapshot_stale: true,
             cost_ms: HashMap::new(),
             entity_errors: HashMap::new(),
             state_refreshed: f64::NEG_INFINITY,

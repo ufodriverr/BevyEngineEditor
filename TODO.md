@@ -20,9 +20,10 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
    tab's file and the Assets listing; the source index (its own OS watch on
    the index roots, woken by changes, Refresh or Stop); the Hierarchy's
    roots and search (observers on ChildOf / Transform / Node / Name /
-   EditorOnly / IsResource add and remove). Left: the scripts' snapshot
-   rebuild every 0.5 s, the Systems list capture every 2 s, code_errors'
-   log read.
+   EditorOnly / IsResource add and remove); the scripts' entity snapshot
+   (rebuilt whole only when marked stale; removals noted by observers).
+   Left: the Systems list capture every 2 s, code_errors' log read,
+   scripts' param cache (0.5 s).
 
 ## Roadmap: engine features (Unity parity)
 
