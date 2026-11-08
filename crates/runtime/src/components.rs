@@ -461,8 +461,9 @@ pub struct Mover {
     pub velocity: Vec3,
 }
 
-/// Simple keyboard controller: WASD / arrow keys move on the XZ plane,
-/// Space / Shift (or E / Q) move up / down.
+/// Simple player controller: the project's Move input action (WASD, arrow
+/// keys, the left stick; Project Settings ▸ Input) moves on the XZ plane,
+/// Jump / Crouch (Space / C) up and down.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct KeyboardController {
