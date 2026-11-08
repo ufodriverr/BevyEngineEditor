@@ -565,6 +565,9 @@ tests (`cargo test --workspace`) and the API smoke test
     (Bevy's ScrollArea) and drag-to-scroll, the drag converted with the
     node's own layout scale so content stays under the pointer in the
     editor's scaled Game view. Checked live.
+  - Snapping while moving / resizing UI in the Game view: edges and centres
+    snap to the parent's and siblings' within 6 points, a guide line shows
+    it, Alt places freely. Checked live (snaps to the canvas centre).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in
