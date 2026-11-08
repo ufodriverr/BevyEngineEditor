@@ -484,11 +484,13 @@ functions and runs the hooked one only while breakpoints are set.
 ## Performance
 
 * The hierarchy is virtualized (only visible rows are drawn) and caches its
-  flattened tree: the roots are re-sorted when the entity count, the number of
-  parented entities, the scene's `RootOrder` or "All" changes (and twice a
-  second), the rows when the roots do, the expanded set changes, a `Children`
+  flattened tree: the roots are re-sorted when `HierarchyShape` moves
+  (observers on adding / removing `ChildOf`, `Transform`, `Node`, `Name`,
+  `EditorOnly`, `IsResource`), the entity count, the scene's `RootOrder` or
+  "All" changes, the rows when the roots do, the expanded set changes, a `Children`
   changed after the last build (by change tick, so the UI's own reparents count),
-  or a row's entity is gone. With 3000 objects it stays near its 25-object cost.
+  or a row's entity is gone. Search results follow the same `HierarchyShape`
+  and `Name` change ticks. With 3000 objects it stays near its 25-object cost.
   The console caches its filtered rows and only rebuilds when the log version
   changes; world statistics refresh twice a second.
 * Sync systems use change detection (`Changed<T>`), meshes are shared per shape.

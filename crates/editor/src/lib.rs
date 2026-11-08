@@ -298,6 +298,7 @@ impl Plugin for EditorPlugin {
                 .before(editor_runtime::input_actions::InputActionSystems),
         );
         app.add_systems(PostUpdate, camera::free_cursor_without_game_focus);
+        ui::build_hierarchy(app);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
         app.init_resource::<ui_tree::UiTree>()
             .add_systems(game_screen::EditorUpdate, ui_tree::toggle_ui_tree)

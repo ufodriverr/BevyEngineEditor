@@ -17,10 +17,12 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
    give each an explicit event, or a comment why none exists (another
    program's files). Done: Play / Stop / view switch (UiRequests); the OS
    file watcher (file_watch.rs) for project.ron, the open scene, the Code
-   tab's file and the Assets listing. Left: the source index's mtime poll
-   (feed it the watcher's paths), the Hierarchy roots cache (0.5 s) and
-   search refresh, the scripts' snapshot rebuild every 0.5 s, the Systems
-   list capture every 2 s, code_errors' log read.
+   tab's file and the Assets listing; the source index (its own OS watch on
+   the index roots, woken by changes, Refresh or Stop); the Hierarchy's
+   roots and search (observers on ChildOf / Transform / Node / Name /
+   EditorOnly / IsResource add and remove). Left: the scripts' snapshot
+   rebuild every 0.5 s, the Systems list capture every 2 s, code_errors'
+   log read.
 
 ## Roadmap: engine features (Unity parity)
 

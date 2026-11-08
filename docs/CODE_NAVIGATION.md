@@ -38,8 +38,10 @@ Symbols, found by a line-based scanner (no compiler involved):
 - Rhai: `fn` / `private fn` / top-level `const`. WGSL: `fn` (with `@vertex` / `@fragment` /
   `@compute` tags), `struct`, `alias`, module-scope `const` / `override` / `var`.
 
-The index is built on a background thread and polls modification times every 3 seconds;
-only changed files are parsed again. The ⟳ button re-parses everything.
+The index is built on a background thread that then sleeps until the OS reports a change
+under an index root (its own `notify` watch, without a file-id cache so build output isn't
+walked up front; `target`, `.git` and other skipped folders are filtered out); only files
+whose modification time changed are parsed again. The ⟳ button re-parses everything.
 
 Files are parsed on up to 4 threads. Measured on the user's games (dev profile, warm file cache;
 the very first cold read took 0.8–3.7 s single-threaded):
