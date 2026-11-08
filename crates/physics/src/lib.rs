@@ -19,6 +19,7 @@
 
 mod character;
 mod gizmos;
+mod joints;
 mod shapes;
 
 use avian3d::prelude::*;
@@ -38,6 +39,7 @@ use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive, SimulationState};
 
 pub use avian3d;
 pub use character::{CharacterController3d, CharacterState};
+pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
 
 /// Render layer of the editor's own helpers (`editor::helpers::EDITOR_LAYER`):
 /// only the editor camera renders it, so collider wireframes never show up in a game.
@@ -204,13 +206,17 @@ impl Plugin for PhysicsPlugin {
         app.add_plugins(PhysicsPlugins::default());
         app.add_systems(PreUpdate, apply_gravity);
         editor_runtime::play::StopCleanup::add(app, remove_play_colliders);
+        editor_runtime::play::StopCleanup::add(app, joints::remove_play_joints);
 
         app.register_scene_component::<RigidBody3d>("Physics")
             .register_scene_component::<Collider3d>("Physics")
             .register_scene_component::<CharacterController3d>("Physics")
+            .register_scene_component::<Joint3d>("Physics")
+            .add_message::<JointBroke>()
             .register_type::<PhysicsDebugSettings>()
             .init_resource::<PhysicsDebugSettings>()
-            .init_gizmo_group::<gizmos::ColliderGizmos>();
+            .init_gizmo_group::<gizmos::ColliderGizmos>()
+            .init_gizmo_group::<joints::JointGizmos>();
 
         app.configure_sets(
             Update,
@@ -218,19 +224,28 @@ impl Plugin for PhysicsPlugin {
                 .chain()
                 .run_if(in_state(SimulationState::Playing)),
         );
-        app.add_systems(Startup, (gizmos::configure, sync_physics_clock))
+        app.add_systems(Startup, (gizmos::configure, joints::configure_gizmos, sync_physics_clock))
             .add_systems(OnEnter(SimulationState::Playing), sync_physics_clock)
             .add_systems(OnEnter(SimulationState::Paused), sync_physics_clock)
             .add_systems(OnEnter(SimulationState::Editing), sync_physics_clock)
             .add_systems(
                 Update,
-                (apply_bodies, apply_colliders, remove_unauthored).chain().in_set(PhysicsSetupSystems::Apply),
+                (
+                    apply_bodies,
+                    apply_colliders,
+                    remove_unauthored,
+                    joints::apply_joints,
+                    joints::remove_unauthored_joints,
+                    joints::break_joints,
+                )
+                    .chain()
+                    .in_set(PhysicsSetupSystems::Apply),
             )
             .add_systems(
                 Update,
                 character::run_character_controllers.in_set(PhysicsSetupSystems::Characters),
             )
-            .add_systems(PostUpdate, (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders));
+            .add_systems(PostUpdate, (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders, joints::draw_joints));
     }
 }
 

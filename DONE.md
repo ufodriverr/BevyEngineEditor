@@ -592,6 +592,15 @@ tests (`cargo test --workspace`) and the API smoke test
   - Sample scene scenes/ui_demo.scn.ron: a settings menu with every control
     (name, difficulty, volume, fullscreen, Start / Back) wired by event
     lists to one script. Played through live.
+  - Physics joints (physics/joints.rs): Joint3d with Unity's Fixed, Hinge,
+    Slider, Ball (Character) and Spring kinds on avian's joints; connected
+    body by name or a world point; limits, motors, break force with
+    on_joint_break(force); Stop removes them; Scene view gizmos in front of
+    meshes. Checked live: a hinge keeps its edge (to 0.01) while turning, a
+    pendulum keeps its length, a spring holds, a 10 kg weight breaks a 1 N
+    joint at 98.1 N.
+  - dist/ refreshed (release build with input actions, Dropdown, ui_demo,
+    the second-Play crash fix).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

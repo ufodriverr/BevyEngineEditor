@@ -14,7 +14,8 @@ on the camera: `mouse_ray()` + `raycast`, a flash with `after(..)`).
 Scenes only store these plain-data components. While playing they are turned
 into avian components; Stop removes those again. Type paths (for scene files and
 the remote API): `editor_physics::RigidBody3d`, `editor_physics::Collider3d`,
-`editor_physics::character::CharacterController3d`.
+`editor_physics::character::CharacterController3d`,
+`editor_physics::joints::Joint3d`.
 
 ### `RigidBody3d` (Unity's Rigidbody)
 
@@ -73,6 +74,38 @@ don't add `Collider3d` / `RigidBody3d` to the same entity. Movement is in world
 space (WASD = world -Z / +X…) also when the controller is a child, e.g. the
 root of a prefab inside its instance: it casts from its world position and
 writes back the local one.
+
+### `Joint3d` (Unity's Fixed / Hinge / Spring / Character / Configurable Joint)
+
+On a body (`RigidBody3d`): ties it to the body named in `connected_body`, or
+to a fixed point in the world when that is empty (Unity's empty Connected
+Body). `kind`:
+
+| Kind | Unity | Allows |
+|---|---|---|
+| `Fixed` | Fixed Joint | nothing: the bodies move as one |
+| `Hinge` | Hinge Joint | turning around `axis` (doors, wheels, levers) |
+| `Slider` | Configurable Joint, one free axis | sliding along `axis` (drawers, pistons) |
+| `Ball` | Character Joint | turning any way around the anchor (chains, ragdolls) |
+| `Spring` | Spring Joint | stretching, pulled back to the starting distance |
+
+`anchor` is where the joint is, in this object's space (scale included);
+`axis` is in this object's space too. `use_limits` with `min` / `max` limits
+the motion: degrees for a Hinge (a Ball's swing cone uses `max`), metres for a
+Slider or Spring. `spring`: a Spring's stiffness in N/m (others: 0 = rigid,
+any other value softens it). `use_motor`, `motor_speed` (degrees or metres a
+second) and `motor_force` drive a Hinge or Slider like Unity's motor.
+`break_force` (newtons, 0 = never) breaks the joint when it pulls harder; the
+object's scripts get `fn on_joint_break(force)` (Unity's OnJointBreak).
+`enable_collision` lets the two bodies collide (off by default, as in Unity).
+
+While playing each `Joint3d` becomes an avian joint entity (`FixedJoint`,
+`RevoluteJoint`, `PrismaticJoint`, `SphericalJoint`, `DistanceJoint`) built
+from the anchor's world position and the body's rotation when Play starts or
+the component changes; a world anchor is a static body at that point. Stop
+removes them (`runtime::play::StopCleanup`). The Scene view draws joints with
+the collider wireframes, in front of meshes: the anchor, the axis (a ring
+around a hinge's) and a line to the connected body.
 
 ## Play mode
 

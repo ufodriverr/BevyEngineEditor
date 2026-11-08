@@ -24,6 +24,33 @@ impl PluginGroup for GamePlugins {
             .add(editor_game_ui::GameUiPlugin)
             .add(UiScripts)
             .add(editor_physics::PhysicsPlugin)
+            .add(PhysicsScripts)
+    }
+}
+
+/// A broken joint tells the scripts on its object: `on_joint_break(force)`
+/// (Unity's OnJointBreak). The physics crate doesn't know about scripts.
+struct PhysicsScripts;
+
+impl Plugin for PhysicsScripts {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            joint_breaks_to_scripts.after(editor_physics::PhysicsSetupSystems::Apply).before(editor_scripting::RunScripts),
+        );
+    }
+}
+
+fn joint_breaks_to_scripts(
+    mut broke: MessageReader<editor_physics::JointBroke>,
+    mut calls: MessageWriter<editor_scripting::ScriptCall>,
+) {
+    for b in broke.read() {
+        calls.write(editor_scripting::ScriptCall {
+            entity: b.entity,
+            function: "on_joint_break".into(),
+            args: vec![serde_json::json!(b.force)],
+        });
     }
 }
 
