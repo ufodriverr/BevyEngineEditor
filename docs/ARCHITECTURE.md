@@ -187,6 +187,35 @@ are picked in `AnimatorController::pick_transition`, triggers used up in
   list editor. A finished edit writes the file (`history::push_file_step`) and
   the loaded asset at once.
 
+### FBX models
+
+`editor::model_import` imports FBX files like Unity's model importer, as a
+GLB that the existing `GltfModel` / `ModelAnimation` paths load (design:
+the owner's FBX_Import_Details handoff). `fbx.rs` decodes with ufbx
+(pinned 0.11.5) into Y-up metres (`AdjustTransforms`, helper nodes for
+geometry transforms and scale inheritance) and builds a `ModelDoc`: one
+root node named after the file, the hierarchy with names unique among
+siblings (Bevy's animation targets are name paths), one primitive per
+material slot, skins (inverse bind = `geometry_to_bone × inverse(geometry_to_node)`,
+4 weights), blend shapes as morph targets, and each take baked
+(`bake_anim`, start trimmed to 0 s) into one named clip. `glb_writer.rs`
+validates the document and writes the GLB. Both are pure and tested on
+Blender fixtures in `crates/editor/tests/fixtures/fbx/`.
+
+Files: `robot.fbx.import.ron` beside the source holds a stable ID and the
+settings; the GLB goes to `assets/_imported/fbx/<id>/model.glb` (what
+scenes store, so a rename or move with the sidecar keeps them working);
+`<project>/.cache/fbx/<id>/` holds the fingerprint (FBX, settings,
+converter version and texture hashes), the report and import.log. Both the
+generated folder and sidecars are hidden from the Assets panel, pickers and
+`editor.list_assets`. Imports run on project open (missing or stale ones,
+before the startup scene loads), on file-watcher events for an FBX, its
+sidecar or a texture it read, on Reimport / settings in the Inspector, and
+when a drop or `editor.spawn` needs one (`resolve_model`, the one resolver
+for the Scene view, Hierarchy, Assets panel and API). The GLB is staged in
+the cache and renamed into place; a failed import keeps the last good one.
+`build_game` imports first and leaves `.fbx` and sidecars out.
+
 ### Prefabs
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸

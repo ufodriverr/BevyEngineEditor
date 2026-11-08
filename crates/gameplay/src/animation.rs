@@ -3,6 +3,7 @@
 use bevy::animation::RepeatAnimation;
 use bevy::animation::graph::{AnimationGraph, AnimationGraphHandle, AnimationNodeIndex};
 use bevy::gltf::Gltf;
+use bevy::mesh::morph::MorphWeights;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 use editor_runtime::{GltfModel, SimulationState};
@@ -44,6 +45,8 @@ pub struct ModelAnimationState {
     clips: Vec<(String, AnimationNodeIndex)>,
     /// Transforms of the model's nodes before any animation ran, restored on stop.
     rest_pose: Vec<(Entity, Transform)>,
+    /// Blend shape (morph) weights of the model's meshes before any animation ran, restored on stop.
+    rest_weights: Vec<(Entity, Vec<f32>)>,
     /// Currently playing node.
     playing: Option<AnimationNodeIndex>,
     /// Scripts' `play_animation` / `stop_animation` override `play_on_start`.
@@ -81,20 +84,23 @@ fn on_state_removed(
     states: Query<&ModelAnimationState>,
     mut players: Query<&mut AnimationPlayer>,
     mut transforms: Query<&mut Transform>,
+    mut weights: Query<&mut MorphWeights>,
 ) {
     let Ok(state) = states.get(ev.entity) else { return };
-    stop_and_reset(state, &mut players, &mut transforms);
+    stop_and_reset(state, &mut players, &mut transforms, &mut weights);
 }
 
 fn stop_and_reset(
     state: &ModelAnimationState,
     players: &mut Query<&mut AnimationPlayer>,
     transforms: &mut Query<&mut Transform>,
+    weights: &mut Query<&mut MorphWeights>,
 ) {
     if let Some(mut player) = state.player.and_then(|p| players.get_mut(p).ok()) {
         player.stop_all();
     }
     restore_pose(&state.rest_pose, transforms);
+    restore_weights(&state.rest_weights, weights);
 }
 
 /// Put a model's nodes back where they were before any animation ran.
@@ -104,6 +110,19 @@ pub(crate) fn restore_pose(rest_pose: &[(Entity, Transform)], transforms: &mut Q
             && *current != *t
         {
             *current = *t;
+        }
+    }
+}
+
+/// Put a model's blend shape (morph) weights back as they were before any
+/// animation ran.
+pub(crate) fn restore_weights(rest_weights: &[(Entity, Vec<f32>)], weights: &mut Query<&mut MorphWeights>) {
+    for (e, rest) in rest_weights {
+        if let Ok(mut current) = weights.get_mut(*e)
+            && current.weights() != rest.as_slice()
+            && current.weights().len() == rest.len()
+        {
+            current.weights_mut().copy_from_slice(rest);
         }
     }
 }
@@ -127,6 +146,8 @@ pub(crate) fn find_clip(names: &[&str], clip: &str) -> Option<usize> {
         .iter()
         .position(|n| *n == clip)
         .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(clip)))
+        // Blender's FBX takes are "Armature|Run": "Run" finds them.
+        .or_else(|| names.iter().position(|n| n.rsplit('|').next().is_some_and(|last| last.eq_ignore_ascii_case(clip))))
         .or_else(|| clip.parse::<usize>().ok().filter(|i| *i < names.len()))
 }
 
@@ -142,6 +163,7 @@ fn setup_model_animations(
     children: Query<&Children>,
     has_player: Query<(), With<AnimationPlayer>>,
     transforms: Query<&Transform>,
+    morph_weights: Query<&MorphWeights>,
     names: Query<&Name>,
 ) {
     // A different model file: start over.
@@ -159,6 +181,7 @@ fn setup_model_animations(
             failed: false,
             clips: Vec::new(),
             rest_pose: Vec::new(),
+            rest_weights: Vec::new(),
             playing: None,
             script_play: None,
             script_clip: None,
@@ -192,6 +215,10 @@ fn setup_model_animations(
         state.clips = clips.into_iter().map(|(name, node, _)| (name, node)).collect();
         state.rest_pose =
             children.iter_descendants(entity).filter_map(|d| transforms.get(d).ok().map(|t| (d, *t))).collect();
+        state.rest_weights = children
+            .iter_descendants(entity)
+            .filter_map(|d| morph_weights.get(d).ok().map(|m| (d, m.weights().to_vec())))
+            .collect();
         state.player = Some(player);
         state.dirty = true;
         commands.entity(player).insert(AnimationGraphHandle(graphs.add(graph)));
@@ -212,6 +239,7 @@ fn apply_model_animations(
     mut q: Query<(Ref<ModelAnimation>, &mut ModelAnimationState, &Name)>,
     mut players: Query<&mut AnimationPlayer>,
     mut transforms: Query<&mut Transform>,
+    mut weights: Query<&mut MorphWeights>,
 ) {
     let sim_changed = sim.is_changed();
     for (anim, mut state, name) in &mut q {
@@ -220,7 +248,7 @@ fn apply_model_animations(
         }
         if sim_changed {
             // Play started / stopped: always start from the beginning.
-            stop_and_reset(&state, &mut players, &mut transforms);
+            stop_and_reset(&state, &mut players, &mut transforms, &mut weights);
             state.playing = None;
             state.script_play = None;
             state.script_clip = None;
@@ -238,7 +266,7 @@ fn apply_model_animations(
         if !want {
             if state.playing.take().is_some() {
                 drop(player);
-                stop_and_reset(&state, &mut players, &mut transforms);
+                stop_and_reset(&state, &mut players, &mut transforms, &mut weights);
             }
             continue;
         }

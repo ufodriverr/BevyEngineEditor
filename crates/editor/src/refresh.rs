@@ -17,8 +17,10 @@ pub fn refresh(world: &mut World) -> Vec<&'static str> {
     crate::project_settings::reload_from_disk(world)
 }
 
-/// `editor.refresh`.
+/// `editor.refresh`. Also imports FBX models whose GLB is missing or stale
+/// (the watcher reimports them otherwise, also while playing).
 pub fn m_refresh(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    crate::model_import::prepare_all(world);
     let changed = refresh(world);
     Ok(json!({ "project_settings_changed": changed }))
 }

@@ -10,7 +10,9 @@
 //! - the open scene's file: reloaded, or asked about when it has unsaved
 //!   edits (`scene_watch::files_changed`);
 //! - the Code tab's open file and the Assets panel's listing
-//!   (`UiRequest::FilesChanged`).
+//!   (`UiRequest::FilesChanged`);
+//! - FBX models, their sidecars and the textures they read: reimported
+//!   (`model_import::files_changed`).
 //!
 //! While the game plays they wait: Stop re-reads all of them (`refresh.rs`).
 //! Loaded assets (models, textures, prefabs, shaders) reload through Bevy's
@@ -35,8 +37,8 @@ pub struct FileWatch {
 }
 
 /// Folders whose changes mean nothing to the editor (build output, git, the
-/// editor's own session).
-const IGNORED: [&str; 5] = [".git", ".editor", "target", "target-physics", "build"];
+/// editor's own session, the FBX import cache).
+const IGNORED: [&str; 6] = [".git", ".editor", ".cache", "target", "target-physics", "build"];
 
 fn ignored(path: &Path, root: &Path) -> bool {
     let rel = path.strip_prefix(root).unwrap_or(path);
@@ -94,6 +96,9 @@ pub fn dispatch(world: &mut World) {
     crate::code_errors::files_changed(world);
     crate::quick_search::files_changed(world);
     crate::presets::files_changed(world, &changed);
+    // Changed FBX files reimport now, also while playing (Bevy's watcher
+    // then reloads the GLB, as for any model).
+    crate::model_import::files_changed(world, &changed);
     // While the game plays, Stop re-reads everything (refresh.rs).
     let playing = world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
     if playing {
@@ -116,6 +121,7 @@ mod tests {
         assert!(ignored(Path::new("C:/p/target/debug/x.rlib"), root));
         assert!(ignored(Path::new("C:/p/.editor/session.ron"), root));
         assert!(ignored(Path::new("C:/p/.git/index"), root));
+        assert!(ignored(Path::new("C:/p/.cache/fbx/0123/model.glb.tmp"), root));
         assert!(!ignored(Path::new("C:/p/project.ron"), root));
         assert!(!ignored(Path::new("C:/p/assets/scripts/spinner.rhai"), root));
         // Only whole folder names count.

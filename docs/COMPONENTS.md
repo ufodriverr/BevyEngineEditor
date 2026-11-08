@@ -343,7 +343,10 @@ Plays an animation clip of the entity's `GltfModel`.
 
 When the model has spawned, the engine finds its `AnimationPlayer`, builds an
 `AnimationGraph` from all clips of the file and plays the chosen one. Stopping
-puts the model back in its rest pose. Sample: `models/windmill.glb` (clip `Spin`).
+puts the model back in its rest pose (transforms and blend shape weights).
+Sample: `models/windmill.glb` (clip `Spin`). An FBX model's clips are its
+takes; Blender names them `Armature|Run`, and `Run` finds that one too (the
+FBX's Inspector lists the names).
 
 ### Animator — `editor_gameplay::animator::Animator`
 Unity's Animator: plays the entity's `GltfModel` as an **Animator Controller**

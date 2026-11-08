@@ -98,6 +98,8 @@ pub fn uses(world: &World, rel: &str) -> Result<Uses, String> {
     let rel = clean(rel)?;
     let is_dir = root.join(&rel).is_dir();
     let quoted = needle(&rel, is_dir);
+    // Scenes store an FBX as its generated GLB.
+    let generated = if is_dir { None } else { crate::model_import::generated_for(&root, &rel).map(|g| needle(&g, false)) };
     let mut out = Uses::default();
     for (path, file_rel) in walk(&root) {
         // A folder's own files don't count as using it.
@@ -106,7 +108,8 @@ pub fn uses(world: &World, rel: &str) -> Result<Uses, String> {
         }
         let name = file_rel.rsplit('/').next().unwrap_or(&file_rel);
         if is_data_file(name) {
-            if std::fs::read_to_string(&path).is_ok_and(|t| t.contains(&quoted)) {
+            let names_it = |t: String| t.contains(&quoted) || generated.as_ref().is_some_and(|g| t.contains(g.as_str()));
+            if std::fs::read_to_string(&path).is_ok_and(names_it) {
                 out.data.push(file_rel);
             }
         } else if is_code_file(name) && std::fs::read_to_string(&path).is_ok_and(|t| t.contains(&rel)) {
@@ -193,6 +196,14 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
         std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
     std::fs::rename(&src, &dst).map_err(|e| format!("could not move {from} to {to}: {e}"))?;
+    // An FBX takes its import settings along: scenes keep pointing at the same generated model.
+    let sidecar = crate::model_import::sidecar_of(&src);
+    if !is_dir
+        && sidecar.is_file()
+        && let Err(e) = std::fs::rename(&sidecar, crate::model_import::sidecar_of(&dst))
+    {
+        warn!("{from}'s import settings did not move along ({e}): it will import as a new model");
+    }
 
     let mut moved = Moved::default();
     // The open scene's objects (not an undo step: the files moved too).
@@ -276,6 +287,14 @@ pub fn delete_asset(world: &mut World, rel: &str) -> Result<PathBuf, String> {
         std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
     std::fs::rename(&src, &dst).map_err(|e| format!("could not delete {rel}: {e}"))?;
+    // An FBX's import settings go with it (put back together); its generated
+    // GLB stays, so scenes still using it keep their model.
+    let sidecar = crate::model_import::sidecar_of(&src);
+    if sidecar.is_file()
+        && let Err(e) = std::fs::rename(&sidecar, crate::model_import::sidecar_of(&dst))
+    {
+        warn!("{rel}'s import settings were not deleted with it: {e}");
+    }
     let inspected = world.resource::<crate::ui::inspector::InspectedAsset>().0.clone();
     if inspected.is_some_and(|i| i == rel || i.starts_with(&format!("{rel}/"))) {
         world.resource_mut::<crate::ui::inspector::InspectedAsset>().0 = None;

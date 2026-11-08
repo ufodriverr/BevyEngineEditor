@@ -66,8 +66,14 @@ pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String
         }
         return Ok(entity_ref_json(world, e));
     }
+    // A model's own name (an FBX's file name) when the call gives none.
+    let mut model_name: Option<String> = None;
     let kind = if kind_name.eq_ignore_ascii_case("model") {
-        SpawnKind::Model(p_str(&params, "path").ok_or("kind=model needs 'path' (e.g. models/tree.glb)")?)
+        let path = p_str(&params, "path").ok_or("kind=model needs 'path' (e.g. models/tree.glb)")?;
+        // An FBX becomes its generated GLB, as when dropped in the Scene view.
+        let model = crate::model_import::resolve_model(world, &path)?;
+        model_name = model.name;
+        SpawnKind::Model(model.path)
     } else if kind_name.eq_ignore_ascii_case("sprite") {
         SpawnKind::Sprite(p_str(&params, "path").unwrap_or_default())
     } else {
@@ -88,7 +94,7 @@ pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String
         transform.get_or_insert_with(Transform::default).scale = json_vec3(v)?;
     }
     let is_light = matches!(kind, SpawnKind::PointLight | SpawnKind::SpotLight | SpawnKind::DirectionalLight);
-    let e = ops::spawn_object(world, kind, p_str(&params, "name"), transform, parent);
+    let e = ops::spawn_object(world, kind, p_str(&params, "name").or(model_name), transform, parent);
     if let Some(c) = p(&params, "color") {
         let color = json_color(c)?;
         if is_light {

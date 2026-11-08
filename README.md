@@ -44,6 +44,14 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   LLM writes with its own tools. While playing they wait until Stop, like
   Unity. Loaded assets reload through Bevy's own watcher; `editor.refresh`
   re-reads everything by hand.
+* **FBX models like Unity's** – drop an `.fbx` into assets/ and use it like a
+  `.glb`: drag it into the Scene view or the Hierarchy, `editor.spawn` it,
+  play its takes with `ModelAnimation` (clip = the take's name). The editor
+  converts it (ufbx) into a GLB in Y-up metres with the hierarchy, materials
+  and embedded or nearby PNG/JPEG textures, skinning, blend shapes and one
+  clip per take; scenes store that GLB, so renaming the FBX keeps them
+  working. A changed FBX reimports on its own; the Inspector shows its
+  clips, warnings, settings and Reimport. Builds ship the GLB, not the FBX.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.
@@ -200,7 +208,9 @@ my_game/
   project.ron            Project Settings: name, startup scene, window, quality, input, physics, tags, time, volume
   assets/
     scenes/main.scn.ron  scenes (Bevy dynamic-world RON, small and readable)
-    models/*.glb         drag into the Scene view or double-click
+    models/*.glb, *.fbx  drag into the Scene view or double-click (an FBX gets
+                         robot.fbx.import.ron beside it and a generated GLB in
+                         assets/_imported/, both hidden in the editor)
     textures/*.png       right-click ▸ Apply as texture
     scripts/*.rhai       attach with a Script component
     shaders/*.wgsl       right-click ▸ Apply shader to selection
