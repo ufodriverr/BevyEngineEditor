@@ -622,6 +622,16 @@ tests (`cargo test --workspace`) and the API smoke test
     an input field, Cancel ends it, a yellow focus outline, cleared on Stop.
     Checked live: ui_demo played with keys only (name field → Difficulty →
     Hard → Volume +20% → Fullscreen → Start).
+  - A canvas with no camera named draws with the primary camera Bevy
+    renders last (highest order), so a later camera can't cover the UI; a
+    tie of primary cameras is warned about by name.
+  - Project Settings ▸ Quality (Unity's Quality page): shadow resolution
+    (Low 512 … Very High 4096; point / spot lights half), shadow distance,
+    cascades (1 / 2 / 4) and soft shadows, in project.ron `quality`;
+    runtime/src/quality.rs applies them to the shadow maps, every
+    directional light's cascades and the game / editor cameras' filtering
+    when the settings change, and to a light or camera when it appears.
+    Defaults equal Unity's High level and Bevy's own defaults.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

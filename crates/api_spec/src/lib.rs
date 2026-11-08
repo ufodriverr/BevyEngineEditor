@@ -619,7 +619,8 @@ pub static METHODS: &[MethodSpec] = &[
                (more code folders indexed with the project), and Unity's Project Settings sections: physics \
                {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that \
                don't collide}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
-               time_scale: game speed while playing}, audio {volume: 0..1}, input {actions: [{name, kind: \
+               time_scale: game speed while playing}, audio {volume: 0..1}, quality {shadow_resolution, \
+               shadow_distance, shadow_cascades, soft_shadows} (Unity's Quality page), input {actions: [{name, kind: \
                Button|Axis|Vector2, bindings: [{\"Key\": \"Space\"}, {\"MouseButton\": \"Left\"}, \
                {\"GamepadButton\": \"South\"}, {\"GamepadAxis\": \"LeftStickX\"}, {\"Axis1d\": {negative, \
                positive}}, {\"Composite2d\": {up, down, left, right}}, {\"GamepadStick\": \"Left\"}, \
@@ -648,6 +649,7 @@ pub static METHODS: &[MethodSpec] = &[
             "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
             "audio": any!("{volume: 0..1 (default 1)}."),
+            "quality": any!("{shadow_resolution: Low | Medium | High | VeryHigh (512..4096, default High), shadow_distance: metres (default 150), shadow_cascades: 1..4 (default 4), soft_shadows: bool (default true)} (Unity's Quality page; anti-aliasing is per camera: CameraEffects)."),
             "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings)."),
             "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag).")
         }),

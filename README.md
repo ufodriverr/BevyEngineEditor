@@ -135,9 +135,11 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   to the Inspector (dock it anywhere) that edits `project.ron` by category, and
   like Unity's has no Save button: a change applies when you finish it (let go
   of a drag, leave a field, click): **Player** (name, startup scene, the game's window
-  size, transparent window, VSync), **Physics** (gravity), **Time** (fixed
-  timestep, time scale while playing), **Audio** (global volume) and
-  **Editor** (code folders). The editor uses a change at once, Play and the
+  size, transparent window, VSync), **Quality** (shadow resolution, distance,
+  cascades, soft shadows), **Input** (actions and bindings with Listen),
+  **Physics** (gravity, collision layers and the Layer Collision Matrix),
+  **Tags**, **Time** (fixed timestep, time scale while playing), **Audio**
+  (global volume) and **Editor** (code folders). The editor uses a change at once, Play and the
   built game use the same values; `editor.set_project_settings` for an LLM
   (`{"physics": {"gravity": [0, -3, 0]}}`), and a hand edit of the file is
   picked up too. The Resources panel shows the live values (Gravity links to
@@ -165,7 +167,7 @@ opens that way. Help ▸ Controls lists them all.
 
 ```
 my_game/
-  project.ron            Project Settings: name, startup scene, window, gravity, time, volume
+  project.ron            Project Settings: name, startup scene, window, quality, input, physics, tags, time, volume
   assets/
     scenes/main.scn.ron  scenes (Bevy dynamic-world RON, small and readable)
     models/*.glb         drag into the Scene view or double-click

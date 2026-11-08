@@ -23,6 +23,7 @@ pub mod named_fields;
 pub mod play;
 pub mod prefab_overrides;
 pub mod project;
+pub mod quality;
 pub mod reflect_json;
 pub mod script_lint;
 pub mod scene;
@@ -140,6 +141,7 @@ impl Plugin for RuntimePlugin {
                 sync_prefabs,
                 sync_game_cameras,
                 sync_environment,
+                quality::apply_quality_settings,
             )
                 .chain()
                 .in_set(RuntimeSystems::Sync),
