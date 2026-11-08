@@ -71,6 +71,25 @@ Runtime pieces are not saved (the scene allow-list keeps only the data
 components), so files stay small and readable, and the same file runs in the
 built game.
 
+## Keyboard and gamepad navigation (game_ui/src/navigation.rs)
+
+Unity's EventSystem, driven by the project's UI input actions. Every
+Button, Toggle, Slider, Dropdown and Input Field gets Bevy's
+`AutoDirectionalNavigation`, so **Navigate** moves the focus to the
+nearest control that way on screen (the first press, with nothing focused,
+picks the top-left one). **Submit** (gamepad South) and Enter / Space press
+the focused control; a focused slider takes left / right as a step (1 for
+whole numbers, else a tenth of the range); Enter on an input field starts
+typing and **Cancel** (Esc, gamepad East) ends it. Opening a dropdown from
+the keyboard puts the focus on its chosen option, up / down walk the list,
+Submit picks, Cancel closes it, and the dropdown gets the focus back: both
+from the list's own open / close (the `UiDropdownOpen` component added and
+removed), not by watching the focus each frame. The focused control has a
+yellow outline (Unity's Selected state) while focus came from keys or a
+gamepad; Stop clears the focus. In the editor, Esc also hands the keyboard
+back from the Game view (click the game to give it back), so the gamepad's
+Cancel is the one to test with there.
+
 ## Editing it (editor crate)
 
 - GameObject ▸ UI ▸ Canvas, Panel, Text, Image, Button, Toggle, Slider,
@@ -97,3 +116,6 @@ built game.
 3. Editor: selecting, moving and resizing UI in the Game view, snapping.
 4. Events: On Click lists in the Inspector, script callbacks, UI prefabs,
    fonts as assets, a style asset.
+5. Keyboard / gamepad navigation (done); to do: holding a direction
+   repeats (Unity's move repeat delay / rate), skipping non-interactable
+   controls, explicit per-control neighbours (Unity's Navigation: Explicit).

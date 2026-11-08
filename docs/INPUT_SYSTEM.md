@@ -39,8 +39,13 @@ input: (
 | `Vector2` | x, y in -1..1 (`Composite2d` keys normalised, sticks with a dead zone, mouse delta in pixels) | Value (Vector2) |
 
 A project without an `input` section gets Unity's default "Player" actions:
-Move, Look, Attack, Jump, Interact, Crouch, Sprint, Previous, Next (UI
-Submit / Cancel / Navigate come with UI keyboard navigation).
+Move, Look, Attack, Jump, Interact, Crouch, Sprint, Previous, Next, then the
+UI ones UI navigation reads: Navigate (WASD, arrows, the left stick, the
+D-pad as `GamepadStick(DPad)`), Submit (the gamepad's South button; Enter
+and Space press a focused control by themselves, so Submit doesn't list
+them or they would press twice) and Cancel (Esc, the gamepad's East
+button). A project.ron written before these existed lists its own actions:
+add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
 
 ## Runtime (editor_runtime, so the built game behaves the same)
 

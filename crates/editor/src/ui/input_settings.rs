@@ -318,7 +318,7 @@ fn bindings_ui(ui: &mut egui::Ui, ai: usize, action: &mut InputAction, listening
                 Binding::GamepadStick(s) => {
                     ui.label("Gamepad stick");
                     egui::ComboBox::from_id_salt(("input_stick", ai, bi)).selected_text(format!("{s:?}")).show_ui(ui, |ui| {
-                        for x in [Stick::Left, Stick::Right] {
+                        for x in [Stick::Left, Stick::Right, Stick::DPad] {
                             done |= ui.selectable_value(s, x, format!("{x:?}")).clicked();
                         }
                     });

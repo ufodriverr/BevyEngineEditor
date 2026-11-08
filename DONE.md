@@ -615,6 +615,13 @@ tests (`cargo test --workspace`) and the API smoke test
     Tag… opens the settings), scripts' find_with_tag / this.tag (get and
     set), editor.find {tag}. Checked live (API, find, script retag, Stop
     restores).
+  - UI keyboard / gamepad navigation (Unity's EventSystem): Navigate /
+    Submit / Cancel input actions (D-pad as a 2D binding), Bevy's automatic
+    directional navigation on every control, slider steps, dropdown lists
+    taking and returning the focus on open / close, Enter starts typing in
+    an input field, Cancel ends it, a yellow focus outline, cleared on Stop.
+    Checked live: ui_demo played with keys only (name field → Difficulty →
+    Hard → Volume +20% → Fullscreen → Start).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in
