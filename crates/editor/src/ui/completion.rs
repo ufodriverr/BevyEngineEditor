@@ -104,7 +104,7 @@ const CALLBACKS: &[(&str, &str)] = &[
     ("on_collision_exit", "fn on_collision_exit(other) — physics contact ended"),
     ("on_trigger_exit", "fn on_trigger_exit(other) — left a trigger collider"),
     ("on_click", "fn on_click() — this object's UI button was clicked"),
-    ("on_value_changed", "fn on_value_changed(value) — this object's UI toggle (true / false), slider (number) or input field (text) changed"),
+    ("on_value_changed", "fn on_value_changed(value) — this object's UI toggle (true / false), slider (number), input field (text) or dropdown (the option's index) changed"),
     ("on_end_edit", "fn on_end_edit(text) — this object's UI input field lost the focus"),
 ];
 

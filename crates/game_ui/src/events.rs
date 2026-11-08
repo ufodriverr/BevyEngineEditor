@@ -8,6 +8,7 @@ use editor_runtime::EditorOnly;
 use editor_runtime::scene_switch::SceneSwitch;
 
 use crate::controls::{UiButton, UiEvent, UiSlider, UiToggle};
+use crate::dropdown::UiDropdown;
 use crate::input::UiInputField;
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -59,6 +60,8 @@ pub enum UiValue {
     Bool(bool),
     Number(f32),
     Text(String),
+    /// An index (a dropdown's option).
+    Int(i64),
 }
 
 /// Run the event lists of the controls that sent events this frame.
@@ -69,6 +72,7 @@ pub(crate) fn run_event_lists(
     toggles: Query<&UiToggle>,
     sliders: Query<&UiSlider>,
     inputs: Query<&UiInputField>,
+    dropdowns: Query<&UiDropdown>,
     names: Query<(Entity, &Name), Without<EditorOnly>>,
     mut visibility: Query<&mut Visibility>,
     mut calls: MessageWriter<UiCall>,
@@ -89,6 +93,9 @@ pub(crate) fn run_event_lists(
             }
             UiEvent::EndEdit { entity, text } => {
                 (*entity, inputs.get(*entity).map(|i| i.on_end_edit.clone()), Some(UiValue::Text(text.clone())))
+            }
+            UiEvent::OptionChosen { entity, index } => {
+                (*entity, dropdowns.get(*entity).map(|d| d.on_value_changed.clone()), Some(UiValue::Int(*index as i64)))
             }
         };
         for action in list.into_iter().flatten() {

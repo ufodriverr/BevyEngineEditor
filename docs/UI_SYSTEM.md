@@ -7,9 +7,10 @@ reason: "making UI via code is a huge pain".
 
 Status: phases 1 and 2 done (the runtime components, GameObject ▸ UI and
 the Inspector's Rect Transform card, see COMPONENTS.md "UI objects") and
-phase 3's editing in the Game view (select, move, resize; snapping to
-siblings is still to do), event lists (phase 4), Input Field and Scroll
-View; next: scrollbars, Dropdown, snapping. `RectTransform` and `CanvasScale` are plain data in
+phase 3's editing in the Game view (select, move, resize; snapping to the
+parent's and siblings' edges and centres), event lists (phase 4), Input
+Field, Scroll View and Dropdown; next: scrollbars, a world-space canvas, UI
+keyboard / gamepad navigation. `RectTransform` and `CanvasScale` are plain data in
 `editor_runtime::ui_rect` (the editor's card and Game view tools use them);
 everything that builds Bevy UI is in `crates/game_ui`. The
 HUD components (`HudText`, `HudBar`, `HudImage`, see

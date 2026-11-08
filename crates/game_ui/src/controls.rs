@@ -141,6 +141,8 @@ pub enum UiEvent {
     TextChanged { entity: Entity, text: String },
     /// An input field lost the focus.
     EndEdit { entity: Entity, text: String },
+    /// A dropdown's option was picked (a different one than before).
+    OptionChosen { entity: Entity, index: usize },
 }
 
 pub(crate) fn build(app: &mut App) {

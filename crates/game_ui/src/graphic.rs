@@ -9,6 +9,7 @@ use bevy::picking::hover::Hovered;
 use editor_runtime::EditorOnly;
 
 use crate::controls::{UiButton, UiSlider, UiToggle};
+use crate::dropdown::UiDropdown;
 use crate::input::UiInputField;
 use crate::rect::{RectTransform, UiAlignment};
 
@@ -256,10 +257,18 @@ pub(crate) fn unpaint(mut removed: RemovedComponents<UiImage>, mut q: Query<&mut
 pub(crate) fn sync_pickable(
     mut commands: Commands,
     changed: Query<
-        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, Has<UiSlider>, Has<UiInputField>),
+        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, Has<UiSlider>, Has<UiInputField>, Has<UiDropdown>),
         (
             With<RectTransform>,
-            Or<(Added<RectTransform>, Changed<UiImage>, Added<UiButton>, Added<UiToggle>, Added<UiSlider>, Added<UiInputField>)>,
+            Or<(
+                Added<RectTransform>,
+                Changed<UiImage>,
+                Added<UiButton>,
+                Added<UiToggle>,
+                Added<UiSlider>,
+                Added<UiInputField>,
+                Added<UiDropdown>,
+            )>,
         ),
     >,
     mut removed_image: RemovedComponents<UiImage>,
@@ -267,7 +276,11 @@ pub(crate) fn sync_pickable(
     mut removed_toggle: RemovedComponents<UiToggle>,
     mut removed_slider: RemovedComponents<UiSlider>,
     mut removed_input: RemovedComponents<UiInputField>,
-    all: Query<(Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, Has<UiSlider>, Has<UiInputField>), With<RectTransform>>,
+    mut removed_dropdown: RemovedComponents<UiDropdown>,
+    all: Query<
+        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, Has<UiSlider>, Has<UiInputField>, Has<UiDropdown>),
+        With<RectTransform>,
+    >,
 ) {
     let removed: Vec<Entity> = removed_image
         .read()
@@ -275,9 +288,10 @@ pub(crate) fn sync_pickable(
         .chain(removed_toggle.read())
         .chain(removed_slider.read())
         .chain(removed_input.read())
+        .chain(removed_dropdown.read())
         .collect();
-    for (e, image, button, toggle, slider, input) in changed.iter().chain(all.iter_many(removed)) {
-        let blocks = button || toggle || slider || input || image.is_some_and(|i| i.raycast_target);
+    for (e, image, button, toggle, slider, input, dropdown) in changed.iter().chain(all.iter_many(removed)) {
+        let blocks = button || toggle || slider || input || dropdown || image.is_some_and(|i| i.raycast_target);
         commands.entity(e).try_insert(if blocks { Pickable::default() } else { Pickable::IGNORE });
     }
 }
