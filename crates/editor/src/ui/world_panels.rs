@@ -34,8 +34,11 @@ const SETTINGS_RESOURCES: &[(&str, super::project_settings_tab::SettingsCategory
     ("bevy_audio::volume::GlobalVolume", super::project_settings_tab::SettingsCategory::Audio),
 ];
 
-/// Snapshot of every schedule's systems, refreshed periodically from `First`
-/// and `Last` (a schedule can't be inspected while it is running).
+/// Snapshot of every schedule's systems, refreshed every 2 s from `First`
+/// and `Last` (a schedule can't be inspected while it is running). An
+/// interval because nothing tells when systems are added: Bevy marks
+/// `Schedules` changed every frame (running a schedule takes it out and puts
+/// it back), and plugins or game code may add systems at any time.
 #[derive(Resource, Default, Clone)]
 pub struct ScheduleInfo {
     pub schedules: BTreeMap<String, Vec<String>>,

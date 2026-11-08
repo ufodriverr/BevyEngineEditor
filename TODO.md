@@ -24,8 +24,10 @@ Done: all of session 1 (see DONE.md). Next, while waiting for session 2
    (rebuilt whole only when marked stale; removals noted by observers).
    Script hot reload (compiled scripts and their params): an OS watch on
    the assets folder, on in the editor, off in a built game; the 0.5 s
-   file checks are gone. Left: the Systems list capture every 2 s,
-   code_errors' log read.
+   file checks are gone. code_errors reads the log queue each frame and
+   checks staleness when the source index sees files change. Kept, with
+   the reason in a comment: the Systems list capture every 2 s (Bevy has no
+   event for schedule edits).
 
 ## Roadmap: engine features (Unity parity)
 

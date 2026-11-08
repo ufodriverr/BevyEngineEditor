@@ -514,9 +514,11 @@ impl ScriptHost {
     }
 
     /// Forget the compiled `paths` (their files changed): the next use reads
-    /// them again.
+    /// them again, and reports an error again even if it is the same (the
+    /// editor drops a file's errors when it is saved).
     pub(crate) fn forget(&mut self, paths: &[String]) {
         for p in paths {
+            self.errors_logged.remove(p);
             if self.asts.remove(p).is_some() {
                 info!(target: "script", "{p} changed: reloading");
             }
