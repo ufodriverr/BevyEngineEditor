@@ -252,6 +252,8 @@ struct Ctx {
     current_entity: u64,
     keys_down: Vec<String>,
     keys_just: Vec<String>,
+    /// The project's input actions this frame (`action_pressed("Jump")`).
+    actions: Vec<editor_runtime::input_actions::ActionState>,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).

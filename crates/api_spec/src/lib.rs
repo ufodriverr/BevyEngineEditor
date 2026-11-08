@@ -617,8 +617,13 @@ pub static METHODS: &[MethodSpec] = &[
                view shows the game at this size), transparent_window and vsync (built game only), source_dirs \
                (more code folders indexed with the project), and Unity's Project Settings sections: physics \
                {gravity: [x, y, z] m/s²}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
-               time_scale: game speed while playing}, audio {volume: 0..1}. Also returns the file path and the \
-               scenes to pick from.",
+               time_scale: game speed while playing}, audio {volume: 0..1}, input {actions: [{name, kind: \
+               Button|Axis|Vector2, bindings: [{\"Key\": \"Space\"}, {\"MouseButton\": \"Left\"}, \
+               {\"GamepadButton\": \"South\"}, {\"GamepadAxis\": \"LeftStickX\"}, {\"Axis1d\": {negative, \
+               positive}}, {\"Composite2d\": {up, down, left, right}}, {\"GamepadStick\": \"Left\"}, \
+               \"MouseDelta\", \"MouseScroll\"]}], dead_zone} (Unity's input actions: scripts read them with \
+               action_pressed / action_vector, game code with Res<InputActions>; keys are Bevy KeyCode names). \
+               Also returns the file path and the scenes to pick from.",
         params_schema: schema!(),
         mutates: false,
     },

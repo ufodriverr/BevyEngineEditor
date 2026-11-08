@@ -289,7 +289,14 @@ impl Plugin for EditorPlugin {
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }
-        app.add_systems(PreUpdate, camera::capture_editor_input.after(bevy::input::InputSystems));
+        // Before the game's input actions read the devices: they see input
+        // only while the Game view has the focus.
+        app.add_systems(
+            PreUpdate,
+            camera::capture_editor_input
+                .after(bevy::input::InputSystems)
+                .before(editor_runtime::input_actions::InputActionSystems),
+        );
         app.add_systems(PostUpdate, camera::free_cursor_without_game_focus);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
         app.init_resource::<ui_tree::UiTree>()

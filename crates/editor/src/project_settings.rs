@@ -74,6 +74,17 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
     if !(0.0..=1.0).contains(&config.audio.volume) {
         problems.push(format!("audio.volume {} is outside 0..1", config.audio.volume));
     }
+    if !(0.0..0.95).contains(&config.input.dead_zone) {
+        problems.push(format!("input.dead_zone {} is outside 0..0.95", config.input.dead_zone));
+    }
+    let mut names = std::collections::HashSet::new();
+    for a in &config.input.actions {
+        if a.name.trim().is_empty() {
+            problems.push("an input action has no name".into());
+        } else if !names.insert(a.name.as_str()) {
+            problems.push(format!("two input actions are named '{}'", a.name));
+        }
+    }
     problems
 }
 
@@ -96,6 +107,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("time.fixed_timestep", a.time.fixed_timestep != b.time.fixed_timestep);
     diff("time.time_scale", a.time.time_scale != b.time.time_scale);
     diff("audio.volume", a.audio.volume != b.audio.volume);
+    diff("input", a.input != b.input);
     out
 }
 
@@ -133,6 +145,12 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     }
     if changed.contains(&"audio.volume") {
         out.push(format!("Sounds that start from now on play at {:.0}% volume.", config.audio.volume * 100.0));
+    }
+    if changed.contains(&"input") {
+        out.push(format!(
+            "Scripts and game code read the {} input actions right away (also while playing).",
+            config.input.actions.len()
+        ));
     }
     out
 }

@@ -249,7 +249,11 @@ stay around 50 ms).
 * **Play** snapshots the scene and switches `SimulationState` to `Playing`;
   **Stop** restores the snapshot, removes components that were added while
   playing, and respawns glTF models and prefab instances from their files
-  (`editor/src/playmode.rs`). Runtime state can therefore live in components.
+  (`editor/src/playmode.rs`). Plugins whose Play-time components must go in a
+  set order register a `runtime::play::StopCleanup`, run first: physics
+  removes avian's `Collider` before the generic pass strips `ColliderOf`
+  (the other order leaves a stale broad-phase proxy, and the next Play's
+  collider pairs with itself). Runtime state can therefore live in components.
   A ported game's own Rust state is copied at Play and put back on Stop by
   `editor/src/game_state.rs` (see docs/GAME_CODE.md). A game that quits
   while playing (`AppExit`, a script's `quit()`) stops Play instead
@@ -358,6 +362,24 @@ stay around 50 ms).
   its height holds until then), so the Game view shows what the game's window
   would. A scene whose primary
   cameras are all 2D opens in 2D; the session remembers the mode.
+
+## Input actions
+
+`runtime/src/input_actions.rs` (Unity's Input System; design in
+docs/INPUT_SYSTEM.md): `project.ron`'s `input` (`InputSettings`: named actions
+of kind Button / Axis / Vector2, each with bindings using Bevy's own `KeyCode`,
+`MouseButton`, `GamepadButton`, `GamepadAxis` names, composites for WASD) reaches
+the game through `GameSettings`. `InputActions` (a resource) is updated in
+`PreUpdate` in `InputActionSystems`, after Bevy's input and after the editor's
+`capture_editor_input`, which empties the game's input while the Game view lacks
+the focus. Several bindings: the strongest wins; sticks and axes get the dead
+zone; an action's just-pressed / just-released edges come from its own state
+change in that update (like `ButtonInput`; sticks report levels, not events).
+Settings changes rebuild the action list (states kept by name). Scripts get a
+per-frame copy of the states (`action_pressed` …); game code reads
+`Res<InputActions>`. The editor's page is `ui/input_settings.rs` (Listen takes
+the next key from `EditorInput` while holding egui's keyboard focus, so the
+editor's own shortcuts stay quiet).
 
 ## UI
 

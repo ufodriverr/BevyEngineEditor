@@ -568,6 +568,17 @@ tests (`cargo test --workspace`) and the API smoke test
   - Snapping while moving / resizing UI in the Game view: edges and centres
     snap to the parent's and siblings' within 6 points, a guide line shows
     it, Alt places freely. Checked live (snaps to the canvas centre).
+  - Input actions like Unity's Input System (runtime/input_actions.rs):
+    project.ron `input` with Unity's default actions, keys / mouse / gamepad
+    bindings, composites, dead zone; InputActions resource for game code;
+    script functions action_pressed / just_pressed / just_released / value /
+    vector; Project Settings ▸ Input page (ui/input_settings.rs) with Listen
+    and live values while playing.
+  - Fixed: a second Play crashed the debug editor in avian's CCD ("collider
+    AABB cannot intersect itself"; sensors reported themselves). Stop
+    stripped ColliderOf before Collider, leaving a stale broad-phase proxy.
+    runtime::play::StopCleanup lets physics remove its colliders first; the
+    API smoke test now plays a CCD ball through a sensor three times.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

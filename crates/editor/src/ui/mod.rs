@@ -15,6 +15,7 @@ mod hierarchy;
 pub mod inspector;
 pub mod layout;
 pub mod object_field;
+pub mod input_settings;
 pub mod project_settings_tab;
 mod profiler;
 mod quick_search;

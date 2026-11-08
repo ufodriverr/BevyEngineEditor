@@ -35,6 +35,11 @@ HUD components, games' own bevy_ui code runs and is clickable.
   GameObject ▸ UI; `on_click` / `on_value_changed`; `editor.ui_layout`.
 - ◐ Input Field and Scroll View (done); scrollbars, Dropdown; a world-space
   canvas.
+- ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
+  runtime InputActions, script functions, Project Settings ▸ Input with
+  Listen and live values (done); to do: editor.input_actions, the
+  KeyboardController on Move / Jump actions, rebinding from scripts, UI
+  keyboard / gamepad navigation (Submit / Cancel / Navigate).
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
 - ◐ Editing UI in the Game view: select / move / resize with handles and

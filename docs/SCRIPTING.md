@@ -198,6 +198,8 @@ spawned this frame gets its real id there too.
 | `play_time()` | Seconds since Play started |
 | `after(2.0, "explode")`, `every(1.0, "tick")`, `cancel("tick")` | Call one of this script's functions (no arguments) once after a delay / repeatedly (Unity's `Invoke`, `InvokeRepeating`, `CancelInvoke`). Timers belong to the object: they go with it, with a scene switch and with Stop |
 | `send(entity_or_name, "msg", data)`, `broadcast("msg", data)` | Message other scripts; they receive it next frame in `fn on_message(name, data, sender)` |
+| `action_pressed("Jump")`, `action_just_pressed("Jump")`, `action_just_released("Jump")` | Input actions (Unity's Input System), defined in Edit ▸ Project Settings ▸ Input: Move, Look, Attack, Jump, Interact, Crouch, Sprint, Previous, Next by default, each bound to keys, mouse and gamepad. Prefer them to keys: rebinding and gamepads need no script change. An unknown name is an error listing the project's actions |
+| `action_vector("Move")`, `action_value("Attack")` | A Vector2 action's direction as `vec3(x, y, 0)` (x right, y up, -1..1; WASD, arrows or the left stick; `"Look"` gives the mouse movement in pixels, y up, or the right stick); a Button's (0..1, triggers are analog) or Axis's (-1..1) value |
 | `key_pressed("W")`, `key_just_pressed("Space")` | Keys: letters, digits, `Space`, `Enter`, `Escape`, `Up/Down/Left/Right`, `Shift`, `Ctrl`, `Alt`, or Bevy `KeyCode` names (`ArrowUp`, `F1`…) |
 | `axis("A", "D")` | -1 / 0 / +1 from two keys |
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |

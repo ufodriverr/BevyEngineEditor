@@ -17,6 +17,7 @@ pub mod create_menu;
 pub mod ui_rect;
 pub mod components;
 pub mod game_code;
+pub mod input_actions;
 pub mod material_asset;
 pub mod named_fields;
 pub mod play;
@@ -123,6 +124,7 @@ impl Plugin for RuntimePlugin {
             Update,
             RuntimeSystems::Behaviours.run_if(in_state(SimulationState::Playing)),
         );
+        input_actions::build(app);
         app.configure_sets(PostUpdate, RuntimeSystems::Sync.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
 
         app.add_systems(
