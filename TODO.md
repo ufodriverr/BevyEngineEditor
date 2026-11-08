@@ -50,9 +50,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
   runtime InputActions, script functions, Project Settings ▸ Input with
   Listen and live values, editor.input_actions, KeyboardController and
-  CharacterController3d on the Move / Jump actions (done); to do: rebinding
-  from scripts, UI keyboard / gamepad navigation (Submit / Cancel /
-  Navigate).
+  CharacterController3d on the Move / Jump actions, UI keyboard / gamepad
+  navigation with Navigate / Submit / Cancel (done); to do: rebinding from
+  scripts, held-direction repeat in UI navigation, skipping
+  non-interactable controls, explicit per-control neighbours.
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
 - ◐ Editing UI in the Game view: select / move / resize with handles and

@@ -36,6 +36,7 @@ pub mod events;
 pub mod dropdown;
 pub mod graphic;
 pub mod input;
+pub mod navigation;
 pub mod layout;
 pub mod rect;
 pub mod scroll;
@@ -98,6 +99,7 @@ impl Plugin for GameUiPlugin {
         input::build(app);
         scroll::build(app);
         dropdown::build(app);
+        navigation::build(app);
         templates::build(app);
         app.configure_sets(
             PostUpdate,
@@ -124,6 +126,9 @@ impl Plugin for GameUiPlugin {
                 .in_set(GameUiSystems::Sync),
         )
         .add_systems(PostUpdate, sync::pivot_transforms.in_set(UiSystems::PostLayout))
-        .add_systems(Update, (input::read_inputs, events::run_event_lists).chain().in_set(GameUiSystems::Events));
+        .add_systems(
+            Update,
+            (navigation::navigate_ui, input::read_inputs, events::run_event_lists).chain().in_set(GameUiSystems::Events),
+        );
     }
 }

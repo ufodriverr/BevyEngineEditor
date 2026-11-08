@@ -52,6 +52,8 @@ pub enum Binding {
 pub enum Stick {
     Left,
     Right,
+    /// The D-pad as a 2D control (Unity's `<Gamepad>/dpad`).
+    DPad,
 }
 
 /// A named action and what drives it.
@@ -83,7 +85,9 @@ pub struct InputSettings {
 pub const PRESS_POINT: f32 = 0.5;
 
 impl Default for InputSettings {
-    /// Unity's default project-wide actions (its "Player" map).
+    /// Unity's default project-wide actions: its "Player" map, then the UI
+    /// ones UI navigation reads (Navigate, Submit, Cancel; Enter and Space
+    /// press a focused control by themselves, so Submit doesn't list them).
     fn default() -> Self {
         use ActionKind::{Button, Vector2};
         use Binding as B;
@@ -94,7 +98,7 @@ impl Default for InputSettings {
         let button = |name: &str, key: B, pad: Pad| InputAction::new(name, Button, [key, B::GamepadButton(pad)]);
         Self {
             actions: vec![
-                InputAction::new("Move", Vector2, [wasd, arrows, B::GamepadStick(Stick::Left)]),
+                InputAction::new("Move", Vector2, [wasd.clone(), arrows.clone(), B::GamepadStick(Stick::Left)]),
                 InputAction::new("Look", Vector2, [B::MouseDelta, B::GamepadStick(Stick::Right)]),
                 button("Attack", B::MouseButton(MouseButton::Left), Pad::RightTrigger2),
                 button("Jump", B::Key(KeyCode::Space), Pad::South),
@@ -103,6 +107,9 @@ impl Default for InputSettings {
                 button("Sprint", B::Key(KeyCode::ShiftLeft), Pad::LeftThumb),
                 button("Previous", B::Key(KeyCode::Digit1), Pad::DPadLeft),
                 button("Next", B::Key(KeyCode::Digit2), Pad::DPadRight),
+                InputAction::new("Navigate", Vector2, [wasd, arrows, B::GamepadStick(Stick::Left), B::GamepadStick(Stick::DPad)]),
+                InputAction::new("Submit", Button, [B::GamepadButton(Pad::South)]),
+                button("Cancel", B::Key(KeyCode::Escape), Pad::East),
             ],
             dead_zone: 0.15,
         }
@@ -280,6 +287,7 @@ fn binding_value(b: &Binding, d: &Devices, dead_zone: f32) -> Vec2 {
                 .map(|p| match s {
                     Stick::Left => p.left_stick(),
                     Stick::Right => p.right_stick(),
+                    Stick::DPad => p.dpad(),
                 })
                 .max_by(|x, y| x.length_squared().total_cmp(&y.length_squared()))
                 .unwrap_or(Vec2::ZERO);
