@@ -274,8 +274,11 @@ One per scene.
 | `Tag` | a name (`Tag("Player")`) | The object's tag (Unity's GameObject.tag), set in the Inspector's header (Tag, under the name) from the project's tags (`project.ron` `tags`, Project Settings ▸ Tags; Unity's built-ins Untagged, Respawn, Finish, MainCamera, Player, GameController). No component = Untagged. Scripts: `find_with_tag`, `this.tag`; `editor.find {tag}`. |
 | `KeyboardController` | `speed` (5), `face_movement` (true), `allow_vertical` (false) | The project's Move input action (WASD, arrows, left stick) on XZ; Jump / Crouch (Space / C, gamepad South / East) up / down. Rebind them in Project Settings ▸ Input. |
 | `FollowTarget` | `target` (name), `offset` (0,5,10), `smoothing` (5), `look_at` (true) | Follows another entity by name, optionally looking at it. |
+| `ThirdPersonCamera` | `target` (name), `distance` (4, zoom 1.5 – 8), `pivot_offset` (0,1.4,0), pitch limits (-40° – 70°), `mouse_sensitivity`, `stick_speed_degrees`, `avoid_walls` (true), `lock_cursor` (true) … | Unity's Cinemachine FreeLook, lite: orbits the target with the mouse / right stick (Look action), zooms with the wheel (Zoom action), pulls in in front of walls. On the game camera. See [PHYSICS.md](PHYSICS.md#thirdpersoncamera-cinemachine-freelook-lite). |
 
-Type paths: `editor_runtime::components::<Name>`.
+Type paths: `editor_runtime::components::<Name>` (`ThirdPersonCamera`:
+`editor_physics::third_person::ThirdPersonCamera`, it needs physics for its
+wall check).
 
 ## Scripting
 

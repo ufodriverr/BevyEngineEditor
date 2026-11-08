@@ -105,6 +105,8 @@ impl Default for InputSettings {
             actions: vec![
                 InputAction::new("Move", Vector2, [wasd.clone(), arrows.clone(), B::GamepadStick(Stick::Left)]),
                 InputAction::new("Look", Vector2, [B::MouseDelta, B::GamepadStick(Stick::Right)]),
+                // y: the mouse wheel or the D-pad's up / down (a camera's zoom).
+                InputAction::new("Zoom", Vector2, [B::MouseScroll, B::GamepadStick(Stick::DPad)]),
                 button("Attack", B::MouseButton(MouseButton::Left), Pad::RightTrigger2),
                 button("Jump", B::Key(KeyCode::Space), Pad::South),
                 button("Interact", B::Key(KeyCode::KeyE), Pad::West),
@@ -133,6 +135,11 @@ pub struct ActionState {
     /// Pressed this frame / let go this frame.
     pub just_pressed: bool,
     pub just_released: bool,
+    /// The value is the mouse's movement or wheel this frame (an amount per
+    /// frame), not a held control such as a key or stick (a level, which a
+    /// camera turns into a rate per second). Unity's `IsCurrentDeviceMouse`
+    /// in its Starter Assets.
+    pub from_pointer: bool,
 }
 
 /// The project's actions, updated in `PreUpdate` (after Bevy's input, in
@@ -365,9 +372,10 @@ impl InputActions {
                 state.just_released = state.pressed;
                 state.pressed = false;
                 state.value = Vec2::ZERO;
+                state.from_pointer = false;
                 continue;
             }
-            let value = action_value(action, devices, dead_zone);
+            let (value, from_pointer) = action_value(action, devices, dead_zone);
             let pressed = match action.kind {
                 ActionKind::Button => value.x >= PRESS_POINT,
                 ActionKind::Axis | ActionKind::Vector2 => value != Vec2::ZERO,
@@ -379,6 +387,7 @@ impl InputActions {
             state.just_released = !pressed && state.pressed;
             state.pressed = pressed;
             state.value = value;
+            state.from_pointer = from_pointer;
         }
         finished
     }
@@ -658,21 +667,23 @@ fn binding_value(b: &Binding, d: &Devices, dead_zone: f32) -> Vec2 {
     }
 }
 
-/// The strongest binding wins (Unity's default for several bindings).
-fn action_value(action: &InputAction, d: &Devices, dead_zone: f32) -> Vec2 {
-    let strongest = action
+/// The strongest binding wins (Unity's default for several bindings), and
+/// whether that one is the mouse's movement or wheel ([`ActionState::from_pointer`]).
+fn action_value(action: &InputAction, d: &Devices, dead_zone: f32) -> (Vec2, bool) {
+    let (strongest, pointer) = action
         .bindings
         .iter()
-        .map(|b| binding_value(b, d, dead_zone))
-        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-        .unwrap_or(Vec2::ZERO);
-    match action.kind {
+        .map(|b| (binding_value(b, d, dead_zone), matches!(b, Binding::MouseDelta | Binding::MouseScroll)))
+        .max_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()))
+        .unwrap_or((Vec2::ZERO, false));
+    let value = match action.kind {
         // A direction bound to a Button or Axis action gives its x (a stick
         // or the mouse as a button gives its length).
         ActionKind::Button => Vec2::new(strongest.length().min(1.0), 0.0),
         ActionKind::Axis => Vec2::new(strongest.x, 0.0),
         ActionKind::Vector2 => strongest,
-    }
+    };
+    (value, pointer && strongest != Vec2::ZERO)
 }
 
 /// `PreUpdate`: take new bindings when the project's settings change, then
@@ -755,6 +766,25 @@ mod tests {
         actions.update(&devices(&keys, &mouse));
         assert!(!actions.pressed("Jump") && actions.just_released("Jump"));
         assert!(!actions.pressed("Nope") && actions.vector("Nope") == Vec2::ZERO);
+    }
+
+    #[test]
+    fn pointer_values_are_marked_per_frame() {
+        let mut actions = InputActions::new(InputSettings::default());
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        keys.press(KeyCode::KeyW);
+        let mut d = devices(&keys, &mouse);
+        d.scroll_lines = Vec2::new(0.0, 2.0);
+        actions.update(&d);
+        let look = actions.get("Look").unwrap();
+        assert!(look.from_pointer, "the mouse's movement is an amount per frame");
+        assert!(!actions.get("Move").unwrap().from_pointer, "keys are held levels");
+        assert!(actions.get("Zoom").unwrap().from_pointer && actions.vector("Zoom").y == 2.0, "the wheel zooms");
+        d.mouse_motion = Vec2::ZERO;
+        d.scroll_lines = Vec2::ZERO;
+        actions.update(&d);
+        assert!(!actions.get("Look").unwrap().from_pointer && actions.vector("Look") == Vec2::ZERO, "still: nothing");
     }
 
     #[test]

@@ -23,6 +23,7 @@ mod gizmos;
 mod joints;
 mod shape_edit;
 mod shapes;
+pub mod third_person;
 
 use avian3d::prelude::*;
 
@@ -40,7 +41,8 @@ use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive, SimulationState};
 
 pub use avian3d;
-pub use character::{CharacterController3d, CharacterState};
+pub use character::{CharacterController3d, CharacterState, Turning};
+pub use third_person::{ThirdPersonCamera, ThirdPersonCameraState};
 pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
 
 /// Render layer of the editor's own helpers (`editor::helpers::EDITOR_LAYER`):
@@ -220,6 +222,7 @@ impl Plugin for PhysicsPlugin {
         app.register_scene_component::<RigidBody3d>("Physics")
             .register_scene_component::<Collider3d>("Physics")
             .register_scene_component::<CharacterController3d>("Physics")
+            .register_scene_component::<ThirdPersonCamera>("Behaviour")
             .register_scene_component::<Joint3d>("Physics")
             .add_message::<JointBroke>()
             .register_type::<PhysicsDebugSettings>()
@@ -227,6 +230,7 @@ impl Plugin for PhysicsPlugin {
             .init_gizmo_group::<gizmos::ColliderGizmos>()
             .init_gizmo_group::<joints::JointGizmos>();
         debug::build(app);
+        third_person::build(app);
         editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);
         editor_runtime::shape_edit::ShapeEditorAppExt::add_shape_editor::<Collider3d>(app, shape_edit::EDITOR);
 
@@ -257,7 +261,10 @@ impl Plugin for PhysicsPlugin {
             )
             .add_systems(
                 Update,
-                character::run_character_controllers.in_set(PhysicsSetupSystems::Characters),
+                // The camera follows where the characters went this frame.
+                (character::run_character_controllers, third_person::run_third_person_cameras)
+                    .chain()
+                    .in_set(PhysicsSetupSystems::Characters),
             )
             .add_systems(
                 PostUpdate,
