@@ -12,13 +12,16 @@ use bevy::prelude::*;
 pub struct GamePlugins {
     /// The project's assets folder (scripts, shaders… are loaded from here).
     pub assets_dir: PathBuf,
+    /// Scripts reload when their file changes (the editor); a built game
+    /// reads each once.
+    pub hot_reload_scripts: bool,
 }
 
 impl PluginGroup for GamePlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
             .add(editor_runtime::RuntimePlugin)
-            .add(editor_scripting::ScriptingPlugin { assets_dir: self.assets_dir.clone() })
+            .add(editor_scripting::ScriptingPlugin { assets_dir: self.assets_dir.clone(), hot_reload: self.hot_reload_scripts })
             .add(editor_shaders::ShadersPlugin)
             .add(editor_gameplay::GameplayPlugin { assets_dir: self.assets_dir.clone() })
             .add(editor_game_ui::GameUiPlugin)

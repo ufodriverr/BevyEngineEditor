@@ -414,7 +414,12 @@ left out) and hands each change to what shows that file: project.ron
 Code tab and the Assets listing (`UiRequest::FilesChanged`). No timers: the
 Assets panel's listing is read when another folder is shown or after a
 change. While the game plays the changes wait; Stop calls `refresh.rs`,
-which re-reads all of them (also `editor.refresh`).
+which re-reads all of them (also `editor.refresh`). Scripts have their own
+watch (`scripting/src/watch.rs`, on in the editor through
+`GamePlugins::hot_reload_scripts`, off in a built game) so they reload while
+playing too: a changed `.rhai` file's compiled AST (or compile error) and
+declared params are dropped and read again on next use. The source index
+has its own watch on the index roots (`source_index/indexer.rs`).
 
 `EditorUiState::open_tab` only queues the tab: it is applied just before and
 just after the dock pass, because while egui_dock draws the tabs the dock is

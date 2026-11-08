@@ -7,7 +7,6 @@
 //! disappear. At run time `param(name, default)` returns the Inspector value.
 
 use std::collections::HashMap;
-use std::time::SystemTime;
 
 use bevy::prelude::*;
 use editor_runtime::{EditorOnly, ParamValue, ScriptParam, ScriptParams};
@@ -143,42 +142,49 @@ pub fn to_dynamic(value: &ParamValue, default: &Dynamic) -> Dynamic {
     }
 }
 
-/// Declared parameters per script path (re-scanned when the file changes).
+/// Declared parameters per script path, kept until the file changes
+/// ([`ParamCache::forget`]; `None`: the file couldn't be read).
 #[derive(Resource, Default)]
 pub struct ParamCache {
-    files: HashMap<String, (Option<SystemTime>, Option<Vec<ScriptParam>>)>,
-    last_check: f64,
+    files: HashMap<String, Option<Vec<ScriptParam>>>,
+    /// Some file was forgotten: sync every Script again.
+    stale: bool,
+}
+
+impl ParamCache {
+    pub(crate) fn forget(&mut self, paths: &[String]) {
+        for p in paths {
+            self.files.remove(p);
+        }
+        self.stale = true;
+    }
 }
 
 /// Update: keep every `Script`'s parameter list in sync with its source file.
 pub fn sync_script_params(world: &mut World) {
-    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let mut q = world.query_filtered::<(Entity, Ref<Script>), Without<EditorOnly>>();
-    // Newly added or edited Script components sync at once; the rest twice a second.
+    // Newly added or edited Script components, and every Script after a
+    // script file changed.
     let any_changed = q.iter(world).any(|(_, s)| s.is_changed());
     {
-        let cache = world.get_resource_or_insert_with(ParamCache::default);
-        if !any_changed && now - cache.last_check < 0.5 {
+        let mut cache = world.get_resource_or_insert_with(ParamCache::default);
+        if !any_changed && !cache.stale {
             return;
         }
+        cache.stale = false;
     }
     let root = world.resource::<ScriptRoot>().0.clone();
     let scripts: Vec<(Entity, String)> = q.iter(world).map(|(e, s)| (e, s.path.trim().to_string())).collect();
     let mut updates: Vec<(Entity, ScriptParams)> = Vec::new();
     world.resource_scope::<ParamCache, _>(|world, mut cache| {
-        cache.last_check = now;
         for (e, path) in &scripts {
             if path.is_empty() {
                 continue;
             }
             let full = root.join(path);
-            let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).ok();
-            let entry = cache.files.entry(path.clone()).or_insert((None, None));
-            if entry.0 != mtime || entry.1.is_none() {
-                // Unreadable file (typo, being saved): keep what the component has.
-                *entry = (mtime, std::fs::read_to_string(&full).ok().map(|src| scan(&src)));
-            }
-            let Some(declared) = &entry.1 else { continue };
+            // Unreadable file (typo, being saved): keep what the component has.
+            let declared = cache.files.entry(path.clone()).or_insert_with(|| std::fs::read_to_string(&full).ok().map(|src| scan(&src)));
+            let Some(declared) = declared else { continue };
             let Some(script) = world.get::<Script>(*e) else { continue };
             let merged = script.params.merged_with(declared);
             if merged != script.params {

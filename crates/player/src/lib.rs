@@ -65,7 +65,7 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                 ..default()
             }),
     )
-    .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() })
+    .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone(), hot_reload_scripts: false })
     .insert_resource(StartupScene(assets.join(&scene_rel)))
     .insert_resource(editor_runtime::project::GameResolution::from(&config))
     .insert_resource(editor_runtime::project::GameSettings::from(&config))

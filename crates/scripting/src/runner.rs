@@ -161,7 +161,7 @@ pub fn run_scripts(world: &mut World) {
         // Compile first, so we know which physics data the scripts need.
         #[cfg(feature = "physics")]
         let needs_colliders = scripted.iter().any(|(_, path, _)| {
-            !path.is_empty() && host.ast(&root, path, now).is_ok() && host.raycast_paths.contains(path)
+            !path.is_empty() && host.ast(&root, path).is_ok() && host.raycast_paths.contains(path)
         });
         #[cfg(feature = "physics")]
         let collisions = physics::collect_collisions(world);
@@ -264,7 +264,7 @@ pub fn run_scripts(world: &mut World) {
             if path.is_empty() {
                 continue;
             }
-            let ast = match host.ast(&root, path, now) {
+            let ast = match host.ast(&root, path) {
                 Ok(a) => a,
                 Err(msg) => {
                     frame_errors.insert(*e, msg.clone());

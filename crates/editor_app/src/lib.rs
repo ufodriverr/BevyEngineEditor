@@ -76,7 +76,7 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::reactive(std::time::Duration::from_millis(50)),
         })
-        .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone() });
+        .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone(), hot_reload_scripts: true });
     // The project's own Rust code (a game's editor binary).
     game(&mut app);
     app.add_plugins({
