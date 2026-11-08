@@ -5,6 +5,7 @@ use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use editor_runtime::MeshPrimitive;
+use editor_runtime::pro_mesh::ProMesh;
 
 use crate::{Collider3d, ColliderShape};
 
@@ -36,6 +37,8 @@ pub enum ShapeDesc {
 }
 
 /// Resolve the shape. Returns the shape and its center (local units, including `offset`).
+/// `is_model`: the entity's mesh comes from a glTF model or a [`ProMesh`]
+/// (an `Auto` collider is then a mesh: exact for static, convex for dynamic bodies).
 pub fn describe(
     col: &Collider3d,
     prim: Option<&MeshPrimitive>,
@@ -85,6 +88,7 @@ pub fn build_collider(
     entity: Entity,
     col: &Collider3d,
     prim: Option<&MeshPrimitive>,
+    pro: Option<&ProMesh>,
     sprite: Option<SpriteRect>,
     is_model: bool,
     dynamic: bool,
@@ -92,7 +96,7 @@ pub fn build_collider(
     children: &Query<&Children>,
     parts: &Query<(&Transform, Option<&Mesh3d>, Option<&ChildOf>)>,
 ) -> Built {
-    let (desc, center) = describe(col, prim, sprite, is_model, dynamic);
+    let (desc, center) = describe(col, prim, sprite, is_model || pro.is_some(), dynamic);
     let eps = 1e-4;
     let simple = match desc {
         ShapeDesc::Box(s) => Collider::cuboid(s.x.max(eps), s.y.max(eps), s.z.max(eps)),
@@ -104,6 +108,10 @@ pub fn build_collider(
             let mut data = MeshData::default();
             if let Some(p) = prim {
                 data.append(&p.to_mesh(), &Affine3A::from_translation(center));
+            } else if let Some(pm) = pro {
+                // A ProBuilder mesh: its polygons, triangulated (shared corners stay shared).
+                data.vertices.extend(pm.positions.iter().map(|p| *p + center));
+                data.indices.extend(pm.triangle_indices());
             } else if is_model {
                 // All meshes below the model root, in the root's local space.
                 let mut found = 0;
@@ -125,7 +133,7 @@ pub fn build_collider(
                     return Built::Pending;
                 }
             } else {
-                return Built::Failed("mesh shapes need a MeshPrimitive or a GltfModel".into());
+                return Built::Failed("mesh shapes need a MeshPrimitive, a ProMesh or a GltfModel".into());
             }
             if data.vertices.len() < 4 {
                 return Built::Failed("mesh has too few vertices".into());
@@ -147,6 +155,18 @@ pub fn build_collider(
     } else {
         Built::Ready(simple)
     }
+}
+
+/// A terrain's heightfield collider (Unity's TerrainCollider): one height
+/// per grid point of its data, spanning the terrain from its origin along +X
+/// and +Z (avian's heightfield is centered, so it is shifted by half the size).
+pub fn terrain_collider(t: &editor_runtime::terrain::Terrain, data: &editor_runtime::terrain::TerrainData, offset: Vec3) -> Collider {
+    let res = data.resolution();
+    // avian: the outer list runs along X, the inner along Z.
+    let heights: Vec<Vec<f32>> = (0..res).map(|x| (0..res).map(|z| data.height(x, z) * t.max_height).collect()).collect();
+    let size = t.size.max(Vec2::splat(1e-3));
+    let field = Collider::heightfield(heights, Vec3::new(size.x, 1.0, size.y));
+    Collider::compound(vec![(offset + Vec3::new(size.x * 0.5, 0.0, size.y * 0.5), Quat::IDENTITY, field)])
 }
 
 #[derive(Default)]
@@ -180,6 +200,27 @@ impl MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terrain_heightfield_matches_the_terrain() {
+        use editor_runtime::terrain::{Terrain, TerrainData};
+        // 33 points over 64 x 32 m; the ground rises along +X only (0..16 m).
+        let mut d = TerrainData::flat(33, 0.0);
+        for z in 0..33 {
+            for x in 0..33 {
+                d.set_height(x, z, x as f32 / 32.0);
+            }
+        }
+        let t = Terrain { size: Vec2::new(64.0, 32.0), max_height: 16.0, ..default() };
+        let c = terrain_collider(&t, &d, Vec3::ZERO);
+        let down = |x: f32, z: f32| c.cast_ray(Vec3::ZERO, Quat::IDENTITY, Vec3::new(x, 50.0, z), Vec3::NEG_Y, 100.0, false).map(|(d, _)| 50.0 - d);
+        // Heights follow X, not Z (the grid is not transposed).
+        assert!((down(48.0, 10.0).unwrap() - 12.0).abs() < 1e-3, "{:?}", down(48.0, 10.0));
+        assert!((down(16.0, 24.0).unwrap() - 4.0).abs() < 1e-3, "{:?}", down(16.0, 24.0));
+        // It spans the terrain from its origin, not around it.
+        assert_eq!(down(-5.0, 10.0), None);
+        assert!(down(63.0, 31.0).is_some());
+    }
 
     #[test]
     fn a_sprite_auto_collider_is_its_deep_rectangle() {

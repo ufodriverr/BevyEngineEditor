@@ -21,13 +21,16 @@ pub mod game_build;
 pub mod game_screen;
 pub mod game_state;
 pub mod history;
+pub mod ik_editor;
 pub mod import;
 pub mod input_debug;
 pub mod log_capture;
 pub mod material_ops;
+pub mod mesh_boolean;
 pub mod model_extract;
 pub mod model_import;
 pub mod multi_edit;
+pub mod navmesh_ops;
 pub mod ops;
 pub mod picking;
 pub mod pointer_capture;
@@ -37,6 +40,7 @@ pub mod presets;
 pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;
+pub mod promesh_ops;
 pub mod asset_ops;
 pub mod ui_layout;
 pub mod file_watch;
@@ -51,7 +55,9 @@ pub mod scene_watch;
 pub mod code_errors;
 pub mod render_errors;
 pub mod session;
+pub mod spline_ops;
 pub mod system_profiler;
+pub mod terrain_ops;
 pub mod asset_preview;
 pub mod model_preview;
 pub mod quick_search;
@@ -329,6 +335,10 @@ impl Plugin for EditorPlugin {
         // Replaces bevy_egui's capture for the editor's context (see the module).
         app.add_systems(PostUpdate, pointer_capture::capture_editor_pointer);
         ui::build_hierarchy(app);
+        // NavMesh bakes, the Scene view overlay and agent paths.
+        navmesh_ops::build(app);
+        // Animation Rigging: the selected rig's chains, targets and foot rays.
+        app.add_systems(game_screen::EditorUpdate, ik_editor::draw_ik_gizmos);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
         app.init_resource::<ui_tree::UiTree>()
             .add_systems(game_screen::EditorUpdate, ui_tree::toggle_ui_tree)
@@ -356,6 +366,8 @@ impl Plugin for EditorPlugin {
                 model_preview::update_model_preview,
                 (picking::process_pick, picking::process_volume_pick),
                 (helpers::update_grid, helpers::draw_selection, helpers::draw_icons),
+                // Every spline's curve; SplineAnimate's Inspector preview.
+                (spline_ops::draw_splines, spline_ops::advance_spline_preview),
                 handle_close_requests,
             ),
         )

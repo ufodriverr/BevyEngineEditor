@@ -235,7 +235,7 @@ pub static METHODS: &[MethodSpec] = &[
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
                 "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite",
                 "prefab", "ui_canvas", "ui_panel", "ui_image", "ui_text", "ui_button", "ui_toggle", "ui_slider",
-                "ui_input_field", "ui_scroll_view", "ui_dropdown"
+                "ui_input_field", "ui_scroll_view", "ui_dropdown", "spline"
             ]),
             "name": string!("Entity name (default: derived from kind)."),
             "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),
@@ -431,6 +431,220 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({
             "filter": string!("Case-insensitive substring of the name or type path."),
             "all": boolean!("Every reflected component, not only the curated scene components. Default false."),
+        }),
+        mutates: false,
+    },
+    // --- Terrain ------------------------------------------------------------------
+    MethodSpec {
+        name: "editor.terrain_create",
+        help: "Create a terrain (GameObject > 3D Object > Terrain): an object with a Terrain component, a Collider3d (its \
+               Auto shape is the terrain's heightfield) and a new flat data file assets/<folder>/<name>.terrain with the \
+               heights and painted texture weights. The terrain spans size meters from its position along +X and +Z \
+               (default position: centered on the world origin). Shape it with editor.terrain_generate and \
+               editor.terrain_brush, texture it with editor.terrain_layers. Returns {id, name, data, size, max_height, \
+               resolution, position}.",
+        params_schema: schema!({
+            "name": string!("Object name, also the data file's name (default 'Terrain'; numbered when taken)."),
+            "size": r#"{"type":["number","array"],"items":{"type":"number"},"description":"Width (X) and length (Z) in meters: [width, length] or one number for a square (default 200)."}"#,
+            "max_height": number!("Meters of the highest possible point (default 60). Heights are stored relative to it."),
+            "resolution": integer!("Height samples per side: 33, 65, 129, 257 (default), 513 or 1025."),
+            "position": vec3!("Where the terrain's corner goes [x, y, z] (default: centered on the origin)."),
+            "folder": string!("Folder for the data file inside assets/ (default 'terrains')."),
+            "parent": entity!("Parent entity (default: scene root)."),
+            "select": boolean!("Select the new terrain (default true)."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.terrain_brush",
+        help: "One brush stroke on a terrain (one undo step; the data file is saved): a dab of the tool at each point, \
+               in order. raise / lower: strength = meters added or removed at the brush center per point (default 1). \
+               set_height: moves the ground towards height (world Y) by strength 0..1 per point (default 1 = all the \
+               way). smooth: strength 0..1 per point (default 0.5). paint: moves the weights towards layer (an index \
+               into the terrain's layers) by strength 0..1 (default 1). The brush fades from its center (hardness 0 = \
+               soft, 1 = hard edge). For a line, pass points about radius / 2 apart. Returns {entity, dabs, changed \
+               (grid rectangle or null), height_range: [lowest, highest] world Y}.",
+        params_schema: schema!({
+            "entity": entity!("The terrain."),
+            "tool": enumeration!("The brush.", ["raise", "lower", "set_height", "smooth", "paint"]),
+            "points": r#"{"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"description":"Brush centers as world [x, z] pairs, applied in order."}"#,
+            "radius": number!("Brush radius in meters (default 5)."),
+            "strength": number!("raise / lower: meters per point at the center; set_height, smooth, paint: 0..1 per point."),
+            "height": number!("set_height: the target height (world Y)."),
+            "layer": integer!("paint: the layer index (0..3, an existing layer)."),
+            "hardness": number!("0 = soft falloff from the center, 1 = hard edge (default 0.5)."),
+        }, required: ["entity", "tool", "points"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.terrain_generate",
+        help: "Shape a whole terrain in one call (one undo step; the data file is saved). kind=noise: rolling hills from \
+               fractal noise up to height meters (default half the max height), the largest hills about scale meters \
+               across (default a quarter of the terrain), octaves layers of detail (default 5; more = rougher), seed \
+               picks the landscape. kind=flat: every point at height meters above the terrain's origin. Refine \
+               afterwards with editor.terrain_brush. Returns {entity, kind, height_range}.",
+        params_schema: schema!({
+            "entity": entity!("The terrain."),
+            "kind": enumeration!("What to make (default noise).", ["noise", "flat"]),
+            "seed": integer!("noise: which landscape (default 0)."),
+            "scale": number!("noise: size of the largest hills in meters."),
+            "octaves": integer!("noise: layers of detail, 1..12 (default 5)."),
+            "height": number!("noise: the highest hills in meters; flat: the height in meters (default 0)."),
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.terrain_height",
+        help: "The terrain surface under a world point: {entity, height (world Y), normal}. Without entity: the highest \
+               terrain at (x, z). Put objects on the ground with it (position y = height). Fails when no terrain is \
+               under the point.",
+        params_schema: schema!({
+            "x": number!("World X."),
+            "z": number!("World Z."),
+            "entity": entity!("Only this terrain (default: any)."),
+        }, required: ["x", "z"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.terrain_layers",
+        help: "A terrain's texture layers (Unity's Terrain Layers: up to 4, blended by the painted weights; layer 0 \
+               covers a new terrain). Without set it returns them; set replaces the list, each layer a texture path or \
+               {texture, normal_map, tile_size (meters per repeat: a number or [x, z], default 8), tile_offset, \
+               metallic, smoothness}. Paint them with editor.terrain_brush tool=paint. Returns {entity, layers}.",
+        params_schema: schema!({
+            "entity": entity!("The terrain."),
+            "set": r#"{"type":"array","items":{"type":["string","object"]},"description":"The new layer list (at most 4): texture paths or layer objects."}"#,
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    // --- Modeling (ProBuilder) ---------------------------------------------------
+    MethodSpec {
+        name: "editor.promesh_create",
+        help: "Create a ProBuilder shape object (GameObject > ProBuilder > New Shape): an editable polygon mesh \
+               (ProMesh) plus the ProShape it came from, whose parameters stay editable (Inspector, or \
+               editor.set_component on ProShape) until the mesh is edited. Shapes: cube, plane, cylinder, cone, \
+               sphere (an icosphere), torus, stairs, curved_stairs, arch, pipe, prism, door. params overrides the \
+               defaults by name (cube: size; plane: size [w, d], subdivisions [x, z]; cylinder: radius, height, \
+               sides, height_segments, smooth; cone: radius, height, sides, smooth; sphere: radius, subdivisions \
+               0-5, smooth; torus: major_radius, minor_radius, rows, columns, smooth; stairs: size [w, h, d], steps; \
+               curved_stairs: inner_radius, width, height, angle_degrees, steps; arch: radius, thickness, depth, \
+               angle_degrees, segments; pipe: radius, thickness, height, sides, smooth; prism: size; door: size \
+               [w, h, thickness], opening [w, h]); one number for a vector sets all its components. Shapes are \
+               centered on their bounds; without position the object sits on the ground in front of the Scene \
+               camera. Returns {id, name, vertices, faces, closed, shape, params, position}.",
+        params_schema: schema!({
+            "shape": enumeration!("The shape.", [
+                "cube", "plane", "cylinder", "cone", "sphere", "torus", "stairs", "curved_stairs", "arch", "pipe",
+                "prism", "door"
+            ]),
+            "params": any!("Shape parameters by name, e.g. {'size': [2, 1, 1]} or {'radius': 1, 'sides': 24}; missing ones keep their defaults."),
+            "name": string!("Object name (default: the shape's name)."),
+            "position": vec3!("Local position [x, y, z] (default: on the ground in front of the Scene camera)."),
+            "rotation": vec3!("Euler degrees [pitch, yaw, roll], applied YXZ."),
+            "parent": entity!("Parent object (default: scene root)."),
+            "select": boolean!("Select the new object (default true)."),
+        }, required: ["shape"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.promesh_info",
+        help: "A ProBuilder mesh (ProMesh) in numbers: vertex, face, edge and triangle counts, closed (watertight), \
+               volume (when closed), local bounds, material slots, the shape it was made from (null once edited), \
+               editing (the Scene view's Edit Mesh tool is on it), and face_list: each face's index, vertices \
+               (position indices, counter-clockwise seen from outside), center, normal, material slot and smoothing \
+               group, in local space. positions=true adds the vertex positions. Face and position indices are what \
+               editor.promesh_edit takes.",
+        params_schema: schema!({
+            "entity": entity!("The ProBuilder mesh object."),
+            "face_list": boolean!("List the faces (default true)."),
+            "positions": boolean!("Also list the vertex positions (default false)."),
+            "limit": integer!("At most this many faces in face_list (default 500)."),
+        }, required: ["entity"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.promesh_edit",
+        help: "Edit a ProBuilder mesh like ProBuilder's element tools (one undo step). op: extrude (faces move out \
+               by amount along their normals, default 0.5, with walls to where they were; given only edges, open \
+               border edges grow new faces), inset (each face gets a smaller copy amount inside it, default 0.1), \
+               delete (faces), flip (the faces' normals), subdivide (faces into quads around their centers), detach \
+               (faces to a new object), set_material (faces get material slot `slot`), set_smoothing (faces get \
+               smoothing group `group`; 0 = hard edges), connect (edges: new edges join the midpoints of two or \
+               more selected edges of a face), collapse (vertices merge into one at their center), weld (vertices \
+               closer than amount, default 0.01, merge; no vertices = all), move (faces / edges / vertices move by \
+               offset, local space). Faces are indices from editor.promesh_info, edges are [a, b] position index \
+               pairs, vertices are position indices. Editing bakes the shape (removes ProShape). Returns {id, name, \
+               vertices, faces, closed, op, selected (the elements selected afterwards, e.g. the extruded faces), \
+               new_object (detach)}.",
+        params_schema: schema!({
+            "entity": entity!("The ProBuilder mesh object."),
+            "op": enumeration!("The operation.", [
+                "extrude", "inset", "delete", "flip", "subdivide", "detach", "set_material", "set_smoothing",
+                "connect", "collapse", "weld", "move"
+            ]),
+            "faces": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Face indices (editor.promesh_info face_list)."}"#,
+            "edges": r#"{"type":"array","items":{"type":"array","items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"description":"Edges as [a, b] position index pairs."}"#,
+            "vertices": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Position indices."}"#,
+            "amount": number!("extrude distance (default 0.5), inset amount (default 0.1) or weld distance (default 0.01)."),
+            "slot": integer!("set_material: the material slot (0 = the object's own material)."),
+            "group": integer!("set_smoothing: the smoothing group (0 = flat, hard edges)."),
+            "offset": vec3!("move: local offset [x, y, z]."),
+        }, required: ["entity", "op"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.promesh_set",
+        help: "Write a ProBuilder mesh's raw data, to model directly: positions [[x, y, z], ...] in the object's \
+               local space and faces as lists of position indices, counter-clockwise seen from outside (any number \
+               of corners, concave allowed, no holes), or {indices, material, smoothing_group, uvs}. materials lists \
+               material files by slot (slot 0 empty = the object's own material). Without entity a new object is \
+               made (name, position). Replaces a primitive or a ProShape on the object. Returns {id, name, \
+               vertices, faces, closed}.",
+        params_schema: schema!({
+            "entity": entity!("The object to give the mesh (default: a new object)."),
+            "positions": r#"{"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"description":"Vertex positions [[x, y, z], ...] in local space."}"#,
+            "faces": r#"{"type":"array","items":{"type":["array","object"]},"description":"Faces: [i, j, k, ...] position indices counter-clockwise from outside, or {indices, material, smoothing_group, uvs}."}"#,
+            "materials": r#"{"type":"array","items":{"type":"string"},"description":"Material files by slot, relative to assets/ (slot 0 empty = the object's own material)."}"#,
+            "name": string!("Name of a new object (without entity)."),
+            "position": vec3!("Position of a new object (without entity)."),
+        }, required: ["positions", "faces"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.probuilderize",
+        help: "Unity's ProBuilderize: turn an object's mesh (a primitive such as cube or sphere, a mesh file, or \
+               all meshes of a model) into an editable ProBuilder mesh. Positions are welded, coplanar triangles \
+               become polygons, smooth normals become smoothing groups and UVs are kept; the object keeps its \
+               material. Returns {id, name, vertices, faces, closed}.",
+        params_schema: schema!({ "entity": entity!("The object to convert.") }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.promesh_export",
+        help: "Export a ProBuilder mesh to a .glb file in the assets folder (the Inspector's Export to GLB): one \
+               primitive per material, with the object's material and the slot materials' colors (textures are \
+               not embedded). Returns {path, bytes}.",
+        params_schema: schema!({
+            "entity": entity!("The ProBuilder mesh object."),
+            "path": string!("File relative to assets/, e.g. 'models/house.glb' (default models/<name>.glb, numbered when taken; a given path is overwritten)."),
+        }, required: ["entity"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.promesh_selection",
+        help: "The Scene view's ProBuilder element tool (Edit Mesh): entity turns it on for that object (and \
+               selects it), edit=false turns it off; mode picks vertex, edge or face; faces / edges / vertices set \
+               the element selection (the tool's move / rotate / scale gizmo sits at its center). Returns {editing, \
+               mode, selected, pivot_screen, amounts}: pivot_screen is the selection's center in screenshot pixels \
+               as of the last frame the tool drew (drag the gizmo there with editor.ui_drag; Shift held extrudes), \
+               null when nothing is selected.",
+        params_schema: schema!({
+            "entity": entity!("Turn the tool on for this ProBuilder mesh."),
+            "edit": boolean!("false turns the tool off."),
+            "mode": enumeration!("Element mode.", ["vertex", "edge", "face"]),
+            "faces": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Select these faces."}"#,
+            "edges": r#"{"type":"array","items":{"type":"array","items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"description":"Select these edges ([a, b] position index pairs)."}"#,
+            "vertices": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Select these vertices."}"#,
         }),
         mutates: false,
     },
@@ -861,9 +1075,51 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.navmesh_bake",
+        help: "Bake the NavMesh of a NavMeshSurface (Unity's AI Navigation Bake), or of every surface when entity is \
+               omitted, and save it to the surface's data file (default <scene folder>/<scene>.navmesh in assets/; \
+               built games load it). The surface's settings (agent_radius, agent_height, max_slope, step_height, \
+               cell_size, cell_height, min_region_area, collect All/Children, use_geometry RenderMeshes/PhysicsColliders, \
+               include_layers) are its component fields (editor.set_component NavMeshSurface). Objects with a \
+               non-Static RigidBody3d, a CharacterController3d or a NavMeshAgent are left out; a NavMeshModifier \
+               ignores an object or makes it not walkable. Make a surface with editor.spawn {kind: 'navmesh_surface'} \
+               (GameObject > AI > NavMesh Surface). Edit mode only. Returns {baked: [{entity, file, polygons, \
+               vertices, regions, walkable_cells, area, triangles, objects, moving_left_out, meshes_loading, grid, \
+               milliseconds}]}.",
+        params_schema: schema!({
+            "entity": entity!("The NavMeshSurface to bake (default: all).")
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.navmesh_path",
+        help: "A path along the loaded NavMesh (Unity's NavMesh.CalculatePath): A* over its polygons, then the \
+               straightest line through them. from / to are points or objects (their position); each end snaps to \
+               the nearest point on the mesh. Returns {found, path: [[x, y, z]...] corners from start to end, \
+               corners, length, from_on_mesh, to_on_mesh} (found false and an empty path when the end can't be reached).",
+        params_schema: schema!({
+            "from": vec3_or_entity!("Start: [x, y, z] or an object."),
+            "to": vec3_or_entity!("End: [x, y, z] or an object.")
+        }, required: ["from", "to"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.navmesh_info",
+        help: "The scene's NavMeshSurfaces and their baked meshes (file, loaded, polygons, vertices, regions, area, \
+               bounds, settings, state: baking / baked / {failed}), the NavMeshAgents (status Idle / Pending / \
+               Following / Arrived / Unreachable, destination, remaining_distance, has_path, stopped, path; live while \
+               playing) and Window > AI > Show NavMesh (show: true draws every baked mesh in the Scene view, else \
+               only the selected surface's). With point: whether it is on the mesh and the nearest point on it.",
+        params_schema: schema!({
+            "show": boolean!("Turn Show NavMesh on or off."),
+            "point": vec3_or_entity!("A point (or object) to test against the mesh.")
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator", "scatter_brush"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {
@@ -1378,6 +1634,188 @@ pub static METHODS: &[MethodSpec] = &[
             "context": integer!("Lines before and after the line (default 20, max 400); without line, 2 x context lines from the top."),
             "show": boolean!("Also open the file at that line in the editor's Code tab. Default false."),
         }, required: ["path"]),
+        mutates: false,
+    },
+    // --- Level design: the Scatter brush -------------------------------------
+    MethodSpec {
+        name: "editor.scatter",
+        help: "Scatter objects onto surfaces like the Scatter brush (Window > Scatter Brush; Unity's Prefab Brush): one \
+               stroke at center or one dab at each of points. Each dab picks random points in the disc of radius around it \
+               (min_spacing apart, jitter 0 = regular layout, 1 = random) and ray casts them straight down onto the meshes \
+               below (terrain, floors, objects; not objects scattered before unless on_scattered), starting ray_height above \
+               the point. Each object is a weighted random palette entry (a prefab or scene file, a model, or a primitive) \
+               with a random uniform scale in scale, a random Y rotation, a random tilt, optionally aligned to the surface \
+               normal and offset along it; surfaces steeper than slope_limit and points too close to objects of the same \
+               group are skipped. Objects go under a group object ('Scatter: <first entry>' by default, made when needed), \
+               are ordinary scene objects saved with the scene, and carry a ScatterInstance marker so editor.scatter_erase \
+               and the brush's eraser only remove scattered objects. One undo step. The same seed on the same scene gives the \
+               same result. Returns {count, objects: [{id, name, position, rotation, scale, surface}], group, rejected: \
+               {no_surface, too_steep, too_close}, seed, dry_run}.",
+        params_schema: schema!({
+            "palette": r#"{"type":"array","items":{"type":["object","string"]},"description":"What to place: [{path: a prefab / scene file (.scn.ron) or a model (.glb, .gltf, .fbx) relative to assets/, or primitive: cube, sphere, cylinder, capsule, cone, torus; weight (default 1): how often it is picked}]. Primitives stand on the surface."}"#,
+            "center": vec3!("Where the stroke is: the disc is around this point, rays start ray_height above it and go down."),
+            "points": r#"{"type":"array","items":{"type":"array","items":{"type":"number"}},"description":"Instead of center: a list of [x, y, z], one dab at each (a stroke along a path)."}"#,
+            "radius": number!("Disc radius in meters (default 3)."),
+            "count": integer!("Points tried per dab. Without it, density decides."),
+            "density": number!("Objects per square meter (default 0.5): each dab fills its disc up to this, counting objects already there."),
+            "min_spacing": number!("No two objects of the group closer than this, meters (default 0.75; 0 = no limit)."),
+            "jitter": number!("0 = a regular hexagonal layout, 1 = random positions (default 1)."),
+            "seed": integer!("Random seed (default 0); the same seed and scene give the same objects."),
+            "scale": r#"{"type":["array","number"],"items":{"type":"number"},"description":"Uniform scale range [min, max] (default [0.8, 1.2]), or one number."}"#,
+            "rotate_y": r#"{"type":["boolean","number"],"description":"Random rotation about the up axis: true = any angle (default), false = none, a number = the range width in degrees centered on 0."}"#,
+            "tilt": number!("Tip each object over by up to this many degrees in a random direction (default 0)."),
+            "align_to_normal": r#"{"type":["boolean","number"],"description":"0 or false = upright (default), 1 or true = standing on the surface normal, in between = part way."}"#,
+            "offset": number!("Move each object this far along the surface normal (negative sinks it in). Default 0."),
+            "slope_limit": number!("No objects on surfaces steeper than this many degrees (default 60; 90 allows walls)."),
+            "surface": r#"{"type":["string","object"],"description":"What to paint on: any (default, every mesh), selected (the selected objects), {layers: [names]} (objects whose Collider3d is on these collision layers) or {objects: [entities]}."}"#,
+            "on_scattered": boolean!("Also land on objects scattered earlier (moss on rocks). Default false: rays go through them."),
+            "group": string!("The group object (a root object) to put them under: auto (default: Scatter: <first palette entry>), none (scene root) or a name (found or made)."),
+            "parent": entity!("Put them under this existing object instead of a group."),
+            "ray_height": number!("How far above each point the downward ray starts (default radius + 1)."),
+            "dry_run": boolean!("Only report what would be placed (positions, scales); nothing is spawned."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.scatter_erase",
+        help: "Delete scattered objects (made by editor.scatter or the Scatter brush; they carry a ScatterInstance marker) \
+               whose position is within radius of center. Hand-placed objects are never touched. group limits it to the \
+               children of one group object. One undo step. Returns {erased, objects: [{id, name}]}.",
+        params_schema: schema!({
+            "center": vec3!("Middle of the sphere to clear."),
+            "radius": number!("Sphere radius in meters."),
+            "group": entity!("Only objects under this group object (e.g. Scatter: Rock)."),
+        }, required: ["center", "radius"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.scatter_settings",
+        help: "Read or change the Scatter Brush window's settings (what the brush paints in the Scene view): the same keys as \
+               editor.scatter (palette, radius, density, min_spacing, jitter, scale, rotate_y, tilt, align_to_normal, offset, \
+               slope_limit, surface, on_scattered, group, parent, seed) plus projection (normal: along the surface normal, \
+               down, view) and erase (palette: Shift / Ctrl strokes act on the palette's objects, any: on every scattered \
+               object). paint true turns the Scene-view brush on (as the window's Paint button), false off. Returns \
+               {settings, painting, last_stroke}.",
+        params_schema: schema!({
+            "set": any!("An object of settings to change, e.g. {radius: 2, palette: [{primitive: sphere}]}; keys not given stay."),
+            "paint": boolean!("Turn the Scene-view Scatter brush on (true) or off (false)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.spline_create",
+        help: "Make an object with a Spline (Unity's GameObject > Spline). points: knots as [x, y, z] (or {position, tangent_in?, tangent_out?, mode?, rotation?}), world space unless space='local'; without points it gets the default three-knot curve. Without position the object goes to the first point. mode sets every knot's tangent mode (auto = smooth, linear = corners, mirrored / continuous / broken = Bezier). closed joins the last knot to the first; draw=true turns on the Scene view's Spline tool. Add SplineExtrude (tube or road mesh), SplineInstantiate (copies along it) or SplineAnimate (on another object, to move along it) with editor.add_component. Returns {id, name, knots: [{index, position, tangent_in, tangent_out, mode}], count, closed, length}.",
+        params_schema: schema!({
+            "points": any!("Knots: a list of [x, y, z] or {position, tangent_in?, tangent_out?, mode?, rotation?}. Default: a three-knot curve."),
+            "closed": boolean!("Join the last knot to the first. Default false."),
+            "mode": enumeration!("Tangent mode of knots that give none.", ["auto", "linear", "mirrored", "continuous", "broken"]),
+            "space": enumeration!("Space of points and tangents: world (default) or local (the object's own).", ["world", "local"]),
+            "name": string!("Object name (default Spline)."),
+            "position": vec3!("The object's position (default: the first point, or in front of the Scene camera)."),
+            "rotation": vec3!("The object's Euler degrees [pitch, yaw, roll]."),
+            "scale": vec3!("The object's scale."),
+            "parent": entity!("Parent object (default: scene root)."),
+            "select": boolean!("Select the new object (default true)."),
+            "draw": boolean!("Turn on the Scene view's Spline tool for it (default false)."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.spline_set",
+        help: "Replace a Spline's knots (the object gets a Spline if it has none). knots: [x, y, z] or {position, tangent_in?, tangent_out?, mode?, rotation? (Euler degrees, the knot's roll)}; tangents are relative to the knot. Without a mode a knot is auto (no tangents), mirrored (one tangent) or broken (both). World space unless space='local' (the object's own). closed keeps its value when left out. Returns {knots, count, closed, length}.",
+        params_schema: schema!({
+            "entity": entity!("The spline object."),
+            "knots": any!("A list of [x, y, z] or {position, tangent_in?, tangent_out?, mode?, rotation?}."),
+            "closed": boolean!("Join the last knot to the first (default: unchanged)."),
+            "mode": enumeration!("Tangent mode of knots that give none.", ["auto", "linear", "mirrored", "continuous", "broken"]),
+            "space": enumeration!("world (default) or local.", ["world", "local"]),
+        }, required: ["entity", "knots"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.spline_add_knot",
+        help: "Add a knot to a Spline: at the end, or before index (0 = the start). position in world space unless space='local'; tangent_in / tangent_out / mode / rotation as in editor.spline_set (default an auto knot). Returns {index, knots, count, closed, length}.",
+        params_schema: schema!({
+            "entity": entity!("The spline object."),
+            "position": vec3!("The knot's position."),
+            "index": integer!("Insert before this knot (default: after the last)."),
+            "tangent_in": vec3!("In tangent, relative to the knot."),
+            "tangent_out": vec3!("Out tangent, relative to the knot."),
+            "mode": enumeration!("Tangent mode (default auto).", ["auto", "linear", "mirrored", "continuous", "broken"]),
+            "rotation": vec3!("The knot's rotation, Euler degrees (its roll)."),
+            "space": enumeration!("world (default) or local.", ["world", "local"]),
+        }, required: ["entity", "position"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.spline_sample",
+        help: "Points along a Spline: count evenly spaced by length (default 16, both ends included), or t (a number or a list, 0..1 = the fraction of the length, like Unity's normalized t). Each point has position, unit tangent (the direction of travel) and up, in world space unless space='local'. Also returns the knots, count, closed and length.",
+        params_schema: schema!({
+            "entity": entity!("The spline object."),
+            "count": integer!("Evenly spaced points (default 16, max 10000)."),
+            "t": any!("A fraction of the length 0..1, or a list of them (instead of count)."),
+            "space": enumeration!("world (default) or local.", ["world", "local"]),
+        }, required: ["entity"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.mesh_boolean",
+        help: "ProBuilder's Boolean tool (GameObject > ProBuilder > Boolean, or its Mesh Boolean window): Union, Subtract or \
+               Intersect two objects' meshes into a new object with an editable mesh (ProMesh) at a's place, named \
+               'Boolean (Union)' etc. and selected; one undo step. a and b are objects with a ProMesh, a primitive or any mesh \
+               (a model's part; an object without a mesh of its own uses its children's). Both must be closed, watertight \
+               meshes (a Plane is not). Faces keep their material (b's material file is added to the result's slots), \
+               smoothing group and UVs; cut faces merge back into whole polygons. keep_originals (default true) hides a and b, \
+               false deletes them. Returns {entity, op, faces, vertices, materials, a_faces, b_faces, originals: hidden|deleted}.",
+        params_schema: schema!({
+            "a": entity!("The first object (Subtract: the one that is cut; the result goes at its place)."),
+            "b": entity!("The second object (Subtract: the cutter)."),
+            "op": enumeration!("The operation.", ["union", "subtract", "intersect"]),
+            "keep_originals": boolean!("Keep a and b, hidden (default true); false deletes them."),
+            "name": string!("Name of the new object (default 'Boolean (Union)' etc.)."),
+        }, required: ["a", "b", "op"]),
+        mutates: true,
+    },
+    // --- Animation Rigging (IK) ---------------------------------------------------
+    MethodSpec {
+        name: "editor.ik_add",
+        help: "Add an IK constraint (Animation Rigging) to a model object, set up from its bones: kind two_bone (a limb: tip = the hand or foot; mid and root default to its parent and grandparent), chain (tip and root, or length bones up from the tip; FABRIK or CCD; optional cone_limit or hinge joint limits), look_at (bones root first, or tip = the head and length bones up; default a bone named like Head) or foot_placement (feet, default the bones named like foot, paw or hoof; the pelvis is their common parent). Bones are paths inside the model ('Armature/Hips/Spine') or unique bone names. With name the constraint goes on a new object under the model (for several of one kind). create_target makes an 'IK Target' object at the tip and targets it. The model must have spawned: right after spawning it answers 'still loading', call again. Returns the constraint as editor.ik_info lists it.",
+        params_schema: schema!({
+            "entity": entity!("The model object (or an object under it)."),
+            "kind": enumeration!("The constraint.", ["two_bone", "chain", "look_at", "foot_placement"]),
+            "tip": string!("two_bone and chain: the end bone (hand, foot, tail tip); look_at: the head. A path inside the model or a unique bone name."),
+            "mid": string!("two_bone: the middle bone (elbow, knee); default the tip's parent."),
+            "root": string!("two_bone: the root bone (default the mid's parent); chain: the first bone that turns (default length bones above the tip)."),
+            "length": integer!("chain: how many bones above the tip the root is (default 3); look_at: bones in the chain that ends at the head (default 3)."),
+            "bones": r#"{"type":"array","items":{"type":"string"},"description":"look_at: the bones that turn, root first, e.g. ['Spine2', 'Neck', 'Head']; their shares are 0.3, 0.5 and so on, 1 for the last."}"#,
+            "feet": r#"{"type":"array","items":{"type":"string"},"description":"foot_placement: the foot (or paw) bone of each leg; the knee and thigh are its parent and grandparent."}"#,
+            "pelvis": string!("foot_placement: the bone every leg hangs from (default their nearest common parent)."),
+            "target": entity!("The object the tip reaches for or the head looks at (stored by its name)."),
+            "hint": entity!("two_bone: an object the middle joint bends towards."),
+            "create_target": boolean!("Create an 'IK Target' object at the tip and use it as the target. Default false."),
+            "name": string!("Put the constraint on a new object with this name under the model (for a second constraint of one kind, e.g. 'LeftHandIK')."),
+            "weight": number!("0 = off (the animation untouched), 1 = full. Default 1."),
+            "solver": enumeration!("chain: the solver (default fabrik).", ["fabrik", "ccd"]),
+            "iterations": integer!("chain: most passes per frame (default 10)."),
+            "tolerance": number!("chain: close enough, in world units (default 0.001)."),
+            "cone_limit": number!("chain: every joint stays within this many degrees of its animated direction."),
+            "hinge": any!("chain: every joint turns only about an axis of its own bone space, e.g. {axis: [1, 0, 0], min: -90, max: 90} in degrees."),
+            "aim_axis": vec3!("look_at: the head's axis that points at the target, in its own space (default [0, 0, 1])."),
+            "keep_upright": boolean!("look_at: keep the head from rolling (default true)."),
+            "maintain_target_rotation": boolean!("two_bone: the tip also takes the target's rotation."),
+            "max_step_up": number!("foot_placement: how far above the character's ground a foot may step (default 0.5)."),
+            "max_step_down": number!("foot_placement: how far below it a foot reaches and the pelvis lowers (default 0.5)."),
+            "foot_height_offset": number!("foot_placement: raise planted feet by this much (default 0)."),
+            "layers": r#"{"type":"array","items":{"type":"string"},"description":"foot_placement: the collision layers feet stand on (default every layer but Ignore Raycast)."}"#,
+        }, required: ["entity", "kind"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.ik_info",
+        help: "The IK constraints (Animation Rigging) on an object and the objects below it, and those working on it as their model: {entity, constraints: [{entity, name, kind (TwoBoneIK, ChainIK, LookAt or FootPlacement), weight, model, problem (null when set up), bones [{path, position}] root to tip, target {name, entity, position}, hint, tip_position, reach_error (tip to target now, world units), solver_error, aim_error_degrees (LookAt), legs [{foot, knee, thigh, planted, ground, normal, offset, target, foot_position}] and pelvis {path, offset} (FootPlacement)}]}. Positions are world space, after the IK ran this frame.",
+        params_schema: schema!({
+            "entity": entity!("A model object, a constraint object, or an object above them."),
+        }, required: ["entity"]),
         mutates: false,
     },
 ];

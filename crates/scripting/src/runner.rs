@@ -278,6 +278,7 @@ pub fn run_scripts(world: &mut World) {
                 }
             }
             crate::animator::snapshot(world, &mut ctx.anim);
+            crate::nav::snapshot(world, &mut ctx.nav);
             #[cfg(feature = "physics")]
             physics::snapshot(world, &mut ctx, needs_colliders);
         }
@@ -511,9 +512,15 @@ pub fn run_scripts(world: &mut World) {
         let fullscreen_request = ctx.fullscreen_request.take();
         let player_requests = std::mem::take(&mut ctx.player.requests);
         let anim_requests = std::mem::take(&mut ctx.anim.requests);
+        let spline_requests = std::mem::take(&mut ctx.spline.requests);
+        let nav_requests = std::mem::take(&mut ctx.nav.requests);
+        let ik_requests = std::mem::take(&mut ctx.ik.requests);
         drop(ctx);
         crate::player::apply(world, player_requests);
         crate::animator::apply(world, anim_requests, &spawned);
+        crate::spline::apply(world, spline_requests, &spawned);
+        crate::nav::apply(world, nav_requests, &spawned);
+        crate::ik::apply(world, ik_requests, &spawned);
         // `lock_cursor(..)`: in the editor the lock only holds while the game
         // has the Game view focus (see the editor's free_cursor_without_game_focus).
         if let Some(on) = cursor_lock {

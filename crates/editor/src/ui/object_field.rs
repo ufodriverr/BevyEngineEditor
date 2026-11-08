@@ -181,6 +181,7 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
         // Outside an event row: the inspected object's script.
         Some(o) if o.0 == AssetField::ScriptFunction => function_field(ui, value, id, "", 160.0),
         Some(o) if o.0 == AssetField::AnimationClip => super::clip_field::reflected_field(ui, value, id),
+        Some(o) if o.0 == AssetField::Bone => super::ik_fields::bone_field(ui, value, id),
         Some(o) => asset_field(ui, value, o.0, id, env),
         None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
         None => ui.text_edit_singleline(value).changed(),
@@ -192,6 +193,9 @@ fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, _: egu
     match options.downcast_ref::<ObjectFieldOptions>() {
         Some(o) if o.0 == AssetField::AnimationClip => {
             ui.label(super::clip_field::readonly_text(ui.ctx(), value));
+        }
+        Some(o) if o.0 == AssetField::Bone => {
+            ui.label(super::ik_fields::bone_text(value)).on_hover_text(value.as_str());
         }
         Some(o) => {
             let (text, _) = asset_label(value, o.0, None, None);
@@ -722,6 +726,7 @@ pub(super) fn ping_later(ui: &egui::Ui, path: &str) {
 /// clips (for clip fields).
 pub fn begin(ctx: &egui::Context, world: &mut World) {
     super::clip_field::begin(ctx, world);
+    super::ik_fields::begin(ctx, world);
     let layers = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.physics.layers.clone()).unwrap_or_default();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAYERS_ID), layers));
     let sources = world.get_resource::<crate::model_import::FbxImports>().map(|i| i.sources()).unwrap_or_default();

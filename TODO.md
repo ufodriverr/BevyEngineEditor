@@ -14,22 +14,43 @@ system, for Foot planting ... hands or Head follow targets ... multichain
 IK"). Physics events, body types and raycasts already exist (PHYSICS.md).
 Eight parallel agents, each on one tool; Scene-view tools share one
 `SceneTool` enum (`ui/scene_tools/`):
-1. ☐ Terrain (TerrainData file, chunked mesh, splat layers, heightfield
+1. ☑ Terrain (TerrainData file, chunked mesh, splat layers, heightfield
    collider, Raise / Set Height / Smooth / Paint brushes, noise generator).
-2. ☐ Splines (Spline, SplineAnimate, SplineInstantiate, SplineExtrude, knot
+2. ☑ Splines (Spline, SplineAnimate, SplineInstantiate, SplineExtrude, knot
    editing in the Scene view).
-3. ☐ Scatter brush (paint prefabs / models on surfaces, random scale /
+3. ☑ Scatter brush (paint prefabs / models on surfaces, random scale /
    rotation / normal alignment, Shift erases).
-4. ☐ ProBuilder-like modeling (ProMesh, shapes, vertex / edge / face editing,
+4. ☑ ProBuilder-like modeling (ProMesh, shapes, vertex / edge / face editing,
    extrude, inset, export GLB).
-5. ☐ Mesh booleans (CSG union / subtract / intersect on ProMesh).
-6. ☐ NavMesh (NavMeshSurface bake, NavMeshAgent, path queries, scripts).
-7. ☐ IK (two-bone, chain FABRIK, look-at / multi-aim, foot placement).
-8. ☐ Arena test game: base mechanics ported from the owner's
+5. ☑ Mesh booleans (CSG union / subtract / intersect on ProMesh).
+6. ☑ NavMesh (NavMeshSurface bake, NavMeshAgent, path queries, scripts).
+7. ☑ IK (two-bone, chain FABRIK, look-at / multi-aim, foot placement).
+8. ☑ Arena test game: base mechanics ported from the owner's
    `s4league-bevy` with own level, models and name, one bot, no multiplayer
    (never its extracted assets); its GAPS.md lists the tools still missing.
-Then: merge, compile, live tests, gate, one checkpoint in dist, and the
-next round from GAPS.md.
+Merged, compiled, live-tested, gated; checkpoint in dist.
+
+**Session 6: the gaps the arena port found** (`games/arena_test/GAPS.md`;
+six parallel agents, each also moves the arena game onto its feature):
+1. ☐ CharacterController3d motion API: Move(velocity), gravity scale,
+   collision flags and hits, Landed / LeftGround / ControllerColliderHit
+   messages, step offset, impulses (A1-A4).
+2. ☐ Physics queries for Rust and scripts (layers, Ignore Raycast);
+   `editor.raycast / overlap / bounds / drop_to_ground`, spawn with
+   components, place between two points; the bot follows NavMesh paths.
+3. ☐ Scenes and data: lenient loading (missing fields take defaults),
+   unknown components kept as "Missing" and saved back, data assets
+   (ScriptableObject), runtime-only components.
+4. ☐ Effects: LineRenderer, TrailRenderer, instantiate prefabs from Rust,
+   object pools, a one-shot sound at a point.
+5. ☐ Third-person camera (shoulder offset, aim mode, impulse shake, orbit
+   from code) and HUD fixes (centred offsets, world follow offset, damage
+   numbers, hit marker).
+6. ☐ Input interactions (Tap / MultiTap / Hold / SlowTap with phases), the
+   mouse wheel as a button, per-direction presses on 2D composites.
+Known follow-ups: ProMesh has no Rhai functions; moving a model doesn't
+rewrite "model#clip" refs in `.animator.ron`; a `.gltf` with an external
+texture that has a `.meta` reports a settings-type error.
 
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:

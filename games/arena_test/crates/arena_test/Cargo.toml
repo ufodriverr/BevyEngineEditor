@@ -1,0 +1,30 @@
+[package]
+name = "arena_test"
+description = "Arena Test: a third-person arena shooter's base mechanics (movement, guns, a blade, damage, respawn, one bot) ported into the Bevy Engine Editor to find the tools it lacks."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The editor with this game's code built in.
+[[bin]]
+name = "arena-test-editor"
+path = "src/bin/editor.rs"
+
+# The game on its own.
+[[bin]]
+name = "arena-test"
+path = "src/bin/player.rs"
+
+[dependencies]
+bevy = { workspace = true, features = ["default"] }
+editor_runtime = { workspace = true }
+# The engine's own components the game builds on: CharacterController3d, ThirdPersonCamera,
+# raycasts (avian's SpatialQuery through `editor_physics::avian3d`), HUD, Lifetime.
+editor_physics = { workspace = true }
+editor_gameplay = { workspace = true }
+editor_app = { path = "../../../../crates/editor_app" }
+player = { path = "../../../../crates/player" }

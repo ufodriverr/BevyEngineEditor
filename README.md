@@ -140,6 +140,39 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   selected objects at the Scene view camera's position and rotation; Move To
   View (Ctrl+Alt+F) moves them to the point the view looks at. One undo step.
   For an LLM: `editor.align_with_view`.
+* **Splines like Unity's Splines package** – GameObject ▸ Spline makes a
+  curve (Draw Spline starts an empty one in the Spline tool). Edit Spline in
+  its Inspector: click to add knots (on surfaces or the ground), drag knots
+  (Ctrl: onto surfaces) and tangents, Alt+click the curve to insert, Delete
+  to remove; Auto, Linear and Bezier (mirrored / continuous / broken) knots,
+  open or closed. SplineAnimate moves objects along one (duration or speed,
+  once / loop / ping-pong, aligned, with an Inspector preview),
+  SplineInstantiate places weighted, seeded random copies of primitives,
+  models or prefabs along it, and SplineExtrude sweeps a tube or a road mesh
+  (with a collider) along it; all rebuild when the spline changes and run in
+  built games. Scripts: `spline_point`, `spline_nearest`, `spline_play`...
+  For an LLM: `editor.spline_create`, `editor.spline_set`,
+  `editor.spline_add_knot`, `editor.spline_sample`. See
+  [docs/SPLINES.md](docs/SPLINES.md).
+* **Terrain like Unity's** – GameObject ▸ 3D Object ▸ Terrain makes a
+  terrain with its own data file (`assets/terrains/*.terrain`) and a
+  heightfield collider. Its Inspector card has Unity's tools: Raise / Lower
+  (Shift lowers), Set Height (Ctrl+click picks a height), Smooth, Paint
+  Texture (up to four layers; drop images on the layer list) and Settings
+  (heightmap resolution, resampled). The brush circle lies on the ground in
+  the Scene view; each stroke is one undo step. Scripts get
+  `terrain_height(x, z)`. For an LLM: `editor.terrain_create`,
+  `editor.terrain_generate` (noise hills in one call), `editor.terrain_brush`,
+  `editor.terrain_height`, `editor.terrain_layers`. See
+  [docs/TERRAIN.md](docs/TERRAIN.md).
+* **Mesh Boolean** – ProBuilder's Boolean tool: GameObject ▸ ProBuilder ▸
+  Boolean ▸ Union / Subtract / Intersect on the two selected objects (the
+  first selected is A), or the Mesh Boolean window (drag objects in, Keep
+  originals, Apply). The result is a new object with an editable mesh: cut
+  faces merge back into whole polygons, materials, smoothing groups and UVs
+  are kept, one undo step. Works on ProBuilder meshes, primitives and model
+  parts (closed meshes). See [docs/MODELING.md](docs/MODELING.md#boolean-operations).
+  For an LLM: `editor.mesh_boolean`.
 - **UI like Unity's** (GameObject ▸ UI): Canvas (with its scaler),
   RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider and
   layout groups, saved as scene objects and shown in the Game view while
@@ -185,6 +218,18 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   the Inspector; every edit is undoable. Scripts set the parameters
   (`anim_set_float("Speed", 3.0)`, `anim_trigger("Jump")`). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#animator--editor_gameplayanimatoranimator).
+* **Animation Rigging (IK) like Unity's** – constraints that adjust the
+  animated pose every frame (also while editing, so dragging a target shows
+  the result): **Two Bone IK** (a hand or foot reaches a target, the elbow or
+  knee bends to a hint), **Chain IK** (FABRIK or CCD over any number of bones,
+  cone and hinge joint limits for robots), **Look At** (one bone, or spine,
+  neck and head sharing the turn, with angle limits) and **Foot Placement**
+  (feet stand on the colliders under them, tilted to the slope, the pelvis
+  lowers so the lower foot reaches; two legs or four). Bones are picked from
+  the model's skeleton in the Inspector, with Auto buttons; the selected rig
+  draws its chains, targets and foot rays in the Scene view. Scripts blend
+  them (`ik_weight("LookAt", 0.5)`); `editor.ik_add` / `editor.ik_info` set
+  them up over the API. See [docs/ANIMATION_RIGGING.md](docs/ANIMATION_RIGGING.md).
 * **Clip fields like Unity's** – a state's Motion and `ModelAnimation.clip`
   are object fields for an animation clip: "idle  (creature_wolf.fbx)", drop a
   clip (or a model) from the Assets panel on it, or ☉ for a searchable picker
@@ -234,11 +279,40 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   card's **Edit Collider** button puts Unity's dots on the shape in the Scene
   view: drag a box face, a radius or a capsule's end, and the opposite side
   stays put. See [docs/PHYSICS.md](docs/PHYSICS.md).
+* **Modeling (ProBuilder)** – GameObject ▸ ProBuilder ▸ New Shape makes
+  editable meshes (cube, plane, cylinder, cone, icosphere, torus, straight and
+  curved stairs, arch, pipe, prism, door) whose parameters stay editable in the
+  Inspector; ProBuilderize turns primitives, meshes and models into them. **Edit
+  Mesh** selects vertices, edges or faces in the Scene view (hover, click,
+  Shift+click, rectangle), moves / rotates / scales them with the gizmo
+  (Shift+drag extrudes), and extrudes, insets, subdivides, connects, collapses,
+  welds, flips, deletes or detaches them, sets material slots and smoothing
+  groups, each one undo step. The meshes render and collide in built games and
+  export to `.glb`; `editor.promesh_*` lets an LLM model too. See
+  [docs/MODELING.md](docs/MODELING.md).
+* **NavMesh** – Unity's AI Navigation: a `NavMeshSurface` (GameObject ▸ AI ▸
+  NavMesh Surface) bakes the scene's meshes or colliders into a navigation
+  mesh (agent radius, height, max slope, step height; ramps, stairs, holes
+  around obstacles, bridges over the ground) saved as a `.navmesh` file that
+  built games load; the Scene view draws it in blue. A `NavMeshAgent` walks
+  to `this.set_destination(v)` along the shortest path, or steers a
+  `CharacterController3d`; `nav_path` / `nav_nearest` for scripts, and
+  `editor.navmesh_bake` / `navmesh_path` / `navmesh_info` for LLMs. See
+  [docs/NAVIGATION.md](docs/NAVIGATION.md).
 * **Third-person player in one click** – GameObject ▸ Character ▸ Third Person
   Player (like Unity's Starter Assets): a character that walks where the
   camera looks and jumps, and a `ThirdPersonCamera` that orbits it with the
   mouse or right stick, zooms with the wheel and stays out of walls. Try
   `sample_project/assets/scenes/third_person_demo.scn.ron`.
+* **Scatter brush (level design)** – Window ▸ Scatter Brush, like Unity's
+  Prefab Brush: drop prefabs, models or scene files on its palette (or add
+  primitives), give each a weight, press Paint and left-drag over terrain,
+  floors or any mesh. Objects land on the surface with random scale, Y
+  rotation and tilt, optionally aligned to the slope, at a density and a
+  minimum spacing, skipping slopes steeper than a limit; Shift+drag erases
+  only what the brush painted, Ctrl+drag re-randomizes it, each stroke is one
+  undo step. `editor.scatter` does the same for an LLM (a stroke at a point or
+  along points, with a seed). See [docs/LEVEL_DESIGN.md](docs/LEVEL_DESIGN.md#scatter-brush).
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.

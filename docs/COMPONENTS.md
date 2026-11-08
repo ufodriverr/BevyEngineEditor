@@ -195,6 +195,21 @@ MeshFilter with a mesh asset). Imported games use it for meshes their code built
 |-------|---------|---------|
 | `path` | "" | A glTF mesh primitive, e.g. `models/rock.glb#Mesh0/Primitive0`. |
 
+### ProMesh — `editor_runtime::pro_mesh::ProMesh`
+An editable polygon mesh (Unity's ProBuilderMesh): `positions` (local space),
+`faces` (polygons as position indices, counter-clockwise from outside, each with
+a material slot, a smoothing group and optional UVs) and `materials` (material
+files by slot; empty = the object's own material). Made by GameObject ▸
+ProBuilder; its Inspector card has **Edit Mesh** (vertex / edge / face editing
+in the Scene view), the material slots and **Export to GLB**. See
+[MODELING.md](MODELING.md).
+
+### ProShape — `editor_runtime::pro_mesh::ProShape`
+The parametric shape a `ProMesh` was made from (Cube, Plane, Cylinder, Cone,
+Sphere, Torus, Stairs, CurvedStairs, Arch, Pipe, Prism, Door, each with its
+parameters). Changing it rebuilds the mesh; editing the mesh's elements removes
+it. Add it to an empty object to get a shape.
+
 ### ImportedData — `editor_runtime::components::ImportedData`
 Components of an imported game that the editor doesn't know, kept as data
 (`components`: a list of `type_path` + `value` as RON). See
@@ -238,6 +253,21 @@ How the image is filtered comes from its Texture Import Settings (select the
 image in the Assets panel): Texture Type Sprite (2D and UI) takes Unity's
 sprite defaults, and pixel art wants Filter Mode Point. See
 [ARCHITECTURE.md](ARCHITECTURE.md#texture-import-settings).
+
+### Terrain — `editor_runtime::terrain::Terrain`
+A Unity-style terrain: heights and painted texture weights in a data file
+(`terrains/<name>.terrain`), drawn in chunks with a splat material that
+blends up to four texture layers. Make one with GameObject ▸ 3D Object ▸
+Terrain (it also gets a `Collider3d`, whose Auto shape is the heightfield);
+its Inspector card has Unity's tools (Raise / Lower, Set Height, Smooth,
+Paint Texture, Settings). Full reference: [TERRAIN.md](TERRAIN.md).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `data` | "" | The terrain data file, relative to `assets/`. |
+| `size` | [200, 200] | Width (X) and length (Z) in meters, from the object's position. |
+| `max_height` | 60 | Meters of the highest possible point (heights are stored relative to it). |
+| `layers` | [] | Up to four `TerrainLayer`s: `texture`, `normal_map`, `tile_size` (meters per repeat), `tile_offset`, `metallic`, `smoothness`. |
 
 ### CameraEffects — `editor_gameplay::camera_fx::CameraEffects`
 Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.
@@ -315,6 +345,18 @@ One per scene.
 | `clear_color` | dark blue-grey | Background colour. |
 | `ambient_color` | white | Ambient light colour. |
 | `ambient_brightness` | 300 | Ambient light in cd/m². |
+
+## Spline
+
+Unity's Splines package; the full guide is [SPLINES.md](SPLINES.md). Type
+paths: `editor_runtime::spline::<Name>`.
+
+| Component | Fields (default) | What it does |
+|-----------|------------------|--------------|
+| `Spline` | `knots` (each: `position`, `tangent_in`, `tangent_out`, `rotation`, `mode` Auto / Linear / Mirrored / Continuous / Broken), `closed` (false) | A curve in the object's local space. Inspector: knot list and **Edit Spline** (the Scene view's Spline tool). |
+| `SplineAnimate` | `spline` (object name; empty = nearest parent with a Spline), `method` (Duration / Speed), `duration` (5), `speed` (2), `loop_mode` (Once / Loop / PingPong), `align` (None / Forward / ForwardAndUp), `forward_axis` (NegZ), `start_offset` (0), `play_on_start` (true) | Moves its object along the spline while playing; scripts `spline_play()` / `spline_pause()` / `spline_seek(t)`. Inspector ▶ Preview runs a stand-in along it while editing. |
+| `SplineInstantiate` | `items` (`source`: primitive, model or prefab; `weight`), `spacing` (Distance / Count), `distance` (1), `count` (10), offset / rotation / scale ranges, `uniform_scale`, `align` (true), `forward_axis`, `seed` (1) | Copies along the spline on the same object; generated (not saved), rebuilt when the spline or settings change and at load. |
+| `SplineExtrude` | `shape` (Tube {radius 0.25, sides 12} / Road {width, thickness}), `segments_per_meter` (4), `uv_tiling` (1), `caps` (true), `collider` (false) | A mesh along the spline on the same object, drawn with its material; `collider` adds a static mesh collider while playing. |
 
 ## Behaviour (Play mode)
 
@@ -616,6 +658,12 @@ id) up to date on every import; it ships with the game, so
 `"models/wolf.fbx#run"` and the rig settings of an FBX resolve there too.
 Shared code: `editor_runtime::retarget` (the editor's clip preview calls
 `retarget::clip_for_model`).
+
+## Animation Rigging
+
+IK constraints on a model's animated pose: `TwoBoneIk`, `ChainIk`,
+`LookAtIk` and `FootPlacement` (`editor_runtime::ik`). They run while editing
+too. See [ANIMATION_RIGGING.md](ANIMATION_RIGGING.md).
 
 ## UI objects (GameObject ▸ UI)
 

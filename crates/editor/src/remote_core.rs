@@ -51,6 +51,9 @@ pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String
         world.resource_mut::<Selection>().set(e);
         return Ok(entity_ref_json(world, e));
     }
+    if kind_name.eq_ignore_ascii_case("spline") {
+        return crate::spline_ops::spawn_from_params(world, &params);
+    }
     let registered = world.get_resource::<editor_runtime::create_menu::CreateMenuItems>().and_then(|m| m.by_kind(&kind_name));
     if let Some(item) = registered {
         let parent = match p(&params, "parent") {
@@ -467,6 +470,7 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "code_map" => EditorTab::CodeMap,
         "project_settings" => EditorTab::ProjectSettings,
         "animator" => EditorTab::Animator,
+        "scatter_brush" => EditorTab::ScatterBrush,
         other =>return Err(format!("unknown tab '{other}'")),
     };
     world.resource_mut::<crate::ui::EditorUiState>().open_tab(tab);

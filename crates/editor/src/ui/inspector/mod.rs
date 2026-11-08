@@ -666,9 +666,30 @@ fn component_card(
             live_state_ui(world, e, t, ui);
             return;
         }
+        // Splines: the knot list and Edit Spline; SplineAnimate's preview.
+        if super::scene_tools::spline::inspector_card(ui, world, s, e, t) {
+            return;
+        }
+        // A ProBuilder mesh: counts, Edit Mesh, material slots, export (not its long arrays).
+        if t == TypeId::of::<editor_runtime::pro_mesh::ProMesh>() {
+            super::scene_tools::mesh_edit::inspector_card(ui, world, s, e);
+            return;
+        }
         // Unity's Edit Collider: Scene view dots for the component's shape.
         if let Some(editor) = world.get_resource::<editor_runtime::shape_edit::ShapeEditors>().and_then(|r| r.get(t)) {
             super::shape_handles::inspector_button(ui, world, s, e, t, editor);
+        }
+        // Unity's Terrain tools (raise / lower, set height, smooth, paint, settings).
+        if t == TypeId::of::<editor_runtime::terrain::Terrain>() {
+            super::scene_tools::terrain::inspector_ui(ui, world, s, e);
+        }
+        // A NavMeshSurface: Bake / Clear and what the bake made.
+        if t == TypeId::of::<editor_runtime::navmesh::NavMeshSurface>() {
+            crate::navmesh_ops::surface_card(ui, world, e);
+        }
+        // Animation Rigging: status and Auto buttons (they commit their own undo step).
+        if editable {
+            super::ik_fields::card_tools(ui, world, s, e, t);
         }
         let before = (!others.is_empty()).then(|| crate::multi_edit::clone_component(world, e, t)).flatten();
         let changed = named_fields_ui(world, e, t, ui) | component_ui(world, e, t, ui);

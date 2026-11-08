@@ -20,9 +20,12 @@
 mod character;
 mod debug;
 mod gizmos;
+mod ik_ground;
 mod joints;
+mod navigation;
 mod shape_edit;
 mod shapes;
+mod spline_collider;
 pub mod third_person;
 
 use avian3d::prelude::*;
@@ -118,8 +121,9 @@ impl Default for RigidBody3d {
 #[reflect(Default, Debug, Clone)]
 pub enum ColliderShape {
     /// Derived from the entity: its `MeshPrimitive` (cube → box, sphere → sphere,
-    /// plane → thin box, cylinder, capsule, cone; torus → mesh) or its glTF
-    /// model (triangle mesh for static, convex hull for dynamic bodies).
+    /// plane → thin box, cylinder, capsule, cone; torus → mesh), its glTF
+    /// model or its ProBuilder mesh (`ProMesh`: triangle mesh for static,
+    /// convex hull for dynamic bodies).
     #[default]
     Auto,
     Box {
@@ -137,7 +141,7 @@ pub enum ColliderShape {
         radius: f32,
         height: f32,
     },
-    /// Convex hull of the entity's mesh (its `MeshPrimitive`, or all meshes of its glTF model).
+    /// Convex hull of the entity's mesh (its `MeshPrimitive`, its `ProMesh`, or all meshes of its glTF model).
     ConvexFromMesh,
     /// Exact triangle mesh (best for static level geometry; poor for dynamic bodies).
     TrimeshFromMesh,
@@ -218,6 +222,7 @@ impl Plugin for PhysicsPlugin {
         app.add_systems(PreUpdate, apply_gravity);
         editor_runtime::play::StopCleanup::add(app, remove_play_colliders);
         editor_runtime::play::StopCleanup::add(app, joints::remove_play_joints);
+        editor_runtime::play::StopCleanup::add(app, spline_collider::remove_spline_colliders);
 
         app.register_scene_component::<RigidBody3d>("Physics")
             .register_scene_component::<Collider3d>("Physics")
@@ -225,12 +230,18 @@ impl Plugin for PhysicsPlugin {
             .register_scene_component::<ThirdPersonCamera>("Behaviour")
             .register_scene_component::<Joint3d>("Physics")
             .add_message::<JointBroke>()
+            // Terrain edits rebuild heightfields (the runtime registers it; an app without it still runs).
+            .add_message::<editor_runtime::terrain::TerrainEdited>()
             .register_type::<PhysicsDebugSettings>()
             .init_resource::<PhysicsDebugSettings>()
             .init_gizmo_group::<gizmos::ColliderGizmos>()
             .init_gizmo_group::<joints::JointGizmos>();
         debug::build(app);
         third_person::build(app);
+        // NavMesh bake hooks (colliders, moving bodies) and the NavMeshAgent system.
+        navigation::build(app);
+        // Foot placement's ground rays (Animation Rigging).
+        ik_ground::build(app);
         editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);
         editor_runtime::shape_edit::ShapeEditorAppExt::add_shape_editor::<Collider3d>(app, shape_edit::EDITOR);
 
@@ -252,6 +263,7 @@ impl Plugin for PhysicsPlugin {
                     remove_unauthored,
                     sync_collision_layers,
                     apply_physics_materials,
+                    spline_collider::apply_spline_colliders,
                     joints::apply_joints,
                     joints::remove_unauthored_joints,
                     joints::break_joints,
@@ -377,27 +389,44 @@ fn apply_colliders(
             Entity,
             Ref<Collider3d>,
             Option<Ref<MeshPrimitive>>,
+            Option<Ref<editor_runtime::pro_mesh::ProMesh>>,
             Has<GltfModel>,
             Option<&RigidBody3d>,
             Option<&PhysicsColliderApplied>,
             Has<editor_runtime::SpriteRenderer>,
             Option<Ref<bevy::camera::primitives::Aabb>>,
+            Option<Ref<editor_runtime::terrain::Terrain>>,
         ),
         Without<EditorOnly>,
     >,
+    terrains: Option<Res<editor_runtime::terrain::TerrainStore>>,
+    mut terrain_edits: MessageReader<editor_runtime::terrain::TerrainEdited>,
     meshes: Res<Assets<Mesh>>,
     children: Query<&Children>,
     parts: Query<(&Transform, Option<&Mesh3d>, Option<&ChildOf>)>,
     authored_bodies: Query<(), With<RigidBody3d>>,
 ) {
-    for (e, col, prim, is_model, rb, applied, is_sprite, aabb) in &q {
+    // Terrain data files whose heights changed: their heightfields are rebuilt.
+    let edited_terrains: std::collections::HashSet<String> = terrain_edits
+        .read()
+        .filter(|m| match m.change {
+            editor_runtime::terrain::TerrainChange::Region { channels, .. } => channels.heights(),
+            editor_runtime::terrain::TerrainChange::All => true,
+        })
+        .map(|m| editor_runtime::terrain::data_key(&m.data))
+        .collect();
+    for (e, col, prim, pro, is_model, rb, applied, is_sprite, aabb, terrain) in &q {
+        // A terrain's Auto collider is its heightfield.
+        let terrain = terrain.filter(|_| col.shape == ColliderShape::Auto);
         // A sprite's Auto box follows its drawn rectangle (Bevy's Aabb: size,
         // sheet frame, anchor), which exists once its image has loaded.
         let sprite_box = is_sprite && prim.is_none() && col.shape == ColliderShape::Auto;
         let sprite = if is_sprite { aabb.as_ref().map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0)) } else { None };
         let changed = col.is_changed()
             || prim.as_ref().is_some_and(|p| p.is_changed())
-            || (sprite_box && aabb.as_ref().is_some_and(|a| a.is_changed()));
+            || pro.as_ref().is_some_and(|p| p.is_changed())
+            || (sprite_box && aabb.as_ref().is_some_and(|a| a.is_changed()))
+            || terrain.as_ref().is_some_and(|t| t.is_changed() || edited_terrains.contains(&editor_runtime::terrain::data_key(&t.data)));
         let needs = match applied {
             None => true,
             Some(a) => a.pending_mesh || changed,
@@ -408,10 +437,18 @@ fn apply_colliders(
         let dynamic = rb.is_some_and(|rb| rb.kind == BodyKind::Dynamic);
         // Unity semantics: a collider without a body (here or on an ancestor) is static.
         let implicit_static = rb.is_none() && !children_of_body(e, &parts, &authored_bodies);
-        let built = if sprite_box && sprite.is_none() {
+        let built = if let Some(t) = terrain.as_deref() {
+            let store = terrains.as_deref();
+            match (store.and_then(|s| s.get(&t.data)), store.and_then(|s| s.error(&t.data))) {
+                (Some(data), _) => shapes::Built::Ready(shapes::terrain_collider(t, data, col.offset)),
+                (None, Some(err)) => shapes::Built::Failed(format!("terrain data: {err}")),
+                (None, None) if t.data.trim().is_empty() => shapes::Built::Failed("the Terrain has no data file".into()),
+                (None, None) => shapes::Built::Pending,
+            }
+        } else if sprite_box && sprite.is_none() {
             shapes::Built::Pending
         } else {
-            shapes::build_collider(e, &col, prim.as_deref(), sprite, is_model, dynamic, &meshes, &children, &parts)
+            shapes::build_collider(e, &col, prim.as_deref(), pro.as_deref(), sprite, is_model, dynamic, &meshes, &children, &parts)
         };
         let mut ec = commands.entity(e);
         match built {

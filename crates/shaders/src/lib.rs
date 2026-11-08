@@ -46,6 +46,7 @@ use editor_runtime::{GltfModel, MaterialSpec, MeshPrimitive, ReflectNamedFields,
 
 pub mod docs;
 pub mod post_process;
+pub mod terrain;
 
 pub use post_process::PostProcessShader;
 
@@ -254,6 +255,8 @@ impl Plugin for ShadersPlugin {
         };
 
         post_process::build(app);
+        // The terrain's splat material (terrain.rs).
+        terrain::build(app);
         app.add_plugins(MaterialPlugin::<CustomShaderMaterial>::default())
             .insert_resource(builtin)
             .init_resource::<docs::ShaderDocs>()

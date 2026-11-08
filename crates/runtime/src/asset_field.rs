@@ -51,6 +51,10 @@ pub enum AssetField {
     /// plain clip name of the object's own model (older files). The editor
     /// lists every clip in the project, the object's own model's first.
     AnimationClip,
+    /// A bone of the object's model, by its path inside the model
+    /// ("Armature/Hips/Spine"; see `ik::bones`). The editor lists the
+    /// model's bones to pick from.
+    Bone,
 }
 
 /// How the editor's Inspector lays out a struct (a type-level attribute:
@@ -142,6 +146,7 @@ impl AssetField {
             AssetField::AnimatorController => "Animator Controller",
             AssetField::ScriptFunction => "Function",
             AssetField::AnimationClip => "Animation Clip",
+            AssetField::Bone => "Bone",
         }
     }
 
@@ -162,6 +167,7 @@ impl AssetField {
             AssetField::AnimatorController => "▶",
             AssetField::ScriptFunction => "ƒ",
             AssetField::AnimationClip => "▶",
+            AssetField::Bone => "▣",
         }
     }
 
@@ -183,7 +189,7 @@ impl AssetField {
             AssetField::AnimatorController => kind == FileKind::AnimatorController,
             // A model dropped on a clip field gives its first clip.
             AssetField::AnimationClip => kind == FileKind::Model,
-            AssetField::Object | AssetField::Layer | AssetField::ScriptFunction => false,
+            AssetField::Object | AssetField::Layer | AssetField::ScriptFunction | AssetField::Bone => false,
         }
     }
 

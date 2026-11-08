@@ -15,18 +15,22 @@
 pub mod animator;
 pub mod asset_field;
 pub mod create_menu;
+pub mod csg;
 pub mod ui_rect;
 pub mod components;
 pub mod game_code;
+pub mod ik;
 pub mod input_actions;
 pub mod material_asset;
 pub mod model_materials;
 pub mod named_fields;
+pub mod navmesh;
 pub mod physics_debug;
 pub mod physics_material;
 pub mod play;
 pub mod player_prefs;
 pub mod prefab_overrides;
+pub mod pro_mesh;
 pub mod project;
 pub mod quality;
 pub mod reflect_json;
@@ -34,13 +38,16 @@ pub mod retarget;
 pub mod script_lint;
 pub mod scene;
 pub mod scene_pick;
+pub mod scatter;
 pub mod shape_edit;
 pub mod scene_switch;
 pub mod script_api;
 pub mod script_debug;
 pub mod script_params;
 pub mod snapshot;
+pub mod spline;
 pub mod sync;
+pub mod terrain;
 pub mod texture_import;
 
 use bevy::prelude::*;
@@ -151,12 +158,25 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<Tag>("Behaviour")
             .register_scene_component::<FollowTarget>("Behaviour");
 
+        // The Scatter brush's mark on the objects it painted (editor's Window > Scatter Brush).
+        app.register_hidden_scene_component::<scatter::ScatterInstance>("Scene");
+
         app.configure_sets(
             Update,
             RuntimeSystems::Behaviours.run_if(in_state(SimulationState::Playing)),
         );
         input_actions::build(app);
+        // Splines and what follows them (Unity's Splines package).
+        spline::build(app);
+        // Terrain: data files, chunked meshes, edits (terrain.rs).
+        terrain::build(app);
         player_prefs::build(app);
+        // ProBuilder meshes: ProShape -> ProMesh -> Mesh3d.
+        pro_mesh::build(app);
+        // NavMesh surfaces, modifiers, agents and the loaded meshes (navmesh/).
+        navmesh::build(app);
+        // Animation Rigging: IK constraints after the animation, before propagation.
+        ik::build(app);
         app.configure_sets(PostUpdate, RuntimeSystems::Sync.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
 
         app.add_systems(

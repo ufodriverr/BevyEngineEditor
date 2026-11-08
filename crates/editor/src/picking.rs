@@ -6,11 +6,25 @@
 use bevy::camera::primitives::Aabb;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::prelude::*;
+use editor_runtime::pro_mesh::ProMeshPart;
 use editor_runtime::{EditorOnly, GltfModel, Prefab};
 
+/// Editor-only entities a click passes through, and whether each is a
+/// ProBuilder mesh's material part (those are clicked like their object). A
+/// terrain's chunks are hit as themselves: their terrain is an instance root.
+pub type EditorOnlyParts<'w, 's> =
+    Query<'w, 's, Has<ProMeshPart>, (With<EditorOnly>, Without<editor_runtime::terrain::TerrainChunk>)>;
+
 /// Entities whose parts select the whole thing (imported models, prefab instances,
-/// glTF scenes a game spawns).
-pub type InstanceRoots = (Or<(With<GltfModel>, With<Prefab>, With<bevy::world_serialization::WorldAssetRoot>)>,);
+/// glTF scenes a game spawns, terrains: their chunks).
+pub type InstanceRoots = (
+    Or<(With<GltfModel>, With<Prefab>, With<bevy::world_serialization::WorldAssetRoot>, With<editor_runtime::terrain::Terrain>)>,
+);
+
+/// What the scatter brush's rays pass through: the editor's own and other
+/// internal parts, except surfaces (a terrain's chunks, a ProBuilder mesh's
+/// material parts).
+pub type Unpickable = (With<EditorOnly>, Without<editor_runtime::terrain::TerrainChunk>, Without<ProMeshPart>);
 
 use crate::camera::EditorCamera;
 use crate::state::{EditorState, Selection, ViewMode};
@@ -89,7 +103,7 @@ pub fn pick_at(
     cams: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     ray_cast: &mut MeshRayCast,
     bounded: &Bounded,
-    editor_only: &Query<(), With<EditorOnly>>,
+    editor_only: &EditorOnlyParts,
     parents: &Query<&ChildOf>,
     models: &Query<(), InstanceRoots>,
     state: &EditorState,
@@ -100,11 +114,14 @@ pub fn pick_at(
         let (hit_entity, hit) = pick_by_bounds(ray.origin.truncate(), bounded)?;
         return Some((selectable_owner(hit_entity, parents, models, state), hit));
     }
-    let filter = |e: Entity| !editor_only.contains(e);
+    // Not editor-only (Err), or a ProBuilder material part (Ok(true)).
+    let filter = |e: Entity| editor_only.get(e).unwrap_or(true);
     let settings = MeshRayCastSettings::default()
         .with_visibility(RayCastVisibility::VisibleInView)
         .with_filter(&filter);
     let (hit_entity, hit) = ray_cast.cast_ray(ray, &settings).first().map(|(e, h)| (*e, h.point))?;
+    // A ProBuilder mesh's material part: its object.
+    let hit_entity = if editor_only.contains(hit_entity) { parents.get(hit_entity).map_or(hit_entity, |p| p.parent()) } else { hit_entity };
     Some((selectable_owner(hit_entity, parents, models, state), hit))
 }
 
@@ -117,7 +134,7 @@ pub fn pick_under_cursor(world: &mut World) -> Option<Entity> {
              cams: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
              mut ray_cast: MeshRayCast,
              bounded: Bounded,
-             editor_only: Query<(), With<EditorOnly>>,
+             editor_only: EditorOnlyParts,
              parents: Query<&ChildOf>,
              models: Query<(), InstanceRoots>,
              cursor: crate::synthetic_input::EditorCursor| {
@@ -161,7 +178,7 @@ pub fn process_pick(
     cams: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     mut ray_cast: MeshRayCast,
     bounded: Bounded,
-    editor_only: Query<(), With<EditorOnly>>,
+    editor_only: EditorOnlyParts,
     parents: Query<&ChildOf>,
     models: Query<(), InstanceRoots>,
     cursor: crate::synthetic_input::EditorCursor,
