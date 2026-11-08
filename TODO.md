@@ -35,10 +35,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
   GameObject ▸ UI; `on_click` / `on_value_changed`; `editor.ui_layout`.
 - ◐ Input Field, Scroll View and Dropdown (done); scrollbars; a world-space
   canvas.
-- ☐ A canvas without a camera set should draw over every game camera
-  (Unity's Screen Space Overlay): with two active cameras of the same order
-  the other camera's clear can paint over the UI (seen while building
-  ui_demo with a duplicate camera).
+- ☑ A canvas without a camera set draws with the primary camera rendered
+  last (highest order); a tie of primary cameras is warned about. (A
+  separate overlay camera was left out: game code doing Single<&Camera>
+  would see it.)
 - ◐ M3 Physics: Joint3d (Fixed / Hinge / Slider / Ball / Spring, limits,
   motors, break force, on_joint_break, Scene view gizmos) and collision
   layers with the Layer Collision Matrix (Project Settings ▸ Physics,

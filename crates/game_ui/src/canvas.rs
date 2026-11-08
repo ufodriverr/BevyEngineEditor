@@ -26,7 +26,9 @@ pub enum CanvasScaleMode {
 #[type_path = "editor_game_ui"]
 #[require(Node, Transform, CanvasScale)]
 pub struct UiCanvas {
-    /// `Name` of the game camera to draw over. Empty = the primary one.
+    /// `Name` of the game camera to draw over (Unity's Screen Space -
+    /// Camera). Empty = on top of the game (Screen Space - Overlay): the
+    /// primary camera Bevy renders last, the one with the highest order.
     #[reflect(@editor_runtime::AssetField::Object)]
     pub camera: String,
     pub scale_mode: CanvasScaleMode,
@@ -78,7 +80,14 @@ impl UiCanvas {
 fn find_camera(wanted: &str, cams: &Query<(Entity, &GameCamera, Option<&Name>), With<Camera>>) -> Option<Entity> {
     let wanted = wanted.trim();
     if wanted.is_empty() {
-        cams.iter().find(|(_, c, _)| c.primary).or_else(|| cams.iter().next()).map(|(e, _, _)| e)
+        // Each game camera draws over the ones before it (none of them
+        // keeps what is under it), so the UI goes on the last: the
+        // highest order among the primary (rendering) cameras.
+        cams.iter()
+            .filter(|(_, c, _)| c.primary)
+            .max_by_key(|(_, c, _)| c.order)
+            .or_else(|| cams.iter().next())
+            .map(|(e, _, _)| e)
     } else {
         cams.iter().find(|(_, _, n)| n.is_some_and(|n| n.as_str() == wanted)).map(|(e, _, _)| e)
     }
@@ -95,6 +104,9 @@ pub(crate) fn sync_canvases(
     mut cameras_gone: RemovedComponents<Camera>,
 ) {
     let cameras_changed = !camera_changes.is_empty() | (cameras_gone.read().count() > 0);
+    if cameras_changed && !canvases.is_empty() {
+        warn_order_ties(&cams);
+    }
     for (e, canvas, mut node, target) in &mut canvases {
         if !(canvas.is_changed() || cameras_changed) {
             continue;
@@ -122,6 +134,21 @@ pub(crate) fn sync_canvases(
         if canvas.is_changed() {
             commands.entity(e).insert(GlobalZIndex(canvas.sort_order));
         }
+    }
+}
+
+/// Two primary cameras with the same (highest) order: Bevy may draw either
+/// one last, over the other and the UI. Said once per camera change.
+fn warn_order_ties(cams: &Query<(Entity, &GameCamera, Option<&Name>), With<Camera>>) {
+    let Some(top) = cams.iter().filter(|(_, c, _)| c.primary).map(|(_, c, _)| c.order).max() else { return };
+    let tied: Vec<&str> =
+        cams.iter().filter(|(_, c, _)| c.primary && c.order == top).map(|(_, _, n)| n.map_or("(unnamed)", |n| n.as_str())).collect();
+    if tied.len() > 1 {
+        warn!(
+            "Primary cameras {} share order {top}: either may draw last, over the other and the UI. Give them different \
+             orders (Unity's camera Depth) or leave one of them not primary.",
+            tied.join(", ")
+        );
     }
 }
 
