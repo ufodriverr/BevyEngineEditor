@@ -8,10 +8,12 @@ use crate::canvas::UiCanvas;
 use crate::controls::{UiButton, UiSlider, UiToggle};
 use crate::graphic::{UiImage, UiText};
 use crate::input::UiInputField;
+use crate::layout::{LayoutKind, UiLayoutGroup, UiPadding};
+use crate::scroll::UiScrollView;
 use crate::rect::{RectTransform, UiAlignment};
 
 pub(crate) fn build(app: &mut App) {
-    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 8] = [
+    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 9] = [
         ("Canvas", "ui_canvas", |w, _| spawn_canvas(w)),
         ("Panel", "ui_panel", panel),
         ("Image", "ui_image", image),
@@ -20,6 +22,7 @@ pub(crate) fn build(app: &mut App) {
         ("Toggle", "ui_toggle", toggle),
         ("Slider", "ui_slider", slider),
         ("Input Field", "ui_input_field", input_field),
+        ("Scroll View", "ui_scroll_view", scroll_view),
     ];
     for (label, kind, spawn) in items {
         app.add_create_menu_item(CreateMenuItem { menu: "UI", label, kind, spawn });
@@ -180,6 +183,37 @@ fn input_field(world: &mut World, context: Option<Entity>) -> Entity {
         Some(parent),
         (RectTransform::at(Vec2::splat(0.5), Vec2::new(480.0, 72.0)), UiImage::default(), UiInputField::default()),
     )
+}
+
+fn scroll_view(world: &mut World, context: Option<Entity>) -> Entity {
+    let parent = ui_parent(world, context);
+    let root = object(
+        world,
+        "Scroll View",
+        Some(parent),
+        (
+            RectTransform::at(Vec2::splat(0.5), Vec2::new(600.0, 400.0)),
+            UiImage { color: Color::srgba(1.0, 1.0, 1.0, 0.39), ..default() },
+            UiScrollView::default(),
+        ),
+    );
+    // What scrolls: a column that grows with its children (add yours here).
+    object(
+        world,
+        "Content",
+        Some(root),
+        (
+            RectTransform { size_delta: Vec2::new(0.0, 400.0), ..default() },
+            UiLayoutGroup {
+                kind: LayoutKind::Vertical,
+                padding: UiPadding { left: 12.0, right: 12.0, top: 12.0, bottom: 12.0 },
+                spacing: Vec2::splat(12.0),
+                child_force_expand: BVec2::new(true, false),
+                ..default()
+            },
+        ),
+    );
+    root
 }
 
 #[cfg(test)]

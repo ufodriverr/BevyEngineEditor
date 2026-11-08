@@ -19,6 +19,7 @@
 //! - [`controls`]: buttons, toggles, sliders on `bevy_ui_widgets`; while
 //!   playing they send [`UiEvent`]s.
 //! - [`input`]: input fields on Bevy's `EditableText`.
+//! - [`scroll`]: scroll views (wheel and drag).
 //! - [`events`]: their `on_click` / `on_value_changed` lists (Unity's
 //!   UnityEvent): call a script function, show / hide, load a scene.
 //!
@@ -35,6 +36,7 @@ pub mod graphic;
 pub mod input;
 pub mod layout;
 pub mod rect;
+pub mod scroll;
 mod sync;
 mod templates;
 
@@ -50,6 +52,7 @@ pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
 pub use input::{InputContentType, UiInputField};
 pub use layout::{LayoutKind, UiLayoutGroup, UiPadding};
 pub use rect::{RectTransform, UiAlignment};
+pub use scroll::UiScrollView;
 
 /// Where the UI systems run in `PostUpdate`.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,6 +80,7 @@ impl Plugin for GameUiPlugin {
             .register_scene_component::<UiToggle>(CATEGORY)
             .register_scene_component::<UiSlider>(CATEGORY)
             .register_scene_component::<UiInputField>(CATEGORY)
+            .register_scene_component::<UiScrollView>(CATEGORY)
             .register_scene_component::<UiLayoutGroup>(CATEGORY)
             .register_type::<CanvasScale>()
             .register_type::<UiAction>()
@@ -88,6 +92,7 @@ impl Plugin for GameUiPlugin {
         graphic::build(app);
         controls::build(app);
         input::build(app);
+        scroll::build(app);
         templates::build(app);
         app.configure_sets(
             PostUpdate,
