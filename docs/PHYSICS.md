@@ -43,6 +43,7 @@ shapes are combined, like Unity compound colliders).
 | `friction` | 0 = ice, 0.5 default, 1+ = rubber |
 | `restitution` | Bounciness, 0 – 1 |
 | `layer` | Its collision layer by name (a list of the project's layers in the Inspector); default `"Default"` |
+| `material` | A physics material file (`*.physics.ron`); when set it replaces `friction` and `restitution` |
 
 `Auto` picks the shape from the entity's `MeshPrimitive`: Cube → box, Sphere →
 sphere, Plane → 0.1-thick box whose top is the plane, Cylinder, Capsule and Cone
@@ -107,6 +108,31 @@ the component changes; a world anchor is a static body at that point. Stop
 removes them (`runtime::play::StopCleanup`). The Scene view draws joints with
 the collider wireframes, in front of meshes: the anchor, the axis (a ring
 around a hinge's) and a line to the connected body.
+
+## Physics materials (Unity's Physic Material)
+
+A `*.physics.ron` file (Assets ▸ Create ▸ Physics Material) holds how a
+collider slides and bounces, shared by every `Collider3d` that names it in
+`material` (drop the file on an object, or pick it in the field):
+
+```ron
+(
+    dynamic_friction: 0.6,   // while sliding: 0 = ice, 1 = rubber
+    static_friction: 0.6,    // holding a resting object in place
+    bounciness: 0.0,         // 0 = no bounce, 1 = keeps all its speed
+    friction_combine: Average,  // Average | Minimum | Multiply | Maximum
+    bounce_combine: Average,
+)
+```
+
+Missing fields take Unity's defaults (above). The combine modes say how two
+touching colliders' values mix; when they differ, Maximum wins over
+Multiply, Minimum and Average, as in Unity. The file is a Bevy asset
+(`editor_runtime::physics_material`), turned into avian's `Friction` and
+`Restitution` by the physics crate when a collider is built or changes, and
+for every user when the file loads or changes, so editing it (the
+Inspector writes the file) updates every collider using it, also while
+playing.
 
 ## Collision layers (Unity's Layers + Layer Collision Matrix)
 

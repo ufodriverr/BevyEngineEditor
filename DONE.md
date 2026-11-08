@@ -642,6 +642,13 @@ tests (`cargo test --workspace`) and the API smoke test
     it (Up / Down / Make First / remove, Add Open Scene), Build / Build and
     Run; scripts' load_scene(index), scene_count(), scene_index();
     "Set as Startup Scene" keeps the old one in the build. Checked live.
+  - Physics materials like Unity's Physic Material: *.physics.ron assets
+    (dynamic / static friction, bounciness, friction / bounce combine),
+    Collider3d.material (a Physics Material field), Assets ▸ Create, the
+    Inspector edits the file, dropping it on an object sets the collider;
+    applied on collider (re)build and on the file's asset events. Checked
+    live: a 0.95 / Maximum ball rebounded 3.5 m of a 4 m drop (a plain one
+    didn't), an edit while playing reached the collider in 0.37 s.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

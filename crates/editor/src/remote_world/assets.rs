@@ -8,6 +8,7 @@ pub fn asset_kind(path: &str) -> &'static str {
     match file_kind(path) {
         FileKind::Scene => "scene",
         FileKind::Material => "material",
+        FileKind::PhysicsMaterial => "physics_material",
         FileKind::Model => "model",
         FileKind::Image => "texture",
         FileKind::Audio => "audio",

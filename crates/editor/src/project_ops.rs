@@ -386,7 +386,8 @@ pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
     let onto_object = lower.ends_with(".rhai")
         || editor_shaders::is_shader_file(&lower)
         || is_image_path(&lower)
-        || material_asset::is_material_file(&lower);
+        || material_asset::is_material_file(&lower)
+        || editor_runtime::physics_material::is_physics_material_file(&lower);
     if onto_object {
         match crate::picking::pick_under_cursor(world) {
             Some(target) => drop_asset_on(world, target, rel),
@@ -609,6 +610,56 @@ pub fn attach_script_to_selection(world: &mut World, rel: &str) {
     attach_script(world, &sel, rel);
 }
 
+/// Write a physics material file `dir/<name>.physics.ron` with Unity's
+/// defaults (numbered if taken).
+pub fn new_physics_material_file(world: &mut World, dir: &Path, name: &str) -> Option<PathBuf> {
+    use editor_runtime::physics_material::{PHYSICS_MATERIAL_EXTENSION, PhysicsMaterial};
+    let stem: String = name
+        .trim()
+        .trim_end_matches(".ron")
+        .trim_end_matches(".physics")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let stem = if stem.is_empty() { "new_physics_material".to_string() } else { stem };
+    let mut path = dir.join(format!("{stem}.{PHYSICS_MATERIAL_EXTENSION}"));
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem}_{n}.{PHYSICS_MATERIAL_EXTENSION}"));
+        n += 1;
+    }
+    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, PhysicsMaterial::default().to_ron())) {
+        Ok(()) => {
+            set_status(world, format!("Created {}", path.display()));
+            Some(path)
+        }
+        Err(e) => {
+            set_status(world, format!("Could not create the physics material: {e}"));
+            None
+        }
+    }
+}
+
+/// Give `target`'s Collider3d the physics material `rel` (the physics crate
+/// owns the component: set through reflection, like editor.set_component).
+fn assign_physics_material(world: &mut World, target: Entity, rel: &str) {
+    let label = ops::entity_label(world, target);
+    let params = serde_json::json!({ "entity": target.to_bits(), "component": "Collider3d", "value": { "material": rel } });
+    let has_collider = crate::remote_world::resolve_component(world, "Collider3d")
+        .is_ok_and(|(t, _)| world.get_entity(target).is_ok_and(|er| er.contains_type_id(t)));
+    if !has_collider {
+        set_status(world, format!("{label} has no Collider3d: add one first (Add Component > Physics)"));
+        return;
+    }
+    match crate::remote_world::m_set_component(world, Some(params)) {
+        Ok(_) => {
+            crate::history::commit(world, "Set Physics Material");
+            set_status(world, format!("{label} uses {rel}"));
+        }
+        Err(e) => set_status(world, format!("Could not set the physics material: {e}")),
+    }
+}
+
 fn is_image_path(lower: &str) -> bool {
     lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")
 }
@@ -621,6 +672,8 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
     let label = ops::entity_label(world, target);
     if material_asset::is_material_file(&lower) {
         crate::material_ops::assign_material(world, &[target], rel);
+    } else if editor_runtime::physics_material::is_physics_material_file(&lower) {
+        assign_physics_material(world, target, rel);
     } else if lower.ends_with(".rhai") {
         attach_script(world, &[target], rel);
     } else if editor_shaders::is_shader_file(&lower) && is_post_process_file(world, rel) {

@@ -50,9 +50,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
 - ◐ M3 Physics: Joint3d (Fixed / Hinge / Slider / Ball / Spring, limits,
   motors, break force, on_joint_break, Scene view gizmos) and collision
   layers with the Layer Collision Matrix (Project Settings ▸ Physics,
-  raycast_layers) done; to do: physics materials as assets, a physics
-  debugger (contacts, sleeping, forces), layers for the character's own
-  casts and for script overlap queries.
+  raycast_layers) and physics materials as assets (*.physics.ron, combine
+  modes, hot reload) done; to do: a physics debugger (contacts, sleeping,
+  forces), layers for the character's own casts and for script overlap
+  queries.
 - ☑ Tags (Unity's Tags & Layers ▸ Tags): project list, the Inspector's
   Tag row, find_with_tag / this.tag, editor.find {tag}.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
@@ -89,7 +90,7 @@ scripts, 2D physics on sprites, gravity / timestep in Project Settings.
 - ✅ Joints (avian3d): fixed, hinge (limits, motor), slider, ball, spring;
   break force; Scene view gizmos.
 - ✅ Layers and the Layer Collision Matrix (Project Settings ▸ Physics), Tags.
-- ☐ Physics materials as assets (friction, bounciness, combine modes).
+- ✅ Physics materials as assets (friction, bounciness, combine modes).
 - ☐ Forces / impulses in the Inspector while playing, a physics debugger
   (contacts, sleeping bodies).
 

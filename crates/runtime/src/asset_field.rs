@@ -39,6 +39,8 @@ pub enum AssetField {
     Object,
     /// A collision layer's name (Project Settings ▸ Physics ▸ Layers).
     Layer,
+    /// A physics material file (`*.physics.ron`).
+    PhysicsMaterial,
 }
 
 /// What a file in the assets folder is, by its name.
@@ -46,6 +48,7 @@ pub enum AssetField {
 pub enum FileKind {
     Scene,
     Material,
+    PhysicsMaterial,
     Model,
     Image,
     Audio,
@@ -67,6 +70,9 @@ pub fn file_kind(path: &str) -> FileKind {
     }
     if lower.ends_with(".material.ron") {
         return FileKind::Material;
+    }
+    if lower.ends_with(".physics.ron") {
+        return FileKind::PhysicsMaterial;
     }
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     match ext {
@@ -99,6 +105,7 @@ impl AssetField {
             AssetField::Font => "Font",
             AssetField::Object => "Object",
             AssetField::Layer => "Layer",
+            AssetField::PhysicsMaterial => "Physics Material",
         }
     }
 
@@ -115,6 +122,7 @@ impl AssetField {
             AssetField::Font => "🗛",
             AssetField::Object => "🧊",
             AssetField::Layer => "🗂",
+            AssetField::PhysicsMaterial => "◎",
         }
     }
 
@@ -132,6 +140,7 @@ impl AssetField {
             AssetField::Image => kind == FileKind::Image,
             AssetField::Audio => kind == FileKind::Audio,
             AssetField::Font => kind == FileKind::Font,
+            AssetField::PhysicsMaterial => kind == FileKind::PhysicsMaterial,
             AssetField::Object | AssetField::Layer => false,
         }
     }
