@@ -15,7 +15,8 @@ While the game is playing (▶ Play in the editor, or in a built game):
   slider (a number), input field (the text) or dropdown (the option's
   index) changes, `fn on_end_edit(text)`
   when its input field loses the focus (an On Click / On Value Changed list in the
-  Inspector can also call any function of a script by name), and
+  Inspector can also call any function of a script by name),
+* `fn on_joint_break(force)` when the object's `Joint3d` breaks, and
   functions named in `after(..)` / `every(..)` when they are due,
 * `this` is the entity the script is attached to.
 

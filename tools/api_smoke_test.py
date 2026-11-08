@@ -17,6 +17,7 @@ It never deletes files. Python standard library only.
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -987,6 +988,47 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
             os.remove(path)
     step("physics_replay", physics_replay)
+
+    # Joints: a 10 kg weight on a 1 N fixed joint to the world breaks it at
+    # once, and the object's script hears about it.
+    def joints():
+        rel = "scripts/_smoke_joint.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_joint.rhai")
+        with open(path, "w", newline="\n") as f:
+            f.write("fn on_joint_break(force) {\n    print(`joint broke ${force}`);\n}\n")
+        hinge = call("spawn", {"kind": "cube", "name": "SmokeHinge", "position": [46, 3, 0]})["id"]
+        weight = call("spawn", {"kind": "cube", "name": "SmokeWeight", "position": [50, 3, 0]})["id"]
+        try:
+            for e in (hinge, weight):
+                call("add_component", {"entity": e, "component": "Collider3d"})
+            call("add_component", {"entity": hinge, "component": "RigidBody3d", "value": {"initial_velocity": [0, 0, 3], "gravity_scale": 0.0}})
+            call("add_component", {"entity": hinge, "component": "Joint3d", "value": {"kind": "Hinge", "anchor": [-0.5, 0, 0], "axis": [0, 1, 0]}})
+            call("add_component", {"entity": weight, "component": "RigidBody3d", "value": {"mass": 10.0}})
+            call("add_component", {"entity": weight, "component": "Joint3d", "value": {"kind": "Fixed", "break_force": 1.0}})
+            call("add_component", {"entity": weight, "component": "Script", "value": {"path": rel}})
+            since = call("logs", {"limit": 1})["next_seq"]
+            call("play")
+            ok("joints", wait_for(lambda: call("info")["simulation"] == "Playing"), "playing")
+            ok("joints", wait_for(lambda: any("joint broke" in e["message"] for e in call("logs", {"since": since})["entries"]), 5),
+               "a weight breaks its weak joint (on_joint_break)")
+            t = entity("SmokeHinge")["transform"]
+            yaw = math.radians(t["rotation"][1])
+            edge = [t["position"][0] - 0.5 * math.cos(yaw), t["position"][2] + 0.5 * math.sin(yaw)]
+            ok("joints", abs(t["rotation"][1]) > 5 and abs(edge[0] - 45.5) < 0.05 and abs(edge[1]) < 0.05,
+               f"the hinge turns ({t['rotation'][1]:.1f} deg) around its edge {edge}")
+            call("stop")
+            ok("joints", wait_for(lambda: call("info")["simulation"] == "Editing"), "stopped")
+            ok("joints", close(entity("SmokeHinge")["transform"]["position"], [46, 3, 0]), "Stop puts the hinge back")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            for e in (hinge, weight):
+                try:
+                    call("delete", {"entity": e})
+                except Exception:
+                    pass
+            os.remove(path)
+    step("joints", joints)
 
     def scene_switch():
         target_rel = "scenes/_smoke/switch_target.scn.ron"

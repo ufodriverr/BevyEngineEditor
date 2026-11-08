@@ -106,6 +106,7 @@ const CALLBACKS: &[(&str, &str)] = &[
     ("on_click", "fn on_click() — this object's UI button was clicked"),
     ("on_value_changed", "fn on_value_changed(value) — this object's UI toggle (true / false), slider (number), input field (text) or dropdown (the option's index) changed"),
     ("on_end_edit", "fn on_end_edit(text) — this object's UI input field lost the focus"),
+    ("on_joint_break", "fn on_joint_break(force) — this object's Joint3d broke (its force passed break_force)"),
 ];
 
 impl Source {
