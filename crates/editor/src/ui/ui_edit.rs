@@ -1,8 +1,10 @@
 //! Editing UI objects in the Game view while editing (Unity's Rect tool on
 //! a canvas): a click selects the topmost UI object under the pointer (Ctrl
 //! adds to the selection), dragging it moves it, the handles on the
-//! selected one's edges and corners resize it. Values are canvas pixels,
-//! rounded to whole pixels; one undo step per drag.
+//! selected one's edges and corners resize it. Moving edges and centres
+//! snap to the parent's and the siblings' edges and centres (guide lines
+//! show where; Alt turns it off). Values are canvas pixels, rounded to
+//! whole pixels; one undo step per drag.
 
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ComputedStackIndex, ComputedUiRenderTargetInfo, UiGlobalTransform};
@@ -21,6 +23,74 @@ pub struct UiDrag {
     start: RectTransform,
     /// Canvas pixels per egui point, per axis.
     per_point: Vec2,
+    /// The object on screen when the drag started.
+    start_rect: egui::Rect,
+    /// What it snaps to: the parent's and siblings' edges and centres, in
+    /// points (x lines, y lines).
+    snap_x: Vec<f32>,
+    snap_y: Vec<f32>,
+}
+
+/// Points within which an edge or centre snaps to a line.
+const SNAP: f32 = 6.0;
+
+fn lines(r: egui::Rect) -> ([f32; 3], [f32; 3]) {
+    ([r.left(), r.center().x, r.right()], [r.top(), r.center().y, r.bottom()])
+}
+
+/// `start` (on screen) after a drag of `delta` points.
+fn moved_rect(start: egui::Rect, grab: Grab, delta: egui::Vec2) -> egui::Rect {
+    match grab {
+        Grab::Move => start.translate(delta),
+        Grab::Handle(hx, hy) => {
+            let mut r = start;
+            match hx {
+                -1 => r.min.x += delta.x,
+                1 => r.max.x += delta.x,
+                _ => {}
+            }
+            match hy {
+                -1 => r.min.y += delta.y,
+                1 => r.max.y += delta.y,
+                _ => {}
+            }
+            r
+        }
+    }
+}
+
+/// The nearest line within [`SNAP`] of one of `moving`: (correction, line).
+fn nearest(moving: &[f32], targets: &[f32]) -> Option<(f32, f32)> {
+    moving
+        .iter()
+        .flat_map(|m| targets.iter().map(move |t| (t - m, *t)))
+        .filter(|(d, _)| d.abs() <= SNAP)
+        .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+}
+
+/// The drag's delta pulled onto the nearest snap lines, and the lines it
+/// snapped to (x, y).
+fn snapped(d: &UiDrag, delta: egui::Vec2) -> (egui::Vec2, Option<f32>, Option<f32>) {
+    let r = moved_rect(d.start_rect, d.grab, delta);
+    let ([l, cx, rt], [t, cy, b]) = lines(r);
+    let (xs, ys): (Vec<f32>, Vec<f32>) = match d.grab {
+        Grab::Move => (vec![l, cx, rt], vec![t, cy, b]),
+        Grab::Handle(hx, hy) => (
+            match hx {
+                -1 => vec![l],
+                1 => vec![rt],
+                _ => vec![],
+            },
+            match hy {
+                -1 => vec![t],
+                1 => vec![b],
+                _ => vec![],
+            },
+        ),
+    };
+    let x = nearest(&xs, &d.snap_x);
+    let y = nearest(&ys, &d.snap_y);
+    (delta + egui::vec2(x.map_or(0.0, |s| s.0), y.map_or(0.0, |s| s.0)), x.map(|s| s.1), y.map(|s| s.1))
 }
 
 /// What a drag changes. A handle is (-1 left, 0, 1 right) × (-1 top, 0,
@@ -101,23 +171,28 @@ fn handles(rect: egui::Rect) -> impl Iterator<Item = ((i8, i8), egui::Rect)> {
     })
 }
 
+/// Whole pixels (and 0 rather than -0, which the Inspector would show).
+fn whole(v: f32) -> f32 {
+    v.round() + 0.0
+}
+
 /// `start` moved or resized by a drag of `delta` points.
 fn dragged(start: &RectTransform, grab: Grab, delta: egui::Vec2, per_point: Vec2) -> RectTransform {
     // Canvas pixels, y up.
     let d = Vec2::new(delta.x * per_point.x, -delta.y * per_point.y);
     let mut r = start.clone();
     match grab {
-        Grab::Move => r.anchored_position = (start.anchored_position + d).round(),
+        Grab::Move => r.anchored_position = (start.anchored_position + d).map(whole),
         Grab::Handle(hx, hy) => {
             let (mut min, mut max) = (start.offset_min(), start.offset_max());
             match hx {
-                -1 => min.x = (min.x + d.x).round(),
-                1 => max.x = (max.x + d.x).round(),
+                -1 => min.x = whole(min.x + d.x),
+                1 => max.x = whole(max.x + d.x),
                 _ => {}
             }
             match hy {
-                -1 => max.y = (max.y + d.y).round(),
-                1 => min.y = (min.y + d.y).round(),
+                -1 => max.y = whole(max.y + d.y),
+                1 => min.y = whole(min.y + d.y),
                 _ => {}
             }
             r.set_offsets(min, max);
@@ -169,16 +244,29 @@ pub(super) fn game_view_ui_edit(ui: &mut egui::Ui, world: &mut World, game: egui
         // (a button's text) lies on top of it, as in Unity.
         let selected_under = selected.iter().filter(|o| o.rect.contains(pos)).max_by_key(|o| o.stack).copied();
         let grabbed = match (handle_at(pos), primary) {
-            (Some((hx, hy)), Some(p)) => Some((p.entity, Grab::Handle(hx, hy), p.per_point)),
-            _ => selected_under.or_else(|| topmost(pos)).map(|o| (o.entity, Grab::Move, o.per_point)),
+            (Some((hx, hy)), Some(p)) => Some((p, Grab::Handle(hx, hy))),
+            _ => selected_under.or_else(|| topmost(pos)).map(|o| (o, Grab::Move)),
         };
-        if let Some((entity, grab, per_point)) = grabbed
-            && let Some(start) = world.get::<RectTransform>(entity).cloned()
+        if let Some((o, grab)) = grabbed
+            && let Some(start) = world.get::<RectTransform>(o.entity).cloned()
         {
-            if !selection.contains(&entity) {
-                world.resource_mut::<Selection>().set(entity);
+            if !selection.contains(&o.entity) {
+                world.resource_mut::<Selection>().set(o.entity);
             }
-            *drag = Some(UiDrag { entity, grab, start, per_point });
+            // Snap lines: the parent (the canvas fills the picture) and the
+            // siblings.
+            let parent = world.get::<ChildOf>(o.entity).map(|c| c.parent());
+            let parent_rect = objects.iter().find(|s| Some(s.entity) == parent).map_or(game, |s| s.rect);
+            let siblings = objects
+                .iter()
+                .filter(|s| s.entity != o.entity && world.get::<ChildOf>(s.entity).map(|c| c.parent()) == parent);
+            let (mut snap_x, mut snap_y) = (Vec::new(), Vec::new());
+            for r in std::iter::once(parent_rect).chain(siblings.map(|s| s.rect)) {
+                let (xs, ys) = lines(r);
+                snap_x.extend(xs);
+                snap_y.extend(ys);
+            }
+            *drag = Some(UiDrag { entity: o.entity, grab, start, per_point: o.per_point, start_rect: o.rect, snap_x, snap_y });
         }
     }
     if let Some(d) = drag.as_ref() {
@@ -186,11 +274,20 @@ pub(super) fn game_view_ui_edit(ui: &mut egui::Ui, world: &mut World, game: egui
         // Only while the button is down: on the release frame egui no longer
         // knows where the press started.
         if resp.dragged() {
-            let new = dragged(&d.start, d.grab, total_delta(ui, &resp), d.per_point);
+            let raw = total_delta(ui, &resp);
+            let (delta, guide_x, guide_y) = if ui.input(|i| i.modifiers.alt) { (raw, None, None) } else { snapped(d, raw) };
+            let new = dragged(&d.start, d.grab, delta, d.per_point);
             if let Some(mut r) = world.get_mut::<RectTransform>(d.entity)
                 && *r != new
             {
                 *r = new;
+            }
+            let guide = egui::Stroke::new(1.0f32, egui::Color32::from_rgb(255, 90, 200));
+            if let Some(x) = guide_x {
+                ui.painter().vline(x, game.y_range(), guide);
+            }
+            if let Some(y) = guide_y {
+                ui.painter().hline(game.x_range(), y, guide);
             }
         }
         if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
@@ -237,6 +334,25 @@ fn total_delta(ui: &egui::Ui, resp: &egui::Response) -> egui::Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moves_snap_to_the_nearest_line_within_reach() {
+        let d = UiDrag {
+            entity: Entity::PLACEHOLDER,
+            grab: Grab::Move,
+            start: RectTransform::default(),
+            per_point: Vec2::ONE,
+            start_rect: egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(50.0, 20.0)),
+            snap_x: vec![0.0, 200.0, 400.0],
+            snap_y: vec![0.0, 150.0, 300.0],
+        };
+        // Centre x 125 + 73 = 198: snaps 2 points to 200; y 110 + 4 = 114: nothing within reach.
+        let (delta, x, y) = snapped(&d, egui::vec2(73.0, 4.0));
+        assert_eq!((delta, x, y), (egui::vec2(75.0, 4.0), Some(200.0), None));
+        // A resize snaps only the grabbed edge: right 150 + 247 = 397 -> 400.
+        let r = UiDrag { grab: Grab::Handle(1, 0), ..d };
+        assert_eq!(snapped(&r, egui::vec2(247.0, 0.0)).0, egui::vec2(250.0, 0.0));
+    }
 
     #[test]
     fn handles_move_the_dragged_edge_only() {

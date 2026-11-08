@@ -359,7 +359,9 @@ click selects the topmost UI object under the pointer (Ctrl adds to the
 selection, a click on nothing clears it), dragging moves it (a selected
 object under the pointer is dragged even when a child such as a button's
 text lies on top), and the eight handles of the selected one resize it.
-Values are whole canvas pixels; one undo step per drag.
+Moving edges and centres snap to the parent's and siblings' edges and
+centres within 6 points (a pink guide line shows the line; hold Alt to
+place freely). Values are whole canvas pixels; one undo step per drag.
 
 | Component | Unity | What it does |
 |---|---|---|

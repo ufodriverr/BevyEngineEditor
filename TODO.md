@@ -37,9 +37,9 @@ HUD components, games' own bevy_ui code runs and is clickable.
   canvas.
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
-- ◐ Editing UI in the Game view: select / move / resize with handles
-  (done, ui/ui_edit.rs); to do: snapping to the parent's edges and centre
-  and to siblings, rotating, a canvas outline.
+- ◐ Editing UI in the Game view: select / move / resize with handles and
+  snapping to the parent's and siblings' edges and centres (done,
+  ui/ui_edit.rs); to do: rotating, a canvas outline.
 - ◐ Events without code: On Click / On Value Changed lists (call a script
   function, show / hide, load a scene) and `on_click` / `on_value_changed`
   callbacks work; to do: Unity's compact one-line rows in the Inspector
