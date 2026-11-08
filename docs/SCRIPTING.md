@@ -219,6 +219,7 @@ spawned this frame gets its real id there too.
 | `load_scene(1)`, `scene_count()`, `scene_index()` | Scenes by their index in File ▸ Build Settings (Unity's build index): 0 is the startup scene, then the Scenes In Build list; `scene_index()` is -1 for a scene not listed. A wrong index is an error naming the list |
 | `load_scene("scenes/level2.scn.ron")`, `reload_scene()`, `current_scene()` | Switch scenes like Unity's `SceneManager.LoadScene`: the new scene replaces the current one at the start of the next frame (once its file is loaded). `reload_scene()` starts the current scene over; in the editor that is the scene as it was when you pressed Play, unsaved edits included. Stop returns to the scene you were editing; `editor.info` shows `running_scene` while playing |
 | `quit()` | Quit the game at the end of the frame (Unity's `Application.Quit`). In the editor it stops Play instead, as any game quitting does |
+| `terrain_height(x, z)`, `terrain_height(pos)`, `terrain_normal(x, z)` | The ground under a point (Unity's `Terrain.SampleHeight`, but in world units): the world height of the terrain surface (the highest terrain where several overlap) and its normal, or `()` where there is no terrain. Keep something on the ground: `let p = this.position; this.position = vec3(p.x, terrain_height(p.x, p.z), p.z);`. See [TERRAIN.md](TERRAIN.md) |
 | `destroy(entity)` | |
 | `random()`, `random_range(a, b)` | |
 | `lerp(a, b, t)`, `clamp(v, lo, hi)`, `min`, `max`, `deg(rad)`, `rad(deg)`, `sin`, `cos`, `abs`, `sqrt`… | Math (Rhai's own functions, including string / array / map methods, are in `editor.script_api` and the Code tab's completion with a "Rhai:" doc) |
@@ -255,6 +256,100 @@ fn update(dt) {
 
 That is `scripts/character_animator.rhai` in the sample project; the
 controller is [COMPONENTS.md](COMPONENTS.md#animator--editor_gameplayanimatoranimator).
+
+## Splines
+
+Scripts read any object's `Spline` and drive its `SplineAnimate` (Unity's
+`SplineContainer.EvaluatePosition` / `EvaluateTangent` / `CalculateLength`,
+`SplineUtility.GetNearestPoint`, `SplineAnimate.Play` / `Pause` /
+`NormalizedTime`). Each call works on the script's own object, as a method on
+another one (`find("Road").spline_point(0.5)`) or as a function taking it
+(`spline_point(road, 0.5)`). `t` is the fraction of the length: 0 = the start,
+1 = the end. Results are in world space. See [SPLINES.md](SPLINES.md).
+
+| Function | |
+|----------|--|
+| `spline_point(t)` | The point at `t` |
+| `spline_tangent(t)` | The unit direction of travel at `t` |
+| `spline_length()` | The length in world units |
+| `spline_nearest(p)` | The nearest point to `p`: a map `#{ point, t, distance }` |
+| `spline_play()`, `spline_pause()`, `spline_restart()` | The object's SplineAnimate: resume, stop where it is, back to its start offset and play |
+| `spline_seek(t)` | Put the SplineAnimate at `t` along its path (it keeps playing or stays paused) |
+| `spline_progress()`, `spline_playing()` | Where the SplineAnimate is (0..1) and whether it moves |
+
+Play / pause / seek take effect the same frame (after the scripts ran).
+
+```rhai
+fn update(dt) {
+    let road = find("Road");
+    let near = road.spline_nearest(this.position);
+    if near.distance > 4.0 { print("off the road"); }
+    // A train stops at the halfway station.
+    let train = find("Train");
+    if train.spline_progress() > 0.5 && train.spline_playing() { train.spline_pause(); }
+## Navigation (NavMesh)
+
+An object with a `NavMeshAgent` walks along the baked NavMesh (see
+[NAVIGATION.md](NAVIGATION.md)); scripts tell it where to go and read how far
+it has left. The queries work from any script once a NavMesh is baked.
+
+| Function | |
+|----------|--|
+| `this.set_destination(v)` | Walk to `v` along the shortest path (Unity's `SetDestination`); also on another agent: `find("Guard").set_destination(p)`. An object without a `NavMeshAgent` is an error |
+| `this.nav_stop()`, `this.nav_resume()` | Brake and wait / walk on (Unity's `isStopped`) |
+| `this.remaining_distance` | Distance left along the path (0 without one) |
+| `this.has_path` | True while it has a path (walking it, or arrived at its end) |
+| `nav_path(from, to)` | The path's corners as an array of points from `from` to `to`, or `()` when `to` can't be reached |
+| `nav_nearest(p)`, `nav_nearest(p, max_distance)` | The nearest point on the NavMesh within 5 (or `max_distance`) units (Unity's `NavMesh.SamplePosition`), or `()` |
+
+`set_destination` takes effect the same frame (the agents move after the
+scripts ran); `has_path` and `remaining_distance` are as of the start of the
+frame.
+
+```rhai
+// A guard that walks between two waypoints.
+fn start() {
+    this.set_destination(find("PointA").position);
+}
+
+fn update(dt) {
+    if this.has_path && this.remaining_distance < 0.2 {
+        let a = find("PointA").position;
+        let next = if (this.position - a).length() < 1.0 { find("PointB").position } else { a };
+        this.set_destination(next);
+    }
+}
+```
+
+## IK (Animation Rigging)
+
+Scripts set an IK constraint's weight and target (Unity's
+`constraint.weight` and its source object). A constraint is named by the
+name of the object it is on ("LeftHand", when it sits on its own object under
+the model) or by its kind: `TwoBoneIK`, `ChainIK`, `LookAt`, `FootPlacement`.
+The constraints on the script's object and on every object below it are
+searched, so a script on the character's root reaches its model's rig. As a
+method it works on another object: `find("Robot").ik_weight("ChainIK", 1.0)`.
+
+| Function | |
+|----------|--|
+| `ik_weight("LookAt", 0.5)` | Blend a constraint: 0 = off (the animation untouched), 1 = full |
+| `ik_target("LeftHand", find("Cup"))` | Point a constraint at another object (its name is written into the component) |
+
+Calls take effect the same frame (the IK runs after the animation, in
+`PostUpdate`). A name no constraint has is a warning in the Console.
+
+```rhai
+fn update(dt) {
+    // Feet planted only while standing on something.
+    ik_weight("FootPlacement", if this.grounded { 1.0 } else { 0.0 });
+    // Look at the player when near.
+    let near = (find("Player").position - this.position).length() < 6.0;
+    ik_weight("LookAt", if near { 1.0 } else { 0.0 });
+}
+```
+
+The constraints themselves: [ANIMATION_RIGGING.md](ANIMATION_RIGGING.md).
 
 ## Physics
 

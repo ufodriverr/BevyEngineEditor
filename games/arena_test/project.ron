@@ -1,0 +1,185 @@
+(
+    name: "Arena Test",
+    startup_scene: "scenes/arena.scn.ron",
+    window_width: 1280,
+    window_height: 720,
+    transparent_window: false,
+    source_dirs: [],
+    vsync: true,
+    physics: (
+        gravity: (0.0, -9.81, 0.0),
+        layers: [
+            "Default",
+            "Ignore Raycast",
+            "Water",
+            "UI",
+        ],
+        ignored_pairs: [],
+    ),
+    time: (
+        fixed_timestep: 0.015625,
+        time_scale: 1.0,
+    ),
+    audio: (
+        volume: 1.0,
+    ),
+    input: (
+        actions: [
+            (
+                name: "Move",
+                kind: Vector2,
+                bindings: [
+                    Composite2d(
+                        up: KeyW,
+                        down: KeyS,
+                        left: KeyA,
+                        right: KeyD,
+                    ),
+                    Composite2d(
+                        up: ArrowUp,
+                        down: ArrowDown,
+                        left: ArrowLeft,
+                        right: ArrowRight,
+                    ),
+                    GamepadStick(Left),
+                ],
+            ),
+            (
+                name: "Look",
+                kind: Vector2,
+                bindings: [
+                    MouseDelta,
+                    GamepadStick(Right),
+                ],
+            ),
+            (
+                name: "Zoom",
+                kind: Vector2,
+                bindings: [
+                    MouseScroll,
+                ],
+            ),
+            (
+                name: "Fire",
+                kind: Button,
+                bindings: [
+                    MouseButton(Left),
+                    GamepadButton(RightTrigger2),
+                ],
+            ),
+            (
+                name: "Aim",
+                kind: Button,
+                bindings: [
+                    MouseButton(Right),
+                    GamepadButton(LeftTrigger2),
+                ],
+            ),
+            (
+                name: "Jump",
+                kind: Button,
+                bindings: [
+                    Key(Space),
+                    GamepadButton(South),
+                ],
+            ),
+            (
+                name: "Sprint",
+                kind: Button,
+                bindings: [
+                    Key(ShiftLeft),
+                    GamepadButton(LeftThumb),
+                ],
+            ),
+            (
+                name: "Reload",
+                kind: Button,
+                bindings: [
+                    Key(KeyR),
+                    GamepadButton(West),
+                ],
+            ),
+            (
+                name: "Weapon1",
+                kind: Button,
+                bindings: [
+                    Key(Digit1),
+                ],
+            ),
+            (
+                name: "Weapon2",
+                kind: Button,
+                bindings: [
+                    Key(Digit2),
+                ],
+            ),
+            (
+                name: "Weapon3",
+                kind: Button,
+                bindings: [
+                    Key(Digit3),
+                ],
+            ),
+            (
+                name: "Weapon4",
+                kind: Button,
+                bindings: [
+                    Key(Digit4),
+                ],
+            ),
+            (
+                name: "NextWeapon",
+                kind: Button,
+                bindings: [
+                    Key(KeyQ),
+                    GamepadButton(North),
+                ],
+            ),
+            (
+                name: "Navigate",
+                kind: Vector2,
+                bindings: [
+                    Composite2d(
+                        up: KeyW,
+                        down: KeyS,
+                        left: KeyA,
+                        right: KeyD,
+                    ),
+                    GamepadStick(Left),
+                    GamepadStick(DPad),
+                ],
+            ),
+            (
+                name: "Submit",
+                kind: Button,
+                bindings: [
+                    GamepadButton(South),
+                ],
+            ),
+            (
+                name: "Cancel",
+                kind: Button,
+                bindings: [
+                    Key(Escape),
+                    GamepadButton(East),
+                ],
+            ),
+        ],
+        dead_zone: 0.15,
+    ),
+    tags: [
+        "Untagged",
+        "Respawn",
+        "Finish",
+        "MainCamera",
+        "Player",
+        "GameController",
+    ],
+    quality: (
+        shadow_resolution: High,
+        shadow_distance: 150.0,
+        shadow_cascades: 4,
+        soft_shadows: true,
+    ),
+    build_scenes: [],
+)

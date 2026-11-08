@@ -21,7 +21,12 @@ fn read(world: &World, e: Entity) -> Option<EditShape> {
         .get::<Aabb>()
         .filter(|_| entity.contains::<SpriteRenderer>())
         .map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0));
-    let (desc, center) = describe(col, entity.get::<MeshPrimitive>(), sprite, entity.contains::<GltfModel>(), dynamic);
+    // A terrain's Auto collider is its heightfield, a model's and a ProBuilder
+    // mesh's come from their meshes: no dots.
+    let mesh_like = entity.contains::<GltfModel>()
+        || entity.contains::<editor_runtime::terrain::Terrain>()
+        || entity.contains::<editor_runtime::pro_mesh::ProMesh>();
+    let (desc, center) = describe(col, entity.get::<MeshPrimitive>(), sprite, mesh_like, dynamic);
     match desc {
         ShapeDesc::Box(size) => Some(EditShape::Box { center, size }),
         ShapeDesc::Sphere(radius) => Some(EditShape::Sphere { center, radius }),

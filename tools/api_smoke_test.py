@@ -1730,6 +1730,384 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("show_tab", {"tab": "scene"})
     step("model_sub_assets", session4)
 
+    # --- Level design: the Scatter brush (editor.scatter, scatter_erase, scatter_settings) ---
+    def scatter():
+        ground = group = None
+        before = None
+        try:
+            # A temporary ground far from the sample scene: a 20 x 20 m slab, top at y = 0.5.
+            ground = call("spawn", {"kind": "cube", "name": "SmokeScatterGround", "position": [300, 0, 300], "scale": [20, 1, 20]})["id"]
+            stroke = {"palette": [{"primitive": "sphere", "weight": 1}], "center": [300, 0.5, 300], "radius": 4,
+                      "count": 20, "min_spacing": 0.5, "scale": [0.5, 1.5], "seed": 7, "group": "SmokeScatter"}
+            # The ground's mesh and bounds appear a frame or two after the spawn: wait until a dry run lands.
+            dry = lambda: call("scatter", dict(stroke, dry_run=True))
+            ok("scatter", wait_for(lambda: dry()["count"] > 0, 5), "a dry run finds the ground")
+            a, b = dry(), dry()
+            ok("scatter", a["objects"] == b["objects"] and a["dry_run"] and all("id" not in o for o in a["objects"]),
+               "the same seed plans the same objects; a dry run spawns nothing")
+            r = call("scatter", stroke)
+            objs = r["objects"]
+            ok("scatter", r["count"] == 20 and len(objs) == 20, f"20 placed: count {r['count']}, rejected {r['rejected']}")
+            ok("scatter", [o["position"] for o in objs] == [o["position"] for o in a["objects"]], "the stroke placed what the dry run planned")
+            group = r["group"]["id"] if r["group"] else None
+            ok("scatter", r["group"] is not None and r["group"]["name"] == "SmokeScatter", f"under the group: {r['group']}")
+            for o in objs:
+                x, y, z = o["position"]
+                s = o["scale"]
+                # A unit sphere (radius 0.5) stands on the top face: its center is 0.5 * scale above it.
+                ok("scatter", 0.5 - 1e-3 <= s <= 1.5 + 1e-3, f"scale {s} in [0.5, 1.5]")
+                ok("scatter", abs(y - (0.5 + 0.5 * s)) < 2e-3, f"on the surface: y {y} for scale {s}")
+                ok("scatter", (x - 300) ** 2 + (z - 300) ** 2 <= 4.0 ** 2 + 1e-3, f"inside the disc: {o['position']}")
+            pts = [o["position"] for o in objs]
+            closest = min(((p[0] - q[0]) ** 2 + (p[2] - q[2]) ** 2) ** 0.5 for i, p in enumerate(pts) for q in pts[i + 1:])
+            ok("scatter", closest >= 0.5 - 1e-3, f"min spacing kept: closest pair {closest}")
+            info = entity(objs[0]["id"])
+            ok("scatter", comp(info, "ScatterInstance") is not None, "painted objects carry the ScatterInstance marker")
+            # A second stroke over the same spot at a low density adds nothing (the disc is already full).
+            r2 = call("scatter", dict({k: v for k, v in stroke.items() if k != "count"}, density=0.2, seed=8))
+            ok("scatter", r2["count"] == 0, f"a full area takes no more: {r2['count']}")
+
+            # The window's settings.
+            before = call("scatter_settings")["settings"]
+            r = call("scatter_settings", {"set": {"radius": 2.5, "palette": [{"primitive": "cube", "weight": 2}], "group": "none"}})
+            st = r["settings"]
+            ok("scatter_settings", st["radius"] == 2.5 and st["palette"] == [{"primitive": "cube", "weight": 2.0, "enabled": True}]
+               and st["group"] == "none", f"{st}")
+            ok("scatter_settings", "radius" in call_err("scatter_settings", {"set": {"radius": "big"}}), "a bad value is refused")
+
+            # Erase: only scattered objects; the ground stays.
+            r = call("scatter_erase", {"center": [300, 0.5, 300], "radius": 10, "group": group})
+            ok("scatter_erase", r["erased"] == 20, f"erased {r['erased']}")
+            ok("scatter_erase", entity(ground)["name"] == "SmokeScatterGround", "the hand-placed ground is not erased")
+            r = call("scatter_erase", {"center": [300, 0.5, 300], "radius": 10})
+            ok("scatter_erase", r["erased"] == 0, "nothing left")
+        finally:
+            if before is not None:
+                call("scatter_settings", {"set": {k: before[k] for k in ("radius", "palette", "group")}})
+            for e in (group, ground):
+                if e is not None:
+                    try:
+                        call("delete", {"entity": e})
+                    except RpcError:
+                        pass
+    step("scatter", scatter)
+    # --- Splines: create, add knots, set, sample; a mesh and copies along one; SplineAnimate ----
+    def splines():
+        made = []
+        try:
+            r = call("spline_create", {"points": [[60, 0, 0], [63, 0, 2], [66, 0, 0]], "name": "SmokeSpline"})
+            made.append(r["id"])
+            ok("spline_create", r["count"] == 3 and close(r["knots"][0]["position"], [60, 0, 0]) and r["length"] > 6, f"{r}")
+            ok("spline_create", close(entity(r["id"])["transform"]["position"], [60, 0, 0]), "the object sits at the first point")
+            pts = call("spline_sample", {"entity": r["id"], "count": 5})["points"]
+            ok("spline_sample", len(pts) == 5 and close(pts[0]["position"], [60, 0, 0]) and close(pts[-1]["position"], [66, 0, 0]), f"{pts}")
+            a = call("spline_add_knot", {"entity": r["id"], "position": [69, 0, -2]})
+            ok("spline_add_knot", a["index"] == 3 and a["count"] == 4 and close(a["knots"][3]["position"], [69, 0, -2]), f"{a}")
+            b = call("spline_add_knot", {"entity": r["id"], "position": [57, 0, 0], "index": 0})
+            ok("spline_add_knot", b["index"] == 0 and b["count"] == 5 and close(b["knots"][0]["position"], [57, 0, 0]), f"{b}")
+            s = call("spline_set", {"entity": r["id"], "knots": [[60, 0, 0], [70, 0, 0]], "mode": "linear"})
+            ok("spline_set", s["count"] == 2 and abs(s["length"] - 10) < 1e-2, f"{s}")
+            mid = call("spline_sample", {"entity": r["id"], "t": 0.5})["points"][0]
+            ok("spline_sample", close(mid["position"], [65, 0, 0]) and close(mid["tangent"], [1, 0, 0]), f"{mid}")
+            ok("spline_set", "tangent mode" in call_err("spline_set", {"entity": r["id"], "knots": [[0, 0, 0]], "mode": "wavy"}), "bad mode error")
+            # editor.spawn kind spline: the default curve.
+            two = call("spawn", {"kind": "spline", "name": "SmokeSpline2", "position": [60, 0, 6]})
+            made.append(two["id"])
+            ok("spawn", comp(entity(two["id"]), "Spline") is not None, "kind spline has a Spline")
+            # A road mesh along one, copies along the other (built from the components).
+            call("add_component", {"entity": r["id"], "component": "SplineExtrude", "value": {"shape": {"Road": {"width": 2.0, "thickness": 0.1}}}})
+            call("add_component", {"entity": two["id"], "component": "SplineInstantiate", "value": {"spacing": "Count", "count": 4}})
+            ok("spline_set", wait_for(lambda: comp(entity(r["id"]), "Mesh3d") is not None, 3), "SplineExtrude builds a mesh")
+            ok("spline_set", wait_for(lambda: comp(entity(two["id"]), "SplineCopies") is not None, 3), "SplineInstantiate makes its copies")
+            # SplineAnimate carries an object along the spline while playing.
+            rider = call("spawn", {"kind": "cube", "name": "SmokeRider", "position": [0, 5, 0]})["id"]
+            made.append(rider)
+            call("add_component", {"entity": rider, "component": "SplineAnimate", "value": {"spline": r["name"], "duration": 0.5, "loop_mode": "Once"}})
+            call("play")
+            ok("spline_sample", wait_for(lambda: call("info")["simulation"] == "Playing"), "playing")
+            ok("spline_sample", wait_for(lambda: close(entity(rider)["transform"]["position"], [70, 0, 0], 1e-2), 5),
+               f"SplineAnimate carries the rider to the end: {entity(rider)['transform']['position']}")
+            call("stop")
+            ok("spline_sample", wait_for(lambda: call("info")["simulation"] == "Editing"), "stopped")
+            ok("spline_sample", close(entity(rider)["transform"]["position"], [0, 5, 0]), "Stop puts the rider back")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            for e in made:
+                try:
+                    call("delete", {"entity": e})
+                except Exception:
+                    pass
+    step("spline_create", splines)
+    # --- Terrain: create, generate, brush, height, layers (temp data file in _smoke_terrain) --------
+    def terrain():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_terrain")
+        moved_to = None
+        tid = None
+        try:
+            r = call("terrain_create", {"name": "SmokeTerrain", "size": [64, 32], "max_height": 20, "resolution": 65,
+                                        "position": [0, 0, 0], "folder": "_smoke_terrain", "select": False})
+            tid = r["id"]
+            data_file = os.path.join(assets_dir, *r["data"].split("/"))
+            ok("terrain_create", r["data"] == "_smoke_terrain/SmokeTerrain.terrain" and r["resolution"] == 65
+               and os.path.isfile(data_file), f"{r}")
+            ok("terrain_create", os.path.getsize(data_file) == 16 + 65 * 65 * 6, f"file size {os.path.getsize(data_file)}")
+            ok("terrain_create", comp(entity(tid), "Terrain") is not None, "the object has its Terrain")
+            ok("terrain_create", "resolution" in call_err("terrain_create", {"resolution": 100, "folder": "_smoke_terrain"}), "bad resolution")
+
+            height = lambda x, z: call("terrain_height", {"x": x, "z": z, "entity": tid})["height"]
+            h = call("terrain_height", {"x": 32, "z": 16})
+            ok("terrain_height", abs(h["height"]) < 1e-3 and h["entity"]["id"] == tid and close(h["normal"], [0, 1, 0]), f"{h}")
+            ok("terrain_height", "no terrain" in call_err("terrain_height", {"x": -50, "z": 0}), "off the terrain")
+
+            # Generate: flat at 5 m, then hills; undo goes back to flat.
+            r = call("terrain_generate", {"entity": tid, "kind": "flat", "height": 5})
+            ok("terrain_generate", close(r["height_range"], [5, 5], 1e-2), f"{r}")
+            r = call("terrain_generate", {"entity": tid, "kind": "noise", "seed": 3, "height": 10, "scale": 20})
+            lo, hi = r["height_range"]
+            ok("terrain_generate", 0 <= lo < hi <= 10.01, f"{r}")
+            call("undo")
+            ok("terrain_generate", abs(height(10, 10) - 5) < 1e-2, f"undo restores the flat terrain: {height(10, 10)}")
+
+            # Brushes: each call is one stroke and one undo step.
+            r = call("terrain_brush", {"entity": tid, "tool": "raise", "points": [[32, 16]] * 3, "radius": 4, "strength": 2, "hardness": 1})
+            ok("terrain_brush", r["dabs"] == 3 and r["changed"] is not None and abs(height(32, 16) - 11) < 1e-2, f"{r} {height(32, 16)}")
+            call("terrain_brush", {"entity": tid, "tool": "set_height", "points": [[32, 16]], "radius": 6, "height": 5, "hardness": 1})
+            ok("terrain_brush", abs(height(32, 16) - 5) < 1e-2, f"set_height: {height(32, 16)}")
+            r = call("terrain_brush", {"entity": tid, "tool": "smooth", "points": [[32, 16]]})
+            ok("terrain_brush", r["dabs"] == 1, f"smooth: {r}")
+            call("terrain_brush", {"entity": tid, "tool": "lower", "points": [[10, 10]], "radius": 3, "strength": 1, "hardness": 1})
+            ok("terrain_brush", abs(height(10, 10) - 4) < 1e-2, f"lower: {height(10, 10)}")
+            call("undo")
+            ok("terrain_brush", abs(height(10, 10) - 5) < 1e-2, f"undo of a stroke: {height(10, 10)}")
+            ok("terrain_brush", "layer" in call_err("terrain_brush", {"entity": tid, "tool": "paint", "points": [[5, 5]]}), "paint needs a layer")
+
+            # Layers, then paint one.
+            ok("terrain_layers", call("terrain_layers", {"entity": tid})["layers"] == [], "a new terrain has none")
+            r = call("terrain_layers", {"entity": tid, "set": ["textures/checker.png",
+                                                              {"texture": "textures/checker.png", "tile_size": 4, "smoothness": 0.5}]})
+            ok("terrain_layers", len(r["layers"]) == 2 and r["layers"][1]["tile_size"] == [4, 4] and r["layers"][1]["smoothness"] == 0.5, f"{r}")
+            ok("terrain_layers", "at most" in call_err("terrain_layers", {"entity": tid, "set": ["textures/checker.png"] * 5}), "four layers at most")
+            with open(data_file, "rb") as f:
+                before = f.read()
+            r = call("terrain_brush", {"entity": tid, "tool": "paint", "layer": 1, "points": [[20, 10], [24, 10]], "radius": 3})
+            with open(data_file, "rb") as f:
+                after = f.read()
+            ok("terrain_brush", r["dabs"] == 2 and r["changed"] is not None and before != after, f"paint saved the file: {r}")
+        finally:
+            if tid is not None:
+                call("delete", {"entity": tid})
+            if os.path.isdir(d):
+                r = call("delete_asset", {"path": "_smoke_terrain"})
+                moved_to = r["moved_to"]
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+    step("terrain_create", terrain)
+    # --- ProBuilder modeling: shapes, element edits, raw data, ProBuilderize, export, the element tool ----
+    def promesh():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_pb")
+        made = []
+        moved_to = None
+        try:
+            r = call("promesh_create", {"shape": "cube", "params": {"size": 2}, "name": "SmokePB", "position": [30, 1, 30]})
+            made.append(r["id"])
+            ok("promesh_create", r["vertices"] == 8 and r["faces"] == 6 and r["closed"] and r["shape"] == "cube"
+               and close(r["params"]["size"], [2, 2, 2]), f"{r}")
+            for shape in ["plane", "cylinder", "cone", "sphere", "torus", "stairs", "curved_stairs", "arch", "pipe", "prism", "door"]:
+                s = call("promesh_create", {"shape": shape, "position": [30, 0, 40], "select": False})
+                made.append(s["id"])
+                ok("promesh_create", s["faces"] > 0 and (s["closed"] or shape == "plane"), f"{shape}: {s}")
+            ok("promesh_create", "unknown shape" in call_err("promesh_create", {"shape": "teapot"}), "bad shape error")
+            ok("promesh_create", "unknown parameter" in call_err("promesh_create", {"shape": "cube", "params": {"radius": 1}}), "bad parameter error")
+
+            info = call("promesh_info", {"entity": r["id"]})
+            ok("promesh_info", info["vertices"] == 8 and info["faces"] == 6 and info["closed"] and abs(info["volume"] - 8.0) < 1e-3
+               and info["shape"]["shape"] == "cube" and len(info["face_list"]) == 6, f"{ {k: info[k] for k in ('vertices', 'faces', 'closed', 'volume', 'shape')} }")
+            top = [f["index"] for f in info["face_list"] if f["normal"][1] > 0.99][0]
+
+            e = call("promesh_edit", {"entity": r["id"], "op": "extrude", "faces": [top], "amount": 1})
+            ok("promesh_edit", e["vertices"] == 12 and e["faces"] == 10 and e["closed"] and e["selected"]["faces"] == [top], f"{e}")
+            info = call("promesh_info", {"entity": r["id"]})
+            ok("promesh_edit", info["shape"] is None and abs(info["volume"] - 12.0) < 1e-3, f"the shape is baked, the box is taller: {info['volume']}")
+            e = call("promesh_edit", {"entity": r["id"], "op": "inset", "faces": [top], "amount": 0.25})
+            ok("promesh_edit", e["faces"] == 14 and e["closed"], f"inset: {e}")
+            e = call("promesh_edit", {"entity": r["id"], "op": "subdivide", "faces": [top]})
+            ok("promesh_edit", len(e["selected"]["faces"]) == 4 and e["closed"], f"subdivide: {e}")
+            ok("promesh_edit", "select faces" in call_err("promesh_edit", {"entity": r["id"], "op": "inset"}), "an op without faces says so")
+            call("undo")
+            ok("promesh_edit", call("promesh_info", {"entity": r["id"]})["faces"] == 14, "each edit is one undo step")
+
+            # Raw data: a tetrahedron, counter-clockwise from outside.
+            t = call("promesh_set", {"name": "SmokeTetra", "position": [34, 0, 30], "positions": [[0, 0, 0], [1, 0, 0], [0, 0, 1], [0, 1, 0]],
+                                     "faces": [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]]})
+            made.append(t["id"])
+            ok("promesh_set", t["vertices"] == 4 and t["faces"] == 4 and t["closed"], f"{t}")
+            ok("promesh_set", "position 9" in call_err("promesh_set", {"entity": t["id"], "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "faces": [[0, 1, 9]]}), "bad index error")
+            info = call("promesh_info", {"entity": t["id"], "positions": True})
+            ok("promesh_info", info["closed"] and len(info["positions"]) == 4 and abs(info["volume"] - 1 / 6) < 1e-3, f"{info['volume']}")
+
+            # ProBuilderize a primitive.
+            c = call("spawn", {"kind": "cube", "name": "SmokePBize", "position": [36, 0.5, 30]})
+            made.append(c["id"])
+            b = call("probuilderize", {"entity": c["id"]})
+            ok("probuilderize", b["vertices"] == 8 and b["faces"] == 6 and b["closed"], f"{b}")
+            ok("probuilderize", "already" in call_err("probuilderize", {"entity": c["id"]}), "a second time says so")
+            dd = call("promesh_edit", {"entity": c["id"], "op": "detach", "faces": [0]})
+            ok("promesh_edit", dd["faces"] == 5 and dd["new_object"]["faces"] == 1, f"detach: {dd}")
+            made.append(dd["new_object"]["id"])
+
+            # Export to GLB.
+            x = call("promesh_export", {"entity": r["id"], "path": "_smoke_pb/box.glb"})
+            ok("promesh_export", x["path"] == "_smoke_pb/box.glb" and x["bytes"] > 100 and os.path.isfile(os.path.join(d, "box.glb")), f"{x}")
+
+            # The Scene view's element tool: on, a face selected, its gizmo drawn.
+            call("show_tab", {"tab": "scene"})
+            call("focus", {"entity": r["id"]})
+            sel = call("promesh_selection", {"entity": r["id"], "faces": [top]})
+            ok("promesh_selection", sel["editing"]["id"] == r["id"] and sel["mode"] == "face" and sel["selected"]["faces"] == [top], f"{sel}")
+            ok("promesh_selection", wait_for(lambda: call("promesh_selection")["pivot_screen"] is not None, 5), "the gizmo sits at the selection")
+            ok("promesh_info", call("promesh_info", {"entity": r["id"], "face_list": False})["editing"] is True, "editing flag")
+            off = call("promesh_selection", {"edit": False})
+            ok("promesh_selection", off["editing"] is None, f"{off}")
+        finally:
+            call("promesh_selection", {"edit": False})
+            for e in made:
+                try:
+                    call("delete", {"entity": e})
+                except RpcError:
+                    pass
+            if os.path.isdir(d):
+                r = call("delete_asset", {"path": "_smoke_pb"})
+                moved_to = r["moved_to"]
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+    step("promesh_create", promesh)
+    # --- Mesh Boolean (ProBuilder's Boolean tool) ----------------------------
+    def mesh_boolean():
+        names = ["SmokeBoolA", "SmokeBoolB", "SmokeBoolC", "SmokeBoolD", "Boolean (Subtract)", "SmokeBoolUnion"]
+        try:
+            a = call("spawn", {"kind": "cube", "name": "SmokeBoolA", "position": [40, 0.5, 40]})["id"]
+            b = call("spawn", {"kind": "cube", "name": "SmokeBoolB", "position": [40.5, 1.0, 40.5]})["id"]
+            # A cube minus a cube over one corner: 3 whole faces, 3 L-shaped ones, 3 walls of the cut.
+            r = call("mesh_boolean", {"a": a, "b": b, "op": "subtract"})
+            ok("mesh_boolean", r["entity"]["name"] == "Boolean (Subtract)" and r["faces"] == 9 and r["originals"] == "hidden"
+               and r["a_faces"] >= 6 and r["b_faces"] >= 6, f"{r}")
+            res = r["entity"]["id"]
+            ok("mesh_boolean", [s["id"] for s in call("info")["selection"]] == [res], "the result is selected")
+            ok("mesh_boolean", comp(entity(res), "ProMesh") is not None, "the result has an editable mesh")
+            # One undo step takes it all back.
+            call("undo")
+            ok("mesh_boolean", find_one("Boolean (Subtract)") is None and find_one("SmokeBoolA") is not None, "undo removes the result")
+            # Errors: an unknown op, the same object twice.
+            ok("mesh_boolean", "unknown op" in call_err("mesh_boolean", {"a": "SmokeBoolA", "b": "SmokeBoolB", "op": "xor"}), "bad op error")
+            ok("mesh_boolean", "same object" in call_err("mesh_boolean", {"a": "SmokeBoolA", "b": "SmokeBoolA", "op": "union"}), "same object error")
+            # Union without keeping the originals: they are deleted.
+            call("spawn", {"kind": "cube", "name": "SmokeBoolC", "position": [44, 0.5, 40]})
+            call("spawn", {"kind": "cube", "name": "SmokeBoolD", "position": [44.5, 0.5, 40]})
+            # (A 1.5 x 1 x 1 box: 6 faces, or 10 when the cubes' UVs don't continue
+            # across the seam, which keeps the two halves of a side apart.)
+            r = call("mesh_boolean", {"a": "SmokeBoolC", "b": "SmokeBoolD", "op": "union", "keep_originals": False, "name": "SmokeBoolUnion"})
+            ok("mesh_boolean", r["entity"]["name"] == "SmokeBoolUnion" and r["faces"] in (6, 10) and r["originals"] == "deleted"
+               and find_one("SmokeBoolC") is None and find_one("SmokeBoolD") is None, f"{r}")
+        finally:
+            for name in names:
+                hit = find_one(name)
+                if hit:
+                    call("delete", {"entity": hit["id"]})
+    step("mesh_boolean", mesh_boolean)
+    # NavMesh: a temp floor and a wall under a surface that bakes its children;
+    # the path from one side of the wall to the other goes around it.
+    def navmesh():
+        rel_dir = "_smoke_nav"
+        d = os.path.join(assets_dir, rel_dir)
+        surface = None
+        try:
+            surface = call("spawn", {"kind": "navmesh_surface", "name": "SmokeNavSurface"})["id"]
+            call("set_component", {"entity": surface, "component": "NavMeshSurface",
+                                   "value": {"collect": "Children", "data": rel_dir + "/smoke.navmesh"}})
+            call("spawn", {"kind": "plane", "name": "SmokeNavFloor", "position": [300, 0, 300], "parent": surface})
+            call("spawn", {"kind": "cube", "name": "SmokeNavWall", "position": [300, 1, 300], "scale": [1, 2, 4], "parent": surface})
+            r = call("navmesh_bake", {"entity": surface})
+            b = r["baked"][0]
+            ok("navmesh_bake", b["file"] == rel_dir + "/smoke.navmesh" and b["polygons"] > 1 and b["objects"] == 2
+               and os.path.isfile(os.path.join(d, "smoke.navmesh")), f"{b}")
+            ok("navmesh_bake", "navmesh" in call_err("navmesh_bake", {"entity": "SmokeNavFloor"}).lower(), "not a surface")
+            r = call("navmesh_path", {"from": [296, 0, 300], "to": [304, 0, 300]})
+            far = max(abs(p[2] - 300) for p in r["path"]) if r["path"] else 0
+            ok("navmesh_path", r["found"] and r["corners"] >= 3 and far > 2.5 and r["length"] > 8.5, f"around the wall: {r}")
+            r = call("navmesh_path", {"from": [296, 0, 300], "to": [380, 0, 300]})
+            ok("navmesh_path", r["found"] is False and r["path"] == [], f"off the mesh: {r}")
+            info = call("navmesh_info", {"show": True, "point": [296, 0, 300]})
+            mine = [s for s in info["surfaces"] if s["entity"]["id"] == surface]
+            ok("navmesh_info", info["show"] is True and mine and mine[0]["loaded"] and mine[0]["polygons"] == b["polygons"]
+               and info["point"]["on_mesh"] is True, f"{info['show']} {mine} {info['point']}")
+            ok("navmesh_info", call("navmesh_info", {"show": False})["show"] is False, "Show NavMesh off again")
+        finally:
+            if surface is not None:
+                try:
+                    call("delete", {"entity": surface})
+                except Exception:
+                    pass
+            nav_file = os.path.join(d, "smoke.navmesh")
+            if os.path.isfile(nav_file):
+                os.remove(nav_file)
+            if os.path.isdir(d) and not os.listdir(d):
+                os.rmdir(d)
+    step("navmesh_bake", navmesh)
+    # --- Animation Rigging: a chain IK on the Fox's leg reaches a temp target ----------
+    def ik():
+        fox = None
+        target = None
+        try:
+            fox = call("spawn", {"kind": "model", "path": "models/Fox.glb", "name": "SmokeIkFox", "position": [60, 0, 60], "select": False})["id"]
+            # The model spawns its skeleton a few frames later: ik_add says 'still loading' until then.
+            end = time.time() + 20.0
+            while True:
+                try:
+                    r = call("ik_add", {"entity": fox, "kind": "chain", "tip": "b_LeftFoot02_018", "length": 3, "create_target": True})
+                    break
+                except RpcError as e:
+                    if "loading" not in str(e) or time.time() > end:
+                        raise
+                    time.sleep(0.25)
+            ok("ik_add", r["kind"] == "ChainIK" and r["problem"] is None and len(r["bones"]) == 4, f"{ {k: r.get(k) for k in ('kind', 'problem', 'bones')} }")
+            ok("ik_add", r["bones"][0]["path"].endswith("b_LeftLeg01_015") and r["bones"][-1]["path"].endswith("b_LeftFoot02_018"), f"{r['bones']}")
+            target = r["target"]["entity"]
+            ok("ik_add", target is not None and r["target"]["name"].startswith("IK Target"), f"{r['target']}")
+            ok("ik_add", "already has a ChainIK" in call_err("ik_add", {"entity": fox, "kind": "chain", "tip": "b_LeftFoot02_018"}), "a second chain without a name is refused")
+            ok("ik_add", "no bone" in call_err("ik_add", {"entity": fox, "kind": "two_bone", "tip": "NoSuchBone"}), "an unknown bone is an error")
+
+            # Move the target somewhere reachable: 80% of the way from the root to the tip, a bit sideways.
+            root = r["bones"][0]["position"]
+            tip = r["bones"][-1]["position"]
+            pts = [b["position"] for b in r["bones"]]
+            length = sum(sum((b[i] - a[i]) ** 2 for i in range(3)) ** 0.5 for a, b in zip(pts, pts[1:]))
+            goal = [root[i] + (tip[i] - root[i]) * 0.8 for i in range(3)]
+            goal[0] += length * 0.1
+            call("set_transform", {"entity": target, "position": goal})
+            tolerance = max(length * 0.01, 1e-3)
+
+            def reached():
+                info = call("ik_info", {"entity": fox})
+                c = [x for x in info["constraints"] if x["kind"] == "ChainIK"]
+                return c and c[0]["reach_error"] is not None and c[0]["reach_error"] <= tolerance and close(c[0]["target"]["position"], goal, tolerance)
+
+            ok("ik_info", wait_for(reached, 5), "the foot reaches the moved target")
+            c = [x for x in call("ik_info", {"entity": fox})["constraints"] if x["kind"] == "ChainIK"][0]
+            ok("ik_info", close(c["tip_position"], goal, tolerance) and c["model"] == fox, f"tip {c['tip_position']} goal {goal} error {c['reach_error']} (tolerance {tolerance})")
+            # The leg keeps its bone lengths.
+            pts2 = [b["position"] for b in c["bones"]]
+            length2 = sum(sum((b[i] - a[i]) ** 2 for i in range(3)) ** 0.5 for a, b in zip(pts2, pts2[1:]))
+            ok("ik_info", abs(length2 - length) <= tolerance, f"chain length {length} -> {length2}")
+        finally:
+            if target is not None:
+                call("delete", {"entity": target})
+            if fox is not None:
+                call("delete", {"entity": fox})
+    step("ik_add", ik)
+
     def build():
         if args.skip_build:
             print("  (editor.build skipped: --skip-build)")

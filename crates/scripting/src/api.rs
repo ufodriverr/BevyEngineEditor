@@ -61,6 +61,10 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("set_text", &["target", "text"]),
     ("set_bar", &["target", "value"]),
     ("load_scene", &["scene"]),
+    // Terrain
+    ("terrain_height", &["x", "z"]),
+    ("terrain_height", &["position"]),
+    ("terrain_normal", &["x", "z"]),
     // this.
     ("translate", &["offset"]),
     ("translate_local", &["offset"]),
@@ -231,6 +235,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("visible", "Shown or hidden; get / set."),
     ("tag", "The object's tag (Project Settings > Tags; Unity's GameObject.tag), \"Untagged\" without one; get / set, e.g. if other.tag == \"Player\" { .. }."),
     ("find_with_tag", "An array of the entities with this tag (Unity's FindGameObjectsWithTag), e.g. find_with_tag(\"Enemy\")."),
+    ("terrain_height", "The world height of the terrain surface under a point, terrain_height(x, z) or terrain_height(position) (its y is ignored); the highest terrain where several overlap, () where there is none (Unity's Terrain.SampleHeight, in world units). E.g. this.position = vec3(p.x, terrain_height(p.x, p.z), p.z)."),
+    ("terrain_normal", "The terrain's surface normal (unit vec3, world space) under a point, terrain_normal(x, z); () where there is no terrain."),
     ("name", "The entity's name."),
     ("id", "The entity's id (a number)."),
     ("exists", "False once the entity has been despawned."),
@@ -251,6 +257,23 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("has_component", "Whether the entity has the component."),
     ("has", "Whether a custom variable (this.anything = ...) has been set."),
 ];
+
+/// The terrain under world (x, z) while scripts run (None between runs, or off every terrain).
+fn terrain_sample(c: &Shared, x: f64, z: f64) -> Option<editor_runtime::terrain::TerrainSample> {
+    let g = lock(c);
+    let world = g.world?;
+    // SAFETY: see components::WorldPtr.
+    let world = unsafe { &*world.0 };
+    editor_runtime::terrain::sample_world(world, x as f32, z as f32)
+}
+
+/// `terrain_height(x, z)`: the surface's world height, or ().
+fn terrain_height_of(c: &Shared, x: f64, z: f64) -> Dynamic {
+    match terrain_sample(c, x, z) {
+        Some(s) => Dynamic::from(s.height as f64),
+        None => Dynamic::UNIT,
+    }
+}
 
 impl ScriptHost {
     /// An engine with every script function registered (they share `ctx`).
@@ -834,6 +857,18 @@ impl ScriptHost {
                 ids.sort();
                 ids.into_iter().map(|id| Dynamic::from(ScriptEntity { id })).collect()
             });
+            // Terrain: the ground under a point (editor_runtime::terrain).
+            let c2 = c.clone();
+            engine.register_fn("terrain_height", move |x: f64, z: f64| terrain_height_of(&c2, x, z));
+            let c2 = c.clone();
+            engine.register_fn("terrain_height", move |x: i64, z: i64| terrain_height_of(&c2, x as f64, z as f64));
+            let c2 = c.clone();
+            engine.register_fn("terrain_height", move |p: Vec3| terrain_height_of(&c2, p.x as f64, p.z as f64));
+            let c2 = c.clone();
+            engine.register_fn("terrain_normal", move |x: f64, z: f64| match terrain_sample(&c2, x, z) {
+                Some(s) => Dynamic::from(s.normal),
+                None => Dynamic::UNIT,
+            });
             let c2 = c.clone();
             let spawn = move |kind: &str, pos: Vec3| -> ScriptEntity {
                 let mut g = lock(&c2);
@@ -950,6 +985,9 @@ impl ScriptHost {
 
         player::register(&mut engine, ctx);
         animator::register(&mut engine, ctx);
+        spline::register(&mut engine, ctx);
+        nav::register(&mut engine, ctx);
+        crate::ik::register(&mut engine, ctx);
         #[cfg(feature = "physics")]
         physics::register(&mut engine, ctx);
 

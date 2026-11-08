@@ -47,6 +47,22 @@ tests (`cargo test --workspace`) and the API smoke test
   components on a model's parts survive Play / Stop and reload), no
   "Scene0" node. Fixed: a playing game's UI lost held clicks to the editor
   (egui's pointer capture), so the UI demo's controls didn't react.
+- Owner's final-test toolset, session 5 (eight parallel agents, merged and
+  tested live through the API): Terrain (TerrainData file, chunked mesh,
+  splat layers, heightfield collider, Raise / Lower / Set Height / Smooth /
+  Paint brushes, noise generator; TERRAIN.md); Splines (knots, SplineAnimate,
+  SplineInstantiate, SplineExtrude, Scene-view knot editing; SPLINES.md); the
+  Scatter brush (paint models / prefabs on surfaces with random scale and
+  rotation, Shift erases; LEVEL_DESIGN.md); ProBuilder-like modeling
+  (ProMesh shapes, vertex / edge / face editing, extrude, inset,
+  ProBuilderize, GLB export) and mesh booleans (union / subtract /
+  intersect; MODELING.md); NavMesh (NavMeshSurface bake over render meshes,
+  terrain and ProBuilder meshes, NavMeshAgent, path queries, script
+  functions; NAVIGATION.md); Animation Rigging IK (two-bone, FABRIK / CCD
+  chains with cone and hinge limits, look-at / multi-aim, foot placement on
+  the ground; ANIMATION_RIGGING.md); `games/arena_test`, a third-person
+  arena with the base mechanics of a shooter (own level, one bot) whose
+  GAPS.md ranks the tools still missing.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

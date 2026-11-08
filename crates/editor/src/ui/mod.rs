@@ -14,8 +14,10 @@ mod console;
 mod dialogs;
 mod highlight;
 mod hierarchy;
+pub(crate) mod ik_fields;
 pub mod inspector;
 pub mod layout;
+pub mod mesh_boolean;
 #[cfg(test)]
 mod glyph_check;
 pub mod object_field;
@@ -79,6 +81,7 @@ pub enum EditorTab {
     CodeMap,
     ProjectSettings,
     Animator,
+    ScatterBrush,
 }
 
 impl EditorTab {
@@ -97,6 +100,7 @@ impl EditorTab {
             EditorTab::CodeMap => "🗺 Code Map",
             EditorTab::ProjectSettings => "⚙ Project Settings",
             EditorTab::Animator => "🔗 Animator",
+            EditorTab::ScatterBrush => "🎨 Scatter Brush",
         }
     }
 
@@ -266,7 +270,7 @@ impl EditorUiState {
             // Scene view and the Input Debugger watches the Game view, which
             // have to stay visible), the rest in the focused group.
             let near = match tab {
-                EditorTab::ProjectSettings | EditorTab::PhysicsDebugger | EditorTab::InputDebugger => {
+                EditorTab::ProjectSettings | EditorTab::PhysicsDebugger | EditorTab::InputDebugger | EditorTab::ScatterBrush => {
                     self.dock.find_tab(&EditorTab::Inspector)
                 }
                 // Next to the Scene view, like Unity: the graph needs the
@@ -496,6 +500,7 @@ pub fn editor_ui_system(world: &mut World) {
         let t = std::time::Instant::now();
         quick_search::show(&ctx, world, &mut ui_state);
         object_field::picker_window(&ctx, world, &mut ui_state);
+        mesh_boolean::window(&ctx, world, &mut ui_state);
         clip_field::picker_window(&ctx, world);
         ui_state.tab_ms.push(("Quick search", ms_since(t)));
         let t = std::time::Instant::now();
@@ -569,6 +574,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
             EditorTab::ProjectSettings => project_settings_tab::project_settings_tab(ui, self.world, self.ui),
             EditorTab::Animator => animator_window::animator_tab(ui, self.world, self.ui),
+            EditorTab::ScatterBrush => scene_tools::scatter::window::scatter_tab(ui, self.world, self.ui),
         }
         // A press in this panel gives it the keys F2 acts on (Unity's focused window).
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.clip_rect()) {

@@ -39,6 +39,12 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
         if standalone {
             ui.menu_button("GameObject", |ui| {
                 create_menu(ui, s, None);
+                // One ProBuilder menu: shapes and editing, then the Boolean tool.
+                ui.menu_button("ProBuilder", |ui| {
+                    scene_tools::mesh_edit::probuilder_menu(ui, world, s);
+                    ui.separator();
+                    super::mesh_boolean::boolean_menu(ui, world, s);
+                });
                 ui.separator();
                 for cmd in [Cmd::AlignWithView, Cmd::MoveToView] {
                     menu_item(ui, world, s, cmd);
@@ -59,6 +65,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::Code,
                 EditorTab::CodeMap,
                 EditorTab::Animator,
+                EditorTab::ScatterBrush,
             ] {
                 // (The panel's own title and icon, not the command's.)
                 if ui.button(tab.title()).clicked() {
@@ -74,6 +81,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             ui.checkbox(&mut st.show_grid, "Show Grid");
             ui.checkbox(&mut st.show_helpers, "Show Helpers (lights, cameras, selection)");
             physics_colliders_checkbox(ui, world);
+            crate::navmesh_ops::ai_menu(ui, world);
         });
         ui.menu_button("Help", |ui| {
             if ui.button("Controls & Shortcuts").clicked() {
@@ -113,11 +121,16 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
             let kind = SpawnKind::from_name(name).unwrap();
             item(ui, s, name, kind);
         }
+        // A terrain and its new data file in assets/terrains/ (terrain_ops.rs).
+        if ui.button("Terrain").clicked() {
+            s.queue(move |w| crate::terrain_ops::create_from_menu(w, parent));
+        }
     });
     ui.menu_button("2D Object", |ui| {
         item(ui, s, "Sprite", SpawnKind::Sprite(String::new()));
         item(ui, s, "Camera 2D", SpawnKind::Camera2d);
     });
+    ui.menu_button("Spline", |ui| super::scene_tools::spline::create_menu(ui, s, parent));
     // Submenus the game's plugins add (UI…).
     let registered = s.create_items.clone();
     let mut menus: Vec<&'static str> = Vec::new();

@@ -5,7 +5,11 @@ it is, like Unity compiles a project's C# scripts into the editor. The project
 builds its own editor binary (the editor with the game's plugins built in) and
 its own player binary. `games/capture_kit` is a complete example: the
 open-source Capture Kit game, ported with three small changes (see its
-[PORTING.md](../games/capture_kit/PORTING.md)).
+[PORTING.md](../games/capture_kit/PORTING.md)). `games/arena_test` goes the other way: its
+level, fighters, camera and HUD are an editor scene of the engine's components
+(`CharacterController3d`, `ThirdPersonCamera`, `Collider3d`, `HudBar`…) plus the game's own
+reflected ones, and its Rust systems drive them (what that needed from the engine:
+[GAPS.md](../games/arena_test/GAPS.md)).
 
 ## Layout
 

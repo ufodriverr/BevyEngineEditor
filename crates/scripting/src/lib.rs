@@ -28,10 +28,13 @@ use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, 
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Scope};
 
 mod animator;
+mod ik;
 mod components;
+mod nav;
 mod debug;
 pub mod params;
 mod player;
+mod spline;
 mod watch;
 #[cfg(feature = "physics")]
 mod physics;
@@ -294,6 +297,12 @@ struct Ctx {
     player: player::PlayerCtx,
     /// The Animators' live values and the scripts' requests (`anim_set_float`, `anim_trigger`).
     anim: animator::AnimCtx,
+    /// The scripts' SplineAnimate requests (`spline_play`, `spline_seek`).
+    spline: spline::SplineCtx,
+    /// NavMesh agents and meshes, and the scripts' requests (`set_destination`).
+    nav: nav::NavCtx,
+    /// The scripts' requests to IK constraints (`ik_weight`, `ik_target`).
+    ik: ik::IkCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -483,7 +492,13 @@ impl ScriptHost {
         names.extend_from_slice(player::PARAM_NAMES);
         docs.extend_from_slice(player::DOCS);
         names.extend_from_slice(animator::PARAM_NAMES);
+        names.extend_from_slice(ik::PARAM_NAMES);
         docs.extend_from_slice(animator::DOCS);
+        names.extend_from_slice(spline::PARAM_NAMES);
+        docs.extend_from_slice(spline::DOCS);
+        names.extend_from_slice(nav::PARAM_NAMES);
+        docs.extend_from_slice(nav::DOCS);
+        docs.extend_from_slice(ik::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -808,6 +823,9 @@ mod api_tests {
         let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
         names.extend_from_slice(player::PARAM_NAMES);
         names.extend_from_slice(animator::PARAM_NAMES);
+        names.extend_from_slice(spline::PARAM_NAMES);
+        names.extend_from_slice(nav::PARAM_NAMES);
+        names.extend_from_slice(ik::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -827,6 +845,9 @@ mod api_tests {
         let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
         docs.extend_from_slice(player::DOCS);
         docs.extend_from_slice(animator::DOCS);
+        docs.extend_from_slice(spline::DOCS);
+        docs.extend_from_slice(nav::DOCS);
+        docs.extend_from_slice(ik::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

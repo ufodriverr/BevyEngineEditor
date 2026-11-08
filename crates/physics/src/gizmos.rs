@@ -62,6 +62,8 @@ pub fn draw_authoring_colliders(
             Option<&RigidBody3d>,
             Option<&Aabb>,
             Has<editor_runtime::SpriteRenderer>,
+            Has<editor_runtime::terrain::Terrain>,
+            Has<editor_runtime::pro_mesh::ProMesh>,
         ),
         Without<EditorOnly>,
     >,
@@ -72,7 +74,12 @@ pub fn draw_authoring_colliders(
     if !settings.show_colliders || *state.get() != SimulationState::Editing || !editor_camera_present(&cameras) {
         return;
     }
-    for (e, col, gt, prim, is_model, rb, aabb, is_sprite) in &q {
+    for (e, col, gt, prim, is_model, rb, aabb, is_sprite, is_terrain, pro) in &q {
+        // A terrain's Auto collider is its heightfield: the terrain itself shows it.
+        if is_terrain && col.shape == crate::ColliderShape::Auto {
+            continue;
+        }
+        let is_model = is_model || pro;
         let dynamic = rb.is_some_and(|r| r.kind == BodyKind::Dynamic);
         let kind = match rb.map(|r| r.kind) {
             Some(BodyKind::Dynamic) => DebugBodyKind::Dynamic,
@@ -209,9 +216,16 @@ pub(crate) fn pick_colliders(world: &mut World, ray: Ray3d) -> Option<(Entity, f
         Option<&RigidBody3d>,
         Option<&Aabb>,
         Has<editor_runtime::SpriteRenderer>,
+        Has<editor_runtime::terrain::Terrain>,
+        Has<editor_runtime::pro_mesh::ProMesh>,
     ), Without<EditorOnly>>();
     let mut best: Option<(Entity, f32)> = None;
-    for (e, col, gt, prim, is_model, rb, aabb, is_sprite) in q.iter(world) {
+    for (e, col, gt, prim, is_model, rb, aabb, is_sprite, is_terrain, pro) in q.iter(world) {
+        // A terrain is clicked on its own mesh.
+        if is_terrain && col.shape == crate::ColliderShape::Auto {
+            continue;
+        }
+        let is_model = is_model || pro;
         let dynamic = rb.is_some_and(|r| r.kind == BodyKind::Dynamic);
         let sprite = aabb.filter(|_| is_sprite).map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0));
         let (desc, center) = describe(col, prim, sprite, is_model, dynamic);

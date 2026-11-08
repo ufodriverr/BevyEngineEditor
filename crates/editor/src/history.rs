@@ -26,12 +26,23 @@ enum Step {
     /// An asset file edited from the editor (a material): its text before and
     /// after, relative to assets/. Undo writes `before`, redo `after`.
     File { label: String, rel: String, before: String, after: String },
+    /// Data kept outside the scene and its text files (a terrain's heights):
+    /// the step puts it back itself.
+    Action { label: String, action: Box<dyn UndoAction> },
+}
+
+/// An undo step that restores its own data (see [`push_action`]).
+pub trait UndoAction: Send + Sync + 'static {
+    /// Put the data back as it was before the edit.
+    fn undo(&self, world: &mut World) -> Result<(), String>;
+    /// Make the edit again.
+    fn redo(&self, world: &mut World) -> Result<(), String>;
 }
 
 impl Step {
     fn label(&self) -> &str {
         match self {
-            Step::Scene { label, .. } | Step::File { label, .. } => label,
+            Step::Scene { label, .. } | Step::File { label, .. } | Step::Action { label, .. } => label,
         }
     }
 }
@@ -94,7 +105,7 @@ impl History {
         // Newest first on each stack, so neighbours follow each other.
         let scenes = self.undo.iter().rev().chain(self.redo.iter().rev()).filter_map(|s| match s {
             Step::Scene { snapshot, .. } => Some(snapshot),
-            Step::File { .. } => None,
+            Step::File { .. } | Step::Action { .. } => None,
         });
         snap::held_bytes(scenes, &self.current)
     }
@@ -203,6 +214,15 @@ impl History {
 /// undo step, in order with the scene edits.
 pub fn push_file_step(world: &mut World, label: &str, rel: &str, before: String, after: String) {
     world.resource_mut::<History>().push(Step::File { label: label.to_string(), rel: rel.to_string(), before, after });
+}
+
+/// Record an edit of data outside the scene (a terrain stroke) as one undo
+/// step, after any scene edit still waiting for its commit.
+pub fn push_action(world: &mut World, label: &str, action: Box<dyn UndoAction>) {
+    if world.resource::<History>().pending.is_some() {
+        commit(world, "edit");
+    }
+    world.resource_mut::<History>().push(Step::Action { label: label.to_string(), action });
 }
 
 /// Write an asset file for undo / redo and show the change at once.
@@ -317,6 +337,12 @@ pub fn undo(world: &mut World) -> Result<String, String> {
             world.resource_mut::<History>().redo.push(Step::File { label, rel, before, after });
             return Ok(out);
         }
+        Step::Action { label, action } => {
+            let result = action.undo(world);
+            let out = label.clone();
+            world.resource_mut::<History>().redo.push(Step::Action { label, action });
+            return result.map(|_| out);
+        }
     };
     let current = world.resource::<History>().current.clone();
     let back_to_saved = world.resource::<History>().saved == snap;
@@ -347,6 +373,12 @@ pub fn redo(world: &mut World) -> Result<String, String> {
             let out = label.clone();
             world.resource_mut::<History>().undo.push(Step::File { label, rel, before, after });
             return Ok(out);
+        }
+        Step::Action { label, action } => {
+            let result = action.redo(world);
+            let out = label.clone();
+            world.resource_mut::<History>().undo.push(Step::Action { label, action });
+            return result.map(|_| out);
         }
     };
     let current = world.resource::<History>().current.clone();

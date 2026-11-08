@@ -48,8 +48,10 @@ shapes are combined, like Unity compound colliders).
 `Auto` picks the shape from the entity's `MeshPrimitive`: Cube → box, Sphere →
 sphere, Plane → 0.1-thick box whose top is the plane, Cylinder, Capsule and Cone
 → the same shape, Torus → its mesh. On a `GltfModel` it uses the model's meshes:
-a triangle mesh for static colliders, a convex hull for dynamic bodies.
-`ConvexFromMesh` / `TrimeshFromMesh` work on primitives and on glTF models;
+a triangle mesh for static colliders, a convex hull for dynamic bodies; the
+same for a ProBuilder mesh (`ProMesh`, see [MODELING.md](MODELING.md)), built
+from its polygons.
+`ConvexFromMesh` / `TrimeshFromMesh` work on primitives, ProBuilder meshes and glTF models;
 for models, the collider is built from all meshes of the model once it has
 loaded. Use triangle meshes only for static level geometry.
 
