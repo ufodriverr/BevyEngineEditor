@@ -154,11 +154,22 @@ pub struct Collider3d {
     pub friction: f32,
     /// Bounciness: 0 = no bounce, 1 = perfectly elastic.
     pub restitution: f32,
+    /// Its collision layer (Project Settings ▸ Physics ▸ Layers; Unity's
+    /// GameObject layer): the Layer Collision Matrix decides what it hits.
+    #[reflect(@editor_runtime::AssetField::Layer)]
+    pub layer: String,
 }
 
 impl Default for Collider3d {
     fn default() -> Self {
-        Self { shape: ColliderShape::Auto, offset: Vec3::ZERO, sensor: false, friction: 0.5, restitution: 0.0 }
+        Self {
+            shape: ColliderShape::Auto,
+            offset: Vec3::ZERO,
+            sensor: false,
+            friction: 0.5,
+            restitution: 0.0,
+            layer: "Default".into(),
+        }
     }
 }
 
@@ -234,6 +245,7 @@ impl Plugin for PhysicsPlugin {
                     apply_bodies,
                     apply_colliders,
                     remove_unauthored,
+                    sync_collision_layers,
                     joints::apply_joints,
                     joints::remove_unauthored_joints,
                     joints::break_joints,
@@ -420,6 +432,34 @@ fn apply_colliders(
                 warn!("Collider3d on {e}: {msg}");
                 ec.insert(PhysicsColliderApplied { pending_mesh: false, implicit_static });
             }
+        }
+    }
+}
+
+/// Each collider's avian `CollisionLayers` from its layer and the project's
+/// Layer Collision Matrix: when the collider is built or its component
+/// changes, and for all of them when the project's settings change.
+#[allow(clippy::type_complexity)]
+fn sync_collision_layers(
+    mut commands: Commands,
+    settings: Option<Res<editor_runtime::project::GameSettings>>,
+    colliders: Query<(Entity, Ref<Collider3d>, Ref<PhysicsColliderApplied>)>,
+    characters: Query<(Entity, Ref<CharacterController3d>, Ref<CharacterState>)>,
+) {
+    let Some(settings) = settings else { return };
+    let all = settings.is_changed();
+    let layers = |name: &str| {
+        let (own, filters) = settings.physics.layer_masks(name);
+        CollisionLayers::new(LayerMask(own), LayerMask(filters))
+    };
+    for (e, col, applied) in &colliders {
+        if all || col.is_changed() || applied.is_added() {
+            commands.entity(e).insert(layers(&col.layer));
+        }
+    }
+    for (e, cc, state) in &characters {
+        if all || cc.is_changed() || state.is_added() {
+            commands.entity(e).insert(layers(&cc.layer));
         }
     }
 }

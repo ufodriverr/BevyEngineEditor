@@ -189,6 +189,37 @@ pub fn project_settings_tab(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
     });
 }
 
+/// Unity's Layer Collision Matrix: a triangle of boxes, one per layer pair
+/// (a column's number is its layer's; hover for the name).
+fn collision_matrix(ui: &mut egui::Ui, p: &mut editor_runtime::project::PhysicsSettings) -> bool {
+    let mut done = false;
+    let names = p.layers.clone();
+    let n = names.len();
+    egui::Grid::new("layer_collision_matrix").spacing([2.0, 2.0]).show(ui, |ui| {
+        ui.label("");
+        for j in (0..n).rev() {
+            ui.weak(format!("{j}")).on_hover_text(&names[j]);
+        }
+        ui.end_row();
+        for i in 0..n {
+            ui.label(&names[i]);
+            for j in (0..n).rev() {
+                if j < i {
+                    ui.label("");
+                    continue;
+                }
+                let mut on = p.collides(&names[i], &names[j]);
+                if ui.checkbox(&mut on, "").on_hover_text(format!("{} × {}", names[i], names[j])).changed() {
+                    p.set_collides(&names[i], &names[j], on);
+                    done = true;
+                }
+            }
+            ui.end_row();
+        }
+    });
+    done
+}
+
 /// The chosen category's settings, edited in `c`. Returns whether an edit
 /// finished this frame (then it is applied).
 fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectConfig) -> bool {
@@ -240,15 +271,21 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ui.end_row();
         }
         SettingsCategory::Physics => {
-            ui.label("Gravity").on_hover_text("m/s² on every rigid body (a body's gravity_scale multiplies it); Unity's default is (0, -9.81, 0)");
-            ui.horizontal_wrapped(|ui| {
+            // Right-click the label to reset (the row stays one line in a narrow dock).
+            ui.label("Gravity")
+                .on_hover_text("m/s² on every rigid body (a body's gravity_scale multiplies it); Unity's default is (0, -9.81, 0). Right-click to reset.")
+                .context_menu(|ui| {
+                    if ui.button("Reset to (0, -9.81, 0)").clicked() {
+                        c.physics.gravity = [0.0, -9.81, 0.0];
+                        done = true;
+                        ui.close();
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
                 for (axis, v) in ["X", "Y", "Z"].into_iter().zip(c.physics.gravity.iter_mut()) {
                     ui.label(axis);
                     done |= finished(&ui.add(egui::DragValue::new(v).speed(0.05).max_decimals(3)));
-                }
-                if ui.small_button("Reset").on_hover_text("(0, -9.81, 0)").clicked() {
-                    c.physics.gravity = [0.0, -9.81, 0.0];
-                    done = true;
                 }
             });
             ui.end_row();
@@ -304,5 +341,66 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ui.end_row();
         }
     });
+    if st.category == SettingsCategory::Physics {
+        done |= physics_layers_ui(ui, &mut c.physics, wide);
+    }
+    done
+}
+
+/// Project Settings ▸ Physics under the grid: the collision layers (Unity's
+/// Tags & Layers) and the Layer Collision Matrix, full width.
+fn physics_layers_ui(ui: &mut egui::Ui, physics: &mut editor_runtime::project::PhysicsSettings, wide: f32) -> bool {
+    let mut done = false;
+    let c = &mut *physics;
+    ui.add_space(8.0);
+    ui.strong("Layers").on_hover_text(
+        "Collision layers (Unity's Tags & Layers): a Collider3d or CharacterController3d picks one by name; the first is the default",
+    );
+    ui.vertical(|ui| {
+        let mut remove = None;
+        let count = c.layers.len();
+        for i in 0..count {
+            ui.horizontal(|ui| {
+                ui.weak(format!("{i:>2}"));
+                let old = c.layers[i].clone();
+                let r = ui.add_enabled(i > 0, egui::TextEdit::singleline(&mut c.layers[i]).desired_width(wide - 70.0));
+                if r.changed() {
+                    // The matrix follows a rename.
+                    let new = c.layers[i].clone();
+                    for pair in c.ignored_pairs.iter_mut() {
+                        for n in pair.iter_mut() {
+                            if *n == old {
+                                *n = new.clone();
+                            }
+                        }
+                    }
+                }
+                done |= finished(&r);
+                if i > 0 && ui.small_button("✖").on_hover_text("Remove this layer").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            let gone = c.layers.remove(i);
+            c.ignored_pairs.retain(|[a, b]| *a != gone && *b != gone);
+            done = true;
+        }
+        if ui
+            .add_enabled(count < editor_runtime::project::PhysicsSettings::MAX_LAYERS, egui::Button::new("+ Layer"))
+            .clicked()
+        {
+            let mut n = count;
+            while c.layers.iter().any(|l| *l == format!("Layer {n}")) {
+                n += 1;
+            }
+            c.layers.push(format!("Layer {n}"));
+            done = true;
+        }
+    });
+    ui.add_space(8.0);
+    ui.strong("Layer Collision Matrix")
+        .on_hover_text("Which layers collide with which (Unity's matrix): untick a box and those two layers pass through each other");
+    done |= collision_matrix(ui, c);
     done
 }

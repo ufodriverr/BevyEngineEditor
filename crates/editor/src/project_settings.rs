@@ -74,6 +74,25 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
     if !(0.0..=1.0).contains(&config.audio.volume) {
         problems.push(format!("audio.volume {} is outside 0..1", config.audio.volume));
     }
+    let layers = &config.physics.layers;
+    if layers.is_empty() || layers.len() > editor_runtime::project::PhysicsSettings::MAX_LAYERS {
+        problems.push(format!("physics.layers has {} names; 1 to 32", layers.len()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for l in layers {
+        if l.trim().is_empty() {
+            problems.push("a physics layer has no name".into());
+        } else if !seen.insert(l.as_str()) {
+            problems.push(format!("two physics layers are named '{l}'"));
+        }
+    }
+    for [a, b] in &config.physics.ignored_pairs {
+        for n in [a, b] {
+            if !layers.contains(n) {
+                problems.push(format!("physics.ignored_pairs names '{n}', which is not a layer"));
+            }
+        }
+    }
     if !(0.0..0.95).contains(&config.input.dead_zone) {
         problems.push(format!("input.dead_zone {} is outside 0..0.95", config.input.dead_zone));
     }
@@ -104,6 +123,8 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("source_dirs", a.source_dirs != b.source_dirs);
     diff("vsync", a.vsync != b.vsync);
     diff("physics.gravity", a.physics.gravity != b.physics.gravity);
+    diff("physics.layers", a.physics.layers != b.physics.layers);
+    diff("physics.ignored_pairs", a.physics.ignored_pairs != b.physics.ignored_pairs);
     diff("time.fixed_timestep", a.time.fixed_timestep != b.time.fixed_timestep);
     diff("time.time_scale", a.time.time_scale != b.time.time_scale);
     diff("audio.volume", a.audio.volume != b.audio.volume);
@@ -135,6 +156,15 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     if changed.contains(&"physics.gravity") {
         let [x, y, z] = config.physics.gravity;
         out.push(format!("Gravity is ({x}, {y}, {z}) m/s² now, in Play and in the built game."));
+    }
+    if changed.iter().any(|c| *c == "physics.layers" || *c == "physics.ignored_pairs") {
+        out.push(format!(
+            "{} layers, {} pairs that don't collide; colliders take them at once (also while playing). A renamed layer: \
+             colliders that named the old name are on '{}' until set again.",
+            config.physics.layers.len(),
+            config.physics.ignored_pairs.len(),
+            config.physics.layers.first().map(String::as_str).unwrap_or("Default")
+        ));
     }
     if changed.contains(&"time.fixed_timestep") {
         let step = config.time.fixed_timestep;

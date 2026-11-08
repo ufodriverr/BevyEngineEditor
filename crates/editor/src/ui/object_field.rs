@@ -90,6 +90,8 @@ pub struct Picker {
 }
 
 const ROOT_ID: &str = "object_field_assets_root";
+/// The project's collision layers, for Layer fields (set by [`begin`]).
+const LAYERS_ID: &str = "object_field_layers";
 
 fn actions_id() -> egui::Id {
     egui::Id::new("object_field_actions")
@@ -143,6 +145,7 @@ pub fn install_in(registry: &mut TypeRegistry) {
 fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egui::Id, env: InspectorUi<'_, '_>) -> bool {
     let value = value.downcast_mut::<String>().expect("a String");
     match options.downcast_ref::<ObjectFieldOptions>() {
+        Some(o) if o.0 == AssetField::Layer => layer_field(ui, value, id),
         Some(o) => asset_field(ui, value, o.0, id, env),
         None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
         None => ui.text_edit_singleline(value).changed(),
@@ -399,8 +402,35 @@ fn entity_many(
 
 // ---- after the Inspector drew -------------------------------------------------
 
-/// Before the Inspector draws: where the assets are (for "Missing").
+/// A collision layer: a list of the project's layers (Unity's Layer menu).
+/// A name not in the list shows in red (it counts as the first layer).
+fn layer_field(ui: &mut egui::Ui, value: &mut String, id: egui::Id) -> bool {
+    let layers = ui.ctx().data(|d| d.get_temp::<Vec<String>>(egui::Id::new(LAYERS_ID))).unwrap_or_default();
+    let known = layers.iter().any(|l| l == value);
+    let shown = if known {
+        egui::RichText::new(value.as_str())
+    } else {
+        egui::RichText::new(format!("{value} (not a layer)")).color(ui.visuals().error_fg_color)
+    };
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id.with("layer")).selected_text(shown).show_ui(ui, |ui| {
+        for (i, l) in layers.iter().enumerate() {
+            if ui.selectable_label(l == value, format!("{i}: {l}")).clicked() && l != value {
+                *value = l.clone();
+                changed = true;
+            }
+        }
+        ui.separator();
+        ui.weak("Edit > Project Settings > Physics adds layers.");
+    });
+    changed
+}
+
+/// Before the Inspector draws: where the assets are (for "Missing") and the
+/// project's collision layers (for Layer fields).
 pub fn begin(ctx: &egui::Context, world: &World) {
+    let layers = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.physics.layers.clone()).unwrap_or_default();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAYERS_ID), layers));
     let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
     ctx.data_mut(|d| match root {
         Some(r) => {
