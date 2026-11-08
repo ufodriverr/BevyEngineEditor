@@ -35,6 +35,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
   GameObject ▸ UI; `on_click` / `on_value_changed`; `editor.ui_layout`.
 - ◐ Input Field, Scroll View and Dropdown (done); scrollbars; a world-space
   canvas.
+- ☐ A canvas without a camera set should draw over every game camera
+  (Unity's Screen Space Overlay): with two active cameras of the same order
+  the other camera's clear can paint over the UI (seen while building
+  ui_demo with a duplicate camera).
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
   runtime InputActions, script functions, Project Settings ▸ Input with
   Listen and live values, editor.input_actions, KeyboardController and

@@ -2,7 +2,7 @@
 //! Field), on Bevy's `EditableText` (typing, selection, clipboard, IME,
 //! limits and character filters).
 
-use bevy::input_focus::FocusLost;
+use bevy::input_focus::{FocusLost, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, EditableTextGeneration, FontSize};
 use editor_runtime::{EditorOnly, SimulationState};
@@ -107,7 +107,33 @@ pub(crate) fn build(app: &mut App) {
         .register_type::<InputContentType>()
         .add_observer(spawn_parts)
         .add_observer(despawn_parts)
-        .add_observer(end_edit);
+        .add_observer(end_edit)
+        .add_observer(blur_on_press);
+}
+
+/// A press anywhere outside the focused input field ends its edit, as in
+/// Unity (Bevy's text box keeps the focus until another widget takes it).
+/// Clearing the focus makes Bevy send `FocusLost`, which [`end_edit`] takes.
+fn blur_on_press(
+    press: On<Pointer<Press>>,
+    focus: Option<ResMut<InputFocus>>,
+    fields: Query<(), With<UiInputText>>,
+    parents: Query<&ChildOf>,
+) {
+    // Once per press: the event also bubbles through the target's ancestors.
+    if press.entity != press.original_event_target() {
+        return;
+    }
+    let Some(mut focus) = focus else { return };
+    let Some(field) = focus.get().filter(|f| fields.contains(*f)) else { return };
+    let mut at = Some(press.entity);
+    while let Some(x) = at {
+        if x == field {
+            return;
+        }
+        at = parents.get(x).ok().map(|c| c.parent());
+    }
+    focus.clear();
 }
 
 fn spawn_parts(add: On<Add, UiInputField>, mut commands: Commands) {
