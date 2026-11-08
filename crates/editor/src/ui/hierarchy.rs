@@ -24,12 +24,10 @@ pub struct HierarchyState {
     scene_collapsed: bool,
     pub expanded: HashSet<Entity>,
     pub renaming: Option<(Entity, String, bool)>,
-    /// Cached root list, rebuilt when [`roots_signature`] changes, a cached
-    /// root is gone, or every 0.5 s.
+    /// Cached root list, rebuilt when [`roots_signature`] changes or a
+    /// cached root is gone.
     roots_cache: Vec<Entity>,
-    roots_cache_time: f64,
-    roots_signature: (u32, usize, u32, bool),
-    parented: Option<QueryState<&'static ChildOf>>,
+    roots_signature: Option<RootsSignature>,
     /// The flattened tree (when not searching), rebuilt with the roots, when
     /// the expanded set changes, or when some `Children` changed after
     /// `rows_tick` (a reparent, a reorder: also the UI's own, which plain
@@ -42,10 +40,13 @@ pub struct HierarchyState {
     reveal: Option<Entity>,
     /// Highlighted for a moment (an object field's click: Unity's ping).
     ping: Option<(Entity, f64)>,
-    /// Search results, refreshed when the query changes or every second.
+    /// Search results, refreshed when the query or the shape of the world
+    /// ([`HierarchyShape`]) changes, or a name changed after `search_tick`.
     search_cache: Vec<Entity>,
     search_key: String,
-    search_time: f64,
+    search_shape: u64,
+    search_tick: Option<Tick>,
+    names: Option<QueryState<Ref<'static, Name>>>,
     /// The selected entity and its parent last revealed (a new selection, or
     /// the selected entity moved under another parent, reveals it again).
     last_primary: Option<(Entity, Option<Entity>)>,
@@ -108,14 +109,44 @@ fn shown_children(world: &World, e: Entity, show_all: bool) -> Vec<Entity> {
     }
 }
 
-/// What the root list depends on, cheap to read every frame: the number of
-/// entities and of parented ones, when the scene's root order last changed,
-/// and "All". (Rebuilding the list scans and sorts every root: 0.9 ms a
-/// frame with 3000 objects, which it did every frame below 5000 roots.)
-fn roots_signature(world: &mut World, parented: &mut Option<QueryState<&'static ChildOf>>, show_all: bool) -> (u32, usize, u32, bool) {
-    let parented = parented.get_or_insert_with(|| world.query::<&ChildOf>()).iter(world).len();
+/// Counts the changes that can change the Hierarchy's roots and search
+/// results: an object parented or unparented, getting or losing what makes
+/// it a scene object (Transform, Node), its name, or the editor-only and
+/// resource markers (despawning removes them all). Observers bump it (the
+/// events); the tab rebuilds when it moved.
+#[derive(Resource, Default)]
+pub struct HierarchyShape(pub u64);
+
+fn bump<E: Event, B: Bundle>(_: On<E, B>, mut shape: ResMut<HierarchyShape>) {
+    shape.0 = shape.0.wrapping_add(1);
+}
+
+pub(crate) fn build(app: &mut App) {
+    app.init_resource::<HierarchyShape>()
+        .add_observer(bump::<Add, ChildOf>)
+        .add_observer(bump::<Remove, ChildOf>)
+        .add_observer(bump::<Add, Transform>)
+        .add_observer(bump::<Remove, Transform>)
+        .add_observer(bump::<Add, Node>)
+        .add_observer(bump::<Remove, Node>)
+        .add_observer(bump::<Insert, Name>)
+        .add_observer(bump::<Remove, Name>)
+        .add_observer(bump::<Add, EditorOnly>)
+        .add_observer(bump::<Remove, EditorOnly>)
+        .add_observer(bump::<Add, IsResource>);
+}
+
+/// What the root list depends on, cheap to read every frame: the observed
+/// shape changes, the entity count (an entity with none of those parts, shown
+/// under "All"), when the scene's root order last changed, and "All".
+/// (Rebuilding the list scans and sorts every root: 0.9 ms a frame with 3000
+/// objects, which it did every frame below 5000 roots.)
+type RootsSignature = (u64, u32, u32, bool);
+
+fn roots_signature(world: &World, show_all: bool) -> RootsSignature {
+    let shape = world.resource::<HierarchyShape>().0;
     let order = world.get_resource_change_ticks::<editor_runtime::scene::RootOrder>().map_or(0, |t| t.changed.get());
-    (world.entities().len(), parented, order, show_all)
+    (shape, world.entities().len(), order, show_all)
 }
 
 /// The tree under `roots` as rows, expanded where `expanded` says.
@@ -186,27 +217,22 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         );
         if ui.toggle_value(&mut show_all, "All").on_hover_text("Show every entity, not only scene objects").changed() {
             world.resource_mut::<EditorState>().show_all_entities = show_all;
-            s.hierarchy.roots_cache_time = -1.0;
         }
     });
     ui.separator();
 
     // Roots: rebuilt when the world's shape changed (see roots_signature) or
-    // a cached root is gone (undo replaced it), and every 0.5 s for the rest.
+    // a cached root is gone (undo replaced it).
     let mut roots_refreshed = false;
     let roots = {
-        let signature = roots_signature(world, &mut s.hierarchy.parented, show_all);
+        let signature = roots_signature(world, show_all);
         let h = &mut s.hierarchy;
         let before = h.roots_cache.len();
         h.roots_cache.retain(|e| world.get_entity(*e).is_ok());
-        let refresh = h.roots_cache.len() != before
-            || h.roots_signature != signature
-            || now - h.roots_cache_time > 0.5
-            || h.roots_cache_time < 0.0;
+        let refresh = h.roots_cache.len() != before || h.roots_signature != Some(signature);
         if refresh {
             h.roots_cache = compute_roots(world, show_all);
-            h.roots_cache_time = now;
-            h.roots_signature = signature;
+            h.roots_signature = Some(signature);
             roots_refreshed = true;
         }
         h.roots_cache.clone()
@@ -249,9 +275,16 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     } else {
         // Flat list of matches (names, or the guessed label for unnamed entities).
         let h = &mut s.hierarchy;
-        if h.search_key != search || now - h.search_time > 1.0 {
+        let shape = world.resource::<HierarchyShape>().0;
+        let this_run = world.read_change_tick();
+        let renamed = h.search_tick.is_none_or(|since| {
+            let q = h.names.get_or_insert_with(|| world.query::<Ref<Name>>());
+            q.iter(world).any(|n| n.last_changed().is_newer_than(since, this_run))
+        });
+        if h.search_key != search || h.search_shape != shape || renamed {
             h.search_key = search.clone();
-            h.search_time = now;
+            h.search_shape = shape;
+            h.search_tick = Some(this_run);
             h.search_cache.clear();
             let mut q = world.query_filtered::<Entity, (Without<EditorOnly>, Without<IsResource>)>();
             let all: Vec<Entity> = q.iter(world).collect();
@@ -481,7 +514,6 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         if let Some(p) = parent {
             s.hierarchy.expanded.insert(p);
         }
-        s.hierarchy.roots_cache_time = -1.0;
         let same_parent = world.get::<ChildOf>(child).map(|c| c.parent()) == parent;
         let label = if same_parent && index.is_some() { "Reorder" } else { "Reparent" };
         s.queue(move |w| match ops::reparent(w, child, parent, index) {

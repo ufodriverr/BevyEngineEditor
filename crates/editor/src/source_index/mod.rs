@@ -10,8 +10,8 @@
 //! symbols; RON and TOML files are listed but have no symbols.
 //!
 //! [`SourceIndexer`] (a resource) owns a background thread that builds the
-//! index, polls file modification times every few seconds and re-parses only
-//! the files that changed.
+//! index, then sleeps until the OS reports a change under a root (notify) and
+//! re-parses only the files whose modification time changed.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,8 +34,6 @@ pub use references::*;
 pub const MAX_PARSE_BYTES: u64 = 2 * 1024 * 1024;
 /// Stop walking after this many directory entries (protects against huge trees).
 pub const MAX_WALK_ENTRIES: usize = 200_000;
-/// How often the background thread checks for changed files.
-pub const POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Directory names that are never walked (plus every name starting with `.` or `_`).
 const SKIP_DIRS: &[&str] = &["target", "node_modules", "dist", "build", "screenshots"];

@@ -39,7 +39,8 @@ use crate::state::{EditorState, Selection, ViewMode};
 
 pub use assets::AssetBrowserState;
 pub use console::ConsoleState;
-pub use hierarchy::HierarchyState;
+pub use hierarchy::{HierarchyShape, HierarchyState};
+pub(crate) use hierarchy::build as build_hierarchy;
 pub use actions::*;
 pub use bars::*;
 use dialogs::*;
