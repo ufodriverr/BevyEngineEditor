@@ -615,9 +615,9 @@ fn entity_icon(world: &World, e: Entity) -> &'static str {
     } else if er.contains::<editor_runtime::Environment>() {
         "🌐"
     } else if er.contains::<Window>() {
-        "▭"
+        "🔳"
     } else if er.contains::<Node>() {
-        "▭"
+        "🔲"
     } else {
         "○"
     }

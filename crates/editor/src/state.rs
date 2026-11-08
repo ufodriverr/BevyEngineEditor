@@ -185,6 +185,12 @@ pub struct EditorState {
     /// Game view toolbar, letterboxed to `game_aspect`). None in Scene view.
     pub game_rect: Option<Rect>,
     pub game_aspect: GameAspect,
+    /// Show the game's UI over the Scene view while editing (the Scene
+    /// bar's UI toggle), in the Game view's frame.
+    pub scene_ui: bool,
+    /// Where it shows: the Game view's frame inside the Scene view (logical
+    /// pixels), set by the Scene view each frame; None when it doesn't show.
+    pub scene_ui_frame: Option<Rect>,
     /// Game view Stats overlay (FPS, visible meshes, triangles, lights).
     pub game_stats: bool,
     /// Maximize the view (hide the other panels) while playing.
@@ -233,6 +239,8 @@ impl EditorState {
             viewport_rect: None,
             game_rect: None,
             game_aspect: GameAspect::Free,
+            scene_ui: true,
+            scene_ui_frame: None,
             game_stats: false,
             maximize_on_play: false,
             pixels_per_point: 1.0,

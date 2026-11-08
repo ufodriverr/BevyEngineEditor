@@ -33,6 +33,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("action_value", &["action"]),
     ("action_vector", &["action"]),
     ("lock_cursor", &["locked"]),
+    ("set_fullscreen", &["on"]),
     ("after", &["seconds", "function"]),
     ("every", &["seconds", "function"]),
     ("cancel", &["function"]),
@@ -186,6 +187,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("action_vector", "A Vector2 input action's direction as vec3(x, y, 0), x right and y up, each -1..1, e.g. action_vector(\"Move\") from WASD, arrows or the left stick. \"Look\" gives the mouse movement in pixels (y up) or the right stick."),
     ("mouse_delta", "How far the mouse moved this frame in pixels, as vec3(x, y, 0) with y down; for mouse-look. Zero while the game doesn't have the input focus."),
     ("lock_cursor", "Lock and hide the cursor for mouse-look (true) or free it (false). In the editor the cursor is freed whenever the game loses the input focus (Escape)."),
+    ("set_fullscreen", "Fullscreen (true) or a window (false), like Unity's Screen.fullScreen. In the editor the Game view is maximized instead (Stop restores the layout)."),
+    ("fullscreen", "Whether the game is fullscreen (in the editor: whether the Game view is maximized)."),
     ("mouse_position", "The cursor in the game's window as vec3(x, y, 0), pixels from the top left (Bevy's convention; Unity's Input.mousePosition counts from the bottom), or () when it is outside. In the editor: the Game view, in the game's own pixels."),
     ("screen_size", "The game's window size in pixels as vec3(width, height, 0). In the editor: the project's window height (however big the Game view is), and the width of the Game view's shape with Free Aspect."),
     ("mouse_ray", "The ray from the game camera through the cursor as #{ origin, direction } (Unity's ScreenPointToRay(mousePosition)), or () when the cursor is outside or there is no camera. Pair it with raycast(r.origin, r.direction, 100.0) to click objects."),
@@ -399,6 +402,10 @@ impl ScriptHost {
             });
             let c = ctx.clone();
             engine.register_fn("lock_cursor", move |on: bool| lock(&c).cursor_lock = Some(on));
+            let c = ctx.clone();
+            engine.register_fn("set_fullscreen", move |on: bool| lock(&c).fullscreen_request = Some(on));
+            let c = ctx.clone();
+            engine.register_fn("fullscreen", move || lock(&c).screen.fullscreen);
             let c = ctx.clone();
             engine.register_fn("mouse_position", move || {
                 lock(&c).screen.cursor.map(|p| Dynamic::from(Vec3::new(p.x, p.y, 0.0))).unwrap_or(Dynamic::UNIT)

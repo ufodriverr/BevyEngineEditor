@@ -1,6 +1,6 @@
 //! "Understand the game" panels: Systems (schedules and their systems, in run
-//! order), Resources (with live values when reflected), States and component
-//! statistics.
+//! order) and Project Settings' Resources page (live values when reflected,
+//! States and component statistics).
 
 use std::any::TypeId;
 use std::collections::BTreeMap;
@@ -26,8 +26,8 @@ impl Default for WorldPanelsState {
     }
 }
 
-/// Resources that are set in Project Settings (they show a link there): the
-/// type path's start and the category.
+/// Resources that a Project Settings page saves (edited there, so not on the
+/// Resources page): the type path's start and the page.
 const SETTINGS_RESOURCES: &[(&str, super::project_settings_tab::SettingsCategory)] = &[
     ("avian3d::dynamics::integrator::Gravity", super::project_settings_tab::SettingsCategory::Physics),
     ("bevy_time::time::Time<bevy_time::fixed::Fixed>", super::project_settings_tab::SettingsCategory::Time),
@@ -46,10 +46,22 @@ pub struct ScheduleInfo {
 }
 
 /// Engine-side code: Bevy, the editor and its libraries (physics, UI,
-/// scripting), Rust's own types. The game's code is the rest.
+/// scripting, the bundled game_plugins), Rust's own types. The game's code
+/// is the rest.
 pub fn is_engine_name(name: &str) -> bool {
-    const ENGINE: &[&str] =
-        &["bevy_", "editor", "egui", "transform_gizmo", "avian3d", "parry3d", "rhai", "core::", "alloc::", "std::"];
+    const ENGINE: &[&str] = &[
+        "bevy_",
+        "editor",
+        "game_plugins",
+        "egui",
+        "transform_gizmo",
+        "avian3d",
+        "parry3d",
+        "rhai",
+        "core::",
+        "alloc::",
+        "std::",
+    ];
     let n = name.trim_start_matches('<');
     ENGINE.iter().any(|p| n.starts_with(p))
 }
@@ -101,11 +113,15 @@ const MAIN_ORDER: &[&str] = &[
 ];
 
 pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
-    let st = &mut s.world_panels;
     ui.weak(
-        "Systems are the code that runs every frame (what Update() is in a Unity script, kept apart from the data). \
-         Each schedule runs top to bottom, in this order; 📄 opens a system's code, ⚙ where it is added.",
+        "Everything that runs each frame, in order. A system is a Rust function the engine calls every frame \
+         (Unity's Update(), kept apart from the data it works on). A frame runs the schedules below from top to \
+         bottom (First … Update … Last), and each schedule its systems in the listed order.",
     );
+    if scripts_section(ui, world) {
+        super::project_settings_tab::open(s, world, Some(super::project_settings_tab::SettingsCategory::ScriptOrder));
+    }
+    let st = &mut s.world_panels;
     ui.horizontal(|ui| {
         ui.checkbox(&mut st.hide_engine, "Hide engine systems").on_hover_text("Bevy's and the plugins' own systems");
         ui.add(egui::TextEdit::singleline(&mut st.system_search).hint_text("🔍 Filter systems").desired_width(f32::INFINITY));
@@ -145,7 +161,12 @@ pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
                                 ui.add_space(12.0);
                                 ui.monospace(format!("{i:>3}"));
                                 ui.label(short_type_name(n)).on_hover_text(n.as_str());
-                                super::code::system_links(ui, world, n);
+                                if !super::code::system_links(ui, world, n) {
+                                    ui.weak("engine").on_hover_text(
+                                        "Bevy's, a library's or the editor's own code: it isn't in this project's code index, \
+                                         so there is no file to open",
+                                    );
+                                }
                             });
                         }
                     }
@@ -154,18 +175,64 @@ pub fn systems_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
     });
 }
 
-pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
-    let st = &mut s.world_panels;
-    let mut open_settings: Option<super::project_settings_tab::SettingsCategory> = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.weak(
-            "Resources are the world's global data, one of each (the game's score, the engine's clock and gravity). \
-             These are live values: an edit works at once and is not saved. Project-wide settings are kept in",
-        );
-        if ui.link("Project Settings").clicked() {
-            open_settings = Some(super::project_settings_tab::SettingsCategory::Player);
-        }
-    });
+/// The scene's scripts in the order they run (Unity's Script Execution
+/// Order), each opening in the Code tab. They all run inside one system,
+/// `run_scripts` (Update). Returns whether the order's settings page was
+/// asked for.
+fn scripts_section(ui: &mut egui::Ui, world: &mut World) -> bool {
+    let mut open_settings = false;
+    let mut open: Option<String> = None;
+    egui::CollapsingHeader::new(egui::RichText::new("Scripts").strong())
+        .id_salt("systems_scripts")
+        .default_open(true)
+        .show(ui, |ui| {
+            // (Read while the section is open: by reflection, as the scripting
+            // crate is plugged in by the app.)
+            let order = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.script_order.clone()).unwrap_or_default();
+            let mut objects: Vec<(Entity, String, ())> = crate::project_ops::script_users(world)
+                .into_iter()
+                .flat_map(|(path, users)| users.into_iter().map(move |(e, _)| (e, path.clone(), ())))
+                .collect();
+            editor_runtime::project::script_run_order(&mut objects, &order);
+            // One row per script, in run order, with how many objects use it.
+            let mut scripts: Vec<(String, usize)> = Vec::new();
+            for (_, path, _) in objects {
+                match scripts.last_mut() {
+                    Some((last, n)) if *last == path => *n += 1,
+                    _ => scripts.push((path, 1)),
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Your Rhai scripts' start() and update() all run inside one system, run_scripts (Update), in this order, set in");
+                open_settings = ui.link("Project Settings › Script Order").clicked();
+            });
+            if scripts.is_empty() {
+                ui.weak("No object in this scene has a script.");
+            }
+            for (i, (path, n)) in scripts.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.monospace(format!("{:>3}", i + 1));
+                    if ui.link(path).on_hover_text("Open it in the Code tab").clicked() {
+                        open = Some(path.clone());
+                    }
+                    let at = editor_runtime::project::script_order_of(&order, path);
+                    ui.weak(format!("order {at} · {n} object{}", if *n == 1 { "" } else { "s" }));
+                });
+            }
+        });
+    if let Some(path) = open
+        && let Ok(assets) = crate::project_ops::assets_dir(world)
+    {
+        crate::ui::code::request_open(world, assets.join(path), 0);
+    }
+    ui.add_space(4.0);
+    open_settings
+}
+
+/// Project Settings > Resources: the world's resources, live. Those the
+/// other pages save (SETTINGS_RESOURCES) are left out: one place each.
+pub fn resources_page(ui: &mut egui::Ui, world: &mut World, st: &mut WorldPanelsState) {
     ui.horizontal(|ui| {
         ui.checkbox(&mut st.hide_engine_resources, "Hide engine resources").on_hover_text("Bevy's and the plugins' own resources");
         ui.add(egui::TextEdit::singleline(&mut st.resource_search).hint_text("🔍 Filter").desired_width(f32::INFINITY));
@@ -183,7 +250,8 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     let (states, others): (Vec<_>, Vec<_>) =
         resources.into_iter().partition(|r| short_type_name(&r.1).starts_with("State<"));
 
-    egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("resources_scroll").show(ui, |ui| {
+    // (Inside Project Settings' own scroll area.)
+    ui.vertical(|ui| {
         if !states.is_empty() {
             ui.label(egui::RichText::new("States").strong());
             for (_, name, type_id, _) in &states {
@@ -202,11 +270,16 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             ui.separator();
         }
         ui.label(egui::RichText::new("Resources").strong());
+        if hide_engine {
+            ui.weak("The game's own resources (untick Hide engine resources for Bevy's and the plugins').");
+        }
         let reg = registry.read();
         for (cid, name, type_id, size) in others {
-            let settings = SETTINGS_RESOURCES.iter().any(|(path, _)| name.starts_with(path));
-            // Project settings stay in sight (with their link) even among the engine's.
-            if hide_engine && is_engine_name(&name) && !settings {
+            // Saved on another page of Project Settings: edited there only.
+            if SETTINGS_RESOURCES.iter().any(|(path, _)| name.starts_with(path)) {
+                continue;
+            }
+            if hide_engine && is_engine_name(&name) {
                 continue;
             }
             let short = short_type_name(&name);
@@ -221,15 +294,6 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                     super::code::type_link(ui, world, &name);
                     super::inspector::uses_button(ui, world, &name);
                 });
-                if let Some((_, category)) = SETTINGS_RESOURCES.iter().find(|(path, _)| name.starts_with(path)) {
-                    ui.horizontal(|ui| {
-                        ui.weak("Set for the project in");
-                        if ui.link(format!("Project Settings ▸ {}", category.label())).clicked() {
-                            open_settings = Some(*category);
-                        }
-                        ui.weak("(an edit here lasts until the editor restarts)");
-                    });
-                }
                 match (reflected, type_id) {
                     (true, Some(t)) => {
                         bevy_inspector_egui::bevy_inspector::by_type_id::ui_for_resource(world, t, ui, &short, &reg);
@@ -243,9 +307,6 @@ pub fn resources_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         ui.separator();
         component_stats(ui, world, hide_engine, &search);
     });
-    if let Some(category) = open_settings {
-        super::project_settings_tab::open(s, world, Some(category));
-    }
 }
 
 fn component_stats(ui: &mut egui::Ui, world: &mut World, hide_engine: bool, search: &str) {

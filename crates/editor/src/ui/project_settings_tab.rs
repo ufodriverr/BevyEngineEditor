@@ -39,10 +39,14 @@ pub enum SettingsCategory {
     Time,
     Audio,
     Editor,
+    /// Unity's Script Execution Order.
+    ScriptOrder,
+    /// The world's resources, live (what was the Resources tab).
+    Resources,
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 8] = [
+    pub const ALL: [SettingsCategory; 10] = [
         SettingsCategory::Player,
         SettingsCategory::Quality,
         SettingsCategory::Input,
@@ -51,6 +55,8 @@ impl SettingsCategory {
         SettingsCategory::Time,
         SettingsCategory::Audio,
         SettingsCategory::Editor,
+        SettingsCategory::ScriptOrder,
+        SettingsCategory::Resources,
     ];
 
     pub fn label(self) -> &'static str {
@@ -63,6 +69,8 @@ impl SettingsCategory {
             SettingsCategory::Time => "Time",
             SettingsCategory::Audio => "Audio",
             SettingsCategory::Editor => "Editor",
+            SettingsCategory::ScriptOrder => "Script Order",
+            SettingsCategory::Resources => "Resources",
         }
     }
 
@@ -73,9 +81,14 @@ impl SettingsCategory {
             SettingsCategory::Input => "Named actions (Move, Jump…) and the keys, mouse and gamepad controls that drive them.",
             SettingsCategory::Tags => "Labels objects carry (the Inspector's Tag) that scripts find them by.",
             SettingsCategory::Physics => "The physics world (avian3d) in Play and in the built game.",
-            SettingsCategory::Time => "How time runs while the game plays.",
+            SettingsCategory::Time => "How time runs while the game plays: the regular frame (Update, rendering) and the fixed step (physics, FixedUpdate).",
             SettingsCategory::Audio => "Sound for the whole game.",
             SettingsCategory::Editor => "How the editor works with this project's code.",
+            SettingsCategory::ScriptOrder => "Unity's Script Execution Order: which scripts' start() and update() run first each frame. \
+                 Lower runs first; 0 is the default. Same order: by file name, then by when the object was made.",
+            SettingsCategory::Resources => "The world's global data, one of each (a game's score, the engine's clock), as it is now: \
+                 an edit works at once and is not saved. Gravity, the fixed timestep and the volume are saved on the Physics, \
+                 Time and Audio pages.",
         }
     }
 }
@@ -91,6 +104,9 @@ pub struct ProjectSettingsTab {
     status: String,
     /// The scenes to pick the startup scene from (listed when the tab opens).
     scenes: Option<Vec<String>>,
+    /// The project's scripts (listed when the tab opens or the Script Order
+    /// page is picked).
+    scripts: Option<Vec<String>>,
     new_dir: String,
     input: super::input_settings::InputPage,
 }
@@ -102,7 +118,12 @@ pub fn open(s: &mut EditorUiState, world: &World, category: Option<SettingsCateg
         s.project_settings.category = c;
     }
     s.project_settings.scenes = Some(list_scenes(world));
+    s.project_settings.scripts = Some(list_scripts(world));
     s.open_tab(EditorTab::ProjectSettings);
+}
+
+fn list_scripts(world: &World) -> Vec<String> {
+    crate::project_ops::list_scripts(world).into_iter().map(|(rel, _)| rel).collect()
 }
 
 fn list_scenes(world: &World) -> Vec<String> {
@@ -119,10 +140,13 @@ pub fn project_settings_tab(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
         ui.weak("Project Settings belong to a project: start the editor with --project <folder>.");
         return;
     };
-    let st = &mut s.project_settings;
+    let (st, resources) = (&mut s.project_settings, &mut s.world_panels);
     if st.scenes.is_none() {
         // Restored with the layout: list them once.
         st.scenes = Some(list_scenes(world));
+    }
+    if st.scripts.is_none() {
+        st.scripts = Some(list_scripts(world));
     }
     let file = dir.join(editor_runtime::project::PROJECT_FILE);
     let mut shown = st.pending.clone().unwrap_or_else(|| saved.clone());
@@ -136,6 +160,9 @@ pub fn project_settings_tab(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
                     for category in SettingsCategory::ALL {
                         if ui.selectable_label(st.category == category, category.label()).clicked() {
                             st.category = category;
+                            if category == SettingsCategory::ScriptOrder {
+                                st.scripts = Some(list_scripts(world));
+                            }
                         }
                     }
                 })
@@ -148,6 +175,13 @@ pub fn project_settings_tab(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
                     ui.add_space(4.0);
                     commit |= match st.category {
                         SettingsCategory::Input => super::input_settings::input_ui(ui, world, &mut st.input, &mut shown.input),
+                        SettingsCategory::Resources => {
+                            super::world_panels::resources_page(ui, world, resources);
+                            false
+                        }
+                        SettingsCategory::ScriptOrder => {
+                            script_order_ui(ui, world, st.scripts.as_deref().unwrap_or_default(), &mut shown.script_order)
+                        }
                         _ => category_ui(ui, st, &mut shown),
                     };
                 })
@@ -225,6 +259,87 @@ fn collision_matrix(ui: &mut egui::Ui, p: &mut editor_runtime::project::PhysicsS
             ui.end_row();
         }
     });
+    done
+}
+
+/// Script Execution Order: every script of the project in run order, with
+/// its number. Returns whether an edit finished (then it is applied).
+fn script_order_ui(ui: &mut egui::Ui, world: &mut World, scripts: &[String], list: &mut Vec<editor_runtime::project::ScriptOrder>) -> bool {
+    use editor_runtime::project::{ScriptOrder, script_order_of};
+    let mut rows: Vec<(i32, String, bool)> = scripts.iter().map(|s| (script_order_of(list, s), s.clone(), true)).collect();
+    // Listed but gone (deleted or renamed): shown so it can be removed.
+    for s in list.iter().filter(|s| !scripts.contains(&s.script)) {
+        rows.push((s.order, s.script.clone(), false));
+    }
+    rows.sort();
+    if rows.is_empty() {
+        ui.weak("No scripts in assets/ yet.");
+        return false;
+    }
+    let mut done = false;
+    let mut set: Option<(String, i32)> = None;
+    let mut remove: Option<String> = None;
+    let mut open: Option<String> = None;
+    let mut default_shown = false;
+    egui::Grid::new("script_order_grid").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+        ui.weak("Order");
+        ui.weak("Script");
+        ui.end_row();
+        for (order, script, exists) in &rows {
+            // Unity's "Default Time" line: where the scripts at 0 run.
+            if *order >= 0 && !default_shown {
+                default_shown = true;
+                if *order > 0 {
+                    ui.weak("0");
+                    ui.weak("Default Time (every other script)");
+                    ui.end_row();
+                }
+            }
+            let mut value = *order;
+            let r = ui.add(egui::DragValue::new(&mut value).range(editor_runtime::project::SCRIPT_ORDER_RANGE).speed(1.0));
+            if r.changed() {
+                set = Some((script.clone(), value));
+            }
+            done |= finished(&r);
+            ui.horizontal(|ui| {
+                if *exists {
+                    if ui.link(script).on_hover_text("Open it in the Code tab").clicked() {
+                        open = Some(script.clone());
+                    }
+                } else {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("{script} (missing)"));
+                    if ui.small_button("✖").on_hover_text("Remove it from the order").clicked() {
+                        remove = Some(script.clone());
+                        done = true;
+                    }
+                }
+                if *order == 0 {
+                    ui.weak("default");
+                }
+            });
+            ui.end_row();
+        }
+        if !default_shown {
+            ui.weak("0");
+            ui.weak("Default Time (every other script)");
+            ui.end_row();
+        }
+    });
+    if let Some((script, order)) = set {
+        list.retain(|s| s.script != script);
+        if order != 0 {
+            list.push(ScriptOrder { script, order });
+        }
+        list.sort_by(|a, b| (a.order, &a.script).cmp(&(b.order, &b.script)));
+    }
+    if let Some(script) = remove {
+        list.retain(|s| s.script != script);
+    }
+    if let Some(script) = open
+        && let Ok(assets) = crate::project_ops::assets_dir(world)
+    {
+        crate::ui::code::request_open(world, assets.join(script), 0);
+    }
     done
 }
 
@@ -312,6 +427,25 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ui.label("Time Scale").on_hover_text("The game's speed while playing: 1 = normal, 0.5 = slow motion, 0 = frozen");
             done |= finished(&ui.add(egui::Slider::new(&mut c.time.time_scale, 0.0..=4.0).max_decimals(2)));
             ui.end_row();
+            ui.label("Target Frame Rate").on_hover_text(
+                "Regular frames (Update, rendering) a second while playing, like Unity's Application.targetFrameRate. \
+                 0 = as fast as the machine allows, or the display's rate when VSync is on (Player page).",
+            );
+            ui.horizontal_wrapped(|ui| {
+                done |= finished(&ui.add(egui::DragValue::new(&mut c.time.target_frame_rate).range(0..=1000).suffix(" fps")));
+                ui.weak(if c.time.target_frame_rate == 0 {
+                    if c.vsync { "no limit: the display's rate (VSync)".to_string() } else { "no limit".to_string() }
+                } else {
+                    format!("{:.1} ms a frame", 1000.0 / f64::from(c.time.target_frame_rate))
+                });
+            });
+            ui.end_row();
+            ui.label("Maximum Allowed Timestep").on_hover_text(
+                "The longest one frame counts as: after a hitch the game moves on at most this much, \
+                 instead of running physics many steps to catch up (Unity's Maximum Allowed Timestep)",
+            );
+            done |= finished(&ui.add(egui::DragValue::new(&mut c.time.maximum_delta).speed(0.005).range(0.01..=10.0).max_decimals(3).suffix(" s")));
+            ui.end_row();
         }
         SettingsCategory::Quality => {
             use editor_runtime::quality::{QualitySettings, ShadowResolution};
@@ -348,8 +482,8 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             done |= finished(&ui.add(egui::Slider::new(&mut c.audio.volume, 0.0..=1.0).max_decimals(2)));
             ui.end_row();
         }
-        // Its own page (input_settings.rs).
-        SettingsCategory::Input => {}
+        // Their own pages (input_settings.rs, script_order_ui, world_panels.rs).
+        SettingsCategory::Input | SettingsCategory::ScriptOrder | SettingsCategory::Resources => {}
         SettingsCategory::Tags => {
             ui.label("Tags").on_hover_text(
                 "Unity's Tags: pick one in the Inspector under an object's name; scripts use find_with_tag(\"Enemy\") and this.tag",

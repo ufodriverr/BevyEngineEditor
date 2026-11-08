@@ -212,17 +212,27 @@ fn cursor_for(grab: Grab) -> egui::CursorIcon {
 }
 
 /// The Game view's UI editing while editing; `drag` is the drag in progress.
-pub(super) fn game_view_ui_edit(ui: &mut egui::Ui, world: &mut World, game: egui::Rect, drag: &mut Option<UiDrag>) {
+///
+/// `pass_through` (the Scene view): only a press on a UI object or a handle
+/// is taken; elsewhere the view under it gets it.
+pub(super) fn game_view_ui_edit(ui: &mut egui::Ui, world: &mut World, game: egui::Rect, drag: &mut Option<UiDrag>, pass_through: bool) {
     let objects = shown(world, game);
     if objects.is_empty() && drag.is_none() {
         return;
     }
-    let resp = ui.interact(game, ui.id().with("game_view_ui_edit"), egui::Sense::click_and_drag());
     let selection: Vec<Entity> = world.resource::<Selection>().entities.clone();
     let selected: Vec<&Shown> = objects.iter().filter(|o| selection.contains(&o.entity)).collect();
     let primary = selection.first().and_then(|p| selected.iter().find(|o| o.entity == *p)).copied();
     let topmost = |pos: egui::Pos2| objects.iter().rev().find(|o| o.rect.contains(pos));
     let handle_at = |pos: egui::Pos2| primary.and_then(|p| handles(p.rect).find(|(_, r)| r.expand(2.0).contains(pos)).map(|(h, _)| h));
+    let over_ui = ui
+        .input(|i| i.pointer.hover_pos())
+        .is_some_and(|p| game.contains(p) && (handle_at(p).is_some() || topmost(p).is_some()));
+    if pass_through && drag.is_none() && !over_ui {
+        draw_selected(ui, &selected, primary);
+        return;
+    }
+    let resp = ui.interact(game, ui.id().with("game_view_ui_edit"), egui::Sense::click_and_drag());
 
     // Hover: what a press would grab.
     if let Some(pos) = resp.hover_pos()
@@ -308,9 +318,13 @@ pub(super) fn game_view_ui_edit(ui: &mut egui::Ui, world: &mut World, game: egui
         }
     }
 
-    // The selected objects' rectangles, and the primary's handles.
+    draw_selected(ui, &selected, primary);
+}
+
+/// The selected objects' rectangles, and the primary's handles.
+fn draw_selected(ui: &egui::Ui, selected: &[&Shown], primary: Option<&Shown>) {
     let blue = egui::Color32::from_rgb(90, 160, 255);
-    for o in &selected {
+    for o in selected {
         ui.painter().rect_stroke(o.rect, 0.0, egui::Stroke::new(1.5f32, blue), egui::StrokeKind::Outside);
     }
     if let Some(p) = primary {

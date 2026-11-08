@@ -215,6 +215,10 @@ fn scene_view_bar(ui: &mut egui::Ui, world: &mut World, bar: egui::Rect, label: 
             ui.toggle_value(&mut st.scene_2d, "2D").on_hover_text(
                 "2D Scene view: orthographic, looking down -Z at the XY plane (sprites); right / middle drag pans, scroll zooms",
             );
+            ui.toggle_value(&mut st.scene_ui, "🔲 UI").on_hover_text(
+                "Show the game's UI over the Scene view while editing, in the Game view's frame: click a UI object to select it, \
+                 drag to move it, its handles resize it. Turn it off to work on the 3D scene under it.",
+            );
             if !label.is_empty() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak(label);
@@ -441,6 +445,15 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         st.game_rect = None;
         st.game_hovered = false;
     }
+    // The game's UI over the Scene view, in the Game view's frame, while
+    // editing with the Scene bar's UI toggle on.
+    {
+        let editing = *world.resource::<State<SimulationState>>().get() == SimulationState::Editing;
+        let st = world.resource::<EditorState>();
+        let frame = (scene_view && st.scene_ui && st.mode.is_standalone() && editing)
+            .then(|| st.game_aspect.fit(Rect::new(rect.min.x, rect.min.y, rect.max.x, rect.max.y), st.pixels_per_point).0);
+        world.resource_mut::<EditorState>().scene_ui_frame = frame;
+    }
     // Reserve the area so egui knows it's used.
     let response = ui.interact(rect, ui.id().with("scene_view"), egui::Sense::click_and_drag());
 
@@ -512,14 +525,14 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             painter.text(
                 game.center(),
                 egui::Align2::CENTER_CENTER,
-                "No primary GameCamera in the scene.\nGameObject ▸ Camera adds one.",
+                "No primary GameCamera in the scene.\nGameObject › Camera adds one.",
                 egui::FontId::proportional(16.0),
                 egui::Color32::from_white_alpha(180),
             );
         }
         // While editing: select, move and resize UI objects on the picture.
         if sim == SimulationState::Editing {
-            super::ui_edit::game_view_ui_edit(ui, world, game, &mut s.ui_drag);
+            super::ui_edit::game_view_ui_edit(ui, world, game, &mut s.ui_drag, false);
         } else {
             s.ui_drag = None;
         }
@@ -547,7 +560,16 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         .iter(world)
         .next()
         .map(|(c, t)| (c.clone(), *t));
+    // Edit Collider's dots (they replace the transform gizmo on their object).
+    let editing_shape = s.shape_edit.is_some_and(|se| selection.contains(&se.entity));
+    if editing_shape
+        && let Some((camera, cam_t)) = cam.as_ref()
+        && camera.is_active
+    {
+        gizmo_focused = super::shape_handles::scene_handles(ui, world, s, rect, camera, cam_t, pointer_in);
+    }
     if state.tool != GizmoTool::Select
+        && !editing_shape
         && !selection.is_empty()
         && let Some((camera, cam_t)) = cam
         && camera.is_active
@@ -644,6 +666,15 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     world.resource_mut::<EditorState>().gizmo_active = gizmo_focused;
 
+    // ---- the game's UI over the Scene view ---------------------------------
+    // Its objects are picked, moved and resized as in the Game view; a press
+    // elsewhere goes to the 3D scene (pass-through).
+    if let Some(frame) = world.resource::<EditorState>().scene_ui_frame {
+        let frame = egui::Rect::from_min_max(egui::pos2(frame.min.x, frame.min.y), egui::pos2(frame.max.x, frame.max.y));
+        ui.painter_at(rect).rect_stroke(frame, 0.0f32, egui::Stroke::new(1.0f32, egui::Color32::from_white_alpha(90)), egui::StrokeKind::Outside);
+        super::ui_edit::game_view_ui_edit(ui, world, frame, &mut s.ui_drag, true);
+    }
+
     // ---- drag to select (marquee) -----------------------------------------
     let alt = ui.input(|i| i.modifiers.alt);
     if state.view == ViewMode::Scene && response.drag_started_by(egui::PointerButton::Primary) && !gizmo_focused && !alt {
@@ -667,12 +698,15 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
 
     // ---- click to select --------------------------------------------------
+    // Shift: add to / take from the selection. Ctrl: pick what has no mesh
+    // to click (triggers and other colliders, particle emitters).
     if response.clicked_by(egui::PointerButton::Primary) && !gizmo_focused && !alt {
-        let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+        let (additive, volumes) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         let mut pick = world.resource_mut::<PickRequest>();
         pick.position = None;
         pick.requested = true;
         pick.additive = additive;
+        pick.volumes = volumes;
     }
 
     // ---- drop assets from the Assets panel --------------------------------

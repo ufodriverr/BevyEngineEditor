@@ -69,7 +69,7 @@ pub(super) fn input_debugger_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut 
 /// edits them): value, pressed, and bindings (rebound ones marked).
 fn actions_ui(ui: &mut egui::Ui, world: &World) {
     let Some(actions) = world.get_resource::<InputActions>() else { return };
-    ui.label(egui::RichText::new("Actions").strong()).on_hover_text("Edit them in Project Settings ▸ Input");
+    ui.label(egui::RichText::new("Actions").strong()).on_hover_text("Edit them in Project Settings › Input");
     if let Rebinding::Listening(p) = actions.rebinding() {
         let part = p.part.map(|x| format!(" ({x:?})")).unwrap_or_default();
         ui.colored_label(egui::Color32::from_rgb(220, 180, 90), format!("Waiting for a press to rebind {} binding {}{part} (Escape cancels)", p.action, p.index));

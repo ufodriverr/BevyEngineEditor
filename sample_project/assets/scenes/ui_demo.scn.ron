@@ -601,7 +601,7 @@
           scale: (1.0, 1.0, 1.0),
         ),
         "editor_game_ui::UiToggle": (
-          is_on: true,
+          is_on: false,
           interactable: true,
           checkmark: "Checkmark",
           on_value_changed: [
@@ -667,7 +667,7 @@
           scale: (1.0, 1.0, 1.0),
         ),
         "editor_game_ui::UiImage": (
-          sprite: "",
+          sprite: "embedded://editor_game_ui/checkmark.png",
           color: Srgba((
             red: 0.2,
             green: 0.2,

@@ -320,7 +320,7 @@ fn systems_ui(
                     }
                 }
                 if r.runs_others {
-                    ui.weak(format!("⤷ {short}"))
+                    ui.weak(format!("› {short}"))
                         .on_hover_text(format!("{}\nRuns a schedule: its time includes the systems it runs.", r.name));
                 } else {
                     ui.label(short).on_hover_text(&r.name);
@@ -338,7 +338,7 @@ fn systems_ui(
             ui.end_row();
         }
     });
-    ui.weak("Bars: share of the listed systems. ⤷ rows run whole schedules (render world, fixed timestep…), so their time contains other rows. Includes render-world systems; timing runs only while this tab is open.");
+    ui.weak("Bars: share of the listed systems. › rows run whole schedules (render world, fixed timestep…), so their time contains other rows. Includes render-world systems; timing runs only while this tab is open.");
 }
 
 /// `crate::module::fn` -> `module::fn` (generic arguments dropped).

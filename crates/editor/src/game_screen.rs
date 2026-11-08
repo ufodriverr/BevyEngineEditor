@@ -26,8 +26,8 @@
 //! (bevy_winit compares the window with its cache in `Last`). Of what the
 //! game changes on its `Window`, IME carries over and a cursor warp lands on
 //! the same spot of the Game view; the rest (resolution, fullscreen, title,
-//! decorations, minimize…) is dropped with a warning naming the fields, as
-//! Unity ignores `Screen.fullScreen` in the editor: the editor window is not
+//! decorations, minimize…) is dropped with a warning naming the fields: the
+//! editor window is not
 //! the game's. (The cursor's lock and visibility are `CursorOptions`, which
 //! the Game view focus gates.)
 //!
@@ -47,7 +47,7 @@ use bevy::camera::Viewport;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 use bevy::reflect::structs::Struct;
-use bevy::window::PrimaryWindow;
+use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 
 use crate::state::{EditorState, GameAspect};
 use editor_runtime::{EditorView, HiddenFromGame};
@@ -91,8 +91,16 @@ pub struct WindowSwap {
 
 /// What game code may change on the editor's window too: IME. (`internal`
 /// holds the cursor position, carried as a warp, and minimize / maximize /
-/// drag requests, dropped.)
-const GAME_OWNED: &[&str] = &["ime_enabled", "ime_position", "internal"];
+/// drag requests, dropped.) `mode` is a request: fullscreen maximizes the
+/// Game view, windowed restores it ([`fullscreen_request`]).
+const GAME_OWNED: &[&str] = &["ime_enabled", "ime_position", "internal", "mode"];
+
+/// The game switched fullscreen (`Some(true)`) or back to a window
+/// (`Some(false)`) during its frame: in the editor the Game view is its
+/// screen, so the view is maximized / restored. Read before [`swap_out`].
+pub fn fullscreen_request(window: &Window, swap: &WindowSwap) -> Option<bool> {
+    (window.mode != swap.written.mode).then(|| window.mode != WindowMode::Windowed)
+}
 
 /// Physical pixels per pixel of the game's window in the Game view `view`:
 /// the aspect menu's fixed resolution, else the project's window height
@@ -107,8 +115,9 @@ pub fn game_scale(aspect: GameAspect, resolution: UVec2, view: &Viewport) -> f32
 
 /// Make `window` the game's window in the Game view `view` (physical
 /// pixels): the view's pixels at `scale` physical pixels per window pixel,
-/// and the cursor relative to its corner (`None` outside it).
-pub fn swap_in(window: &mut Window, view: &Viewport, scale: f32) -> WindowSwap {
+/// the cursor relative to its corner (`None` outside it), fullscreen while
+/// the Game view is maximized (`fullscreen`).
+pub fn swap_in(window: &mut Window, view: &Viewport, scale: f32, fullscreen: bool) -> WindowSwap {
     let origin = view.physical_position.as_vec2();
     let size = view.physical_size.as_vec2();
     let cursor = window.physical_cursor_position();
@@ -117,6 +126,7 @@ pub fn swap_in(window: &mut Window, view: &Viewport, scale: f32) -> WindowSwap {
     window.resolution.set_physical_resolution(view.physical_size.x, view.physical_size.y);
     window.resolution.set_scale_factor_override(Some(scale));
     window.set_physical_cursor_position(inside.map(|c| c.as_dvec2()));
+    window.mode = if fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
     WindowSwap { editor, written: window.clone(), origin }
 }
 
@@ -145,6 +155,7 @@ pub fn swap_out(window: &mut Window, swap: &WindowSwap) -> Vec<String> {
         swap.editor.ime_position
     };
     let game = std::mem::replace(window, swap.editor.clone());
+    // `mode` is a request (fullscreen_request), not the editor window's.
     window.ime_enabled = game.ime_enabled;
     window.ime_position = ime_position;
     window.set_physical_cursor_position(cursor.map(|c| c.as_dvec2()));
@@ -236,13 +247,15 @@ pub fn enter_game_screen(
     mut windows: Query<&mut Window>,
     mut cameras: Query<(Entity, &mut Camera), With<editor_runtime::GameCamera>>,
     mut screen: ResMut<GameScreen>,
+    ui: Option<Res<crate::ui::EditorUiState>>,
 ) {
     let found = game_view(&state, &editor_window, &primary, resolution.as_deref(), |e| {
         windows.get(e).ok().and_then(|w| crate::camera::game_viewport(&state, w))
     });
     let Some((entity, view, scale)) = found else { return };
     let Ok(mut window) = windows.get_mut(entity) else { return };
-    let swap = swap_in(window.bypass_change_detection(), &view, scale);
+    let fullscreen = ui.is_some_and(|u| u.maximized.is_some());
+    let swap = swap_in(window.bypass_change_detection(), &view, scale, fullscreen);
     let mut moved = Vec::new();
     for (e, mut cam) in &mut cameras {
         let cam = cam.bypass_change_detection();
@@ -276,9 +289,19 @@ pub fn publish_game_screen_size(
 }
 
 /// The editor's window and cameras back (see the module docs).
-pub fn leave_game_screen(mut screen: ResMut<GameScreen>, mut windows: Query<&mut Window>, mut cameras: Query<&mut Camera>) {
+pub fn leave_game_screen(
+    mut screen: ResMut<GameScreen>,
+    mut windows: Query<&mut Window>,
+    mut cameras: Query<&mut Camera>,
+    requests: Option<ResMut<crate::ui::UiRequests>>,
+) {
     let Some((entity, swap, moved)) = screen.swap.take() else { return };
     if let Ok(mut window) = windows.get_mut(entity) {
+        if let Some(on) = fullscreen_request(&window, &swap)
+            && let Some(mut requests) = requests
+        {
+            requests.0.push(crate::ui::UiRequest::GameFullscreen(on));
+        }
         let dropped = swap_out(window.bypass_change_detection(), &swap);
         let new: Vec<String> = dropped.into_iter().filter(|f| screen.warned.insert(f.clone())).collect();
         if !new.is_empty() {
@@ -302,7 +325,9 @@ pub fn leave_game_screen(mut screen: ResMut<GameScreen>, mut windows: Query<&mut
 
 /// PostUpdate, right after Bevy's `camera_system` (in its set, so bevy_ui
 /// and the HUD read the result): the game cameras' targets get the game's
-/// scale for the UI passes (see the module docs).
+/// scale for the UI passes (see the module docs), and so does the Scene
+/// view's UI camera (its frame is the game's window too).
+#[allow(clippy::too_many_arguments)]
 pub fn scale_game_view(
     state: Res<EditorState>,
     editor_window: Res<crate::EditorWindow>,
@@ -310,8 +335,19 @@ pub fn scale_game_view(
     resolution: Option<Res<editor_runtime::project::GameResolution>>,
     windows: Query<&Window>,
     mut cameras: Query<(Entity, &mut Camera), With<editor_runtime::GameCamera>>,
+    mut scene_ui: Query<(Entity, &mut Camera), (With<crate::camera::SceneUiCamera>, Without<editor_runtime::GameCamera>)>,
     mut screen: ResMut<GameScreen>,
 ) {
+    let game_resolution = resolution.as_deref().copied().unwrap_or_default().0;
+    for (e, mut cam) in &mut scene_ui {
+        let cam = cam.bypass_change_detection();
+        if cam.is_active
+            && let Some(frame) = cam.viewport.clone()
+            && let Some(real) = set_target_scale(cam, game_scale(state.game_aspect, game_resolution, &frame))
+        {
+            screen.scaled.push((e, real));
+        }
+    }
     let found = game_view(&state, &editor_window, &primary, resolution.as_deref(), |e| {
         windows.get(e).ok().and_then(|w| crate::camera::game_viewport(&state, w))
     });
@@ -339,7 +375,7 @@ pub fn unscale_game_view(mut screen: ResMut<GameScreen>, mut cameras: Query<&mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::window::{WindowMode, WindowResolution};
+    use bevy::window::WindowResolution;
 
     #[test]
     fn game_queries_skip_the_editors_view_while_it_is_hidden() {
@@ -373,9 +409,19 @@ mod tests {
     }
 
     #[test]
+    fn a_maximized_game_view_is_a_fullscreen_window() {
+        let mut w = editor_window(None);
+        let swap = swap_in(&mut w, &game_view(), 1.0, true);
+        assert_ne!(w.mode, WindowMode::Windowed);
+        w.mode = WindowMode::Windowed;
+        assert_eq!(fullscreen_request(&w, &swap), Some(false), "back to a window restores the layout");
+        assert!(swap_out(&mut w, &swap).is_empty());
+    }
+
+    #[test]
     fn the_game_sees_the_game_view() {
         let mut w = editor_window(Some(Vec2::new(400.0, 200.0)));
-        let swap = swap_in(&mut w, &game_view(), 1.0);
+        let swap = swap_in(&mut w, &game_view(), 1.0, false);
         assert_eq!(w.size(), Vec2::new(928.0, 527.0));
         assert_eq!(w.cursor_position(), Some(Vec2::new(100.0, 103.0)));
         assert!(swap_out(&mut w, &swap).is_empty());
@@ -386,7 +432,7 @@ mod tests {
     #[test]
     fn a_cursor_outside_the_view_is_none_for_the_game() {
         let mut w = editor_window(Some(Vec2::new(50.0, 50.0)));
-        let swap = swap_in(&mut w, &game_view(), 1.0);
+        let swap = swap_in(&mut w, &game_view(), 1.0, false);
         assert_eq!(w.cursor_position(), None);
         swap_out(&mut w, &swap);
         assert_eq!(w.cursor_position(), Some(Vec2::new(50.0, 50.0)));
@@ -395,7 +441,7 @@ mod tests {
     #[test]
     fn a_warp_lands_in_the_view_and_a_resize_is_dropped() {
         let mut w = editor_window(Some(Vec2::new(400.0, 200.0)));
-        let swap = swap_in(&mut w, &game_view(), 1.0);
+        let swap = swap_in(&mut w, &game_view(), 1.0, false);
         // The game centres the cursor in its screen and asks for 1920x1080.
         w.set_cursor_position(Some(Vec2::new(464.0, 263.0)));
         w.resolution.set_physical_resolution(1920, 1080);
@@ -405,18 +451,19 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_and_decorations_are_dropped_and_ime_kept() {
+    fn fullscreen_is_a_request_decorations_are_dropped_and_ime_kept() {
         let mut w = editor_window(Some(Vec2::new(400.0, 200.0)));
-        let swap = swap_in(&mut w, &game_view(), 1.0);
+        let swap = swap_in(&mut w, &game_view(), 1.0, false);
         // Dungeonborne's settings: borderless fullscreen; a chat box with IME.
         w.mode = WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current);
         w.decorations = false;
         w.title = "My Game".into();
         w.ime_enabled = true;
         w.ime_position = Vec2::new(10.0, 20.0);
+        assert_eq!(fullscreen_request(&w, &swap), Some(true), "fullscreen maximizes the Game view");
         let mut dropped = swap_out(&mut w, &swap);
         dropped.sort();
-        assert_eq!(dropped, vec!["decorations".to_string(), "mode".into(), "title".into()]);
+        assert_eq!(dropped, vec!["decorations".to_string(), "title".into()]);
         assert_eq!(w.mode, WindowMode::Windowed);
         assert!(w.decorations);
         assert_eq!(w.title, Window::default().title);
@@ -429,7 +476,7 @@ mod tests {
         // A 1280x720 project in a 527 px high view: 720 high at 527/720.
         let scale = game_scale(GameAspect::Free, UVec2::new(1280, 720), &game_view());
         let mut w = editor_window(Some(Vec2::new(400.0, 200.0)));
-        let swap = swap_in(&mut w, &game_view(), scale);
+        let swap = swap_in(&mut w, &game_view(), scale, false);
         assert!((w.height() - 720.0).abs() < 1e-3);
         assert!((w.width() - 928.0 * 720.0 / 527.0).abs() < 1e-2);
         let c = w.cursor_position().unwrap();
@@ -450,7 +497,7 @@ mod tests {
     fn hidpi_keeps_the_view_pixels() {
         let mut w = Window { resolution: WindowResolution::new(1600, 900).with_scale_factor_override(2.0), ..default() };
         w.set_physical_cursor_position(Some(bevy::math::DVec2::new(800.0, 400.0)));
-        let swap = swap_in(&mut w, &game_view(), 527.0 / 720.0);
+        let swap = swap_in(&mut w, &game_view(), 527.0 / 720.0, false);
         assert_eq!(w.physical_size(), UVec2::new(928, 527));
         swap_out(&mut w, &swap);
         assert_eq!(w.scale_factor(), 2.0);

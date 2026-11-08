@@ -510,7 +510,7 @@ pub static METHODS: &[MethodSpec] = &[
             "y": number!("Pixels from the top of the window screenshot (without target)."),
             "button": enumeration!("Mouse button (default left).", ["left", "right", "middle"]),
             "double": boolean!("Double click. Default false."),
-            "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the click, e.g. ['ctrl'] to add to the selection."}"#,
+            "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the click, e.g. ['shift'] to add to the selection; in the Scene view ['ctrl'] picks what has no mesh (colliders, triggers, particle emitters)."}"#,
         }),
         mutates: false,
     },
@@ -619,7 +619,8 @@ pub static METHODS: &[MethodSpec] = &[
                (more code folders indexed with the project), and Unity's Project Settings sections: physics \
                {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that \
                don't collide}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
-               time_scale: game speed while playing}, audio {volume: 0..1}, quality {shadow_resolution, \
+               time_scale: game speed while playing, target_frame_rate: regular frames a second while playing (0 = \
+               no limit), maximum_delta: the longest a frame counts as, seconds}, audio {volume: 0..1}, quality {shadow_resolution, \
                shadow_distance, shadow_cascades, soft_shadows} (Unity's Quality page), input {actions: [{name, kind: \
                Button|Axis|Vector2, bindings: [{\"Key\": \"Space\"}, {\"MouseButton\": \"Left\"}, \
                {\"GamepadButton\": \"South\"}, {\"GamepadAxis\": \"LeftStickX\"}, {\"Axis1d\": {negative, \
@@ -637,7 +638,7 @@ pub static METHODS: &[MethodSpec] = &[
                scale while playing, the volume). A section changes only what it names, e.g. {\"time\": \
                {\"time_scale\": 0.5}}. Checked first: the startup scene must exist in assets/, the size be \
                16..16384, source folders exist, gravity within ±1000, fixed_timestep 0.001..0.5, time_scale \
-               0..100, volume 0..1. Returns {changed, settings, notes}.",
+               0..100, target_frame_rate 0..1000, maximum_delta 0.01..10, volume 0..1. Returns {changed, settings, notes}.",
         params_schema: schema!({
             "name": string!("Project name (window titles)."),
             "startup_scene": string!("Scene relative to assets/, e.g. 'scenes/main.scn.ron'."),
@@ -820,7 +821,7 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {

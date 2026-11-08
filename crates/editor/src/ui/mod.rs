@@ -14,7 +14,10 @@ mod highlight;
 mod hierarchy;
 pub mod inspector;
 pub mod layout;
+#[cfg(test)]
+mod glyph_check;
 pub mod object_field;
+pub mod shape_handles;
 pub mod input_settings;
 pub mod project_settings_tab;
 mod input_debugger;
@@ -65,7 +68,6 @@ pub enum EditorTab {
     Assets,
     Console,
     Systems,
-    Resources,
     Profiler,
     PhysicsDebugger,
     InputDebugger,
@@ -83,7 +85,6 @@ impl EditorTab {
             EditorTab::Assets => "📁 Assets",
             EditorTab::Console => "🖹 Console",
             EditorTab::Systems => "⚙ Systems",
-            EditorTab::Resources => "🗄 Resources",
             EditorTab::Profiler => "📈 Profiler",
             EditorTab::PhysicsDebugger => "◎ Physics Debugger",
             EditorTab::InputDebugger => "⌨ Input Debugger",
@@ -141,6 +142,10 @@ pub struct EditorUiState {
     pub profiler_stats: profiler::WorldStats,
     /// An object field's picker ("Select Script"), when open.
     pub picker: Option<object_field::Picker>,
+    /// The shape whose Scene view dots are on (an Inspector card's Edit
+    /// Collider button), and the dot being dragged.
+    pub shape_edit: Option<shape_handles::ShapeEdit>,
+    pub shape_drag: Option<shape_handles::HandleDrag>,
     /// What the game's plugins add to the Create menu (GameObject ▸ UI…),
     /// copied once at start-up by [`adopt_create_items`].
     pub create_items: Vec<editor_runtime::create_menu::CreateMenuItem>,
@@ -186,6 +191,8 @@ impl EditorUiState {
             inspector: Default::default(),
             profiler_stats: Default::default(),
             picker: None,
+            shape_edit: None,
+            shape_drag: None,
             create_items: Vec::new(),
             ui_drag: None,
             project_settings: Default::default(),
@@ -283,6 +290,10 @@ pub enum UiRequest {
     Recheck,
     /// The open scene's file changed while it has unsaved edits: ask.
     SceneChangedOnDisk(PathBuf),
+    /// The game asked for fullscreen (true) or a window (false) while
+    /// playing (`game_screen`): the Game view is its screen, so it is
+    /// maximized / restored; Stop restores it like Maximize On Play.
+    GameFullscreen(bool),
 }
 
 /// Ask the UI for something (does nothing without the UI, e.g. in tests).
@@ -308,7 +319,7 @@ pub fn default_layout(standalone: bool) -> DockState<EditorTab> {
     let mut state = DockState::new(vec![EditorTab::Scene, EditorTab::Profiler, EditorTab::Code, EditorTab::CodeMap]);
     let tree = state.main_surface_mut();
     let [middle, _inspector] =
-        tree.split_right(NodeIndex::root(), 0.77, vec![EditorTab::Inspector, EditorTab::Systems, EditorTab::Resources]);
+        tree.split_right(NodeIndex::root(), 0.77, vec![EditorTab::Inspector, EditorTab::Systems]);
     // (A split returns [old, new]; on the left, the new part's share is the fraction.)
     let [middle, _hierarchy] = tree.split_left(middle, 0.15, vec![EditorTab::Hierarchy]);
     // Attached to a running game the Console matters more than the files.
@@ -409,6 +420,12 @@ pub fn editor_ui_system(world: &mut World) {
                         ui_state.assets.invalidate();
                     }
                     UiRequest::SceneChangedOnDisk(path) => ui_state.dialog = Dialog::SceneChangedOnDisk { path },
+                    UiRequest::GameFullscreen(on) => {
+                        if on != ui_state.maximized.is_some() {
+                            ui_state.toggle_maximize();
+                            ui_state.maximized_by_play = on;
+                        }
+                    }
                 }
             }
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
@@ -513,7 +530,6 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Assets => assets::assets_tab(ui, self.world, self.ui),
             EditorTab::Console => console::console_tab(ui, self.world, self.ui),
             EditorTab::Systems => world_panels::systems_tab(ui, self.world, self.ui),
-            EditorTab::Resources => world_panels::resources_tab(ui, self.world, self.ui),
             EditorTab::Profiler => profiler::profiler_tab(ui, self.world, self.ui),
             EditorTab::PhysicsDebugger => physics_debugger::physics_debugger_tab(ui, self.world, self.ui),
             EditorTab::InputDebugger => input_debugger::input_debugger_tab(ui, self.world, self.ui),

@@ -4,7 +4,7 @@
 
 use bevy::input_focus::{FocusLost, InputFocus};
 use bevy::prelude::*;
-use bevy::text::{EditableText, EditableTextFilter, EditableTextGeneration, FontSize};
+use bevy::text::{EditableText, EditableTextFilter, EditableTextGeneration, FontSize, TextCursorStyle};
 use editor_runtime::{EditorOnly, SimulationState};
 
 use crate::canvas::{CanvasScale, UiCanvas};
@@ -212,6 +212,14 @@ pub(crate) fn sync_inputs(
             }
             let kind = input.content_type;
             let mut ec = commands.entity(parts.field);
+            // The blinking caret (Bevy draws it while the field has the
+            // focus) in the text's color, and Unity's light-blue selection.
+            ec.insert(TextCursorStyle {
+                color: input.text_color,
+                selection_color: Color::srgba(0.66, 0.81, 1.0, 0.75),
+                unfocused_selection_color: Color::NONE,
+                selected_text_color: None,
+            });
             if kind == InputContentType::Standard {
                 ec.remove::<EditableTextFilter>();
             } else {

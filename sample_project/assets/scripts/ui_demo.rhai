@@ -25,6 +25,9 @@ fn volume_changed(v) {
 }
 
 fn fullscreen_changed(on) {
+    // Unity's Screen.fullScreen: the built game's window; in the editor the
+    // Game view is maximized (Stop restores the layout).
+    set_fullscreen(on);
     status(if on { "Fullscreen: on" } else { "Fullscreen: off" });
 }
 

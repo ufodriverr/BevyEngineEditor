@@ -9,13 +9,17 @@ use editor_runtime::scene_switch::SceneSwitch;
 /// highest order (the editor's own cameras are `EditorOnly`).
 fn screen_snapshot(world: &mut World) -> ScreenSnapshot {
     let mut windows = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>();
-    let (cursor, size) = windows.iter(world).next().map(|w| (w.cursor_position(), w.size())).unwrap_or_default();
+    let (cursor, size, fullscreen) = windows
+        .iter(world)
+        .next()
+        .map(|w| (w.cursor_position(), w.size(), w.mode != bevy::window::WindowMode::Windowed))
+        .unwrap_or_default();
     let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform, Option<&editor_runtime::GameCamera>), Without<EditorOnly>>();
     let camera = cameras
         .iter(world)
         .max_by_key(|(c, _, gc)| (gc.is_some_and(|g| g.primary), c.is_active, c.order))
         .map(|(c, t, _)| (c.clone(), *t));
-    ScreenSnapshot { cursor, size, camera }
+    ScreenSnapshot { cursor, size, camera, fullscreen }
 }
 
 /// Snapshot the scripts' view of the entities `F` matches (only those in
@@ -129,8 +133,12 @@ pub fn run_scripts(world: &mut World) {
 
     // Scripted entities (add instance state where missing).
     let mut q = world.query_filtered::<(Entity, &Script, Option<&ScriptInstance>), Without<EditorOnly>>();
-    let scripted: Vec<(Entity, String, bool)> =
+    let mut scripted: Vec<(Entity, String, bool)> =
         q.iter(world).map(|(e, s, i)| (e, s.path.trim().to_string(), i.is_some())).collect();
+    // Project Settings ▸ Script Execution Order (Unity's): start() and
+    // update() follow it; the query's own order is the ECS storage's.
+    let order = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.script_order.as_slice()).unwrap_or_default();
+    editor_runtime::project::script_run_order(&mut scripted, order);
     let script_params: HashMap<u64, editor_runtime::ScriptParams> = q
         .iter(world)
         .filter(|(_, s, _)| !s.params.0.is_empty())
@@ -249,6 +257,7 @@ pub fn run_scripts(world: &mut World) {
                 .unwrap_or_default();
             ctx.screen = screen_snapshot(world);
             ctx.cursor_lock = None;
+            ctx.fullscreen_request = None;
             // Per-entity variables live in ScriptInstance: moved in for the
             // frame and back after it (a deep clone each frame cost the most
             // for scripts with big state).
@@ -493,6 +502,7 @@ pub fn run_scripts(world: &mut World) {
         let scene_request = ctx.scene_request.take();
         let quit = std::mem::take(&mut ctx.quit);
         let cursor_lock = ctx.cursor_lock.take();
+        let fullscreen_request = ctx.fullscreen_request.take();
         let player_requests = std::mem::take(&mut ctx.player.requests);
         drop(ctx);
         crate::player::apply(world, player_requests);
@@ -504,6 +514,15 @@ pub fn run_scripts(world: &mut World) {
             for mut c in q.iter_mut(world) {
                 c.grab_mode = if on { CursorGrabMode::Locked } else { CursorGrabMode::None };
                 c.visible = !on;
+            }
+        }
+        // `set_fullscreen(..)`: the player's window; in the editor the Game
+        // view is the game's window and is maximized instead (game_screen).
+        if let Some(on) = fullscreen_request {
+            use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
+            let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+            for mut w in q.iter_mut(world) {
+                w.mode = if on { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
             }
         }
         if quit {

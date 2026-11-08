@@ -196,6 +196,60 @@ pub fn draw_play_colliders(
     }
 }
 
+/// The Scene view's Ctrl+click: the nearest collider (trigger or solid) the
+/// ray hits, tested against the shape the Scene view draws for it.
+#[allow(clippy::type_complexity)]
+pub(crate) fn pick_colliders(world: &mut World, ray: Ray3d) -> Option<(Entity, f32)> {
+    let mut q = world.query_filtered::<(
+        Entity,
+        &Collider3d,
+        &GlobalTransform,
+        Option<&MeshPrimitive>,
+        Has<GltfModel>,
+        Option<&RigidBody3d>,
+        Option<&Aabb>,
+        Has<editor_runtime::SpriteRenderer>,
+    ), Without<EditorOnly>>();
+    let mut best: Option<(Entity, f32)> = None;
+    for (e, col, gt, prim, is_model, rb, aabb, is_sprite) in q.iter(world) {
+        let dynamic = rb.is_some_and(|r| r.kind == BodyKind::Dynamic);
+        let sprite = aabb.filter(|_| is_sprite).map(|a| (a.center.truncate(), a.half_extents.truncate() * 2.0));
+        let (desc, center) = describe(col, prim, sprite, is_model, dynamic);
+        if let Some(t) = cast_drawn_shape(ray, desc, center, gt, aabb)
+            && best.is_none_or(|(_, b)| t < b)
+        {
+            best = Some((e, t));
+        }
+    }
+    best
+}
+
+/// A ray against a collider as `draw_edit_colliders` draws it (round shapes
+/// take the largest scale; mesh shapes their bounds).
+fn cast_drawn_shape(ray: Ray3d, desc: ShapeDesc, center: Vec3, gt: &GlobalTransform, aabb: Option<&Aabb>) -> Option<f32> {
+    let (scale, rotation, _) = gt.to_scale_rotation_translation();
+    let radial = scale.x.abs().max(scale.z.abs());
+    let tiny = Vec3::splat(1e-3);
+    let (shape, local_center) = match desc {
+        ShapeDesc::Box(size) => {
+            let s = (size * scale.abs()).max(tiny);
+            (Collider::cuboid(s.x, s.y, s.z), center)
+        }
+        ShapeDesc::Sphere(r) => (Collider::sphere(r * scale.abs().max_element()), center),
+        ShapeDesc::Capsule(r, l) => (Collider::capsule(r * radial, l * scale.y.abs()), center),
+        ShapeDesc::Cylinder(r, h) => (Collider::cylinder(r * radial, h * scale.y.abs()), center),
+        ShapeDesc::Cone(r, h) => (Collider::cone(r * radial, h * scale.y.abs()), center),
+        ShapeDesc::Mesh { .. } => {
+            let a = aabb?;
+            let s = (Vec3::from(a.half_extents) * 2.0 * scale.abs()).max(tiny);
+            (Collider::cuboid(s.x, s.y, s.z), Vec3::from(a.center))
+        }
+    };
+    // Not solid: from inside a trigger, the hit is where the ray leaves it,
+    // so what is in front of the camera still wins.
+    shape.cast_ray(gt.transform_point(local_center), rotation, ray.origin, *ray.direction, f32::MAX, false).map(|(t, _)| t)
+}
+
 struct Drawer<'a, 'w, 's> {
     gizmos: &'a mut Gizmos<'w, 's, ColliderGizmos>,
     eye: Vec3,

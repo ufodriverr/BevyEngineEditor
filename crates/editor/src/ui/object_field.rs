@@ -9,7 +9,7 @@
 //!   Hierarchy, highlighted for a moment, Unity's "ping");
 //! - double-click: open it (a script or shader in the Code tab, a scene, a
 //!   material or texture in the Inspector) or select the object;
-//! - ⊙: a picker with the project's matching files (Assets) or the scene's
+//! - ☉: a picker with the project's matching files (Assets) or the scene's
 //!   objects and the files the scene uses (Scene), with a search.
 //!
 //! bevy-inspector-egui draws the components; [`install`] gives each marked
@@ -237,13 +237,18 @@ fn asset_label(value: &str, kind: AssetField, root: Option<&Path>) -> (egui::Ric
     if value.trim().is_empty() {
         return (egui::RichText::new(format!("None ({type_name})")).weak(), false);
     }
+    // A built-in asset (e.g. the Toggle's checkmark) lives in the program.
+    let built_in = value.starts_with("embedded://");
     let missing = kind != AssetField::Object
+        && !built_in
         && root.is_some_and(|r| !r.join(value).is_file())
         // A Spawner's primitive name ("cube") is no file.
         && !(kind == AssetField::ModelOrPrefab && !value.contains('.'));
     let title = if kind == AssetField::Object { value } else { file_title(value) };
     let text = if missing {
         egui::RichText::new(format!("Missing ({type_name}) {title}")).color(egui::Color32::from_rgb(235, 110, 100))
+    } else if built_in {
+        egui::RichText::new(format!("{} {title}  (built-in {type_name})", kind.icon()))
     } else {
         egui::RichText::new(format!("{} {title}  ({type_name})", kind.icon()))
     };
@@ -253,9 +258,9 @@ fn asset_label(value: &str, kind: AssetField, root: Option<&Path>) -> (egui::Ric
 /// The field's frame; returns its response. `accept` says whether a hovering
 /// payload fits (green) or not (red).
 fn field_frame(ui: &mut egui::Ui, text: egui::RichText, accept: Option<bool>) -> egui::Response {
-    // Up to the panel's visible edge, leaving room for ⊙. Not the available
+    // Up to the panel's visible edge, leaving room for ☉. Not the available
     // width: in a grid cell that is last frame's column width, which this
-    // field and ⊙ make wider, so the field grew every frame (slid sideways).
+    // field and ☉ make wider, so the field grew every frame (slid sideways).
     let visible = ui.clip_rect().right() - ui.cursor().min.x;
     let width = (visible - 30.0).clamp(80.0, 520.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
@@ -329,9 +334,9 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui
             }
         } else {
             resp.clone().on_hover_text(if kind == AssetField::Object {
-                "Drop an object from the Hierarchy here, or pick one with ⊙"
+                "Drop an object from the Hierarchy here, or pick one with ☉"
             } else {
-                "Drop a file from the Assets panel here, or pick one with ⊙"
+                "Drop a file from the Assets panel here, or pick one with ☉"
             });
         }
         resp.context_menu(|ui| {
@@ -355,7 +360,7 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui
                 }
             }
         });
-        if ui.small_button("⊙").on_hover_text(format!("Select {}…", kind.label())).clicked() {
+        if ui.small_button("☉").on_hover_text(format!("Select {}…", kind.label())).clicked() {
             push(ui, Action::Pick { field: id, kind: PickKind::Asset(kind), current: value.clone() });
         }
     });
@@ -386,7 +391,7 @@ fn entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id,
         egui::RichText::new(format!("Missing (Entity) {value}")).color(egui::Color32::from_rgb(235, 110, 100))
     } else {
         let name = entity_name(&mut env, *value).unwrap_or_else(|| format!("Entity {value}"));
-        egui::RichText::new(format!("🧊 {name}  (Entity)"))
+        egui::RichText::new(format!("▣ {name}  (Entity)"))
     };
     ui.horizontal(|ui| {
         let hovering = ui.rect_contains_pointer(ui.available_rect_before_wrap())
@@ -404,7 +409,7 @@ fn entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id,
                 push(ui, Action::Ping(Target2::Entity(*value)));
             }
         }
-        if ui.small_button("⊙").on_hover_text("Select an object…").clicked() {
+        if ui.small_button("☉").on_hover_text("Select an object…").clicked() {
             push(ui, Action::Pick { field: id, kind: PickKind::Entity, current: value.to_bits().to_string() });
         }
     });
@@ -414,7 +419,7 @@ fn entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id,
 fn entity_readonly(value: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, mut env: InspectorUi<'_, '_>) {
     let value = *value.downcast_ref::<Entity>().expect("an Entity");
     let name = entity_name(&mut env, value).unwrap_or_else(|| format!("Entity {value}"));
-    let resp = ui.add(egui::Label::new(format!("🧊 {name}")).sense(egui::Sense::click()));
+    let resp = ui.add(egui::Label::new(format!("▣ {name}")).sense(egui::Sense::click()));
     if resp.on_hover_text(format!("{value}\nClick: show it in the Hierarchy")).clicked() {
         push(ui, Action::Ping(Target2::Entity(value)));
     }
@@ -842,7 +847,7 @@ fn scene_entries(world: &mut World, kind: PickKind) -> Vec<(String, String, &'st
                 .iter(world)
                 .map(|(e, n)| {
                     let value = if kind == PickKind::Entity { e.to_bits().to_string() } else { n.as_str().to_string() };
-                    (value, n.as_str().to_string(), "🧊")
+                    (value, n.as_str().to_string(), "▣")
                 })
                 .collect();
             out.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
@@ -948,7 +953,7 @@ pub fn picker_window(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSta
             } else {
                 let icon = match picker.kind {
                     PickKind::Asset(k) => k.icon(),
-                    PickKind::Entity => "🧊",
+                    PickKind::Entity => "▣",
                 };
                 picker
                     .files
