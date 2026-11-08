@@ -101,7 +101,7 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
     // Also while typing in the Code tab (it saves the open Rust file first).
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
-    c(Cmd::BuildGame, "Build Game…", &[], Editing),
+    c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
     c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),

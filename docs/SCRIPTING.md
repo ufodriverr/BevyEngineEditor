@@ -214,6 +214,7 @@ spawned this frame gets its real id there too.
 | `find("Name")` | The entity with that name nearest the top of the hierarchy, or `()`. For a prefab instance it is the prefab's own root (where its scripts run), not the instance wrapper of the same name |
 | `find_all("Prefix")` | Array of entities whose name starts with the prefix (each prefab instance once, as its prefab's root) |
 | `instantiate("cube", pos)` | Create (Unity's Instantiate; `spawn` is a reserved word in Rhai) a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`) |
+| `load_scene(1)`, `scene_count()`, `scene_index()` | Scenes by their index in File ▸ Build Settings (Unity's build index): 0 is the startup scene, then the Scenes In Build list; `scene_index()` is -1 for a scene not listed. A wrong index is an error naming the list |
 | `load_scene("scenes/level2.scn.ron")`, `reload_scene()`, `current_scene()` | Switch scenes like Unity's `SceneManager.LoadScene`: the new scene replaces the current one at the start of the next frame (once its file is loaded). `reload_scene()` starts the current scene over; in the editor that is the scene as it was when you pressed Play, unsaved edits included. Stop returns to the scene you were editing; `editor.info` shows `running_scene` while playing |
 | `quit()` | Quit the game at the end of the frame (Unity's `Application.Quit`). In the editor it stops Play instead, as any game quitting does |
 | `destroy(entity)` | |

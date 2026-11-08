@@ -59,7 +59,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("play_sound", &["path"]),
     ("set_text", &["target", "text"]),
     ("set_bar", &["target", "value"]),
-    ("load_scene", &["path"]),
+    ("load_scene", &["scene"]),
     // this.
     ("translate", &["offset"]),
     ("translate_local", &["offset"]),
@@ -209,7 +209,9 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("set_text", "Set the text of the HudText on the object with this name, or on an entity: set_text(this, \"HP 3\")."),
     ("set_bar", "Set how full the HudBar on the object with this name (or on an entity) is, 0..1, e.g. set_bar(\"HpBar\", hp / max_hp)."),
     // Scenes
-    ("load_scene", "Switch to another scene file at the start of the next frame, e.g. load_scene(\"scenes/level2.scn.ron\"). In the editor, Stop returns to the scene you were editing."),
+    ("load_scene", "Switch to another scene at the start of the next frame: a path, load_scene(\"scenes/level2.scn.ron\"), or its index in File > Build Settings, load_scene(1) (0 is the startup scene). In the editor, Stop returns to the scene you were editing."),
+    ("scene_count", "How many scenes File > Build Settings lists (the startup scene is index 0)."),
+    ("scene_index", "The running scene's index in File > Build Settings, or -1 when it isn't listed."),
     ("reload_scene", "Start the current scene over (e.g. after game over), as it was when it was loaded."),
     ("quit", "Quit the game at the end of this frame. In the editor it stops Play instead (like Unity's Application.Quit)."),
     ("current_scene", "The running scene's path relative to assets, e.g. \"scenes/level1.scn.ron\" (empty for an editor scene that was never saved)."),
@@ -867,6 +869,27 @@ impl ScriptHost {
         {
             let c = ctx.clone();
             engine.register_fn("load_scene", move |path: &str| lock(&c).scene_request = Some(path.to_string()));
+            let c = ctx.clone();
+            engine.register_fn("load_scene", move |index: i64| -> Result<(), Box<EvalAltResult>> {
+                let mut g = lock(&c);
+                let Some(path) = usize::try_from(index).ok().and_then(|i| g.scenes_in_build.get(i)).cloned() else {
+                    return Err(format!(
+                        "load_scene({index}): File > Build Settings has {} scene(s): {}",
+                        g.scenes_in_build.len(),
+                        g.scenes_in_build.iter().enumerate().map(|(i, s)| format!("{i} {s}")).collect::<Vec<_>>().join(", ")
+                    )
+                    .into());
+                };
+                g.scene_request = Some(path);
+                Ok(())
+            });
+            let c = ctx.clone();
+            engine.register_fn("scene_count", move || lock(&c).scenes_in_build.len() as i64);
+            let c = ctx.clone();
+            engine.register_fn("scene_index", move || {
+                let g = lock(&c);
+                g.scenes_in_build.iter().position(|s| *s == g.current_scene).map_or(-1, |i| i as i64)
+            });
             let c = ctx.clone();
             engine.register_fn("reload_scene", move || {
                 let mut g = lock(&c);

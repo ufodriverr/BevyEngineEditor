@@ -649,6 +649,7 @@ pub static METHODS: &[MethodSpec] = &[
             "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
             "audio": any!("{volume: 0..1 (default 1)}."),
+            "build_scenes": any!("Array of scene paths after the startup scene: File > Build Settings' Scenes In Build (build index 1, 2, …; the startup scene is 0). Scripts load them with load_scene(index)."),
             "quality": any!("{shadow_resolution: Low | Medium | High | VeryHigh (512..4096, default High), shadow_distance: metres (default 150), shadow_cascades: 1..4 (default 4), soft_shadows: bool (default true)} (Unity's Quality page; anti-aliasing is per camera: CameraEffects)."),
             "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings)."),
             "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag).")

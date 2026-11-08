@@ -93,6 +93,17 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
             problems.push(format!("two tags are named '{t}'"));
         }
     }
+    let assets = editor_runtime::project::assets_dir(project_dir);
+    let mut listed = std::collections::HashSet::new();
+    for s in &config.build_scenes {
+        if *s == config.startup_scene {
+            problems.push(format!("build_scenes lists the startup scene '{s}': it is build index 0 already"));
+        } else if !listed.insert(s.as_str()) {
+            problems.push(format!("build_scenes lists '{s}' twice"));
+        } else if !assets.join(s).is_file() {
+            problems.push(format!("build_scenes: '{s}' is not a file in assets/"));
+        }
+    }
     let layers = &config.physics.layers;
     if layers.is_empty() || layers.len() > editor_runtime::project::PhysicsSettings::MAX_LAYERS {
         problems.push(format!("physics.layers has {} names; 1 to 32", layers.len()));
@@ -136,6 +147,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     };
     diff("name", a.name != b.name);
     diff("startup_scene", a.startup_scene != b.startup_scene);
+    diff("build_scenes", a.build_scenes != b.build_scenes);
     diff("window_width", a.window_width != b.window_width);
     diff("window_height", a.window_height != b.window_height);
     diff("transparent_window", a.transparent_window != b.transparent_window);
@@ -194,6 +206,10 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     if changed.contains(&"time.time_scale") {
         out.push(format!("The game runs at {}x speed while playing.", config.time.time_scale));
     }
+    if changed.contains(&"build_scenes") || changed.contains(&"startup_scene") {
+        let list: Vec<String> = config.scenes_in_build().iter().enumerate().map(|(i, s)| format!("{i} {s}")).collect();
+        out.push(format!("Scenes in build: {} (scripts: load_scene(index)).", list.join(", ")));
+    }
     if changed.contains(&"quality") {
         let q = &config.quality;
         out.push(format!(
@@ -221,6 +237,7 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
 fn normalized(mut config: ProjectConfig) -> ProjectConfig {
     config.name = config.name.trim().to_string();
     config.startup_scene = config.startup_scene.trim().replace('\\', "/");
+    config.build_scenes = config.build_scenes.iter().map(|s| s.trim().replace('\\', "/")).collect();
     let mut dirs: Vec<String> = Vec::new();
     for d in config.source_dirs.iter().map(|d| d.trim().replace('\\', "/")) {
         if !d.is_empty() && !dirs.contains(&d) {

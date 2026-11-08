@@ -140,10 +140,14 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
         Dialog::Build { status } => {
             let mut status = status;
             let m = egui::Modal::new(egui::Id::new("build")).show(ctx, |ui| {
-                ui.heading("Build Game");
+                ui.heading("Build Settings");
+                if let Err(e) = scenes_in_build_ui(ui, world) {
+                    status = format!("✖ {e}");
+                }
+                ui.separator();
                 let dir = crate::project_ops::default_build_dir(world);
                 ui.label(format!("Output folder: {}", dir.display()));
-                ui.label("Copies the player executable, project.ron and the assets folder.");
+                ui.label("Copies the player executable, project.ron and the whole assets folder (Unity copies only what the scenes use).");
                 ui.horizontal(|ui| {
                     if ui.button("Build").clicked() {
                         status = match crate::project_ops::build_game(world, &dir) {
@@ -284,3 +288,66 @@ pub(super) const HELP_LINES: &[(&str, &str)] = &[
     ("Code tab: click a line number / F9", "Script breakpoint on / off (stops while playing)"),
     ("Code tab: Ctrl+F / Ctrl+S", "Find in file / save the script, shader or RON file"),
 ];
+
+/// Unity's Scenes In Build: index 0 is the startup scene (Player settings),
+/// then the project's `build_scenes`; reordering and adding go through
+/// `project_settings::apply` like any settings edit.
+fn scenes_in_build_ui(ui: &mut egui::Ui, world: &mut World) -> Result<(), String> {
+    let (_, saved) = crate::project_settings::current(world)?;
+    let open = world.resource::<crate::state::EditorState>().scene_asset_path();
+    let mut c = saved.clone();
+    ui.label(egui::RichText::new("Scenes In Build").strong())
+        .on_hover_text("What scripts load by index: load_scene(1). Index 0 is the scene the game starts with.");
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(420.0);
+        ui.horizontal(|ui| {
+            ui.weak("0");
+            ui.label(&c.startup_scene);
+            ui.weak("(first: Player > Startup scene)");
+        });
+        let mut action: Option<(usize, &str)> = None;
+        let n = c.build_scenes.len();
+        for i in 0..n {
+            ui.horizontal(|ui| {
+                ui.weak(format!("{}", i + 1));
+                ui.label(&c.build_scenes[i]);
+                if ui.add_enabled(i > 0, egui::Button::new("Up").small()).clicked() {
+                    action = Some((i, "up"));
+                }
+                if ui.add_enabled(i + 1 < n, egui::Button::new("Down").small()).clicked() {
+                    action = Some((i, "down"));
+                }
+                if ui.small_button("Make First").on_hover_text("Start the game with this scene (index 0)").clicked() {
+                    action = Some((i, "first"));
+                }
+                if ui.small_button("✖").on_hover_text("Leave it out of the build list").clicked() {
+                    action = Some((i, "remove"));
+                }
+            });
+        }
+        match action {
+            Some((i, "up")) => c.build_scenes.swap(i, i - 1),
+            Some((i, "down")) => c.build_scenes.swap(i, i + 1),
+            Some((i, "first")) => {
+                let scene = c.build_scenes[i].clone();
+                c.make_first(&scene);
+            }
+            Some((i, "remove")) => {
+                c.build_scenes.remove(i);
+            }
+            _ => {}
+        }
+    });
+    let can_add = open.as_ref().filter(|s| !c.scenes_in_build().contains(s));
+    let add = ui
+        .add_enabled(can_add.is_some(), egui::Button::new("Add Open Scene"))
+        .on_disabled_hover_text("The open scene is in the list already, or not saved in assets/")
+        .clicked();
+    if add && let Some(s) = can_add {
+        c.build_scenes.push(s.clone());
+    }
+    if c != saved {
+        crate::project_settings::apply(world, c)?;
+    }
+    Ok(())
+}

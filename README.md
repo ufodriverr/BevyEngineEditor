@@ -129,7 +129,7 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   `bevy-editor --background` keeps the window behind yours, so it can work while
   you use the PC. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
-* **Build** – File ▸ Build Game copies the player, `project.ron` and the assets
+* **Build** – File ▸ Build Settings (Ctrl+Shift+B: Scenes In Build, the startup scene as index 0) copies the player, `project.ron` and the assets
   into `<project>/build/<name>/`.
 * **Project Settings like Unity's** – Edit ▸ Project Settings opens a tab next
   to the Inspector (dock it anywhere) that edits `project.ron` by category, and
