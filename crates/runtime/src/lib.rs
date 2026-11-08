@@ -29,6 +29,7 @@ pub mod prefab_overrides;
 pub mod project;
 pub mod quality;
 pub mod reflect_json;
+pub mod retarget;
 pub mod script_lint;
 pub mod scene;
 pub mod scene_pick;
@@ -100,6 +101,12 @@ impl Plugin for RuntimePlugin {
             .register_type::<animator::AnimatorController>()
             .register_type::<animator::AnimatorLive>()
             .add_message::<animator::AnimatorRequest>()
+            // Other models' clips retargeted onto a model (ModelAnimation, Animator, the editor's preview).
+            .init_resource::<retarget::RetargetCache>()
+            .add_message::<retarget::RetargetRequest>()
+            .add_message::<retarget::RetargetDone>()
+            .add_message::<retarget::RigSettingsChanged>()
+            .add_systems(PostUpdate, retarget::process_retarget_requests)
             .init_resource::<material_asset::SharedMaterialCache>()
             .init_resource::<GameCamerasActive>()
             .init_resource::<DerivedDataChanges>();

@@ -1,0 +1,1081 @@
+//! The Animator window (Unity's): an Animator Controller as a graph. States
+//! are rounded boxes (the default one orange), with Entry (green), Any State
+//! (cyan) and Exit (red); transitions are arrows, one per pair of nodes and
+//! direction (a triple head when it stands for several). The Layers /
+//! Parameters panel is on the left.
+//!
+//! Pan with the middle button or Alt + left drag, zoom with the wheel (about
+//! the pointer), drag nodes, drag on empty space to box-select. Right-click
+//! empty space: Create State; right-click a state: Make Transition, Set as
+//! Layer Default State, Rename, Delete. Delete deletes the selection, F2
+//! renames, Esc cancels Make Transition.
+//!
+//! Which controller it shows: the selected object's Animator's, else the one
+//! opened last ([`open`]: Window > Animator, a double-click in Assets, the
+//! Open Animator buttons, a click in the graph). A selected state or
+//! transition shows in the Inspector (`inspector/animator_view.rs`). Every
+//! edit goes through `animator_ops` (one undo step each; a node drag is one).
+//! While an Animator runs the controller (Play, or its preview), its state,
+//! progress, transition and parameters show live.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use bevy_egui::egui;
+use editor_runtime::animator::{AnimatorController, AnimatorLive, TransitionFrom, is_animator_file};
+use serde_json::{Value, json};
+
+use super::{EditorTab, EditorUiState};
+use crate::animator_graph::{self as graph, GraphItem, GraphNode};
+use crate::state::Selection;
+
+const BACKGROUND: egui::Color32 = egui::Color32::from_gray(34);
+const GRID: egui::Color32 = egui::Color32::from_gray(40);
+const GRID_MAJOR: egui::Color32 = egui::Color32::from_gray(47);
+const STATE_FILL: egui::Color32 = egui::Color32::from_gray(78);
+const DEFAULT_FILL: egui::Color32 = egui::Color32::from_rgb(196, 106, 30);
+const ENTRY_FILL: egui::Color32 = egui::Color32::from_rgb(46, 130, 62);
+const ANY_FILL: egui::Color32 = egui::Color32::from_rgb(40, 138, 156);
+const EXIT_FILL: egui::Color32 = egui::Color32::from_rgb(160, 52, 52);
+const TEXT: egui::Color32 = egui::Color32::from_gray(235);
+const CLIP_TEXT: egui::Color32 = egui::Color32::from_gray(200);
+const ARROW: egui::Color32 = egui::Color32::from_gray(205);
+const SELECTED: egui::Color32 = egui::Color32::from_rgb(95, 170, 255);
+/// The running state, its progress bar and the transition being taken.
+const LIVE: egui::Color32 = egui::Color32::from_rgb(60, 140, 235);
+const RUBBER_BAND: egui::Color32 = egui::Color32::from_rgb(240, 240, 240);
+const MIN_ZOOM: f32 = 0.25;
+const MAX_ZOOM: f32 = 2.5;
+/// How close (points) a click must be to an arrow to hit it.
+const ARROW_HIT: f32 = 6.0;
+
+/// Pan and zoom of one controller's graph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct View {
+    /// The graph point at the middle of the canvas.
+    pan: Vec2,
+    zoom: f32,
+}
+
+/// What the pointer is doing in the graph (one at a time).
+#[derive(Default)]
+enum Gesture {
+    #[default]
+    Idle,
+    /// Nodes being dragged: the controller when the drag began and how far
+    /// they moved (graph units). Written as a draft each frame, saved (one
+    /// undo step) when the button is let go.
+    Drag { rel: String, base: AnimatorController, nodes: Vec<GraphNode>, moved: Vec2 },
+    /// A selection rectangle from this point (screen).
+    BoxSelect { from: egui::Pos2 },
+    /// Make Transition: from this node to the state clicked next (Esc or a
+    /// click on empty space cancels).
+    MakeTransition { from: TransitionFrom },
+}
+
+impl Gesture {
+    fn name(&self) -> &'static str {
+        match self {
+            Gesture::Idle => "idle",
+            Gesture::Drag { .. } => "drag",
+            Gesture::BoxSelect { .. } => "box_select",
+            Gesture::MakeTransition { .. } => "make_transition",
+        }
+    }
+}
+
+/// What the graph's context menu (right-click on empty space or an arrow) is for.
+#[derive(Clone, Debug)]
+enum MenuTarget {
+    /// Empty space at this graph point: Create State.
+    Background(Vec2),
+    Arrow(GraphItem),
+}
+
+/// The left panel's page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LeftPage {
+    Layers,
+    #[default]
+    Parameters,
+}
+
+/// One node as drawn last (screen points).
+#[derive(Clone, Debug)]
+pub struct DrawnNode {
+    pub node: GraphNode,
+    pub rect: egui::Rect,
+    /// Its center in graph units.
+    pub position: Vec2,
+}
+
+/// One arrow as drawn last (screen points).
+#[derive(Clone, Debug)]
+pub struct DrawnArrow {
+    pub from: TransitionFrom,
+    pub to: String,
+    pub transitions: Vec<usize>,
+    pub start: egui::Pos2,
+    pub end: egui::Pos2,
+    /// A point on it to click (its arrowhead).
+    pub point: egui::Pos2,
+    /// A transition of a state to itself: drawn as a loop around `point`.
+    pub self_loop: bool,
+}
+
+impl DrawnArrow {
+    fn item(&self) -> GraphItem {
+        GraphItem::Arrow { from: self.from.clone(), to: self.to.clone() }
+    }
+
+    fn hit(&self, p: egui::Pos2) -> bool {
+        if self.self_loop {
+            return (p.distance(self.point) - LOOP_RADIUS).abs() < ARROW_HIT || p.distance(self.point) < ARROW_HIT;
+        }
+        graph::distance_to_segment(v2(p), v2(self.start), v2(self.end)) < ARROW_HIT
+    }
+}
+
+const LOOP_RADIUS: f32 = 12.0;
+
+/// The graph as drawn last, for `editor.animator_graph`.
+#[derive(Clone, Debug)]
+pub struct Drawn {
+    pub controller: String,
+    pub object: Option<Entity>,
+    /// `Time<Real>` seconds when it was drawn.
+    pub at: f64,
+    pub canvas: egui::Rect,
+    pub zoom: f32,
+    pub nodes: Vec<DrawnNode>,
+    pub arrows: Vec<DrawnArrow>,
+}
+
+/// The Animator window's state.
+#[derive(Resource, Default)]
+pub struct AnimatorWindow {
+    /// The controller opened last ([`open`], a click in its graph): shown
+    /// while the selection has no Animator.
+    pub controller: Option<String>,
+    /// The object it was opened for (its Animator's live view while the
+    /// selection has none).
+    pub object: Option<Entity>,
+    /// Selected nodes and arrows of `controller` (the Inspector shows the last).
+    pub selection: Vec<GraphItem>,
+    views: HashMap<String, View>,
+    gesture: Gesture,
+    /// A state being renamed in the graph: (its name, the text typed).
+    renaming: Option<(String, String)>,
+    menu: Option<MenuTarget>,
+    /// The graph was clicked last: Delete, F2 and Esc go to it (a click
+    /// anywhere else ends it).
+    focused: bool,
+    left_page: LeftPage,
+    pub drawn: Option<Drawn>,
+}
+
+fn v2(p: egui::Pos2) -> Vec2 {
+    Vec2::new(p.x, p.y)
+}
+
+fn normalize(rel: &str) -> String {
+    rel.trim().replace('\\', "/")
+}
+
+/// Show the controller `rel` in the Animator window (bring it to front),
+/// for `object`'s Animator when given.
+pub fn open(world: &mut World, rel: &str, object: Option<Entity>) {
+    let rel = normalize(rel);
+    {
+        let mut win = world.get_resource_or_insert_with(AnimatorWindow::default);
+        if win.controller.as_deref() != Some(rel.as_str()) {
+            win.selection.clear();
+            win.gesture = Gesture::Idle;
+            win.renaming = None;
+        }
+        win.controller = Some(rel);
+        win.object = object;
+    }
+    super::request(world, super::UiRequest::ShowTab(EditorTab::Animator));
+}
+
+/// The controller the window shows and the object whose Animator runs it:
+/// the selected object's Animator, else the controller opened last.
+pub fn shown(world: &World) -> Option<(String, Option<Entity>)> {
+    if let Some(e) = world.resource::<Selection>().primary()
+        && world.get_entity(e).is_ok()
+        && let Some(rel) = crate::animator_ops::animator_controller_of(world, e).filter(|r| !r.is_empty())
+    {
+        return Some((rel, Some(e)));
+    }
+    let win = world.get_resource::<AnimatorWindow>()?;
+    let rel = win.controller.clone()?;
+    let object = win
+        .object
+        .filter(|o| world.get_entity(*o).is_ok() && crate::animator_ops::animator_controller_of(world, *o).as_deref() == Some(rel.as_str()));
+    Some((rel, object))
+}
+
+/// Select one node or arrow of the shown controller (from the Inspector's
+/// lists): the Inspector shows it.
+pub fn select(world: &mut World, item: GraphItem) {
+    if let Some(mut win) = world.get_resource_mut::<AnimatorWindow>() {
+        win.selection = vec![item];
+    }
+}
+
+/// A state was renamed (in the Inspector): the selection follows it.
+pub fn state_renamed(world: &mut World, old: &str, new: &str) {
+    let Some(mut win) = world.get_resource_mut::<AnimatorWindow>() else { return };
+    for item in win.selection.iter_mut() {
+        match item {
+            GraphItem::Node(GraphNode::State(s)) if s == old => *s = new.to_string(),
+            GraphItem::Arrow { from, to } => {
+                if *to == old {
+                    *to = new.to_string();
+                }
+                if *from == TransitionFrom::State(old.to_string()) {
+                    *from = TransitionFrom::State(new.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The Inspector shows something else (an object, an asset): the graph's
+/// selection ends, like Unity's.
+pub fn clear_selection(world: &mut World) {
+    if let Some(mut win) = world.get_resource_mut::<AnimatorWindow>()
+        && !win.selection.is_empty()
+    {
+        win.selection.clear();
+    }
+}
+
+/// The Inspector for what is selected in the graph. False when nothing is.
+pub fn inspector(ui: &mut egui::Ui, world: &mut World) -> bool {
+    let Some(win) = world.get_resource::<AnimatorWindow>() else { return false };
+    let (Some(item), Some(rel)) = (win.selection.last().cloned(), win.controller.clone()) else { return false };
+    egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("animator_item_scroll").show(ui, |ui| match &item {
+        GraphItem::Node(GraphNode::State(name)) => super::inspector::animator_view::state_page(ui, world, &rel, name),
+        GraphItem::Node(node) => super::inspector::animator_view::special_node_page(ui, node),
+        GraphItem::Arrow { from, to } => super::inspector::animator_view::arrow_page(ui, world, &rel, from, to),
+    });
+    true
+}
+
+/// A graph edit asked for while drawing, done after.
+enum Action {
+    /// Select this item (`toggle`: Ctrl / Shift held).
+    Select(GraphItem, bool),
+    SelectAll(Vec<GraphItem>, bool),
+    ClearSelection,
+    StartTransition(TransitionFrom),
+    AddTransition(TransitionFrom, String),
+    SetDefault(String),
+    StartRename(String),
+    Rename(String, String),
+    Delete(Vec<GraphItem>),
+    CreateState { name: String, clip: String, at: Vec2 },
+}
+
+pub fn animator_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState) {
+    world.get_resource_or_insert_with(AnimatorWindow::default);
+    let Some((rel, object)) = shown(world) else {
+        world.resource_mut::<AnimatorWindow>().drawn = None;
+        ui.centered_and_justified(|ui| {
+            ui.weak(
+                "No Animator Controller open.\nSelect an object with an Animator, double-click an .animator.ron file in Assets, \
+                 or press Open Animator in the Inspector.",
+            )
+        });
+        return;
+    };
+    let Some(c) = crate::animator_ops::current(world, &rel) else {
+        world.resource_mut::<AnimatorWindow>().drawn = None;
+        match crate::animator_ops::load_error(world, &rel) {
+            Some(err) => ui.colored_label(egui::Color32::from_rgb(230, 110, 110), format!("Can't read {rel}: {err}")),
+            None => ui.weak(format!("Loading {rel}…")),
+        };
+        return;
+    };
+    let live = object.and_then(|e| world.get::<AnimatorLive>(e).filter(|l| l.ready).cloned());
+
+    let mut page = world.resource::<AnimatorWindow>().left_page;
+    egui::Panel::left("animator_left_panel").resizable(true).default_size(240.0).size_range(150.0..=480.0).show_inside(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut page, LeftPage::Layers, "Layers");
+            ui.selectable_value(&mut page, LeftPage::Parameters, "Parameters");
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("animator_left_scroll").show(ui, |ui| match page {
+            LeftPage::Layers => {
+                ui.label(egui::RichText::new("Base Layer").strong());
+                ui.weak("A controller has one layer here (Unity's extra layers, which blend over it, are not supported yet).");
+            }
+            LeftPage::Parameters => {
+                super::inspector::animator_view::parameters_panel(ui, world, &rel, object.filter(|_| live.is_some()));
+            }
+        });
+    });
+    world.resource_mut::<AnimatorWindow>().left_page = page;
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Base Layer").strong());
+        ui.weak(rel.as_str()).on_hover_text("The Animator Controller file");
+        if let Some(e) = object {
+            ui.weak(format!("· {}", crate::ops::entity_label(world, e))).on_hover_text("The object whose Animator plays it");
+        }
+        if live.is_some() {
+            ui.colored_label(LIVE, "Live").on_hover_text("Its Animator runs (Play, or its preview): the blue state plays now");
+        }
+        let problems = c.problems();
+        if !problems.is_empty() {
+            ui.colored_label(egui::Color32::from_rgb(230, 180, 90), format!("⚠ {}", problems.len())).on_hover_text(problems.join("\n"));
+        }
+    });
+    world.resource_scope::<AnimatorWindow, _>(|world, mut win| {
+        canvas(ui, world, &mut *win, &rel, object, &c, live.as_ref());
+    });
+}
+
+/// Unity's arrowhead: a filled triangle in the middle of the line.
+fn arrow_head(painter: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, color: egui::Color32) {
+    let n = egui::vec2(-dir.y, dir.x);
+    let tip = at + dir * size;
+    let back = at - dir * size;
+    painter.add(egui::Shape::convex_polygon(vec![tip, back + n * size, back - n * size], color, egui::Stroke::NONE));
+}
+
+/// One arrow: a line with one head, or three for several transitions.
+fn paint_arrow(painter: &egui::Painter, a: &DrawnArrow, count: usize, zoom: f32, color: egui::Color32, width: f32) {
+    let size = (5.0 * zoom).clamp(3.0, 9.0);
+    if a.self_loop {
+        painter.circle_stroke(a.point, LOOP_RADIUS, egui::Stroke::new(width, color));
+        arrow_head(painter, a.point + egui::vec2(LOOP_RADIUS, 0.0), egui::vec2(0.0, 1.0), size, color);
+        return;
+    }
+    painter.line_segment([a.start, a.end], egui::Stroke::new(width, color));
+    let dir = (a.end - a.start).normalized();
+    if count > 1 {
+        for k in [-1.0, 0.0, 1.0] {
+            arrow_head(painter, a.point + dir * (k * size * 1.7), dir, size, color);
+        }
+    } else {
+        arrow_head(painter, a.point, dir, size, color);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn canvas(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    win: &mut AnimatorWindow,
+    rel: &str,
+    object: Option<Entity>,
+    c: &AnimatorController,
+    live: Option<&AnimatorLive>,
+) {
+    let (canvas, bg) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    let modifiers = ui.input(|i| i.modifiers);
+    let toggle = modifiers.ctrl || modifiers.shift || modifiers.command;
+    let layout = graph::layout(c);
+    // The selection belongs to the controller opened last.
+    if win.controller.as_deref() != Some(rel) {
+        win.selection.clear();
+        if !matches!(win.gesture, Gesture::Idle) {
+            win.gesture = Gesture::Idle;
+        }
+    }
+
+    // Pan and zoom.
+    let view = *win.views.entry(rel.to_string()).or_insert_with(|| {
+        let b = graph::bounds(c, &layout);
+        View { pan: if b.is_empty() { Vec2::ZERO } else { b.center() }, zoom: 1.0 }
+    });
+    let mut new_view = view;
+    if bg.contains_pointer() {
+        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+        let factor = pinch * (scroll * 0.0015).exp();
+        if (factor - 1.0).abs() > 1e-4
+            && let Some(p) = ui.ctx().pointer_hover_pos()
+        {
+            let zoom = (view.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+            // The graph point under the pointer stays there.
+            let offset = Vec2::new(p.x - canvas.center().x, p.y - canvas.center().y);
+            let under = view.pan + offset / view.zoom;
+            new_view.zoom = zoom;
+            new_view.pan = under - offset / zoom;
+        }
+    }
+    let panning = |r: &egui::Response| r.dragged_by(egui::PointerButton::Middle) || (r.dragged_by(egui::PointerButton::Primary) && modifiers.alt);
+    if panning(&bg) {
+        new_view.pan -= Vec2::new(bg.drag_delta().x, bg.drag_delta().y) / view.zoom;
+    }
+    let to_screen = |p: Vec2| canvas.center() + egui::vec2(p.x - view.pan.x, p.y - view.pan.y) * view.zoom;
+    let to_graph = |p: egui::Pos2| view.pan + Vec2::new(p.x - canvas.center().x, p.y - canvas.center().y) / view.zoom;
+
+    // Where everything is on screen.
+    let nodes: Vec<DrawnNode> = layout
+        .nodes(c)
+        .into_iter()
+        .map(|(node, p)| {
+            let size = node.size() * view.zoom;
+            DrawnNode { rect: egui::Rect::from_center_size(to_screen(p), egui::vec2(size.x, size.y)), node, position: p }
+        })
+        .collect();
+    let arrows_data = graph::arrows(c);
+    let mut arrows: Vec<DrawnArrow> = Vec::new();
+    for a in &arrows_data {
+        let from = graph::from_node(&a.from);
+        let to = GraphNode::State(a.to.clone());
+        let (Some(fp), Some(tp)) = (layout.position(c, &from), layout.position(c, &to)) else { continue };
+        if from == to {
+            let top = to_screen(fp) - egui::vec2(0.0, from.size().y * view.zoom / 2.0 + LOOP_RADIUS - 2.0);
+            arrows.push(DrawnArrow { from: a.from.clone(), to: a.to.clone(), transitions: a.transitions.clone(), start: top, end: top, point: top, self_loop: true });
+            continue;
+        }
+        let (s, e) = graph::arrow_ends(fp, from.size(), tp, to.size(), graph::is_two_way(&arrows_data, a));
+        let (start, end) = (to_screen(s), to_screen(e));
+        arrows.push(DrawnArrow {
+            from: a.from.clone(),
+            to: a.to.clone(),
+            transitions: a.transitions.clone(),
+            start,
+            end,
+            point: start + (end - start) / 2.0,
+            self_loop: false,
+        });
+    }
+    let arrow_at = |p: egui::Pos2| arrows.iter().rev().find(|a| a.hit(p));
+
+    let mut actions: Vec<Action> = Vec::new();
+    // Which part of the editor was clicked last (keys go there).
+    if ui.input(|i| i.pointer.any_pressed()) {
+        win.focused = ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| canvas.contains(p));
+    }
+
+    // Empty space and arrows.
+    if bg.clicked() {
+        let making = matches!(win.gesture, Gesture::MakeTransition { .. });
+        match bg.interact_pointer_pos().and_then(arrow_at) {
+            _ if making => win.gesture = Gesture::Idle,
+            Some(a) => actions.push(Action::Select(a.item(), toggle)),
+            None if !toggle => actions.push(Action::ClearSelection),
+            None => {}
+        }
+    }
+    if bg.secondary_clicked() {
+        if matches!(win.gesture, Gesture::MakeTransition { .. }) {
+            win.gesture = Gesture::Idle;
+        }
+        let p = bg.interact_pointer_pos().unwrap_or(canvas.center());
+        win.menu = Some(match arrow_at(p) {
+            Some(a) => {
+                actions.push(Action::Select(a.item(), false));
+                MenuTarget::Arrow(a.item())
+            }
+            None => MenuTarget::Background(to_graph(p)),
+        });
+    }
+    if bg.drag_started_by(egui::PointerButton::Primary) && !modifiers.alt && matches!(win.gesture, Gesture::Idle) {
+        let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(canvas.center());
+        win.gesture = Gesture::BoxSelect { from };
+    }
+    let mut box_rect = None;
+    if let Gesture::BoxSelect { from } = win.gesture {
+        let to = ui.ctx().pointer_hover_pos().unwrap_or(from);
+        let r = egui::Rect::from_two_pos(from, to);
+        if bg.drag_stopped() {
+            let area = bevy::math::Rect::from_corners(to_graph(r.min), to_graph(r.max));
+            let picked = graph::nodes_in(c, &layout, area).into_iter().map(GraphItem::Node).collect();
+            actions.push(Action::SelectAll(picked, toggle));
+            win.gesture = Gesture::Idle;
+        } else {
+            box_rect = Some(r);
+        }
+    }
+
+    // Paint: background, grid, arrows.
+    let painter = ui.painter_at(canvas);
+    painter.rect_filled(canvas, 0.0, BACKGROUND);
+    for (step, color) in [(20.0, GRID), (100.0, GRID_MAJOR)] {
+        let s = step * view.zoom;
+        if s < 6.0 {
+            continue;
+        }
+        let origin = to_screen(Vec2::ZERO);
+        let mut x = canvas.left() + (origin.x - canvas.left()).rem_euclid(s);
+        while x < canvas.right() {
+            painter.line_segment([egui::pos2(x, canvas.top()), egui::pos2(x, canvas.bottom())], egui::Stroke::new(1.0f32, color));
+            x += s;
+        }
+        let mut y = canvas.top() + (origin.y - canvas.top()).rem_euclid(s);
+        while y < canvas.bottom() {
+            painter.line_segment([egui::pos2(canvas.left(), y), egui::pos2(canvas.right(), y)], egui::Stroke::new(1.0f32, color));
+            y += s;
+        }
+    }
+    let selected_here = |item: &GraphItem| win.selection.contains(item);
+    let live_transition = live.and_then(|l| l.transition);
+    // Entry goes to the default state.
+    if let (Some(entry), Some(default)) = (
+        nodes.iter().find(|n| n.node == GraphNode::Entry),
+        nodes.iter().find(|n| n.node == GraphNode::State(c.default_state.clone())),
+    ) {
+        let (s, e) = graph::arrow_ends(entry.position, GraphNode::Entry.size(), default.position, graph::STATE_SIZE, false);
+        let entry_arrow = DrawnArrow {
+            from: TransitionFrom::AnyState,
+            to: String::new(),
+            transitions: Vec::new(),
+            start: to_screen(s),
+            end: to_screen(e),
+            point: to_screen((s + e) / 2.0),
+            self_loop: false,
+        };
+        paint_arrow(&painter, &entry_arrow, 1, view.zoom, DEFAULT_FILL, 1.5);
+    }
+    for a in &arrows {
+        let in_progress = live_transition.is_some_and(|t| a.transitions.contains(&t));
+        let (color, width) = if in_progress {
+            (LIVE, 3.0)
+        } else if selected_here(&a.item()) {
+            (SELECTED, 2.5)
+        } else {
+            (ARROW, 1.5)
+        };
+        paint_arrow(&painter, a, a.transitions.len(), view.zoom, color, width);
+    }
+    // Make Transition: a rubber band from the node to the pointer.
+    if let Gesture::MakeTransition { from } = &win.gesture
+        && let Some(n) = nodes.iter().find(|n| n.node == graph::from_node(from))
+        && let Some(p) = ui.ctx().pointer_hover_pos()
+    {
+        let dir = (p - n.rect.center()).normalized();
+        painter.line_segment([n.rect.center(), p], egui::Stroke::new(2.0f32, RUBBER_BAND));
+        arrow_head(&painter, n.rect.center() + (p - n.rect.center()) / 2.0, dir, 6.0, RUBBER_BAND);
+        ui.ctx().request_repaint();
+    }
+
+    // Nodes.
+    let text_size = 13.0 * view.zoom;
+    for (k, n) in nodes.iter().enumerate() {
+        let Some(hit) = Some(n.rect.intersect(canvas)).filter(|r| r.is_positive()) else { continue };
+        let resp = ui.interact(hit, ui.id().with(("animator_node", rel, k, n.node.label())), egui::Sense::click_and_drag());
+        let label = n.node.label().to_string();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+        let item = GraphItem::Node(n.node.clone());
+        let is_default = matches!(&n.node, GraphNode::State(s) if *s == c.default_state);
+        let fill = match &n.node {
+            GraphNode::State(_) if is_default => DEFAULT_FILL,
+            GraphNode::State(_) => STATE_FILL,
+            GraphNode::Entry => ENTRY_FILL,
+            GraphNode::AnyState => ANY_FILL,
+            GraphNode::Exit => EXIT_FILL,
+        };
+        let radius = (6.0 * view.zoom).clamp(2.0, 10.0);
+        let current = live.is_some_and(|l| matches!(&n.node, GraphNode::State(s) if *s == l.state));
+        let fill = if resp.hovered() { fill.gamma_multiply(1.15) } else { fill };
+        painter.rect_filled(n.rect, radius, fill);
+        if current {
+            painter.rect_stroke(n.rect, radius, egui::Stroke::new(3.0f32, LIVE), egui::StrokeKind::Outside);
+        }
+        if selected_here(&item) {
+            painter.rect_stroke(n.rect.expand(if current { 3.0 } else { 0.0 }), radius, egui::Stroke::new(2.0f32, SELECTED), egui::StrokeKind::Outside);
+        }
+        let state = match &n.node {
+            GraphNode::State(s) => c.state_index(s).map(|i| &c.states[i]),
+            _ => None,
+        };
+        // Unity's blue bar: how far the running state's clip has played.
+        if current && let (Some(l), Some(s)) = (live, state) {
+            let f = if s.looped { l.state_time.fract() } else { l.state_time.clamp(0.0, 1.0) };
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(n.rect.left() + 4.0, n.rect.bottom() - 6.0 * view.zoom.max(0.5)),
+                egui::pos2(n.rect.right() - 4.0, n.rect.bottom() - 3.0),
+            );
+            painter.rect_filled(bar, 1.0, egui::Color32::from_black_alpha(90));
+            painter.rect_filled(egui::Rect::from_min_max(bar.min, egui::pos2(bar.left() + bar.width() * f, bar.bottom())), 1.0, LIVE);
+            ui.ctx().request_repaint();
+        }
+        let renaming = matches!((&win.renaming, &n.node), (Some((old, _)), GraphNode::State(s)) if old == s);
+        if renaming {
+            if let Some((old, text)) = win.renaming.as_mut() {
+                let r = ui.put(n.rect.shrink(4.0), egui::TextEdit::singleline(text).font(egui::FontId::proportional(text_size.clamp(9.0, 20.0))));
+                if r.lost_focus() {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        actions.push(Action::Rename(old.clone(), old.clone()));
+                    } else {
+                        actions.push(Action::Rename(old.clone(), text.clone()));
+                    }
+                } else if !r.has_focus() {
+                    r.request_focus();
+                }
+            }
+        } else if text_size >= 4.0 {
+            let has_clip = state.is_some_and(|s| !s.clip.is_empty()) && view.zoom >= 0.5;
+            let name_at = if has_clip { n.rect.center() - egui::vec2(0.0, 6.0 * view.zoom) } else { n.rect.center() };
+            painter.text(name_at, egui::Align2::CENTER_CENTER, n.node.label(), egui::FontId::proportional(text_size), TEXT);
+            if let Some(s) = state.filter(|_| has_clip) {
+                let clip = crate::animator_ops::clip_label(&s.clip);
+                painter.text(
+                    n.rect.center() + egui::vec2(0.0, 9.0 * view.zoom),
+                    egui::Align2::CENTER_CENTER,
+                    clip,
+                    egui::FontId::proportional(10.0 * view.zoom),
+                    CLIP_TEXT,
+                );
+            }
+        }
+
+        // What the node does with the pointer.
+        if panning(&resp) {
+            new_view.pan -= Vec2::new(resp.drag_delta().x, resp.drag_delta().y) / view.zoom;
+        } else if resp.clicked() {
+            let making = match &win.gesture {
+                Gesture::MakeTransition { from } => Some(from.clone()),
+                _ => None,
+            };
+            match (making, &n.node) {
+                (Some(from), GraphNode::State(to)) => {
+                    actions.push(Action::AddTransition(from, to.clone()));
+                    win.gesture = Gesture::Idle;
+                }
+                (Some(_), _) => win.gesture = Gesture::Idle,
+                (None, _) => actions.push(Action::Select(item.clone(), toggle)),
+            }
+        } else if resp.secondary_clicked() && !selected_here(&item) {
+            actions.push(Action::Select(item.clone(), false));
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) && !modifiers.alt && matches!(win.gesture, Gesture::Idle) {
+            let mut moving: Vec<GraphNode> = win
+                .selection
+                .iter()
+                .filter_map(|i| match i {
+                    GraphItem::Node(node) => Some(node.clone()),
+                    GraphItem::Arrow { .. } => None,
+                })
+                .collect();
+            if !moving.contains(&n.node) {
+                moving = vec![n.node.clone()];
+                actions.push(Action::Select(item.clone(), false));
+            }
+            win.gesture = Gesture::Drag { rel: rel.to_string(), base: c.clone(), nodes: moving, moved: Vec2::ZERO };
+        }
+        if let Gesture::Drag { rel: drag_rel, base, nodes: moving, moved } = &mut win.gesture
+            && moving.contains(&n.node)
+            && (resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped())
+        {
+            *moved += Vec2::new(resp.drag_delta().x, resp.drag_delta().y) / view.zoom;
+            let mut edited = base.clone();
+            graph::move_nodes(&mut edited, moving, *moved);
+            let finished = resp.drag_stopped();
+            let label = if moving.len() == 1 { "Move State" } else { "Move States" };
+            let drag_rel = drag_rel.clone();
+            if finished {
+                win.gesture = Gesture::Idle;
+            }
+            crate::animator_ops::edit_as(world, &drag_rel, edited, finished, label);
+        }
+        match &n.node {
+            GraphNode::State(name) => {
+                resp.context_menu(|ui| {
+                    if ui.button("Make Transition").on_hover_text("Then click the state to go to (Esc cancels)").clicked() {
+                        actions.push(Action::StartTransition(TransitionFrom::State(name.clone())));
+                        ui.close();
+                    }
+                    if ui.add_enabled(!is_default, egui::Button::new("Set as Layer Default State")).clicked() {
+                        actions.push(Action::SetDefault(name.clone()));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Rename").clicked() {
+                        actions.push(Action::StartRename(name.clone()));
+                        ui.close();
+                    }
+                    if ui.button("Delete").clicked() {
+                        let mut items = win.selection.clone();
+                        if !items.contains(&item) {
+                            items = vec![item.clone()];
+                        }
+                        actions.push(Action::Delete(items));
+                        ui.close();
+                    }
+                });
+            }
+            GraphNode::AnyState => {
+                resp.context_menu(|ui| {
+                    if ui.button("Make Transition").on_hover_text("Then click the state to go to (Esc cancels)").clicked() {
+                        actions.push(Action::StartTransition(TransitionFrom::AnyState));
+                        ui.close();
+                    }
+                });
+            }
+            GraphNode::Entry | GraphNode::Exit => {}
+        }
+    }
+    if let Some(r) = box_rect {
+        painter.rect_filled(r, 0.0, SELECTED.gamma_multiply(0.12));
+        painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0f32, SELECTED), egui::StrokeKind::Inside);
+    }
+    // The button was let go where the dragged node or the canvas did not
+    // see it (the node went away, the canvas shrank): the drag ends here,
+    // its draft saved.
+    if ui.input(|i| i.pointer.primary_released()) {
+        match std::mem::take(&mut win.gesture) {
+            Gesture::Drag { .. } => crate::animator_ops::flush_now(world),
+            Gesture::BoxSelect { .. } => {}
+            other => win.gesture = other,
+        }
+    }
+
+    // Right-click on empty space or an arrow.
+    let menu = win.menu.clone();
+    bg.context_menu(|ui| match &menu {
+        Some(MenuTarget::Background(at)) => {
+            ui.menu_button("Create State", |ui| {
+                if ui.button("Empty").clicked() {
+                    actions.push(Action::CreateState { name: "New State".into(), clip: String::new(), at: *at });
+                    ui.close();
+                }
+                ui.menu_button("From Clip", |ui| {
+                    let choices = crate::animator_ops::clip_choices(world, rel);
+                    if choices.own.is_empty() {
+                        ui.weak("No object plays this controller yet.");
+                    }
+                    for clip in &choices.own {
+                        if ui.button(clip.as_str()).clicked() {
+                            let name = clip.rsplit('|').next().unwrap_or(clip).to_string();
+                            actions.push(Action::CreateState { name, clip: clip.clone(), at: *at });
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.menu_button("Other models", |ui| {
+                        if choices.others.is_empty() {
+                            ui.weak("No other model files under assets/");
+                        }
+                        for m in &choices.others {
+                            let file = m.path.rsplit('/').next().unwrap_or(&m.path);
+                            ui.menu_button(file, |ui| match &m.clips {
+                                None => {
+                                    ui.weak("Not imported yet: add it to a scene or press Reimport in its Inspector.");
+                                }
+                                Some(list) if list.is_empty() => {
+                                    ui.weak("No animation clips");
+                                }
+                                Some(list) => {
+                                    for clip in list {
+                                        if ui.button(clip.as_str()).clicked() {
+                                            let name = clip.rsplit('|').next().unwrap_or(clip).to_string();
+                                            actions.push(Action::CreateState { name, clip: crate::animator_ops::clip_ref(&m.path, clip), at: *at });
+                                            ui.close();
+                                        }
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(m.path.as_str());
+                        }
+                    });
+                });
+            });
+        }
+        Some(MenuTarget::Arrow(item)) => {
+            if ui.button("Delete").clicked() {
+                actions.push(Action::Delete(vec![item.clone()]));
+                ui.close();
+            }
+        }
+        None => {
+            ui.close();
+        }
+    });
+
+    // Keys, while the graph has the focus and no text field does.
+    if win.focused && !ui.ctx().egui_wants_keyboard_input() {
+        let deletable: Vec<GraphItem> = win.selection.iter().filter(|i| graph::deletable(i)).cloned().collect();
+        if !deletable.is_empty() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)) {
+            actions.push(Action::Delete(deletable));
+        }
+        if let [GraphItem::Node(GraphNode::State(name))] = win.selection.as_slice()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+        {
+            actions.push(Action::StartRename(name.clone()));
+        }
+        if matches!(win.gesture, Gesture::MakeTransition { .. }) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            win.gesture = Gesture::Idle;
+        }
+    }
+
+    win.views.insert(rel.to_string(), new_view);
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    win.drawn = Some(Drawn { controller: rel.to_string(), object, at: now, canvas, zoom: view.zoom, nodes, arrows });
+    apply(world, win, rel, object, c, actions);
+}
+
+/// Make a graph click the selection the Inspector shows (like Unity: the
+/// object or asset shown before is let go; the window keeps its controller).
+fn take_inspector(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<Entity>) {
+    win.controller = Some(rel.to_string());
+    win.object = object;
+    if !world.resource::<Selection>().entities.is_empty() {
+        world.resource_mut::<Selection>().clear();
+    }
+    if world.resource::<super::inspector::InspectedAsset>().0.is_some() {
+        world.resource_mut::<super::inspector::InspectedAsset>().0 = None;
+    }
+}
+
+/// The controller to edit, with every node's place written in, so an edit
+/// (a new default state, a deleted one) doesn't move the laid-out nodes.
+fn pinned(c: &AnimatorController) -> AnimatorController {
+    let mut edited = c.clone();
+    graph::pin_layout(&mut edited);
+    edited
+}
+
+fn apply(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<Entity>, c: &AnimatorController, actions: Vec<Action>) {
+    for action in actions {
+        match action {
+            Action::Select(item, toggle) => {
+                take_inspector(world, win, rel, object);
+                if toggle {
+                    match win.selection.iter().position(|i| *i == item) {
+                        Some(k) => {
+                            win.selection.remove(k);
+                        }
+                        None => win.selection.push(item),
+                    }
+                } else {
+                    win.selection = vec![item];
+                }
+            }
+            Action::SelectAll(items, add) => {
+                take_inspector(world, win, rel, object);
+                if !add {
+                    win.selection.clear();
+                }
+                for item in items {
+                    if !win.selection.contains(&item) {
+                        win.selection.push(item);
+                    }
+                }
+            }
+            Action::ClearSelection => win.selection.clear(),
+            Action::StartTransition(from) => win.gesture = Gesture::MakeTransition { from },
+            Action::AddTransition(from, to) => {
+                let mut edited = pinned(c);
+                graph::add_transition(&mut edited, from.clone(), &to);
+                crate::animator_ops::edit_as(world, rel, edited, true, "Make Transition");
+                take_inspector(world, win, rel, object);
+                win.selection = vec![GraphItem::Arrow { from, to }];
+            }
+            Action::SetDefault(name) => {
+                let mut edited = pinned(c);
+                edited.default_state = name;
+                crate::animator_ops::edit_as(world, rel, edited, true, "Set Default State");
+            }
+            Action::StartRename(name) => win.renaming = Some((name.clone(), name)),
+            Action::Rename(old, new) => {
+                win.renaming = None;
+                let new = new.trim().to_string();
+                if new.is_empty() || new == old {
+                    continue;
+                }
+                if c.state_index(&new).is_some() {
+                    crate::state::set_status(world, format!("There is a state named '{new}' already"));
+                    continue;
+                }
+                let mut edited = pinned(c);
+                edited.rename_state(&old, &new);
+                crate::animator_ops::edit_as(world, rel, edited, true, "Rename State");
+                for item in win.selection.iter_mut() {
+                    if *item == GraphItem::Node(GraphNode::State(old.clone())) {
+                        *item = GraphItem::Node(GraphNode::State(new.clone()));
+                    }
+                }
+            }
+            Action::Delete(items) => {
+                let items: Vec<GraphItem> = items.into_iter().filter(graph::deletable).collect();
+                if items.is_empty() {
+                    continue;
+                }
+                let mut edited = pinned(c);
+                graph::delete(&mut edited, &items);
+                let label = if items.len() == 1 { "Delete" } else { "Delete Selection" };
+                crate::animator_ops::edit_as(world, rel, edited, true, label);
+                win.selection.retain(|i| !items.contains(i));
+            }
+            Action::CreateState { name, clip, at } => {
+                let mut edited = pinned(c);
+                let name = graph::add_state(&mut edited, &name, &clip, at);
+                crate::animator_ops::edit_as(world, rel, edited, true, "Create State");
+                take_inspector(world, win, rel, object);
+                win.selection = vec![GraphItem::Node(GraphNode::State(name))];
+            }
+        }
+    }
+}
+
+// --- API -----------------------------------------------------------------------
+
+fn rect_json(r: egui::Rect, ppp: f32) -> Value {
+    json!([r.min.x * ppp, r.min.y * ppp, r.width() * ppp, r.height() * ppp])
+}
+
+fn point_json(p: egui::Pos2, ppp: f32) -> Value {
+    json!([p.x * ppp, p.y * ppp])
+}
+
+fn from_json(from: &TransitionFrom) -> Value {
+    match from {
+        TransitionFrom::AnyState => json!("Any State"),
+        TransitionFrom::State(s) => json!(s),
+    }
+}
+
+fn item_json(item: &GraphItem) -> Value {
+    match item {
+        GraphItem::Node(n) => json!({ "kind": n.kind(), "name": n.label() }),
+        GraphItem::Arrow { from, to } => json!({ "kind": "transition", "from": from_json(from), "to": to }),
+    }
+}
+
+/// `editor.open_animator`: show a controller (a file, or an object's Animator's).
+pub fn m_open_animator(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use crate::remote::{p, p_str, resolve_entity};
+    let (rel, object) = match (p_str(&params, "path"), p(&params, "entity").cloned()) {
+        (Some(path), _) => {
+            let rel = normalize(&path);
+            if !is_animator_file(&rel) {
+                return Err(format!("'{rel}' is not an Animator Controller (*.animator.ron)"));
+            }
+            let root = crate::project_ops::assets_dir(world)?;
+            if !root.join(&rel).is_file() {
+                return Err(format!("no file assets/{rel}"));
+            }
+            (rel, None)
+        }
+        (None, Some(v)) => {
+            let e = resolve_entity(world, &v)?;
+            let rel = crate::animator_ops::animator_controller_of(world, e)
+                .filter(|r| !r.is_empty())
+                .ok_or_else(|| format!("{} has no Animator with a controller", crate::ops::entity_label(world, e)))?;
+            (rel, Some(e))
+        }
+        (None, None) => return Err("give 'path' (an .animator.ron under assets/) or 'entity' (an object with an Animator)".into()),
+    };
+    open(world, &rel, object);
+    Ok(json!({
+        "controller": rel,
+        "object": object.map(|e| crate::remote::entity_ref_json(world, e)),
+        "note": "The Animator tab shows it from the next frame; editor.animator_graph lists its nodes. The selected object's Animator wins while it has one.",
+    }))
+}
+
+/// `editor.animator_graph`: the graph as drawn last, in window pixels.
+pub fn m_animator_graph(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    if let Some(path) = crate::remote::p_str(&params, "path") {
+        let rel = normalize(&path);
+        if shown(world).map(|(r, _)| r) != Some(rel.clone()) {
+            m_open_animator(world, Some(json!({ "path": rel })))?;
+            return Ok(json!({ "pending": true, "note": "Opened it in the Animator tab: call again after a frame for its nodes." }));
+        }
+    }
+    let ppp = world.resource::<crate::state::EditorState>().pixels_per_point.max(0.1);
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let Some((rel, object)) = shown(world) else {
+        return Err("The Animator window shows no controller: editor.open_animator {path} or select an object with an Animator".into());
+    };
+    let c = crate::animator_ops::current(world, &rel).ok_or_else(|| format!("{rel} has not loaded (or does not parse)"))?;
+    let win = world.get_resource::<AnimatorWindow>().ok_or("the Animator window has not been opened")?;
+    let live = object.and_then(|e| world.get::<AnimatorLive>(e).filter(|l| l.ready).cloned());
+    let drawn = win.drawn.as_ref().filter(|d| d.controller == rel);
+    let visible = drawn.is_some_and(|d| now - d.at < 0.5);
+    let nodes: Vec<Value> = drawn
+        .map(|d| {
+            d.nodes
+                .iter()
+                .map(|n| {
+                    let state = match &n.node {
+                        GraphNode::State(s) => c.state_index(s).map(|i| &c.states[i]),
+                        _ => None,
+                    };
+                    json!({
+                        "kind": n.node.kind(),
+                        "name": n.node.label(),
+                        "clip": state.map(|s| s.clip.clone()),
+                        "clip_label": state.map(|s| crate::animator_ops::clip_label(&s.clip)),
+                        "default": matches!(&n.node, GraphNode::State(s) if *s == c.default_state),
+                        "selected": win.selection.contains(&GraphItem::Node(n.node.clone())),
+                        "current": live.as_ref().is_some_and(|l| matches!(&n.node, GraphNode::State(s) if *s == l.state)),
+                        "rect": rect_json(n.rect, ppp),
+                        "center": point_json(n.rect.center(), ppp),
+                        "position": [n.position.x, n.position.y],
+                        "saved_position": match &n.node {
+                            GraphNode::State(_) => state.and_then(|s| s.position).is_some(),
+                            GraphNode::Entry => c.graph.entry.is_some(),
+                            GraphNode::AnyState => c.graph.any_state.is_some(),
+                            GraphNode::Exit => c.graph.exit.is_some(),
+                        },
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let arrows: Vec<Value> = drawn
+        .map(|d| {
+            d.arrows
+                .iter()
+                .map(|a| {
+                    json!({
+                        "from": from_json(&a.from),
+                        "to": a.to,
+                        "transitions": a.transitions,
+                        "count": a.transitions.len(),
+                        "selected": win.selection.contains(&a.item()),
+                        "in_progress": live.as_ref().and_then(|l| l.transition).is_some_and(|t| a.transitions.contains(&t)),
+                        "point": point_json(a.point, ppp),
+                        "start": point_json(a.start, ppp),
+                        "end": point_json(a.end, ppp),
+                        "self_loop": a.self_loop,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut parameters = serde_json::Map::new();
+    for p in &c.parameters {
+        let value = live.as_ref().and_then(|l| l.parameters.get(&p.name)).unwrap_or(p.default);
+        let v = match value {
+            editor_runtime::animator::AnimatorValue::Float(x) => json!(x),
+            editor_runtime::animator::AnimatorValue::Int(x) => json!(x),
+            editor_runtime::animator::AnimatorValue::Bool(x) | editor_runtime::animator::AnimatorValue::Trigger(x) => json!(x),
+        };
+        parameters.insert(p.name.clone(), json!({ "type": p.default.kind_name(), "value": v }));
+    }
+    Ok(json!({
+        "controller": rel,
+        "object": object.map(|e| crate::remote::entity_ref_json(world, e)),
+        "visible": visible,
+        "note": if visible { Value::Null } else { json!("The Animator tab is not drawn now (closed or behind another tab): editor.show_tab {tab: 'animator'}; rects are from the last time it was.") },
+        "canvas": drawn.map(|d| rect_json(d.canvas, ppp)),
+        "zoom": drawn.map(|d| d.zoom),
+        "nodes": nodes,
+        "transitions": arrows,
+        "selection": win.selection.iter().map(item_json).collect::<Vec<_>>(),
+        "gesture": win.gesture.name(),
+        "renaming": win.renaming.as_ref().map(|(old, _)| old.clone()),
+        "default_state": c.default_state,
+        "parameters": parameters,
+        "live": live.as_ref().map(|l| json!({
+            "state": l.state,
+            "state_time": l.state_time,
+            "crossfading": l.crossfading,
+            "transition": l.transition,
+        })),
+        "problems": c.problems(),
+    }))
+}

@@ -244,9 +244,13 @@ pub fn spawn_editor_camera(commands: &mut Commands, window: Option<Entity>) -> E
         Camera { order: 50, ..default() },
         transform,
         // See every render layer the game might use.
-        // Every layer but the Inspector's asset preview stage (its light would
-        // light the scene too).
-        RenderLayers::from_layers(&(0..32).filter(|l| *l != crate::asset_preview::PREVIEW_LAYER).collect::<Vec<_>>()),
+        // Every layer but the Inspector's asset and model preview stages
+        // (their lights would light the scene too).
+        RenderLayers::from_layers(
+            &(0..32)
+                .filter(|l| *l != crate::asset_preview::PREVIEW_LAYER && *l != crate::model_preview::MODEL_PREVIEW_LAYER)
+                .collect::<Vec<_>>(),
+        ),
     ));
     if let Some(w) = window {
         ec.insert(RenderTarget::Window(WindowRef::Entity(w)));

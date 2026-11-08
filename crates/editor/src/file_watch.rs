@@ -95,6 +95,7 @@ pub fn dispatch(world: &mut World) {
     // Errors of saved files go now, also while playing.
     crate::code_errors::files_changed(world);
     crate::quick_search::files_changed(world);
+    crate::animator_ops::files_changed(world);
     crate::presets::files_changed(world, &changed);
     // Changed FBX files reimport now, also while playing (Bevy's watcher
     // then reloads the GLB, as for any model).

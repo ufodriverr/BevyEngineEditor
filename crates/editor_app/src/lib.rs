@@ -42,7 +42,15 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     // Automated runs: don't take focus, stay behind the user's windows.
     let background = args.iter().any(|a| a == "--background");
 
+    // A crash leaves its report in the project's .editor/crash.log; the next
+    // start announces it in the Console.
+    editor::crash_log::install(&project_dir);
+
     let mut app = App::new();
+    {
+        let project_dir = project_dir.clone();
+        app.add_systems(Startup, move || editor::crash_log::report_previous(&project_dir));
+    }
     if background {
         app.insert_resource(editor::BackgroundWindow);
     }

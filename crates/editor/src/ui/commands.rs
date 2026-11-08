@@ -140,6 +140,7 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Panel(EditorTab::InputDebugger), "Show Input Debugger", &[], Editing),
     c(Cmd::Panel(EditorTab::Code), "Show Code", &[], Editing),
     c(Cmd::Panel(EditorTab::CodeMap), "Show Code Map", &[], Editing),
+    c(Cmd::Panel(EditorTab::Animator), "Show Animator", &[], Editing),
     c(Cmd::DebugContinue, "Debugger: Continue", &[k(NONE, Key::F5)], Always),
     c(Cmd::DebugOver, "Debugger: Step Over", &[k(NONE, Key::F10)], Always),
     c(Cmd::DebugInto, "Debugger: Step Into", &[k(NONE, Key::F11)], Always),
@@ -192,7 +193,8 @@ pub fn enabled(world: &World, cmd: Cmd) -> bool {
     match cmd {
         Cmd::Undo => editing && world.resource::<History>().can_undo(),
         Cmd::Redo => editing && world.resource::<History>().can_redo(),
-        Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::Rename => selection,
+        Cmd::Duplicate | Cmd::Delete | Cmd::Frame => selection,
+        Cmd::Rename => selection || world.resource::<super::inspector::InspectedAsset>().0.is_some(),
         Cmd::Pause => !standalone(world) || playmode::sim_state(world) != SimulationState::Editing,
         Cmd::Step => {
             if standalone(world) {
@@ -270,8 +272,12 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::Frame => s.queue(super::frame_selection),
         Cmd::SelectAll => s.queue(super::select_all),
         Cmd::ClearSelection => world.resource_mut::<Selection>().clear(),
+        // Like Unity, in the panel last clicked: the Assets panel's selected
+        // file or folder, else the selected object (inline in the Hierarchy).
         Cmd::Rename => {
-            if let Some(e) = world.resource::<Selection>().primary() {
+            if s.key_focus == EditorTab::Assets {
+                super::assets::start_rename_selected(world, s);
+            } else if let Some(e) = world.resource::<Selection>().primary() {
                 s.hierarchy.start_rename(world, e);
                 s.open_tab(EditorTab::Hierarchy);
             }

@@ -85,17 +85,42 @@ pub struct ControllerState {
     pub speed: f32,
     /// Repeat the clip (Unity's Loop Time); otherwise it holds its last frame.
     pub looped: bool,
+    /// Where the Animator window draws it (its center, in graph units).
+    /// None: not placed yet (older files), the window lays it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<Vec2>,
 }
 
 impl Default for ControllerState {
     fn default() -> Self {
-        Self { name: String::new(), clip: String::new(), speed: 1.0, looped: true }
+        Self { name: String::new(), clip: String::new(), speed: 1.0, looped: true, position: None }
+    }
+}
+
+/// Where the Animator window draws its Entry, Any State and Exit nodes
+/// (centers, in graph units). None: not placed yet, the window lays it out.
+#[derive(Serialize, Deserialize, Reflect, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+#[reflect(Default, Debug, PartialEq, Clone)]
+pub struct GraphPositions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Vec2>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub any_state: Option<Vec2>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit: Option<Vec2>,
+}
+
+impl GraphPositions {
+    /// Nothing placed: the file leaves the field out.
+    pub fn is_unset(&self) -> bool {
+        self.entry.is_none() && self.any_state.is_none() && self.exit.is_none()
     }
 }
 
 /// Where a transition starts: one state, or Unity's Any State (checked
 /// first, whatever plays).
-#[derive(Serialize, Deserialize, Reflect, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Reflect, Clone, Debug, PartialEq, Eq, Hash)]
 #[reflect(Debug, PartialEq, Clone)]
 pub enum TransitionFrom {
     AnyState,
@@ -237,6 +262,10 @@ pub struct AnimatorController {
     /// The state it starts in (Unity's orange default state).
     pub default_state: String,
     pub transitions: Vec<AnimatorTransition>,
+    /// The Animator window's Entry / Any State / Exit node positions (the
+    /// states keep their own in [`ControllerState::position`]).
+    #[serde(skip_serializing_if = "GraphPositions::is_unset")]
+    pub graph: GraphPositions,
 }
 
 /// Whether a state's exit time has come: `normalized` is how far its clip
@@ -261,7 +290,7 @@ impl AnimatorController {
     /// Idle / Run / Jump driven by Speed, Grounded and a Jump trigger
     /// (`scripts/character_animator.rhai` feeds them).
     pub fn starter() -> Self {
-        let state = |name: &str, looped: bool| ControllerState { name: name.into(), clip: name.into(), speed: 1.0, looped };
+        let state = |name: &str, looped: bool| ControllerState { name: name.into(), clip: name.into(), speed: 1.0, looped, position: None };
         let cond = |parameter: &str, test: ConditionTest| TransitionCondition { parameter: parameter.into(), test };
         let from = |s: &str| TransitionFrom::State(s.into());
         Self {
@@ -300,6 +329,7 @@ impl AnimatorController {
                     ..default()
                 },
             ],
+            graph: GraphPositions::default(),
         }
     }
 
@@ -519,7 +549,9 @@ pub enum AnimatorPhase {
     Playing,
     /// Crossfading into the current state; no transition is checked until
     /// it is done (Unity's default: transitions are not interrupted).
-    Crossfading { remaining: f32 },
+    /// `transition`: the index of the transition taken (into
+    /// `AnimatorController::transitions`), None when a script's `anim_play` cut in.
+    Crossfading { remaining: f32, transition: Option<usize> },
 }
 
 /// A state to start playing, and over how many seconds to crossfade into it.
@@ -553,10 +585,10 @@ impl AnimatorMachine {
     /// `normalized`: how far the current state's clip has played. Returns the
     /// state to play when it changed.
     pub fn step(&mut self, c: &AnimatorController, params: &mut AnimatorParams, normalized: f32, dt: f32) -> Option<EnterState> {
-        if let AnimatorPhase::Crossfading { remaining } = self.phase {
+        if let AnimatorPhase::Crossfading { remaining, transition } = self.phase {
             let remaining = remaining - dt;
             if remaining > 0.0 {
-                self.phase = AnimatorPhase::Crossfading { remaining };
+                self.phase = AnimatorPhase::Crossfading { remaining, transition };
                 return None;
             }
             self.phase = AnimatorPhase::Playing;
@@ -565,15 +597,29 @@ impl AnimatorMachine {
         let t = &c.transitions[i];
         let to = c.state_index(&t.to)?;
         params.consume_triggers(&t.conditions);
-        Some(self.enter(to, t.duration))
+        Some(self.enter_by(to, t.duration, Some(i)))
     }
 
     /// Go to a state now, crossfading over `fade` seconds (0 = cut).
     pub fn enter(&mut self, state: usize, fade: f32) -> EnterState {
+        self.enter_by(state, fade, None)
+    }
+
+    /// Go to a state, through transition `transition` (None: a script's `anim_play`).
+    fn enter_by(&mut self, state: usize, fade: f32, transition: Option<usize>) -> EnterState {
         let fade = if fade.is_finite() { fade.max(0.0) } else { 0.0 };
         self.current = state;
-        self.phase = if fade > 0.0 { AnimatorPhase::Crossfading { remaining: fade } } else { AnimatorPhase::Playing };
+        self.phase = if fade > 0.0 { AnimatorPhase::Crossfading { remaining: fade, transition } } else { AnimatorPhase::Playing };
         EnterState { state, fade }
+    }
+
+    /// The transition being crossfaded now (index into the controller's
+    /// transitions), if one was taken.
+    pub fn transition_in_progress(&self) -> Option<usize> {
+        match self.phase {
+            AnimatorPhase::Crossfading { transition, .. } => transition,
+            AnimatorPhase::Playing => None,
+        }
     }
 }
 
@@ -592,6 +638,9 @@ pub struct AnimatorLive {
     /// halfway through its third loop; Unity's normalizedTime).
     pub state_time: f32,
     pub crossfading: bool,
+    /// While crossfading through a transition: its index in the
+    /// controller's transitions (the Animator window marks its arrow).
+    pub transition: Option<usize>,
     pub parameters: AnimatorParams,
 }
 
@@ -667,6 +716,23 @@ mod tests {
     }
 
     #[test]
+    fn graph_positions_are_saved_and_optional() {
+        // A file without positions writes none back (the sample stays as it is).
+        let c = AnimatorController::starter();
+        assert!(!c.to_ron().contains("position") && !c.to_ron().contains("graph"));
+        let mut placed = c.clone();
+        placed.states[1].position = Some(Vec2::new(240.0, -60.5));
+        placed.graph.entry = Some(Vec2::new(-300.0, 0.0));
+        let text = placed.to_ron();
+        assert!(text.contains("position") && text.contains("entry"), "{text}");
+        assert!(!text.contains("any_state:"), "unset nodes stay out: {text}");
+        let back = AnimatorController::from_ron(&text).unwrap();
+        assert_eq!(back, placed);
+        assert_eq!(back.states[0].position, None);
+        assert_eq!(back.graph.any_state, None);
+    }
+
+    #[test]
     fn conditions_check_their_parameter_type() {
         let f = AnimatorValue::Float(0.5);
         assert!(ConditionTest::Greater(0.1).passes(f) && !ConditionTest::Less(0.1).passes(f));
@@ -696,7 +762,8 @@ mod tests {
         assert_eq!(m.step(&c, &mut p, 0.2, 0.016), None, "Idle stays while Speed is 0");
         p.set("Speed", AnimatorValue::Float(3.0)).unwrap();
         assert_eq!(m.step(&c, &mut p, 0.3, 0.016), Some(EnterState { state: 1, fade: 0.15 }));
-        assert_eq!(m.phase, AnimatorPhase::Crossfading { remaining: 0.15 });
+        assert_eq!(m.phase, AnimatorPhase::Crossfading { remaining: 0.15, transition: Some(0) });
+        assert_eq!(m.transition_in_progress(), Some(0));
         // A trigger set during the crossfade waits for it to end, then wins (Any State first).
         p.set("Jump", AnimatorValue::Trigger(true)).unwrap();
         assert_eq!(m.step(&c, &mut p, 0.1, 0.1), None, "still blending");

@@ -54,6 +54,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::InputDebugger,
                 EditorTab::Code,
                 EditorTab::CodeMap,
+                EditorTab::Animator,
             ] {
                 // (The panel's own title and icon, not the command's.)
                 if ui.button(tab.title()).clicked() {

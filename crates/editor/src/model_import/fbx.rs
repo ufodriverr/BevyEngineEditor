@@ -33,6 +33,9 @@ pub struct ConvertOptions<'a> {
     pub root_name: &'a str,
     pub import_animation: bool,
     pub import_blend_shapes: bool,
+    /// Unity's Scale Factor: the whole model scaled by this (the root node's
+    /// scale, so meshes, skeletons and clips scale together).
+    pub scale_factor: f32,
     /// The bytes of a texture the FBX does not embed (`None`: not found or not allowed).
     pub external_texture: &'a dyn Fn(&TextureFileRef<'_>) -> Option<Vec<u8>>,
 }
@@ -60,6 +63,9 @@ pub struct ImportReport {
     pub morph_targets: usize,
     /// Clip name and length in seconds, in file order.
     pub clips: Vec<(String, f32)>,
+    /// The file's frame rate (None in reports cached before it was kept).
+    #[serde(default)]
+    pub fps: Option<f64>,
 }
 
 /// Parse an FBX file into Y-up metres.
@@ -100,10 +106,18 @@ pub fn convert(scene: &ufbx::Scene, options: &ConvertOptions<'_>) -> Result<(Mod
         s.original_unit_meters,
         s.frames_per_second
     );
+    c.report.fps = (s.frames_per_second.is_finite() && s.frames_per_second > 0.0).then_some(s.frames_per_second);
     for w in scene.metadata.warnings.iter() {
         c.report.warnings.push(format!("ufbx: {} (×{})", w.description, w.count));
     }
     c.add_nodes();
+    let scale = options.scale_factor;
+    if scale.is_finite() && scale > 0.0 {
+        let root = c.doc.root;
+        c.doc.nodes[root].scale = [scale; 3];
+    } else {
+        c.report.warnings.push(format!("Scale Factor {scale} is not a positive number; the model keeps its size"));
+    }
     c.add_meshes()?;
     if options.import_animation {
         c.add_animations();
@@ -672,7 +686,7 @@ mod tests {
     fn convert_fixture(name: &str) -> (ModelDoc, ImportReport) {
         let bytes = fixture(name);
         let scene = load(&bytes).unwrap();
-        let options = ConvertOptions { root_name: "Fixture", import_animation: true, import_blend_shapes: true, external_texture: &no_textures };
+        let options = ConvertOptions { root_name: "Fixture", import_animation: true, import_blend_shapes: true, scale_factor: 1.0, external_texture: &no_textures };
         let (doc, report) = convert(&scene, &options).unwrap();
         validate(&doc).unwrap();
         (doc, report)
@@ -821,7 +835,7 @@ mod tests {
     #[test]
     fn fixtures_write_loadable_glbs() {
         for name in ["StaticWedge.fbx", "Hinge.fbx", "TexturedQuad.fbx", "TwoTakes.fbx"] {
-            let options = ConvertOptions { root_name: name, import_animation: true, import_blend_shapes: true, external_texture: &no_textures };
+            let options = ConvertOptions { root_name: name, import_animation: true, import_blend_shapes: true, scale_factor: 1.0, external_texture: &no_textures };
             let (glb, report) = fbx_to_glb(&fixture(name), &options).unwrap();
             let (json, _) = read_glb_json(&glb).unwrap();
             assert_eq!(json["nodes"][0]["name"], serde_json::json!(name));
@@ -830,8 +844,29 @@ mod tests {
     }
 
     #[test]
+    fn scale_factor_scales_the_whole_model_and_the_frame_rate_is_kept() {
+        let scene = load(&fixture("Hinge.fbx")).unwrap();
+        let mut options = ConvertOptions { root_name: "Hinge", import_animation: true, import_blend_shapes: true, scale_factor: 1.0, external_texture: &no_textures };
+        let (plain, report) = convert(&scene, &options).unwrap();
+        assert!(report.fps.is_some_and(|f| f > 0.0), "{:?}", report.fps);
+        options.scale_factor = 0.5;
+        let (half, _) = convert(&scene, &options).unwrap();
+        assert_eq!(half.nodes[half.root].scale, [0.5; 3]);
+        // Every node's world position halves (meshes, joints and their clips go with the root).
+        let (a, b) = (world(&plain), world(&half));
+        for (pa, pb) in a.iter().zip(&b) {
+            let (pa, pb) = (pa.w_axis.truncate(), pb.w_axis.truncate());
+            assert!((pa * 0.5 - pb).length() < 1e-4, "{pa} vs {pb}");
+        }
+        options.scale_factor = 0.0;
+        let (kept, report) = convert(&scene, &options).unwrap();
+        assert_eq!(kept.nodes[kept.root].scale, [1.0; 3]);
+        assert!(report.warnings.iter().any(|w| w.contains("Scale Factor")));
+    }
+
+    #[test]
     fn garbage_is_an_error_not_a_panic() {
-        let options = ConvertOptions { root_name: "x", import_animation: true, import_blend_shapes: true, external_texture: &no_textures };
+        let options = ConvertOptions { root_name: "x", import_animation: true, import_blend_shapes: true, scale_factor: 1.0, external_texture: &no_textures };
         assert!(fbx_to_glb(b"not an fbx file at all", &options).is_err());
     }
 }

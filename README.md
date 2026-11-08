@@ -50,8 +50,15 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   converts it (ufbx) into a GLB in Y-up metres with the hierarchy, materials
   and embedded or nearby PNG/JPEG textures, skinning, blend shapes and one
   clip per take; scenes store that GLB, so renaming the FBX keeps them
-  working. A changed FBX reimports on its own; the Inspector shows its
-  clips, warnings, settings and Reimport. Builds ship the GLB, not the FBX.
+  working. A changed FBX reimports on its own. Builds ship the GLB, not the FBX.
+* **Model Import Settings like Unity's** – select a `.fbx`, `.glb` or `.gltf`
+  in the Assets panel: tabs Model (Scale Factor for FBX, blend shapes, mesh
+  stats), Rig, Animation (every clip with its frames and length, Loop Time)
+  and Materials, with Revert / Apply. A live preview at the bottom (drag the
+  splitter) shows the model on a grid: drag to orbit, wheel to zoom. Pick a
+  clip and it plays there, with play / pause, a timeline to scrub,
+  "0:12 (50.4%) Frame 12" and a speed slider; drop another model on it to
+  see the clip on that model.
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.
@@ -72,6 +79,21 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   objects that use the file are updated (scripts that name it are listed);
   Delete lists what uses it and keeps it in `.editor/deleted/`. For an LLM:
   `editor.move_asset`, `editor.asset_uses`, `editor.delete_asset`.
+* **Import by drag and drop** – drag files or folders from Explorer onto the
+  editor: they are copied into the Assets panel folder under the mouse (a
+  folder in the tree or in the listing, which lights up while you drag),
+  anywhere else into the folder the panel shows. Folders copy with
+  everything in them, a taken name gets Unity's number (`rock 1.glb`), FBX
+  models are converted right away, and the first copy is selected.
+  Right-click in the Assets panel (empty space, a folder or a file) for
+  Unity's menu: Create (folder, script, material, shader, Animator
+  Controller, physics material…), **Import New Asset…** (the OS's file
+  picker, several files at once), Show in Explorer, Refresh, and on an item
+  Rename… / Delete…. For an LLM: `editor.import_files`, `editor.drop_files`.
+* **F2 renames** in the panel you clicked last, like Unity: in the Hierarchy
+  the selected object's row becomes a text field (Enter or a click elsewhere
+  keeps the name as one undo step, Escape cancels); in the Assets panel the
+  selected file or folder gets the Rename row (what uses it is updated).
 - **UI like Unity's** (GameObject ▸ UI): Canvas (with its scaler),
   RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider and
   layout groups, saved as scene objects and shown in the Game view while
@@ -99,11 +121,22 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   lifetimes and spawners, all scriptable. Every built-in component is listed in
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`,
   and `scenes/ui_demo.scn.ron` for the game UI (a settings menu).
+* **Rigs and retargeting like Unity's** – a model's Rig tab sets its Animation
+  Type (None / Generic / Humanoid, with an auto-mapped, editable avatar). Any
+  clip field can play another model's clip, `"models/wolf_corrupted.fbx#run"`:
+  Generic matches node names below differently named roots, Humanoid plays
+  through the avatars (other bone axes and proportions). Settings ship with
+  the game in `<model>.rig.ron`. See
+  [docs/COMPONENTS.md](docs/COMPONENTS.md#clip-references-and-rigs).
 * **Animator like Unity's** – an Animator component plays a model through an
   Animator Controller file (Assets ▸ Create ▸ Animator Controller): Float /
   Int / Bool / Trigger parameters, states with clips, transitions from a state
-  or Any State with conditions, crossfades and exit times, edited as lists in
-  the Inspector (undoable, live while playing). Scripts set the parameters
+  or Any State with conditions, crossfades and exit times. Edited in the
+  **Animator window**, a node graph like Unity's (orange default state, Entry /
+  Any State / Exit, transition arrows; create states from any model's clips,
+  Make Transition, drag, pan, zoom; the running state and its progress show
+  live with the parameters, which can be set while playing), or as lists in
+  the Inspector; every edit is undoable. Scripts set the parameters
   (`anim_set_float("Speed", 3.0)`, `anim_trigger("Jump")`). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#animator--editor_gameplayanimatoranimator).
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable

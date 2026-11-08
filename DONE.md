@@ -26,6 +26,15 @@ tests (`cargo test --workspace`) and the API smoke test
   parameters); the third-person player (ThirdPersonCamera, camera-relative
   CharacterController3d, GameObject > Character > Third Person Player,
   third_person_demo and prototype_demo with the Fox).
+- Owner's test session 3 (four parallel agents, merged and tested live):
+  OS drag-and-drop import into the Assets panel, its right-click menus,
+  F2 rename; Unity's model Import Settings (Model / Rig / Animation /
+  Materials) with a 3D preview and a clip preview (drop another model on
+  it); rig types and retargeting (Generic by bone names below the armature,
+  Humanoid through an auto-mapped avatar, "models/x.fbx#clip" references);
+  the Animator window (node graph). Fixed: a crash opening a scene with
+  unsaved changes (UI actions ran with the UI state checked out), the
+  FBX + Animator respawn loop; a crash now leaves .editor/crash.log.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

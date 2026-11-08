@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bevy::camera::ScalingMode;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::core_pipeline::{Core2d, Core3d};
-use bevy::gltf::GltfAssetLabel;
+use bevy::gltf::{Gltf, GltfAssetLabel};
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 use bevy::render::camera::CameraRenderGraph;
@@ -339,6 +339,20 @@ pub fn respawn_instances(world: &mut World) {
     }
 }
 
+/// Keeps a model file's root asset (its `Gltf`: clips, nodes, materials)
+/// loaded while an object shows the model.
+///
+/// The object's scene is a labeled part of the file (`model.glb#Scene0`).
+/// Without this handle nothing held the file's root asset, so Bevy dropped
+/// it; the next `load("model.glb")` (an Animator or ModelAnimation looking
+/// for clips) read the whole file again, which replaced the scene asset,
+/// which respawned every object showing it, which restarted the Animator,
+/// which loaded the file again... (owner's test 3: an FBX wolf with an
+/// Animator respawned five times a second and its Runtime components
+/// flickered.)
+#[derive(Component)]
+pub struct GltfFile(pub Handle<Gltf>);
+
 pub fn sync_models(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -350,7 +364,7 @@ pub fn sync_models(
         let path = model.path.trim();
         if path.is_empty() {
             if existing.is_some() {
-                commands.entity(entity).remove::<WorldAssetRoot>();
+                commands.entity(entity).remove::<(WorldAssetRoot, GltfFile)>();
             }
             continue;
         }
@@ -358,14 +372,14 @@ pub fn sync_models(
         if existing.is_some_and(|e| e.0 == handle) {
             continue;
         }
-        commands.entity(entity).insert(WorldAssetRoot(handle));
+        commands.entity(entity).insert((WorldAssetRoot(handle), GltfFile(asset_server.load(path.to_string()))));
     }
     for entity in removed.read() {
         if still_has.contains(entity) {
             continue;
         }
         if let Ok(mut ec) = commands.get_entity(entity) {
-            ec.remove::<WorldAssetRoot>();
+            ec.remove::<(WorldAssetRoot, GltfFile)>();
         }
     }
 }

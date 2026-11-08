@@ -76,7 +76,9 @@ fn apply_volume(settings: Option<Res<editor_runtime::project::GameSettings>>, vo
 
 impl Plugin for GameplayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreUpdate, apply_volume);
+        app.add_systems(PreUpdate, apply_volume)
+            // Rig settings and the FBX index are read from here (other models' clips).
+            .insert_resource(editor_runtime::retarget::ModelAssetsDir(self.assets_dir.clone()));
         if !app.world().contains_resource::<Messages<ScriptEvent>>() {
             app.add_message::<ScriptEvent>();
         }

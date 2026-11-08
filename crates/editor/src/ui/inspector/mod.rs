@@ -16,8 +16,10 @@ use crate::ops;
 use crate::state::{EditorState, Selection};
 
 mod rect_card;
-mod animator_view;
+pub(crate) mod animator_view;
 mod asset_view;
+mod model_view;
+mod model_rig;
 mod add_component;
 mod fields;
 use asset_view::*;
@@ -178,7 +180,12 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let selection = world.resource::<Selection>().clone();
     let Some(e) = selection.primary() else {
         if let Some(rel) = world.resource::<InspectedAsset>().0.clone() {
+            super::animator_window::clear_selection(world);
             asset_inspector(ui, world, s, &rel);
+            return;
+        }
+        // A state or transition selected in the Animator window.
+        if super::animator_window::inspector(ui, world) {
             return;
         }
         ui.centered_and_justified(|ui| ui.weak("Nothing selected"));
@@ -187,6 +194,7 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if world.resource::<InspectedAsset>().0.is_some() {
         world.resource_mut::<InspectedAsset>().0 = None;
     }
+    super::animator_window::clear_selection(world);
     if world.get_entity(e).is_err() {
         let mut sel = selection.clone();
         sel.retain_alive(world);
@@ -594,6 +602,13 @@ fn component_card(
         {
             ui.separator();
             material_editor(ui, world, &path);
+        }
+        // An Animator: its controller as a graph (Unity's Animator window).
+        if row.short == "Animator"
+            && let Some(path) = crate::animator_ops::animator_controller_of(world, e).filter(|p| !p.is_empty())
+            && ui.button("Open Animator").on_hover_text(format!("Edit {path} in the Animator window")).clicked()
+        {
+            super::animator_window::open(world, &path, Some(e));
         }
     });
 }
