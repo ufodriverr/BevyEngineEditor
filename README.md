@@ -126,6 +126,11 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   card's **Edit Collider** button puts Unity's dots on the shape in the Scene
   view: drag a box face, a radius or a capsule's end, and the opposite side
   stays put. See [docs/PHYSICS.md](docs/PHYSICS.md).
+* **Third-person player in one click** – GameObject ▸ Character ▸ Third Person
+  Player (like Unity's Starter Assets): a character that walks where the
+  camera looks and jumps, and a `ThirdPersonCamera` that orbits it with the
+  mouse or right stick, zooms with the wheel and stays out of walls. Try
+  `sample_project/assets/scenes/third_person_demo.scn.ron`.
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.

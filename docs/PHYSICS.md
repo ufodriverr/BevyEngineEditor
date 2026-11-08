@@ -77,6 +77,63 @@ space (WASD = world -Z / +X…) also when the controller is a child, e.g. the
 root of a prefab inside its instance: it casts from its world position and
 writes back the local one.
 
+`relative_to` names an object (usually the camera): the Move action then
+walks where that object looks, flattened onto the ground (W = away from the
+camera, A / D = strafe), like Unity's Starter Assets. Empty = world axes. A
+name that matches nothing warns once and uses the world axes. It applies to
+the built-in input only; a script's `this.move(dir)` is always a world
+direction. With `face_movement` it turns toward where it walks: `turning`
+is `Instant` (the default, as before) or `Smooth` at a number of degrees a
+second (the Third Person Player uses 720).
+
+**A model on the character.** The controller and its capsule live on the
+parent object; put the visible model (an imported glTF, dragged from the
+Assets panel) on a child. The child follows and turns with the parent; its
+bottom should sit at the parent's origin (the capsule's bottom). Don't give
+the model child a `Collider3d`.
+
+### `ThirdPersonCamera` (Cinemachine FreeLook, lite)
+
+Type path `editor_physics::third_person::ThirdPersonCamera` (Add Component ▸
+Behaviour). Put it on the `GameCamera`. While playing it orbits the object
+named in `target` and always looks at the pivot (`pivot_offset` above the
+target's origin, about shoulder height):
+
+| Field | |
+|-------|--|
+| `target` | The object to orbit, by name |
+| `pivot_offset` | The point it orbits and looks at, from the target's origin (0, 1.4, 0) |
+| `distance`, `min_distance`, `max_distance` | Start distance and the zoom range (4, 1.5 – 8) |
+| `zoom_per_wheel_line`, `zoom_speed` | Units per mouse-wheel line; units per second for a held D-pad |
+| `start_pitch_degrees`, `min_pitch_degrees`, `max_pitch_degrees` | How far it looks down at the start (15°) and the up / down limits (-40° – 70°) |
+| `mouse_sensitivity` | Degrees per pixel of mouse movement (0.15) |
+| `stick_speed_degrees` | Degrees per second with the right stick fully over (180) |
+| `invert_y` | Mouse up looks down |
+| `look_action`, `zoom_action` | The input actions it reads ("Look": mouse movement + right stick; "Zoom": its y, mouse wheel + D-pad up / down) |
+| `follow_damping` | Seconds to make up most of the gap to a moving target or a new zoom (0.05; 0 = sticks to it) |
+| `avoid_walls`, `collision_radius` | Sphere-cast from the pivot to the camera and pull in in front of what it hits (every layer but Ignore Raycast; sensors and the target with its children are left out). It snaps in and eases back out |
+| `lock_cursor` | Lock and hide the cursor when the camera starts and on each click in the game (in the editor Esc frees it; click the Game view to take it again) |
+
+Play starts it behind the target (facing the way the target faces), at
+`distance` and `start_pitch_degrees`; Stop puts the camera back where it was.
+The mouse counts per pixel and the stick per second (the input action tells
+which one moved it: `ActionState::from_pointer`, Unity's
+`IsCurrentDeviceMouse`). A project.ron written before the Zoom action
+existed has no zoom until you add it (Project Settings ▸ Input ▸ + Action,
+or Reset to Defaults).
+
+**GameObject ▸ Character ▸ Third Person Player** (`editor.spawn` kind
+`third_person_player`) builds the Starter Assets setup: a "Player" with a
+`CharacterController3d` (`relative_to` the camera) and a blue capsule "Body"
+child as a stand-in model, and the scene's primary 3D `GameCamera` (or a new
+"Main Camera") with a `ThirdPersonCamera` targeting the Player, placed behind
+it. A `FollowTarget` on that camera is taken off (they would fight). Replace
+the Body with your model: drag the model under the Player, then delete the
+Body. Try it in `sample_project/assets/scenes/third_person_demo.scn.ron`:
+WASD walks, the mouse looks, Space jumps, the wheel zooms; climb the boxes
+and the ramp, and turn the camera toward the wall behind the start to see it
+pull in.
+
 ### `Joint3d` (Unity's Fixed / Hinge / Spring / Character / Configurable Joint)
 
 On a body (`RigidBody3d`): ties it to the body named in `connected_body`, or
