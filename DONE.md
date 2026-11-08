@@ -699,6 +699,11 @@ tests (`cargo test --workspace`) and the API smoke test
     it), No Function, a red line for a name gone from the script. Checked
     live: Start's On Click shows start_game among the 7 functions of
     ui_demo.rhai; picking name_entered changed it, one undo restored it.
+  - UI navigation, Unity's rest: a held direction repeats (0.5 s, then
+    0.1 s; NavHold, one enum), a control is a target only while
+    interactable and not mode None (synced on the control's and its
+    UiNavigation's changes), UiNavigation (Automatic / Horizontal /
+    Vertical / None / Explicit with named neighbours).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

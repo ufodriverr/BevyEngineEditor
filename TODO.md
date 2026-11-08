@@ -64,9 +64,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
   Listen and live values, editor.input_actions, KeyboardController and
   CharacterController3d on the Move / Jump actions, UI keyboard / gamepad
   navigation with Navigate / Submit / Cancel, rebinding while playing with
-  overrides kept in player prefs, the Input Debugger (done); to do:
-  held-direction repeat in UI navigation, skipping non-interactable
-  controls, explicit per-control neighbours.
+  overrides kept in player prefs, the Input Debugger, held-direction
+  repeat in UI navigation, disabled controls skipped, UiNavigation
+  (Unity's Navigation modes, explicit neighbours) (done); to do: the
+  Scene / Game view's Visualize arrows for navigation.
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
 - ◐ Editing UI in the Game view: select / move / resize with handles and

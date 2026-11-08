@@ -828,8 +828,9 @@ pub static METHODS: &[MethodSpec] = &[
         help: "Where the game's UI is on screen: every laid-out UI object (GameObject > UI objects, and with all=true \
                a game's own code-built bevy_ui nodes) back to front, as {id, name, rect: [x, y, w, h] in the game's \
                pixels from its top-left, window_rect: the same in pixels of a window screenshot while the Game view \
-               shows (else null; editor.ui_click takes these), visible, stack}. Show the Game view first \
-               (editor.set_view {view: game}) to click UI.",
+               shows (else null; editor.ui_click takes these), visible, stack, navigable: keys / a gamepad can move \
+               to it}, and focus: the control keys and a gamepad act on ({id, name, shown: its outline shows}, or \
+               null). Show the Game view first (editor.set_view {view: game}) to click UI.",
         params_schema: schema!({
             "name": string!("Only objects whose name contains this (any case)."),
             "all": boolean!("Also UI nodes that are not scene objects (a game's code-built UI)."),

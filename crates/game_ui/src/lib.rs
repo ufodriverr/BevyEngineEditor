@@ -55,6 +55,7 @@ pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
 pub use dropdown::UiDropdown;
 pub use input::{InputContentType, UiInputField};
 pub use layout::{LayoutKind, UiLayoutGroup, UiPadding};
+pub use navigation::{NavHold, UiNavigation, UiNavigationMode};
 pub use rect::{RectTransform, UiAlignment};
 pub use scroll::UiScrollView;
 
@@ -87,6 +88,8 @@ impl Plugin for GameUiPlugin {
             .register_scene_component::<UiScrollView>(CATEGORY)
             .register_scene_component::<UiDropdown>(CATEGORY)
             .register_scene_component::<UiLayoutGroup>(CATEGORY)
+            .register_scene_component::<UiNavigation>(CATEGORY)
+            .register_type::<UiNavigationMode>()
             .register_type::<CanvasScale>()
             .register_type::<UiAction>()
             .register_type::<UiActionKind>()

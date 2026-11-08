@@ -327,6 +327,11 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("spawn", all(comp(info, c) for c in ["RectTransform", "UiImage", "UiButton"]), "ui_button's components")
             t = call("spawn", {"kind": "ui_text", "parent": b["id"]})
             ok("spawn", (entity(t["id"])["parent"] or {}).get("id") == b["id"], "a UI kind goes under a UI parent")
+            nav = lambda: [n.get("navigable") for n in call("ui_layout")["nodes"] if n["id"] == b["id"]]
+            ok("ui_layout", wait_for(lambda: nav() == [True], timeout=5), f"an interactable button is a navigation target: {nav()}")
+            call("set_component", {"entity": b["id"], "component": "UiButton", "value": {"interactable": False}})
+            ok("ui_layout", wait_for(lambda: nav() == [False], timeout=5), f"a disabled one is not: {nav()}")
+            ok("ui_layout", "focus" in call("ui_layout"), "reports the UI focus")
             call("set_view", {"view": "game"})
             laid_out = lambda: [n for n in call("ui_layout")["nodes"] if n["id"] == b["id"] and n["rect"][2] > 0]
             lay = laid_out() if wait_for(lambda: bool(laid_out()), timeout=5) else []

@@ -36,6 +36,7 @@ ordinary scene objects (Hierarchy, prefabs, undo, the API) carrying:
 | `UiScrollView` | Scroll Rect | horizontal, vertical |
 | `UiDropdown` | Dropdown | options, value, On Value Changed |
 | `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | kind, spacing, padding, child alignment, cell size (grid) |
+| `UiNavigation` | Selectable ▸ Navigation | mode (Automatic, Horizontal, Vertical, None, Explicit), select on up / down / left / right |
 
 Events without code: `On Click` and friends are lists of actions edited in
 the Inspector, each a target object (an object field) and an action: call a
@@ -83,11 +84,19 @@ built game.
 
 ## Keyboard and gamepad navigation (game_ui/src/navigation.rs)
 
-Unity's EventSystem, driven by the project's UI input actions. Every
-Button, Toggle, Slider, Dropdown and Input Field gets Bevy's
-`AutoDirectionalNavigation`, so **Navigate** moves the focus to the
-nearest control that way on screen (the first press, with nothing focused,
-picks the top-left one). **Submit** (gamepad South) and Enter / Space press
+Unity's EventSystem, driven by the project's UI input actions. A Button,
+Toggle, Slider, Dropdown or Input Field is a navigation target (Bevy's
+`AutoDirectionalNavigation`) while it is interactable and its navigation
+isn't None (kept in step when the control or its `UiNavigation` changes),
+so **Navigate** moves the focus to the nearest enabled control that way on
+screen (the first press, with nothing focused, picks the top-left one; a
+focused control that gets disabled passes the focus on the same way).
+Holding a direction repeats the step after 0.5 s, then every 0.1 s
+(Unity's move repeat, in real time so a paused game's menu still moves).
+A `UiNavigation` component on a control sets Unity's Navigation mode:
+Automatic (the default), Horizontal or Vertical (only those ways), None
+(the focus neither leaves nor reaches it; a click still selects it) and
+Explicit (Select On Up / Down / Left / Right name the controls to move to). **Submit** (gamepad South) and Enter / Space press
 the focused control; a focused slider takes left / right as a step (1 for
 whole numbers, else a tenth of the range); Enter on an input field starts
 typing and **Cancel** (Esc, gamepad East) ends it. Opening a dropdown from
