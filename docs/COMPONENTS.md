@@ -271,6 +271,7 @@ One per scene.
 | `Rotator` | `axis` (Y), `degrees_per_second` (90) | Spins around a local axis. |
 | `Oscillator` | `axis` (Y), `amplitude` (0.5), `frequency_hz` (0.5) | Sine-wave motion around the start position. |
 | `Mover` | `velocity` (0) | Constant world-space velocity. |
+| `Tag` | a name (`Tag("Player")`) | The object's tag (Unity's GameObject.tag), set in the Inspector's header (Tag, under the name) from the project's tags (`project.ron` `tags`, Project Settings ▸ Tags; Unity's built-ins Untagged, Respawn, Finish, MainCamera, Player, GameController). No component = Untagged. Scripts: `find_with_tag`, `this.tag`; `editor.find {tag}`. |
 | `KeyboardController` | `speed` (5), `face_movement` (true), `allow_vertical` (false) | The project's Move input action (WASD, arrows, left stick) on XZ; Jump / Crouch (Space / C, gamepad South / East) up / down. Rebind them in Project Settings ▸ Input. |
 | `FollowTarget` | `target` (name), `offset` (0,5,10), `smoothing` (5), `look_at` (true) | Follows another entity by name, optionally looking at it. |
 

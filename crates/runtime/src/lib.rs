@@ -118,6 +118,7 @@ impl Plugin for RuntimePlugin {
             .register_scene_component::<Oscillator>("Behaviour")
             .register_scene_component::<Mover>("Behaviour")
             .register_scene_component::<KeyboardController>("Behaviour")
+            .register_scene_component::<Tag>("Behaviour")
             .register_scene_component::<FollowTarget>("Behaviour");
 
         app.configure_sets(

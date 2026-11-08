@@ -45,6 +45,8 @@ HUD components, games' own bevy_ui code runs and is clickable.
   raycast_layers) done; to do: physics materials as assets, a physics
   debugger (contacts, sleeping, forces), layers for the character's own
   casts and for script overlap queries.
+- ☑ Tags (Unity's Tags & Layers ▸ Tags): project list, the Inspector's
+  Tag row, find_with_tag / this.tag, editor.find {tag}.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
   runtime InputActions, script functions, Project Settings ▸ Input with
   Listen and live values, editor.input_actions, KeyboardController and

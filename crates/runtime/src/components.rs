@@ -461,6 +461,17 @@ pub struct Mover {
     pub velocity: Vec3,
 }
 
+/// The object's tag (Unity's GameObject.tag): a label from the project's
+/// list (Edit ▸ Project Settings ▸ Tags) that scripts find objects by
+/// (`find_with_tag("Enemy")`, `this.tag`). An object without one is
+/// "Untagged". The Inspector shows it in its header, not as a card.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
+#[reflect(Component, Default, Debug, Clone)]
+pub struct Tag(pub String);
+
+/// The tag an object without a [`Tag`] has (Unity's).
+pub const UNTAGGED: &str = "Untagged";
+
 /// Simple player controller: the project's Move input action (WASD, arrow
 /// keys, the left stick; Project Settings ▸ Input) moves on the XZ plane,
 /// Jump / Crouch (Space / C) up and down.

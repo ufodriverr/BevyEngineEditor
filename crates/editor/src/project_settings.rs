@@ -74,6 +74,17 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
     if !(0.0..=1.0).contains(&config.audio.volume) {
         problems.push(format!("audio.volume {} is outside 0..1", config.audio.volume));
     }
+    if config.tags.first().map(String::as_str) != Some(editor_runtime::UNTAGGED) {
+        problems.push(format!("tags must start with \"{}\"", editor_runtime::UNTAGGED));
+    }
+    let mut seen_tags = std::collections::HashSet::new();
+    for t in &config.tags {
+        if t.trim().is_empty() {
+            problems.push("a tag has no name".into());
+        } else if !seen_tags.insert(t.as_str()) {
+            problems.push(format!("two tags are named '{t}'"));
+        }
+    }
     let layers = &config.physics.layers;
     if layers.is_empty() || layers.len() > editor_runtime::project::PhysicsSettings::MAX_LAYERS {
         problems.push(format!("physics.layers has {} names; 1 to 32", layers.len()));
@@ -129,6 +140,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("time.time_scale", a.time.time_scale != b.time.time_scale);
     diff("audio.volume", a.audio.volume != b.audio.volume);
     diff("input", a.input != b.input);
+    diff("tags", a.tags != b.tags);
     out
 }
 

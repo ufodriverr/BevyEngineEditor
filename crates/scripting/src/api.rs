@@ -46,6 +46,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     // Scene
     ("find", &["name"]),
     ("find_all", &["name_prefix"]),
+    ("find_with_tag", &["tag"]),
     ("instantiate", &["kind_or_path"]),
     ("instantiate", &["kind_or_path", "position"]),
     ("destroy", &["entity"]),
@@ -223,6 +224,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("up", "The entity's up (+Y axis), world space."),
     ("color", "The MaterialSpec base color as vec3 rgb 0..1; get / set."),
     ("visible", "Shown or hidden; get / set."),
+    ("tag", "The object's tag (Project Settings > Tags; Unity's GameObject.tag), \"Untagged\" without one; get / set, e.g. if other.tag == \"Player\" { .. }."),
+    ("find_with_tag", "An array of the entities with this tag (Unity's FindGameObjectsWithTag), e.g. find_with_tag(\"Enemy\")."),
     ("name", "The entity's name."),
     ("id", "The entity's id (a number)."),
     ("exists", "False once the entity has been despawned."),
@@ -549,6 +552,20 @@ impl ScriptHost {
             );
             let c2 = c.clone();
             engine.register_get_set(
+                "tag",
+                {
+                    let c3 = c2.clone();
+                    move |e: &mut ScriptEntity| -> Result<ImmutableString, Box<EvalAltResult>> { with_entity!(c3, e, |d| d.tag.clone().into()) }
+                },
+                move |e: &mut ScriptEntity, v: ImmutableString| -> Result<(), Box<EvalAltResult>> {
+                    with_entity!(c2, e, |d| {
+                        d.tag = v.to_string();
+                        d.dirty_tag = true;
+                    })
+                },
+            );
+            let c2 = c.clone();
+            engine.register_get_set(
                 "visible",
                 {
                     let c3 = c2.clone();
@@ -756,6 +773,14 @@ impl ScriptHost {
                     Some(id) => Dynamic::from(ScriptEntity { id }),
                     None => Dynamic::UNIT,
                 }
+            });
+            let c2 = c.clone();
+            engine.register_fn("find_with_tag", move |tag: &str| -> rhai::Array {
+                let g = lock(&c2);
+                let mut ids: Vec<u64> =
+                    g.entities.iter().filter(|(_, d)| d.tag == tag && !d.instance_wrapper).map(|(id, _)| *id).collect();
+                ids.sort();
+                ids.into_iter().map(|id| Dynamic::from(ScriptEntity { id })).collect()
             });
             let c2 = c.clone();
             engine.register_fn("find_all", move |prefix: &str| -> rhai::Array {
