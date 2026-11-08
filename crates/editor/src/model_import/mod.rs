@@ -26,9 +26,10 @@
 
 pub mod fbx;
 pub mod glb_writer;
+pub mod info;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
@@ -51,14 +52,18 @@ pub fn is_model_file(path: &str) -> bool {
     l.ends_with(".glb") || l.ends_with(".gltf") || l.ends_with(".fbx")
 }
 
+/// A model's import settings file: `x.fbx.import.ron`, and for a GLB / glTF
+/// (per-clip settings only) `x.glb.import.ron` / `x.gltf.import.ron`.
 pub fn is_sidecar(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".fbx.import.ron")
+    let l = name.to_ascii_lowercase();
+    l.strip_suffix(SIDECAR_SUFFIX).is_some_and(is_model_file)
 }
 
 /// Not shown in the Assets panel, its search and pickers: the generated
-/// folder and the sidecars (like Unity's Library folder and .meta files).
+/// folder, the sidecars and the models' rig settings (like Unity's Library
+/// folder and .meta files; rig settings are edited in the model's Rig tab).
 pub fn is_hidden_entry(name: &str, is_dir: bool) -> bool {
-    (is_dir && name == GENERATED_DIR) || (!is_dir && is_sidecar(name))
+    (is_dir && name == GENERATED_DIR) || (!is_dir && (is_sidecar(name) || editor_runtime::retarget::is_rig_file(name)))
 }
 
 /// Left out of a built game: the player loads the generated GLBs.
@@ -78,8 +83,12 @@ pub fn generated_path(id: &str) -> String {
     format!("{GENERATED_DIR}/fbx/{id}/model.glb")
 }
 
-/// The GLB the FBX at `rel` imports to, from its sidecar (None: never imported).
+/// The GLB the FBX at `rel` imports to, from its sidecar (None: never
+/// imported, or not an FBX: a GLB / glTF is loaded as it is).
 pub fn generated_for(assets: &Path, rel: &str) -> Option<String> {
+    if !is_fbx(rel) {
+        return None;
+    }
     read_settings(&sidecar_of(&assets.join(rel))).ok().map(|s| generated_path(&s.id))
 }
 
@@ -93,12 +102,82 @@ pub struct ImportSettings {
     pub import_animation: bool,
     /// Blend shapes become morph targets.
     pub import_blend_shapes: bool,
+    /// Unity's Scale Factor: the FBX's model scaled by this in the
+    /// conversion (the generated model's root node). FBX only: a GLB / glTF
+    /// is loaded as it is, so the Inspector does not offer it there.
+    #[serde(default = "default_scale_factor")]
+    pub scale_factor: f32,
+    /// Per-clip settings by clip name (the Inspector's Animation tab); a clip
+    /// not listed uses [`ClipSettings::default`]. Not part of the conversion:
+    /// changing them never reimports.
+    #[serde(default)]
+    pub clips: BTreeMap<String, ClipSettings>,
+}
+
+fn default_scale_factor() -> f32 {
+    1.0
+}
+
+/// One clip's settings (Unity's clip list in the model importer).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct ClipSettings {
+    /// Unity's Loop Time: the clip repeats. Off by default, as in Unity.
+    #[serde(default)]
+    pub loop_time: bool,
 }
 
 impl ImportSettings {
     fn new(id: String) -> Self {
-        Self { version: SETTINGS_VERSION, id, import_animation: true, import_blend_shapes: true }
+        Self {
+            version: SETTINGS_VERSION,
+            id,
+            import_animation: true,
+            import_blend_shapes: true,
+            scale_factor: default_scale_factor(),
+            clips: BTreeMap::new(),
+        }
     }
+
+    /// The settings a model without a sidecar has. An FBX gets a fresh
+    /// import ID; a GLB / glTF has no generated files, so its ID (unused) is
+    /// derived from the path and stays the same each time it is asked for.
+    pub fn defaults_for(rel: &str) -> Self {
+        if is_fbx(rel) { Self::new(new_id(rel)) } else { Self::new(format!("{:016x}", fnv1a(rel.as_bytes()))) }
+    }
+
+    /// The clip's Loop Time.
+    pub fn clip_loops(&self, clip: &str) -> bool {
+        self.clips.get(clip).is_some_and(|c| c.loop_time)
+    }
+
+    /// Set a clip's Loop Time; a clip back at the defaults leaves the list.
+    pub fn set_clip_loops(&mut self, clip: &str, loop_time: bool) {
+        let entry = self.clips.entry(clip.to_string()).or_default();
+        entry.loop_time = loop_time;
+        if *entry == ClipSettings::default() {
+            self.clips.remove(clip);
+        }
+    }
+}
+
+/// The settings that change the generated model (what the fingerprint
+/// hashes): everything but the per-clip settings.
+fn conversion_hash(settings: &ImportSettings) -> Result<u64, String> {
+    let mut s = settings.clone();
+    s.clips.clear();
+    Ok(fnv1a(ron::ser::to_string(&s).map_err(|e| e.to_string())?.as_bytes()))
+}
+
+/// The model's saved settings: its sidecar, or None when it has none yet.
+pub fn saved_settings(assets: &Path, rel: &str) -> Result<Option<ImportSettings>, String> {
+    let sidecar = sidecar_of(&assets.join(rel));
+    if sidecar.is_file() { read_settings(&sidecar).map(Some) } else { Ok(None) }
+}
+
+/// A clip's Loop Time from the model's sidecar (None: no sidecar or it can't
+/// be read). For whatever picks a clip of a model and wants Unity's default.
+pub fn clip_loops(assets: &Path, model_rel: &str, clip: &str) -> Option<bool> {
+    saved_settings(assets, model_rel).ok().flatten().map(|s| s.clip_loops(clip))
 }
 
 fn read_settings(sidecar: &Path) -> Result<ImportSettings, String> {
@@ -236,7 +315,7 @@ pub fn import(paths: &ProjectPaths, rel: &str, force: bool) -> Result<Imported, 
     let glb = generated_path(&settings.id);
     let glb_abs = paths.assets.join(&glb);
     let cache = paths.cache(&settings.id);
-    let settings_hash = fnv1a(ron::ser::to_string(&settings).map_err(|e| e.to_string())?.as_bytes());
+    let settings_hash = conversion_hash(&settings)?;
     let source_hash = fnv1a(&bytes);
 
     if !force
@@ -284,6 +363,7 @@ pub fn import(paths: &ProjectPaths, rel: &str, force: bool) -> Result<Imported, 
             root_name: &root_name,
             import_animation: settings.import_animation,
             import_blend_shapes: settings.import_blend_shapes,
+            scale_factor: settings.scale_factor,
             external_texture,
         };
         fbx::fbx_to_glb(&bytes, &options)
@@ -405,6 +485,11 @@ fn run_import(world: &mut World, paths: &ProjectPaths, rel: &str, force: bool) -
     }
     match result {
         Ok(imported) => {
+            // The runtime finds FBX models through this index (clip references,
+            // rig settings); builds ship it.
+            if let Err(e) = editor_runtime::retarget::record_fbx_import(&paths.assets, rel, &imported.settings.id) {
+                warn!("{e}");
+            }
             if imported.converted {
                 let report = &imported.report;
                 for w in &report.warnings {
@@ -456,15 +541,24 @@ pub fn resolve_model(world: &mut World, rel: &str) -> Result<ResolvedModel, Stri
 pub fn reimport(world: &mut World, rel: &str) {
     let Some(paths) = ProjectPaths::of(world) else { return };
     let _ = run_import(world, &paths, rel, true);
+    info::forget(world);
 }
 
-/// Inspector: settings changed. Saves the sidecar and imports with them.
+/// Inspector ▸ Apply: saves the sidecar; an FBX then imports with the new
+/// settings (converting again only when more than per-clip settings
+/// changed), a GLB / glTF only keeps them (it has nothing to convert).
 pub fn apply_settings(world: &mut World, rel: &str, settings: ImportSettings) {
-    let Some(paths) = ProjectPaths::of(world) else { return };
-    if let Err(e) = write_settings(&sidecar_of(&paths.assets.join(rel)), &settings) {
+    let Some(assets) = world.resource::<EditorState>().mode.assets_dir() else { return };
+    if let Err(e) = write_settings(&sidecar_of(&assets.join(rel)), &settings) {
         set_status(world, e);
         return;
     }
+    info::forget(world);
+    if !is_fbx(rel) {
+        set_status(world, format!("Saved the import settings of {rel}"));
+        return;
+    }
+    let Some(paths) = ProjectPaths::of(world) else { return };
     let _ = run_import(world, &paths, rel, false);
 }
 
@@ -525,6 +619,8 @@ pub fn prepare_for_build(world: &mut World) -> Result<(), String> {
 /// The file watcher's report (`file_watch::dispatch`): reimport FBX files
 /// that changed, whose sidecar changed, or that read a changed file.
 pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
+    // The Inspector's model facts (stats, clips, saved settings) read these files.
+    info::files_changed(world, changed);
     let Some(paths) = ProjectPaths::of(world) else { return };
     let mut todo = BTreeSet::new();
     {
@@ -542,7 +638,8 @@ pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
                 todo.insert(rel);
             } else if is_sidecar(&rel) {
                 let source = rel[..rel.len() - SIDECAR_SUFFIX.len()].to_string();
-                if paths.assets.join(&source).is_file() {
+                // A GLB / glTF sidecar holds only clip settings: nothing to import.
+                if is_fbx(&source) && paths.assets.join(&source).is_file() {
                     todo.insert(source);
                 }
             }
@@ -586,10 +683,43 @@ mod tests {
         assert!(is_fbx("models/Robot.FBX") && !is_fbx("models/robot.glb"));
         assert!(is_model_file("a.Fbx") && is_model_file("a.gltf") && !is_model_file("a.png"));
         assert!(is_sidecar("Robot.FBX.import.ron") && !is_sidecar("robot.material.ron"));
+        assert!(is_sidecar("fox.glb.import.ron") && is_sidecar("fox.gltf.import.ron") && !is_sidecar("x.png.import.ron"));
         assert!(is_hidden_entry("_imported", true) && !is_hidden_entry("_imported", false));
+        assert!(is_hidden_entry("fox.glb.import.ron", false));
         assert!(is_authoring_only("x.fbx") && is_authoring_only("x.fbx.import.ron") && !is_authoring_only("x.glb"));
         assert_eq!(sidecar_of(Path::new("a/robot.fbx")), PathBuf::from("a/robot.fbx.import.ron"));
         assert_eq!(generated_path("abc"), "_imported/fbx/abc/model.glb");
+        // A GLB is loaded as it is, even with a sidecar.
+        assert_eq!(generated_for(Path::new("C:/p/assets"), "models/fox.glb"), None);
+    }
+
+    #[test]
+    fn settings_from_before_the_new_fields_still_load() {
+        let old = "(version: 1, id: \"0123456789abcdef\", import_animation: true, import_blend_shapes: false)";
+        let s: ImportSettings = ron::from_str(old).unwrap();
+        assert_eq!(s.scale_factor, 1.0);
+        assert!(s.clips.is_empty() && !s.import_blend_shapes);
+        assert!(!s.clip_loops("Run"), "Loop Time is off unless set, as in Unity");
+    }
+
+    #[test]
+    fn clip_settings_round_trip_and_never_reconvert() {
+        let mut s = ImportSettings::defaults_for("models/wolf.fbx");
+        let before = conversion_hash(&s).unwrap();
+        s.set_clip_loops("WolfCorrupted_Rig|idle", true);
+        assert!(s.clip_loops("WolfCorrupted_Rig|idle") && !s.clip_loops("WolfCorrupted_Rig|bite"));
+        assert_eq!(conversion_hash(&s).unwrap(), before, "Loop Time is not part of the conversion");
+        let text = ron::ser::to_string_pretty(&s, ron::ser::PrettyConfig::default()).unwrap();
+        let back: ImportSettings = ron::from_str(&text).unwrap();
+        assert_eq!(back, s);
+        // Back at the default: the clip leaves the list (Revert compares equal).
+        s.set_clip_loops("WolfCorrupted_Rig|idle", false);
+        assert!(s.clips.is_empty());
+        // The scale is part of it.
+        s.scale_factor = 0.01;
+        assert_ne!(conversion_hash(&s).unwrap(), before);
+        // A GLB's default settings are the same each time (nothing to tell apart).
+        assert_eq!(ImportSettings::defaults_for("models/fox.glb"), ImportSettings::defaults_for("models/fox.glb"));
     }
 
     #[test]

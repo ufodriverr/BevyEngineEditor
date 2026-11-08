@@ -1,11 +1,14 @@
 //! [`ModelAnimation`]: plays an animation clip of a glTF model.
 
+use std::collections::HashMap;
+
 use bevy::animation::RepeatAnimation;
 use bevy::animation::graph::{AnimationGraph, AnimationGraphHandle, AnimationNodeIndex};
 use bevy::gltf::Gltf;
 use bevy::mesh::morph::MorphWeights;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
+use editor_runtime::retarget::{self, ClipRef, RetargetDone, RetargetRequest, RigSettingsChanged};
 use editor_runtime::{GltfModel, SimulationState};
 use editor_scripting::ScriptEvent;
 
@@ -16,6 +19,7 @@ use crate::{GameplaySystems, event_str, event_target};
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ModelAnimation {
     /// Clip to play: its name in the glTF file, or its index ("0", "1"…). Empty = the first clip.
+    /// Another model's clip: "models/wolf.fbx#run" (retargeted, see the Rig tab).
     pub clip: String,
     /// Playback speed (1 = normal, negative = backwards).
     pub speed: f32,
@@ -43,6 +47,10 @@ pub struct ModelAnimationState {
     failed: bool,
     /// (clip name, graph node) for every clip of the model, in file order.
     clips: Vec<(String, AnimationNodeIndex)>,
+    /// The player's animation graph (other models' clips are added to it).
+    graph: Option<Handle<AnimationGraph>>,
+    /// Other models' clips by reference ("models/wolf.fbx#run").
+    external: HashMap<String, ExternalClip>,
     /// Transforms of the model's nodes before any animation ran, restored on stop.
     rest_pose: Vec<(Entity, Transform)>,
     /// Blend shape (morph) weights of the model's meshes before any animation ran, restored on stop.
@@ -56,6 +64,17 @@ pub struct ModelAnimationState {
     dirty: bool,
 }
 
+/// Another model's clip, asked for with a `RetargetRequest`.
+#[derive(Clone, Debug)]
+pub(crate) enum ExternalClip {
+    /// Asked; the `RetargetDone` answer is not there yet.
+    Waiting,
+    /// Retargeted and added to the player's graph.
+    Ready { node: AnimationNodeIndex, clip: Handle<AnimationClip> },
+    /// It can't play (said once, in the log).
+    Failed,
+}
+
 impl ModelAnimationState {
     /// Names of the model's clips (empty until the model has loaded).
     pub fn clip_names(&self) -> impl Iterator<Item = &str> {
@@ -66,7 +85,7 @@ impl ModelAnimationState {
 pub(crate) fn build(app: &mut App) {
     app.add_observer(on_model_respawned)
         .add_observer(on_state_removed)
-        .add_systems(Update, (setup_model_animations, apply_model_animations).chain())
+        .add_systems(Update, (restart_on_rig_change, setup_model_animations, receive_retargeted, apply_model_animations).chain())
         .add_systems(Update, handle_animation_events.in_set(GameplaySystems::ScriptEvents).before(apply_model_animations));
 }
 
@@ -139,16 +158,66 @@ pub(crate) fn clip_graph(gltf: &Gltf) -> (AnimationGraph, Vec<(String, Animation
 }
 
 /// Which of a model's clip `names` a clip field means: the same name, the
-/// name in any case, else its number in the file ("0", "1"…).
+/// name in any case, the part after an FBX take's `|`, else its number in
+/// the file ("0", "1"…). Retargeted references use the same rule.
 pub(crate) fn find_clip(names: &[&str], clip: &str) -> Option<usize> {
-    let clip = clip.trim();
-    names
-        .iter()
-        .position(|n| *n == clip)
-        .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(clip)))
-        // Blender's FBX takes are "Armature|Run": "Run" finds them.
-        .or_else(|| names.iter().position(|n| n.rsplit('|').next().is_some_and(|last| last.eq_ignore_ascii_case(clip))))
-        .or_else(|| clip.parse::<usize>().ok().filter(|i| *i < names.len()))
+    retarget::find_clip(names, clip)
+}
+
+/// A model without clips of its own has no animation player: add one (next
+/// frame's setup finds it) so other models' clips can play on it. `failed`
+/// runs when the model can't have one.
+pub(crate) fn add_player_or(commands: &mut Commands, model: Entity, failed: impl FnOnce(&mut World) + Send + 'static) {
+    commands.queue(move |world: &mut World| {
+        if retarget::ensure_player(world, model).is_none() {
+            failed(world);
+        }
+    });
+}
+
+/// A model's rig settings changed (Rig tab ▸ Apply): objects playing other
+/// models' clips set up again, so they retarget with the new settings.
+fn restart_on_rig_change(mut changed: MessageReader<RigSettingsChanged>, mut commands: Commands, q: Query<(Entity, &ModelAnimationState)>) {
+    if changed.read().count() == 0 {
+        return;
+    }
+    for (entity, state) in &q {
+        if !state.external.is_empty() {
+            commands.entity(entity).remove::<ModelAnimationState>();
+        }
+    }
+}
+
+/// Answers to `RetargetRequest`s: another model's clip joins the player's
+/// graph, and the object plays again what it should.
+fn receive_retargeted(
+    mut done: MessageReader<RetargetDone>,
+    mut states: Query<(&mut ModelAnimationState, Option<&Name>)>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+) {
+    for d in done.read() {
+        let Ok((mut state, name)) = states.get_mut(d.requester) else { continue };
+        if !matches!(state.external.get(&d.reference), Some(ExternalClip::Waiting)) {
+            continue;
+        }
+        let graph = match &state.graph {
+            Some(g) => graphs.get_mut(g),
+            None => None,
+        };
+        let answer = match (&d.result, graph) {
+            (Ok(clip), Some(mut graph)) => {
+                let root = graph.root;
+                ExternalClip::Ready { node: graph.add_clip(clip.clone(), 1.0, root), clip: clip.clone() }
+            }
+            (Ok(_), None) => ExternalClip::Failed,
+            (Err(e), _) => {
+                warn!("ModelAnimation on {}: '{}': {e}", name.map(|n| n.as_str()).unwrap_or("?"), d.reference);
+                ExternalClip::Failed
+            }
+        };
+        state.external.insert(d.reference.clone(), answer);
+        state.dirty = true;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -180,6 +249,8 @@ fn setup_model_animations(
             player: None,
             failed: false,
             clips: Vec::new(),
+            graph: None,
+            external: HashMap::new(),
             rest_pose: Vec::new(),
             rest_weights: Vec::new(),
             playing: None,
@@ -204,11 +275,14 @@ fn setup_model_animations(
         }
         let player = children.iter_descendants(entity).find(|d| has_player.contains(*d));
         let Some(player) = player else {
-            warn!(
-                "ModelAnimation on {}: the model has no animations",
-                names.get(entity).map(|n| n.as_str()).unwrap_or("?")
-            );
-            state.failed = true;
+            // No clips of its own: it can still play other models' clips.
+            let label = names.get(entity).map(|n| n.as_str()).unwrap_or("?").to_string();
+            add_player_or(&mut commands, entity, move |world| {
+                warn!("ModelAnimation on {label}: the model has no animations");
+                if let Some(mut state) = world.get_mut::<ModelAnimationState>(entity) {
+                    state.failed = true;
+                }
+            });
             continue;
         };
         let (graph, clips) = clip_graph(gltf);
@@ -221,7 +295,9 @@ fn setup_model_animations(
             .collect();
         state.player = Some(player);
         state.dirty = true;
-        commands.entity(player).insert(AnimationGraphHandle(graphs.add(graph)));
+        let graph = graphs.add(graph);
+        state.graph = Some(graph.clone());
+        commands.entity(player).insert(AnimationGraphHandle(graph));
     }
 }
 
@@ -236,13 +312,14 @@ fn pick_clip(state: &ModelAnimationState, clip: &str) -> Option<AnimationNodeInd
 
 fn apply_model_animations(
     sim: Res<State<SimulationState>>,
-    mut q: Query<(Ref<ModelAnimation>, &mut ModelAnimationState, &Name)>,
+    mut requests: MessageWriter<RetargetRequest>,
+    mut q: Query<(Entity, Ref<ModelAnimation>, &mut ModelAnimationState, &Name)>,
     mut players: Query<&mut AnimationPlayer>,
     mut transforms: Query<&mut Transform>,
     mut weights: Query<&mut MorphWeights>,
 ) {
     let sim_changed = sim.is_changed();
-    for (anim, mut state, name) in &mut q {
+    for (entity, anim, mut state, name) in &mut q {
         if state.player.is_none() {
             continue;
         }
@@ -271,9 +348,28 @@ fn apply_model_animations(
             continue;
         }
         let clip = state.script_clip.clone().unwrap_or_else(|| anim.clip.clone());
-        let Some(node) = pick_clip(&state, &clip) else {
-            warn!("ModelAnimation on {}: no clip named '{clip}'", name.as_str());
-            continue;
+        let node = match retarget::parse_clip_ref(&clip) {
+            // Another model's clip: asked for once; its answer marks the state dirty.
+            ClipRef::Other { .. } => match state.external.get(clip.trim()) {
+                Some(ExternalClip::Ready { node, .. }) => *node,
+                Some(ExternalClip::Waiting | ExternalClip::Failed) => continue,
+                None => {
+                    state.external.insert(clip.trim().to_string(), ExternalClip::Waiting);
+                    requests.write(RetargetRequest { requester: entity, target_root: entity, reference: clip.trim().to_string() });
+                    continue;
+                }
+            },
+            ClipRef::Own(_) => match pick_clip(&state, &clip) {
+                Some(node) => node,
+                None if state.clips.is_empty() => {
+                    warn!("ModelAnimation on {}: the model has no clips of its own (another model's clip: \"models/x.fbx#Run\")", name.as_str());
+                    continue;
+                }
+                None => {
+                    warn!("ModelAnimation on {}: no clip named '{clip}'", name.as_str());
+                    continue;
+                }
+            },
         };
         if state.playing != Some(node) {
             player.stop_all();

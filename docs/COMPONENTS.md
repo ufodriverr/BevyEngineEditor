@@ -335,7 +335,7 @@ Plays an animation clip of the entity's `GltfModel`.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `clip` | "" | Clip name in the glTF file, or its index (`"0"`). Empty = first clip. |
+| `clip` | "" | Clip name in the glTF file, or its index (`"0"`). Empty = first clip. Another model's clip: `"models/wolf.fbx#run"` ([clip references](#clip-references-and-rigs)). |
 | `speed` | 1 | Playback speed (negative = backwards). |
 | `looped` | true | Repeat forever. |
 | `play_on_start` | true | Start when Play starts. |
@@ -346,7 +346,9 @@ When the model has spawned, the engine finds its `AnimationPlayer`, builds an
 puts the model back in its rest pose (transforms and blend shape weights).
 Sample: `models/windmill.glb` (clip `Spin`). An FBX model's clips are its
 takes; Blender names them `Armature|Run`, and `Run` finds that one too (the
-FBX's Inspector lists the names).
+model's Inspector lists the names on its Animation tab and previews each one,
+with its Loop Time). A model without clips of its own gets an
+`AnimationPlayer` added, so it can play other models' clips.
 
 ### Animator — `editor_gameplay::animator::Animator`
 Unity's Animator: plays the entity's `GltfModel` as an **Animator Controller**
@@ -362,8 +364,11 @@ An **Animator Controller** (Assets ▸ Create ▸ Animator Controller; Unity's
 `.controller`) holds:
 
 * **Parameters** – Float, Int, Bool or Trigger, each with a default.
-* **States** – a name, the model's clip (its name in the file, or its number),
-  a speed and Loop. One is the default state (where it starts).
+* **States** – a name, the model's clip (its name in the file, or its number;
+  or another model's clip, `"models/wolf_corrupted.fbx#run"`, see
+  [clip references](#clip-references-and-rigs)), a speed and Loop. One is the
+  default state (where it starts). An Animator whose states name other
+  models' clips starts once they are all retargeted.
 * **Transitions** – from a state or **Any State** to a state, with conditions
   on parameters (`Speed > 0.1`, `Grounded is true`, `Jump` trigger set), a
   crossfade time in seconds and an optional **exit time** (Unity's Has Exit
@@ -375,13 +380,53 @@ come) is taken and crossfades into its state (Bevy's `AnimationTransitions`).
 No transition is checked while a crossfade runs. A Trigger stays set until a
 transition that tests it is taken, which clears it. A transition with neither
 conditions nor an exit time is never taken. An Any State transition does not
-restart the state that already plays unless *Can restart its state* is on.
+restart the state that already plays unless *Can Transition To Self* is on.
 
-Click the file in the Assets panel to edit it in the Inspector: lists of
+**The Animator window** (Window ▸ Animator; double-click the file in the
+Assets panel; or **Open Animator** on the file's Inspector or on an Animator
+component) edits it as a graph, like Unity's Animator window. It shows the
+selected object's Animator's controller, else the one opened last.
+
+* States are rounded boxes with their clip in small text; the default state
+  is orange, **Entry** green (its arrow points at the default state), **Any
+  State** cyan, **Exit** red. A transition is an arrow with its head in the
+  middle; two states linked both ways get two arrows side by side, and several
+  transitions from one node to the same state share one arrow with a triple head.
+* Pan: middle-drag or Alt + left drag. Zoom: the wheel, about the pointer.
+  Drag nodes to move them (several when several are selected; one undo step
+  per drag); drag on empty space to box-select (Ctrl / Shift adds).
+* Right-click empty space: **Create State ▸ Empty / From Clip** (the clips of
+  the models that use the controller, and **Other models**: every model file
+  under assets/ with its clips). Right-click a state: **Make Transition** (a
+  line follows the pointer: click the state to go to; Esc or a click on empty
+  space cancels), **Set as Layer Default State**, **Rename** (or F2), **Delete**
+  (or the Delete key, also for a selected arrow). Any State has Make Transition.
+* A selected state shows in the Inspector: Name, **Motion** (the clip: type it
+  or pick it with ⏷), Speed, Loop and its transitions (click one to select
+  it). A selected arrow shows each of its transitions: From / To, **Has Exit
+  Time**, **Exit Time**, **Transition Duration**, **Can Transition To Self**
+  (Any State) and the **Conditions** (parameter, test, value; + Condition, ✖).
+* The left panel has the **Parameters** (name, type, default; + adds a Float,
+  Int, Bool or Trigger; ☰ moves or removes one) and **Layers** (one Base Layer).
+* **Live**: while playing, or with the Animator's `preview` on, and the
+  window shows that object's Animator, the current state has a blue outline
+  and a blue progress bar (how far its clip has played), the transition being
+  crossfaded is blue, and the Parameters show the running values. Changing one
+  there sets it on that Animator, the same way a script's `anim_set_*` does.
+* Node positions are saved in the file (`position` on each state; `graph:
+  (entry, any_state, exit)`); a file without them is laid out automatically
+  (the default state in the middle, the others around it, never overlapping)
+  and keeps that layout once a node is moved.
+* Another model's clip is stored as `"<model path>#<clip>"`, e.g.
+  `"models/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|run"`, and shown as
+  `run (creature_wolf_corrupted.fbx)`: the Animator plays it on the object's
+  own model by bone names (retargeting).
+
+Click the file in the Assets panel to edit it in the Inspector as lists:
 parameters, states (the round button marks the default state; once an object
-uses the controller, ⏷ lists its model's clips) and transitions with their
-conditions; problems (an unknown state, a test that doesn't fit a parameter)
-are listed on top. Each finished edit is saved to the file as one undo step and
+uses the controller, ⏷ lists its model's clips and other models' clips) and
+transitions with their conditions; problems (an unknown state, a test that
+doesn't fit a parameter) are listed on top. Each finished edit is saved to the file as one undo step and
 reaches running Animators at once; editing the file in another program
 reloads it too (also while playing: the current state and the parameter
 values that still fit are kept). Drop the file on a model object to give it an
@@ -412,6 +457,72 @@ with `anim_set_float`, `anim_set_bool`, `anim_trigger`, `anim_state()`…
 (Idle / Run / Jump on Speed, Grounded and a Jump trigger) with
 `scripts/character_animator.rhai`, which feeds them from a
 `CharacterController3d`.
+
+### Clip references and rigs
+A clip field (`ModelAnimation.clip`, an Animator state's clip, a script's
+`play_animation` clip) can name **another model's clip**:
+
+```
+"<model path>#<clip name>"      e.g.  "models/creature_wolf_corrupted.fbx#run"
+                                      "models/Fox.glb#Run"
+                                      "models/char_boss.fbx#Boss_Rig|walk"
+```
+
+The model path is relative to assets/ (an FBX as you see it in the Assets
+panel). The clip name is found like an own clip: exact, any case, the part
+after the last `|` of an FBX take (`run` finds `WolfCorrupted_Rig|run`), or
+its number. A plain name (no `model#`) keeps meaning the object's own clip,
+and a `#` after something that is no `.glb` / `.gltf` / `.fbx` path is part
+of a plain name.
+
+The clip is **retargeted** onto the object's model once (a new clip whose
+curves drive the target's nodes), cached per (source model, clip, target
+model), and plays like an own clip (crossfades, speed, loop). How depends on
+the target model's **Rig tab** (Unity's Animation Type), saved in
+`<model>.rig.ron` next to the model (`models/creature_wolf.fbx.rig.ron`); the
+file ships with the game. No file = Generic.
+
+* **Generic** – nodes match by **name path below the skeleton root**, whatever
+  the roots are called: `creature_wolf_corrupted/WolfCorrupted_Rig/Pelvis/Spine1`
+  drives `creature_wolf/Wolf_Rig/Pelvis/Spine1`, so the corrupted wolf's takes
+  play on the wolf without renaming anything. The skeleton root is found by
+  trying the first levels and keeping the pairing that matches the most nodes,
+  or set as **Root node** in the Rig tab. A node still without a partner takes
+  the source node with the same name when the name is unique in both models.
+  Unmatched nodes are left alone (their motion is dropped and listed by
+  `editor.retarget_check`). Curves are copied as they are (local transforms),
+  like Unity's Generic rig, so the skeletons should have similar proportions.
+* **Humanoid** – both models have an **avatar**: human bone (Hips, Spine,
+  Chest, Upper Chest, Neck, Head, shoulders, upper / lower arms, hands, upper /
+  lower legs, feet, toes; fingers optional) -> node. *Create From This Model*
+  maps it from the node names (Mixamo `mixamorig:LeftUpLeg`, Blender / Rigify
+  `upper_arm.L` `thigh.R`, Unreal `pelvis` `spine_01` `thigh_l`, 3ds Max
+  `Bip01 L UpperArm`; the spine bones between hips and neck become Spine /
+  Chest / Upper Chest) until you change it in **Configure…**; *Copy From Other
+  Avatar* uses another model's applied avatar. Each frame, every human bone's
+  model-space rotation is taken as a change from the source's rest pose and
+  applied onto the target bone's rest pose, so bones with other local axes and
+  proportions work; the hips also move by the source's hips motion times the
+  ratio of the hips heights. The clip is resampled at 60 fps; non-human bones
+  (tails, cloth) don't move. Both rest poses should be the same pose (both T-
+  or both A-pose) and face the same way. A source without rig settings is
+  auto-mapped.
+* **None** – the model plays no animation.
+
+**Rig tab** (in a model's Inspector): Animation Type, Root node (Generic),
+Avatar Definition with its required-bone count and Configure… (each human
+bone with a node list; green = mapped, red = a required bone is missing),
+Revert / Apply. Apply saves the file and makes objects playing retargeted
+clips set up again. Check a pairing with `editor.retarget_check {source,
+clip, target}` (matched and unmatched bones); read or change rig settings
+with `editor.model_rig` / `editor.set_model_rig`.
+
+**FBX models in a built game.** Builds ship the generated GLBs, not the FBX
+files. The editor keeps `assets/_imported/fbx/index.ron` (FBX path -> import
+id) up to date on every import; it ships with the game, so
+`"models/wolf.fbx#run"` and the rig settings of an FBX resolve there too.
+Shared code: `editor_runtime::retarget` (the editor's clip preview calls
+`retarget::clip_for_model`).
 
 ## UI objects (GameObject ▸ UI)
 

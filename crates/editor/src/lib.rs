@@ -10,9 +10,12 @@
 //! In both modes the editor serves a JSON-RPC API (Bevy Remote Protocol plus
 //! `editor.*` methods) so an LLM can drive it. See `docs/LLM_CONTROL.md`.
 
+pub mod animator_graph;
 pub mod animator_ops;
+pub mod asset_import;
 pub mod camera;
 pub mod camera_preview;
+pub mod crash_log;
 pub mod helpers;
 pub mod game_build;
 pub mod game_screen;
@@ -36,6 +39,7 @@ pub mod asset_ops;
 pub mod ui_layout;
 pub mod file_watch;
 pub mod refresh;
+pub mod rig_ops;
 pub mod remote;
 pub mod remote_code;
 pub mod remote_ui;
@@ -47,6 +51,7 @@ pub mod render_errors;
 pub mod session;
 pub mod system_profiler;
 pub mod asset_preview;
+pub mod model_preview;
 pub mod quick_search;
 pub mod script_debugger;
 pub mod synthetic_input;
@@ -252,10 +257,14 @@ impl Plugin for EditorPlugin {
                     .before(session::save_session),
             )
             .init_resource::<ui::inspector::InspectedAsset>()
+            .init_resource::<ui::animator_window::AnimatorWindow>()
             .add_systems(Last, material_ops::flush_material_edits)
             .init_schedule(game_screen::EditorUpdate)
             .add_systems(Startup, file_watch::setup)
             .add_systems(game_screen::EditorUpdate, (session::track_window, file_watch::dispatch))
+            // Files dropped from the OS's file manager, Import New Asset (asset_import.rs).
+            .init_resource::<asset_import::OsFileImport>()
+            .add_systems(game_screen::EditorUpdate, asset_import::handle_os_files)
             .init_resource::<code_errors::CodeErrors>()
             .add_systems(game_screen::EditorUpdate, code_errors::collect)
             .insert_resource(render_errors::handler());
@@ -338,6 +347,7 @@ impl Plugin for EditorPlugin {
                 (camera::editor_camera_activity, camera::scene_view_background),
                 camera_preview::preview_activity,
                 asset_preview::update_asset_preview,
+                model_preview::update_model_preview,
                 (picking::process_pick, picking::process_volume_pick),
                 (helpers::update_grid, helpers::draw_selection, helpers::draw_icons),
                 handle_close_requests,
@@ -361,6 +371,8 @@ impl Plugin for EditorPlugin {
         .add_systems(First, ui::world_panels::capture_schedules)
         .add_systems(Last, ui::world_panels::capture_schedules.after(history::commit_pending))
         .add_systems(EguiPrimaryContextPass, ui::editor_ui_system)
+        // The Inspector's model preview: its spawned model gets the preview's render layer.
+        .add_observer(model_preview::on_instance_ready)
         .add_systems(
             PostUpdate,
             (camera::update_viewports, camera::update_scene_ui_camera, camera_preview::update_preview_view)

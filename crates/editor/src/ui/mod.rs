@@ -1,6 +1,7 @@
 //! The editor UI (egui + egui_dock): menu bar, toolbar, dockable panels, dialogs.
 
 mod actions;
+pub mod animator_window;
 mod assets;
 mod bars;
 mod commands;
@@ -74,6 +75,7 @@ pub enum EditorTab {
     Code,
     CodeMap,
     ProjectSettings,
+    Animator,
 }
 
 impl EditorTab {
@@ -91,6 +93,7 @@ impl EditorTab {
             EditorTab::Code => "📄 Code",
             EditorTab::CodeMap => "🗺 Code Map",
             EditorTab::ProjectSettings => "⚙ Project Settings",
+            EditorTab::Animator => "🔗 Animator",
         }
     }
 
@@ -174,6 +177,9 @@ pub struct EditorUiState {
     pub game_stats_text: Option<(f64, String)>,
     /// The Ctrl+K search popup.
     pub search: quick_search::QuickSearchState,
+    /// The panel last clicked in (Unity's focused window): F2 renames what
+    /// is selected there (the Assets panel's file or folder, else the object).
+    pub key_focus: EditorTab,
 }
 
 impl EditorUiState {
@@ -210,6 +216,7 @@ impl EditorUiState {
             tab_requests: Vec::new(),
             game_stats_text: None,
             search: Default::default(),
+            key_focus: EditorTab::Hierarchy,
         }
     }
 
@@ -255,6 +262,10 @@ impl EditorUiState {
                 EditorTab::ProjectSettings | EditorTab::PhysicsDebugger | EditorTab::InputDebugger => {
                     self.dock.find_tab(&EditorTab::Inspector)
                 }
+                // Next to the Scene view, like Unity: the graph needs the
+                // room (under it, beside the Console, it was a strip). Drag
+                // the tab under the Scene view to watch it while playing.
+                EditorTab::Animator => self.dock.find_tab(&EditorTab::Scene),
                 _ => None,
             };
             match near.and_then(|p| self.dock.leaf_mut(p.node_path()).ok()) {
@@ -294,6 +305,9 @@ pub enum UiRequest {
     /// playing (`game_screen`): the Game view is its screen, so it is
     /// maximized / restored; Stop restores it like Maximize On Play.
     GameFullscreen(bool),
+    /// Files were imported (`asset_import`): show this one (relative to
+    /// assets/) in the Assets panel, selected, like Unity after an import.
+    ShowAsset(String),
 }
 
 /// Ask the UI for something (does nothing without the UI, e.g. in tests).
@@ -364,6 +378,8 @@ pub fn editor_ui_system(world: &mut World) {
             ui_state.themed = true;
         }
         ui_state.pixels_per_point = ctx.pixels_per_point();
+        // The Assets panel records its folders' rectangles again (none while it is hidden).
+        ui_state.assets.begin_ui_pass();
         world.resource_mut::<EditorState>().pixels_per_point = ctx.pixels_per_point();
 
         let hidden = world.resource::<EditorState>().hidden;
@@ -427,6 +443,7 @@ pub fn editor_ui_system(world: &mut World) {
                             ui_state.maximized_by_play = on;
                         }
                     }
+                    UiRequest::ShowAsset(rel) => assets::reveal(world, &mut ui_state, &rel),
                 }
             }
             if let Some(nav) = world.resource_mut::<code::CodeNavRequest>().0.take() {
@@ -541,6 +558,11 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::Code => code::code_tab(ui, self.world, self.ui),
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
             EditorTab::ProjectSettings => project_settings_tab::project_settings_tab(ui, self.world, self.ui),
+            EditorTab::Animator => animator_window::animator_tab(ui, self.world, self.ui),
+        }
+        // A press in this panel gives it the keys F2 acts on (Unity's focused window).
+        if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.clip_rect()) {
+            self.ui.key_focus = *tab;
         }
         self.ui.tab_ms.push((tab.name(), ms_since(started)));
     }

@@ -567,7 +567,8 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.ui_key",
         help: "Press one key in the editor (synthetic input), optionally with modifiers: shortcuts like ctrl+Z, Delete, \
-               F (frame selection), W/E/R (tools), Escape, Enter, arrow keys, F1-F12. While a text field has keyboard \
+               F (frame selection), W/E/R (tools), F2 (rename what is selected in the Hierarchy or the Assets panel, \
+               whichever was clicked last), Escape, Enter, arrow keys, F1-F12. While a text field has keyboard \
                focus (editor.info ui_text_focus) keys go to it, Ctrl+Z included; press Escape first to leave it. \
                While playing, the game sees the key too when it has the Game view focus (editor.info game_focus: \
                Play gives it, Escape or a click outside the game takes it back, a click on the game returns it); \
@@ -677,6 +678,28 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({
             "dir": string!("Subfolder relative to assets/ (default: the whole assets folder)."),
         }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.inspect_asset",
+        help: "Show a file of the assets/ folder in the Inspector, as a click on it in the Assets panel does (clears the \
+               object selection and brings the Inspector to front). A model (.fbx, .glb, .gltf) shows its Import Settings \
+               (tabs Model, Rig, Animation, Materials) and the live preview pane; click the tabs and clips with \
+               editor.ui_click, drag a model from the Assets panel onto the preview with editor.ui_drag, and read the preview \
+               with editor.preview_state. Returns {inspected, model}.",
+        params_schema: schema!({
+            "path": string!("The file, relative to assets/ (e.g. 'models/creature_wolf.fbx')."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.preview_state",
+        help: "What the Inspector's model preview shows: {shown (rendering this frame), inspected (the model file the \
+               Inspector shows), model (the model in the preview: the inspected one or one dropped on the clip preview), \
+               ready, error, size, orbit: {yaw, pitch, zoom}, clip: null or {name, source_model, retargeted, bound, time, \
+               duration, playing, speed, looped, fps, readout (Unity's \"0:12 (50.0%) Frame 12\")}}. A clip plays while the \
+               Animation tab has one picked.",
+        params_schema: schema!(),
         mutates: false,
     },
     // --- Play mode --------------------------------------------------------------
@@ -821,7 +844,37 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator"]) }, required: ["tab"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.open_animator",
+        help: "Open the Animator window (Unity's Animator: an Animator Controller as a node graph) on a controller file \
+               or on an object's Animator, and bring it to front. While an object with an Animator is selected the \
+               window shows that one's controller instead. Returns {controller, object}; the graph is drawn from the \
+               next frame (read it with editor.animator_graph).",
+        params_schema: schema!({
+            "path": string!("Controller file relative to assets/, e.g. 'animators/fox.animator.ron'."),
+            "entity": entity!("Or: an object with an Animator (its controller; its live state shows while it runs)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.animator_graph",
+        help: "The Animator window's graph as drawn last, in pixels of an editor.screenshot region=window image (for \
+               editor.ui_click / ui_drag / ui_scroll): {controller, object, visible, canvas, zoom, nodes: [{kind: \
+               state|entry|any_state|exit, name, clip, clip_label, default, selected, current, rect [x, y, w, h], \
+               center [x, y], position (graph units), saved_position}], transitions: [{from, to, transitions (indices in \
+               the file), count, selected, in_progress, point (click here to select it), start, end, self_loop}], \
+               selection, gesture (idle|drag|box_select|make_transition), renaming, default_state, parameters {name: \
+               {type, value}} (live values while its Animator runs), live {state, state_time, crossfading, transition} \
+               or null, problems}. Drive it like a user: click a node or a transition point to select it (the \
+               Inspector shows it), right-click a node (button right) for Make Transition / Set as Layer Default State \
+               / Rename / Delete then click the menu item by text, right-click empty canvas for Create State, drag a \
+               node center to move it, middle-drag to pan, ui_scroll over it to zoom, ui_key Delete / F2 / Escape.",
+        params_schema: schema!({
+            "path": string!("Open this controller first if the window shows another (then call again after a frame)."),
+        }),
         mutates: false,
     },
     MethodSpec {
@@ -864,6 +917,75 @@ pub static METHODS: &[MethodSpec] = &[
                it as Missing.",
         params_schema: schema!({ "path": string!("Path relative to assets/.") }, required: ["path"]),
         mutates: true,
+    },
+    MethodSpec {
+        name: "editor.import_files",
+        help: "Import files or folders from anywhere on disk into assets/, like dropping them from the file manager \
+               onto a folder of Unity's Project window: they are copied (folders with everything in them; a taken \
+               name gets a number, 'rock 1.glb'), FBX models are converted right away, the Assets panel shows and \
+               selects the first copy and the status bar says what happened. Returns {folder, imported: the copies \
+               relative to assets/, files, fbx_imported, errors, status}.",
+        params_schema: schema!({
+            "paths": r#"{"type":"array","items":{"type":"string"},"description":"Absolute paths of the files and folders to import."}"#,
+            "folder": string!("Folder relative to assets/ to copy into, e.g. 'models' ('' = assets/ itself; created if missing). Default: the folder the Assets panel shows."),
+        }, required: ["paths"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.drop_files",
+        help: "Simulate dropping files from the OS's file manager onto the editor window at window pixels (x, y), \
+               as in a window screenshot: they go into the Assets panel folder drawn there (a folder in its tree, \
+               or a folder row / tile in its listing), anywhere else into the folder the panel shows; then as \
+               editor.import_files. Find a folder's position with editor.ui_find. Returns what editor.import_files \
+               does.",
+        params_schema: schema!({
+            "paths": r#"{"type":"array","items":{"type":"string"},"description":"Absolute paths of the files and folders dropped."}"#,
+            "x": number!("Drop position, pixels from the window's left (screenshot pixels)."),
+            "y": number!("Drop position, pixels from the window's top (screenshot pixels)."),
+        }, required: ["paths", "x", "y"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.model_rig",
+        help: "A model's rig settings (Unity's Rig tab), stored in <model>.rig.ron next to it and shipped with \
+               builds. Returns {path, rig_file, settings: {animation_type (None, Generic or Humanoid), root_node, \
+               avatar, human_bones}, nodes (every node name), clips, avatar (human bone -> node the Humanoid avatar \
+               uses now: the saved map, else auto-mapped from the names), avatar_mapped, missing_required}. Loads \
+               the model: right after a first call it may answer 'still loading', call again.",
+        params_schema: schema!({
+            "path": string!("Model path relative to assets/ as the Assets panel shows it, e.g. 'models/char_grunt.fbx' or 'models/Fox.glb'."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.set_model_rig",
+        help: "Change and save a model's rig settings (the Rig tab's Apply); only the given fields change. Clips \
+               retargeted to or from it are built again from now on. Returns what editor.model_rig returns.",
+        params_schema: schema!({
+            "path": string!("Model path relative to assets/, e.g. 'models/char_grunt.fbx'."),
+            "animation_type": enumeration!("Unity's Animation Type: None plays nothing; Generic matches node names; Humanoid plays through the avatar (any humanoid's clips).", ["None", "Generic", "Humanoid"]),
+            "root_node": string!("Generic: the node the skeleton hangs from (e.g. the armature); empty = automatic."),
+            "avatar_from": string!("Humanoid: copy the avatar of this other model (its path); empty = create it from this model."),
+            "auto_map": boolean!("Fill the avatar from the node names (Mixamo, Blender, Unreal names) before applying human_bones."),
+            "human_bones": any!("Object human bone -> node name, e.g. {'Hips': 'mixamorig:Hips', 'LeftHand': 'mixamorig:LeftHand'} (double quotes in real JSON); an empty name unmaps it."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.retarget_check",
+        help: "Which bones match when a clip of one model plays on another (a clip reference 'source#clip', e.g. \
+               in ModelAnimation.clip or an Animator state): Generic by node names, Humanoid through the avatars, \
+               as the target's rig settings say. Returns {mode, matched_count, unmatched_count, matched: [[source \
+               node, target node]], unmatched (animated source nodes whose motion is dropped), reference}. With \
+               entity it retargets onto that spawned model object the way Play mode does. Answers 'still loading' \
+               while a model loads: call again.",
+        params_schema: schema!({
+            "source": string!("Model the clip comes from, relative to assets/, e.g. 'models/creature_wolf_corrupted.fbx'."),
+            "clip": string!("Clip name in the source model ('run' also finds 'WolfCorrupted_Rig|run') or its number."),
+            "target": string!("Model the clip plays on, relative to assets/, e.g. 'models/creature_wolf.fbx'. Not needed with entity."),
+            "entity": entity!("A model object in the scene to retarget onto instead of target."),
+        }, required: ["source", "clip"]),
+        mutates: false,
     },
     MethodSpec {
         name: "editor.refresh",

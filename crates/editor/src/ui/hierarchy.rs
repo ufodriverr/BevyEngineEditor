@@ -65,9 +65,12 @@ impl HierarchyState {
         self.ping = Some((e, now));
     }
 
+    /// Rename `e` inline (F2, the context menu): its row becomes a text field
+    /// with the name selected, scrolled into view.
     pub fn start_rename(&mut self, world: &World, e: Entity) {
         let name = world.get::<Name>(e).map(|n| n.as_str().to_string()).unwrap_or_default();
         self.renaming = Some((e, name, true));
+        self.reveal = Some(e);
     }
 }
 
@@ -346,13 +349,21 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 if let Some((re, buf, first)) = &mut s.hierarchy.renaming
                     && *re == e
                 {
-                    let r = ui.add(egui::TextEdit::singleline(buf).desired_width(f32::INFINITY));
+                    let mut field = egui::TextEdit::singleline(buf).desired_width(f32::INFINITY).show(ui);
                     if *first {
-                        r.request_focus();
+                        // Like Unity: focused with the whole name selected, so typing replaces it.
+                        field.response.request_focus();
+                        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(buf.chars().count()));
+                        field.state.cursor.set_char_range(Some(all));
+                        field.state.store(ui.ctx(), field.response.id);
                         *first = false;
                     }
-                    if r.lost_focus() {
-                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    // Enter or a click elsewhere keeps the name (one undo step), Escape cancels.
+                    if field.response.lost_focus() {
+                        // Taken here, so Escape doesn't also clear the selection.
+                        let cancelled = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                        let unchanged = world.get::<Name>(e).is_some_and(|n| n.as_str() == buf.as_str());
+                        if !cancelled && !unchanged {
                             let name = buf.clone();
                             s.actions.push(Box::new(move |w: &mut World| {
                                 let _ = ops::rename(w, e, &name);

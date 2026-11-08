@@ -1547,6 +1547,71 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("code_map", pulse and "MaterialSpec" in pulse[0]["writes"] and any(m["to"] == "Ball" for m in pulse[0]["sends"]), f"material_pulse.rhai: {pulse[:1]}")
     step("find_symbol", code_navigation)
 
+    # --- Session 3: import, model Inspector, rigs, Animator window ------------
+    def session3():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_s3")
+        moved_to = None
+
+        def until_loaded(name, params, timeout=20.0):
+            """Model methods answer 'still loading' until the model has loaded."""
+            end = time.time() + timeout
+            while True:
+                try:
+                    return call(name, params)
+                except RpcError as e:
+                    if ("loading" not in str(e) and "not loaded" not in str(e)) or time.time() > end:
+                        raise
+                    time.sleep(0.25)
+
+        try:
+            # Import from outside assets/ (what an Explorer drop does).
+            src = os.path.join(assets_dir, "models", "Fox.glb")
+            r = call("import_files", {"paths": [src], "folder": "_smoke_s3"})
+            ok("import_files", r["imported"] == ["_smoke_s3/Fox.glb"] and os.path.isfile(os.path.join(d, "Fox.glb")), f"{r}")
+            r = call("import_files", {"paths": [src], "folder": "_smoke_s3"})
+            ok("import_files", r["imported"] == ["_smoke_s3/Fox 1.glb"], f"a taken name gets a number: {r}")
+            # A drop over the Scene view goes into the folder the Assets panel shows (the one just imported into).
+            call("show_tab", {"tab": "scene"})
+            ok("drop_files", wait_for(lambda: call("info")["scene_view_rect"] is not None, 5), "the Scene view is drawn")
+            x, y, w, h = call("info")["scene_view_rect"]
+            tex = os.path.join(assets_dir, "textures", "checker.png")
+            r = call("drop_files", {"paths": [tex], "x": x + w / 2, "y": y + h / 2})
+            ok("drop_files", r["imported"] == ["_smoke_s3/checker.png"], f"into the shown folder: {r}")
+
+            # The model Inspector and its preview.
+            call("inspect_asset", {"path": "_smoke_s3/Fox.glb"})
+            shown = lambda: (call("preview_state") or {}).get("ready") is True
+            ok("inspect_asset", wait_for(shown, 10), "the preview shows the model")
+            p = call("preview_state")
+            ok("preview_state", p["model"] == "_smoke_s3/Fox.glb" and p["shown"] and p["clip"] is None, f"{p}")
+
+            # Rig settings and a Generic retarget onto the copy (same skeleton).
+            rig = until_loaded("model_rig", {"path": "_smoke_s3/Fox 1.glb"})
+            ok("model_rig", rig["settings"]["animation_type"] == "Generic" and len(rig["nodes"]) > 10 and "Run" in rig["clips"], f"{ {k: rig[k] for k in ('settings', 'clips')} }")
+            r = until_loaded("set_model_rig", {"path": "_smoke_s3/Fox 1.glb", "animation_type": "Generic", "root_node": ""})
+            ok("set_model_rig", os.path.isfile(os.path.join(d, "Fox 1.glb.rig.ron")) and r["settings"]["animation_type"] == "Generic", "saved next to the model")
+            r = until_loaded("retarget_check", {"source": "_smoke_s3/Fox.glb", "clip": "Run", "target": "_smoke_s3/Fox 1.glb"})
+            ok("retarget_check", r["mode"] == "Generic" and r["matched_count"] > 10 and r["unmatched_count"] == 0, f"{ {k: r[k] for k in ('mode', 'matched_count', 'unmatched_count')} }")
+
+            # The Animator window on the Fox's controller.
+            until_loaded("open_animator", {"path": "animators/fox.animator.ron"})
+            graph = lambda: until_loaded("animator_graph", {"path": "animators/fox.animator.ron"})
+            ok("open_animator", wait_for(lambda: graph().get("visible") is True, 5), "the window draws the controller")
+            g = graph()
+            names = sorted(n["name"] for n in g["nodes"] if n["kind"] == "state")
+            ok("animator_graph", names == ["Idle", "Run", "Walk"] and len(g["transitions"]) >= 4, f"{names} {len(g['transitions'])}")
+            call("show_tab", {"tab": "scene"})
+        finally:
+            call("inspect_asset", {"path": "models/Fox.glb"})
+            call("select", {"entities": []})
+            if os.path.isdir(d):
+                r = call("delete_asset", {"path": "_smoke_s3"})
+                moved_to = r["moved_to"]
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+    step("import_files", session3)
+
     def build():
         if args.skip_build:
             print("  (editor.build skipped: --skip-build)")

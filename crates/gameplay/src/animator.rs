@@ -9,7 +9,12 @@
 //! the controller file (in the Inspector or another program) reloads it,
 //! also while playing: the state and the parameter values that still fit
 //! are kept.
+//!
+//! A state's clip may be another model's clip (`"models/wolf.fbx#run"`):
+//! the Animator asks for every such clip of its controller with a
+//! `RetargetRequest` before it starts, and starts once all are answered.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bevy::animation::RepeatAnimation;
@@ -22,9 +27,10 @@ use editor_runtime::animator::{
     AnimatorCommand, AnimatorController, AnimatorControllerAsset, AnimatorLive, AnimatorMachine, AnimatorParams, AnimatorPhase,
     AnimatorRequest, EnterState,
 };
+use editor_runtime::retarget::{self, ClipRef, RetargetDone, RetargetRequest, RigSettingsChanged};
 use editor_runtime::{GltfModel, SimulationState};
 
-use crate::animation::{clip_graph, find_clip, restore_pose};
+use crate::animation::{ExternalClip, add_player_or, clip_graph, find_clip, restore_pose};
 use crate::ModelAnimation;
 
 /// Unity's Animator: plays the object's glTF model ([`GltfModel`]) as an
@@ -57,13 +63,37 @@ struct ModelRig {
     clips: Vec<(String, AnimationNodeIndex, Handle<AnimationClip>)>,
     /// The model's node transforms before any animation ran, restored on stop.
     rest_pose: Vec<(Entity, Transform)>,
+    /// The player's animation graph (other models' clips are added to it).
+    graph: Handle<AnimationGraph>,
+    /// Other models' clips the controller names, by reference ("models/wolf.fbx#run").
+    external: HashMap<String, ExternalClip>,
 }
 
 impl ModelRig {
-    /// The clip a state names (its name in any case, or its number).
-    fn clip(&self, name: &str) -> Option<&(String, AnimationNodeIndex, Handle<AnimationClip>)> {
+    /// The clip a state names (its name in any case, or its number; or
+    /// another model's clip once it is retargeted): its graph node and clip.
+    fn clip(&self, name: &str) -> Option<(AnimationNodeIndex, &Handle<AnimationClip>)> {
+        if let ClipRef::Other { .. } = retarget::parse_clip_ref(name) {
+            return match self.external.get(name.trim()) {
+                Some(ExternalClip::Ready { node, clip }) => Some((*node, clip)),
+                _ => None,
+            };
+        }
         let names: Vec<&str> = self.clips.iter().map(|(n, ..)| n.as_str()).collect();
-        find_clip(&names, name).map(|i| &self.clips[i])
+        find_clip(&names, name).map(|i| (self.clips[i].1, &self.clips[i].2))
+    }
+
+    /// Ask for the controller's other-model clips not asked for yet.
+    /// Returns whether some are still on their way.
+    fn request_external(&mut self, c: &AnimatorController, model: Entity, requests: &mut MessageWriter<RetargetRequest>) -> bool {
+        for state in &c.states {
+            let reference = state.clip.trim();
+            if matches!(retarget::parse_clip_ref(reference), ClipRef::Other { .. }) && !self.external.contains_key(reference) {
+                self.external.insert(reference.to_string(), ExternalClip::Waiting);
+                requests.write(RetargetRequest { requester: model, target_root: model, reference: reference.to_string() });
+            }
+        }
+        self.external.values().any(|e| matches!(e, ExternalClip::Waiting))
     }
 
     fn clip_names(&self) -> String {
@@ -126,7 +156,7 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(OnEnter(SimulationState::Editing), restart_animators)
         .add_systems(
             Update,
-            (setup_animators, animator_changed, reload_controllers, run_animators)
+            (restart_on_rig_change, setup_animators, receive_retargeted, animator_changed, reload_controllers, run_animators)
                 .chain()
                 // Script requests are sent when the scripts have run.
                 .after(editor_scripting::RunScripts),
@@ -201,11 +231,18 @@ fn play_state(
     if state.clip.trim().is_empty() {
         return Err(format!("state '{}' has no clip", state.name));
     }
-    let Some((_, node, _)) = rig.clip(&state.clip) else {
+    let Some((node, _)) = rig.clip(&state.clip) else {
+        if let ClipRef::Other { .. } = retarget::parse_clip_ref(&state.clip) {
+            let why = match rig.external.get(state.clip.trim()) {
+                Some(ExternalClip::Waiting) => "is still being retargeted",
+                _ => "could not be retargeted (see the log)",
+            };
+            return Err(format!("state '{}': '{}' {why}", state.name, state.clip));
+        }
         return Err(format!("state '{}': the model has no clip '{}' (it has: {})", state.name, state.clip, rig.clip_names()));
     };
     let fade = Duration::try_from_secs_f32(enter.fade).unwrap_or(Duration::ZERO);
-    let active = transitions.play(player, *node, fade);
+    let active = transitions.play(player, node, fade);
     active
         .set_speed(state.speed * animator_speed)
         .set_repeat(if state.looped { RepeatAnimation::Forever } else { RepeatAnimation::Never });
@@ -215,8 +252,8 @@ fn play_state(
 /// How far the current state's clip has played (0 = start, 1 = end, 2.5 =
 /// halfway through the third loop).
 fn state_time(rig: &ModelRig, c: &AnimatorController, current: usize, player: &AnimationPlayer, clips: &Assets<AnimationClip>) -> f32 {
-    let Some((_, node, handle)) = c.states.get(current).and_then(|s| rig.clip(&s.clip)) else { return 0.0 };
-    let Some(active) = player.animation(*node) else { return 0.0 };
+    let Some((node, handle)) = c.states.get(current).and_then(|s| rig.clip(&s.clip)) else { return 0.0 };
+    let Some(active) = player.animation(node) else { return 0.0 };
     if active.is_finished() {
         return active.completions() as f32;
     }
@@ -226,18 +263,25 @@ fn state_time(rig: &ModelRig, c: &AnimatorController, current: usize, player: &A
     }
 }
 
-/// Start a `Starting` Animator once its model and controller are there.
+/// Start a `Starting` Animator once its model, its controller and the
+/// other models' clips it names are there.
 #[allow(clippy::too_many_arguments)]
 fn try_start(
+    entity: Entity,
     rt: &mut AnimatorRuntime,
     animator: &Animator,
     live: &mut AnimatorLive,
     controllers: &Assets<AnimatorControllerAsset>,
     players: &mut Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
+    requests: &mut MessageWriter<RetargetRequest>,
     name: Option<&Name>,
 ) {
-    let (Playback::Starting, Rig::Ready(rig)) = (&rt.playback, &rt.rig) else { return };
+    let (Playback::Starting, Rig::Ready(rig)) = (&rt.playback, &mut rt.rig) else { return };
     let Some(c) = controllers.get(&rt.controller).map(|a| &a.0) else { return };
+    // Other models' clips: asked for now; their answers come in later frames.
+    if rig.request_external(c, entity, requests) {
+        return;
+    }
     // The graph and the transitions go on the player with commands: next frame.
     let Ok((mut player, mut transitions)) = players.get_mut(rig.player) else { return };
     let (machine, enter) = match AnimatorMachine::start(c) {
@@ -315,14 +359,65 @@ fn setup_animators(
             continue;
         }
         let Some(player) = children.iter_descendants(entity).find(|d| has_player.contains(*d)) else {
-            warn!("Animator on {}: the model has no animations", label(name));
-            rt.rig = Rig::Failed;
+            // No clips of its own: it can still play other models' clips.
+            let label = label(name).to_string();
+            add_player_or(&mut commands, entity, move |world| {
+                warn!("Animator on {label}: the model has no animations");
+                if let Some(mut rt) = world.get_mut::<AnimatorRuntime>(entity) {
+                    rt.rig = Rig::Failed;
+                }
+            });
             continue;
         };
         let (graph, clips) = clip_graph(gltf);
         let rest_pose = children.iter_descendants(entity).filter_map(|d| transforms.get(d).ok().map(|t| (d, *t))).collect();
-        commands.entity(player).insert((AnimationGraphHandle(graphs.add(graph)), AnimationTransitions::new()));
-        rt.rig = Rig::Ready(ModelRig { player, clips, rest_pose });
+        let graph = graphs.add(graph);
+        commands.entity(player).insert((AnimationGraphHandle(graph.clone()), AnimationTransitions::new()));
+        rt.rig = Rig::Ready(ModelRig { player, clips, rest_pose, graph, external: HashMap::new() });
+    }
+}
+
+/// A model's rig settings changed (Rig tab ▸ Apply): Animators playing
+/// other models' clips set up again (from the default state), so they
+/// retarget with the new settings.
+fn restart_on_rig_change(mut changed: MessageReader<RigSettingsChanged>, mut commands: Commands, q: Query<(Entity, &AnimatorRuntime)>) {
+    if changed.read().count() == 0 {
+        return;
+    }
+    for (entity, rt) in &q {
+        if let Rig::Ready(rig) = &rt.rig
+            && !rig.external.is_empty()
+        {
+            commands.entity(entity).remove::<AnimatorRuntime>();
+        }
+    }
+}
+
+/// Answers to `RetargetRequest`s: another model's clip joins the player's
+/// graph. A `Starting` Animator starts once all its clips are answered.
+fn receive_retargeted(
+    mut done: MessageReader<RetargetDone>,
+    mut q: Query<(&mut AnimatorRuntime, Option<&Name>)>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+) {
+    for d in done.read() {
+        let Ok((mut rt, name)) = q.get_mut(d.requester) else { continue };
+        let Rig::Ready(rig) = &mut rt.rig else { continue };
+        if !matches!(rig.external.get(&d.reference), Some(ExternalClip::Waiting)) {
+            continue;
+        }
+        let answer = match (&d.result, graphs.get_mut(&rig.graph)) {
+            (Ok(clip), Some(mut graph)) => {
+                let root = graph.root;
+                ExternalClip::Ready { node: graph.add_clip(clip.clone(), 1.0, root), clip: clip.clone() }
+            }
+            (Ok(_), None) => ExternalClip::Failed,
+            (Err(e), _) => {
+                warn!("Animator on {}: '{}': {e}", label(name), d.reference);
+                ExternalClip::Failed
+            }
+        };
+        rig.external.insert(d.reference.clone(), answer);
     }
 }
 
@@ -360,9 +455,9 @@ fn animator_changed(
         if let Playback::Running(machine) = &rt.playback
             && let (Rig::Ready(rig), Some(c)) = (&rt.rig, controllers.get(&rt.controller))
             && let Some(state) = c.0.states.get(machine.current)
-            && let Some((_, node, _)) = rig.clip(&state.clip)
+            && let Some((node, _)) = rig.clip(&state.clip)
             && let Ok((mut player, _)) = players.get_mut(rig.player)
-            && let Some(active) = player.animation_mut(*node)
+            && let Some(active) = player.animation_mut(node)
         {
             active.set_speed(state.speed * animator.speed);
         }
@@ -392,7 +487,8 @@ fn restart_animators(
 fn reload_controllers(
     mut events: MessageReader<AssetEvent<AnimatorControllerAsset>>,
     controllers: Res<Assets<AnimatorControllerAsset>>,
-    mut q: Query<(&Animator, &mut AnimatorRuntime, &mut AnimatorLive, Option<&Name>)>,
+    mut requests: MessageWriter<RetargetRequest>,
+    mut q: Query<(Entity, &Animator, &mut AnimatorRuntime, &mut AnimatorLive, Option<&Name>)>,
     mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
 ) {
     let modified: Vec<AssetId<AnimatorControllerAsset>> = events
@@ -405,15 +501,18 @@ fn reload_controllers(
     if modified.is_empty() {
         return;
     }
-    for (animator, mut rt, mut live, name) in &mut q {
+    for (entity, animator, mut rt, mut live, name) in &mut q {
         let rt = &mut *rt;
         if !modified.contains(&rt.controller.id()) {
             continue;
         }
-        let (Playback::Running(machine), Rig::Ready(rig), Some(c)) = (&mut rt.playback, &rt.rig, controllers.get(&rt.controller)) else {
+        let (Playback::Running(machine), Rig::Ready(rig), Some(c)) = (&mut rt.playback, &mut rt.rig, controllers.get(&rt.controller)) else {
             continue;
         };
         let c = &c.0;
+        // Clips of other models the edited controller names now.
+        rig.request_external(c, entity, &mut requests);
+        let rig = &*rig;
         live.parameters = AnimatorParams::for_controller(c, &live.parameters);
         let Ok((mut player, mut transitions)) = players.get_mut(rig.player) else { continue };
         match c.state_index(&live.state) {
@@ -421,8 +520,8 @@ fn reload_controllers(
                 machine.current = i;
                 // Its speed and loop may have changed: the clip that plays takes them.
                 let state = &c.states[i];
-                if let Some((_, node, _)) = rig.clip(&state.clip)
-                    && let Some(active) = player.animation_mut(*node)
+                if let Some((node, _)) = rig.clip(&state.clip)
+                    && let Some(active) = player.animation_mut(node)
                 {
                     active
                         .set_speed(state.speed * animator.speed)
@@ -450,6 +549,7 @@ fn reload_controllers(
 fn run_animators(
     time: Res<Time>,
     mut requests: MessageReader<AnimatorRequest>,
+    mut retarget_requests: MessageWriter<RetargetRequest>,
     controllers: Res<Assets<AnimatorControllerAsset>>,
     clips: Res<Assets<AnimationClip>>,
     mut q: Query<(Entity, &Animator, &mut AnimatorRuntime, &mut AnimatorLive, Option<&Name>)>,
@@ -474,7 +574,7 @@ fn run_animators(
     for (entity, animator, mut rt, mut live, name) in &mut q {
         let rt = &mut *rt;
         let live = &mut *live;
-        try_start(rt, animator, live, &controllers, &mut players, name);
+        try_start(entity, rt, animator, live, &controllers, &mut players, &mut retarget_requests, name);
         let (Playback::Running(machine), Rig::Ready(rig)) = (&mut rt.playback, &rt.rig) else { continue };
         let Some(c) = controllers.get(&rt.controller).map(|a| &a.0) else { continue };
         let Ok((mut player, mut transitions)) = players.get_mut(rig.player) else { continue };
@@ -500,5 +600,6 @@ fn run_animators(
         }
         live.state_time = if enter.is_some() { 0.0 } else { state_time(rig, c, machine.current, &player, &clips) };
         live.crossfading = matches!(machine.phase, AnimatorPhase::Crossfading { .. });
+        live.transition = machine.transition_in_progress();
     }
 }

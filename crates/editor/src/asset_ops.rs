@@ -204,6 +204,14 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
     {
         warn!("{from}'s import settings did not move along ({e}): it will import as a new model");
     }
+    // A model's rig settings (`<model>.rig.ron`) go along too.
+    let rig = rig_file_of(&src);
+    if !is_dir
+        && rig.is_file()
+        && let Err(e) = std::fs::rename(&rig, rig_file_of(&dst))
+    {
+        warn!("{from}'s rig settings did not move along ({e})");
+    }
 
     let mut moved = Moved::default();
     // The open scene's objects (not an undo step: the files moved too).
@@ -295,6 +303,12 @@ pub fn delete_asset(world: &mut World, rel: &str) -> Result<PathBuf, String> {
     {
         warn!("{rel}'s import settings were not deleted with it: {e}");
     }
+    let rig = rig_file_of(&src);
+    if rig.is_file()
+        && let Err(e) = std::fs::rename(&rig, rig_file_of(&dst))
+    {
+        warn!("{rel}'s rig settings were not deleted with it: {e}");
+    }
     let inspected = world.resource::<crate::ui::inspector::InspectedAsset>().0.clone();
     if inspected.is_some_and(|i| i == rel || i.starts_with(&format!("{rel}/"))) {
         world.resource_mut::<crate::ui::inspector::InspectedAsset>().0 = None;
@@ -321,6 +335,13 @@ pub fn summary(from: &str, to: &str, m: &Moved) -> String {
 }
 
 // ---- API ---------------------------------------------------------------------
+
+/// `models/wolf.fbx` -> `models/wolf.fbx.rig.ron` beside it (see `editor_runtime::retarget`).
+fn rig_file_of(model: &Path) -> PathBuf {
+    let mut s = model.as_os_str().to_owned();
+    s.push(editor_runtime::retarget::RIG_SUFFIX);
+    PathBuf::from(s)
+}
 
 fn param<'a>(params: &'a Option<Value>, key: &str) -> Result<&'a str, String> {
     params.as_ref().and_then(|p| p.get(key)).and_then(Value::as_str).ok_or_else(|| format!("missing '{key}'"))

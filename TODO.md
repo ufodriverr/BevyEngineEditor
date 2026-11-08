@@ -5,6 +5,25 @@ What is being worked on and what comes next. Finished items move to
 
 ## In progress
 
+**Owner's test session 3** (`TestingFeedbackHistory/FeedbackSession3`, the
+prototype test). FBX import and Ctrl+click confirmed working. Items:
+1. ☑ Opening a scene from the Assets panel with unsaved changes crashed the
+   editor (queued UI actions ran with the UI state checked out).
+2. ☑ Runtime components flickered on an FBX model with an Animator: its file's
+   root asset was dropped and reloaded in a loop (now held by `GltfFile`).
+3. ☑ Drag files from Explorer into the Assets panel (hovered or open folder).
+4. ☑ Right-click in the Assets panel: Create, Import New Asset..., Show in Explorer.
+5. ☑ F2 renames (Hierarchy, Assets).
+6. ☑ Model Import Settings like Unity: Model / Rig / Animation / Materials tabs,
+   3D preview, per-clip preview (play, scrub, speed), drop another model on it.
+7. ☑ Rig types: Generic (bone-name matching, the wolf case) and Humanoid
+   (avatar mapping, rest-relative retargeting); other models' clips in the Animator.
+8. ☑ Animator window with a node graph (Unity's).
+9. ☐ ModelAnimation's Clip field is a plain text box (a long "models/x.fbx#run"
+   shows as "mode"): give it the Animator's Motion picker (own clips + other
+   models' clips) through a `#[reflect(@AssetField::AnimationClip)]` field kind.
+10. ☐ Assets > Create has no Scene entry (Unity's Create > Scene).
+
 **Prototype checkpoint** (owner, 2026-11-08: "I will import some GLB / FBX,
 assign animations, use a Character Controller ... make a very small game
 prototype"): FBX import, the Animator and the third-person player are in

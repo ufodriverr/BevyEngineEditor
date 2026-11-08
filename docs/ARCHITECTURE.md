@@ -186,6 +186,44 @@ are picked in `AnimatorController::pick_transition`, triggers used up in
   crate) and keeps the Inspector's draft; `ui::inspector::animator_view` is the
   list editor. A finished edit writes the file (`history::push_file_step`) and
   the loaded asset at once.
+* `editor::animator_graph` is the Animator window's graph without UI: node
+  positions (saved ones, else an automatic layout that never overlaps), arrows
+  (one per node pair and direction) and their geometry, and the graph edits
+  (add / delete states, make transitions, move nodes). `ui::animator_window`
+  draws it (the `AnimatorWindow` resource: which controller, the selection, pan
+  / zoom per controller, and one `Gesture` enum for drag / box select / Make
+  Transition) and writes every edit through `animator_ops::edit_as`; a selected
+  state or transition shows in the Inspector through `animator_view`'s
+  `state_page` / `arrow_page`. Live view: `AnimatorLive` (with `transition`, the
+  index being crossfaded, from `AnimatorPhase::Crossfading`); parameter edits
+  while running go out as `AnimatorRequest`s like a script's.
+
+### Rigs and retargeting
+
+`runtime::retarget` lets a clip field name another model's clip
+(`"models/wolf.fbx#run"`) and holds everything the editor and a built game
+share: reference parsing, the rig settings (`<model>.rig.ron`: Animation
+Type, Root node, avatar), Generic node matching (name paths below the
+skeleton roots, then unique names), Humanoid avatars (auto-mapped from
+naming conventions) and the rest-relative rotation retarget, the FBX index
+(`_imported/fbx/index.ron`, written by `model_import` on every import, so a
+build resolves FBX paths without sidecars) and a cache of built clips per
+(source file, clip, target file). Skeletons come from the loaded `Gltf` /
+`GltfNode` assets; target ids are the name-path hashes Bevy's glTF loader
+uses, and nodes Bevy left without one (a model with no clips of its own) get
+an `AnimationTargetId` + `AnimatedBy` when a retarget lands.
+
+* Gameplay asks with a `RetargetRequest` message (ModelAnimation when it
+  plays a reference, Animator for all its controller's references before it
+  starts); the exclusive `process_retarget_requests` (PostUpdate) answers
+  with `RetargetDone`, and requests whose models are still loading wait for
+  the next glTF asset event. The answer's clip is added to the object's
+  `AnimationGraph`. `RigSettingsChanged` (the Rig tab's Apply) makes objects
+  playing retargeted clips set up again.
+* The editor: `rig_ops` (read / apply rig settings, `editor.model_rig`,
+  `editor.set_model_rig`, `editor.retarget_check`), the Rig tab
+  `ui::inspector::model_rig`, and the clip preview through
+  `retarget::clip_for_model`.
 
 ### FBX models
 
@@ -215,6 +253,45 @@ when a drop or `editor.spawn` needs one (`resolve_model`, the one resolver
 for the Scene view, Hierarchy, Assets panel and API). The GLB is staged in
 the cache and renamed into place; a failed import keeps the last good one.
 `build_game` imports first and leaves `.fbx` and sidecars out.
+
+The sidecar's `ImportSettings` also hold Unity's Scale Factor (FBX only:
+the generated root node's scale, so meshes, skeletons and clips scale
+together) and per-clip settings (`clips`: Loop Time by clip name). Clip
+settings are left out of the fingerprint, so changing them never converts
+again. A GLB / glTF gets a sidecar too (`fox.glb.import.ron`, hidden the
+same way) on its first Apply, for clip settings only: it is loaded as it is.
+`model_import::clip_loops(assets, model, clip)` reads a clip's Loop Time for
+whatever picks a clip and wants Unity's default.
+
+**Model Inspector** (`ui::inspector::model_view`): selecting a model file
+shows Unity's "<name> Import Settings" with tabs Model (Scale Factor, Import
+BlendShapes / Animation, read-only mesh stats), Rig (`model_rig.rs`),
+Animation (the clip list with frames and seconds at the clip's frame rate,
+Loop Time) and Materials (slots, read-only). Edits are pending until Apply
+(`model_import::apply_settings`); Revert drops them. Stats, clips and
+materials come from the glTF JSON (`model_import::info`: a GLB's header and
+JSON chunk only, a `.gltf`, or an FBX's generated GLB), cached per file and
+dropped when the file watcher reports a model or sidecar, or on Apply /
+Reimport. The FBX's own frame rate is kept in its import report; for a glTF
+it is measured from the densest key spacing (baked clips have a key per
+frame), else 30 fps is assumed and said so.
+
+**Model preview** (`editor/src/model_preview.rs`): the pane at the bottom
+of the model Inspector (a splitter sets its height) renders the model on
+render layer 28 (left out of the Scene view camera), 6 km below the scene,
+with its own light and a retained-gizmo grid sized to the model, into an
+image the size of the pane. Each frame the pane is drawn it calls
+`model_preview::request`; `update_model_preview` (EditorUpdate) takes the
+request, so the camera renders only in frames that asked. The stage is made
+to match the request: another model file replaces the instance;
+`on_instance_ready` (Bevy's `WorldInstanceReady`) puts the layer and
+`EditorView` on every spawned entity (a glTF scene's children don't inherit
+the root's) and then the requested clip is bound: a graph with that one clip
+on the model's `AnimationPlayer`, paused, its time set by the preview each
+frame (play / pause, scrub, 0.1x to 3x speed, looping by Loop Time). The
+instance is despawned when `InspectedAsset` changes away from the model
+(Bevy's change flag is the event). A model dropped on the clip preview gets
+the clip through `editor_runtime::retarget::clip_for_model`.
 
 ### Prefabs
 
@@ -472,6 +549,35 @@ files, project.ron's startup scene, and the open scene's marked fields
 (through reflection, then `history::rebase`, so a clean scene stays clean);
 code naming the path is only listed. Delete moves into
 `.editor/deleted/<time>/`.
+
+`asset_import.rs` brings files from outside into assets/ (Unity's import):
+files and folders dropped from the OS's file manager, Assets ▸ Import New
+Asset… and `editor.import_files` / `editor.drop_files` all go through
+`asset_import::import_files`: copy (folders recursively, a taken name gets
+Unity's number, `rock 1.glb`), import the FBX models among them right away
+(`model_import::resolve_model`), status line, and `UiRequest::FilesChanged`
++ `UiRequest::ShowAsset` (the Assets panel re-reads and selects the first
+copy). Bevy's `FileDragAndDrop` messages (one per file) carry no position,
+and on Windows the window gets no cursor moves during the OS's drag, so
+`handle_os_files` (EditorUpdate) asks the OS where the mouse is when the drop
+arrives (`GetCursorPos` + `ScreenToClient` on the window's HWND from Bevy's
+`RawHandleWrapper`; the window's last cursor elsewhere), converts physical
+pixels to egui points (`pixels_per_point`) and hit-tests the folder
+rectangles the Assets panel recorded while it drew
+(`AssetBrowserState::drop_folder`; cleared at the start of each UI pass, so
+a hidden panel has none and the drop goes to the shown folder). While files
+hover (`HoveredFile` until `HoveredFileCanceled` / the drop) the panel asks
+the OS for the cursor each frame to light up the folder that would take
+them: the OS sends no event for that, so it is the one allowed poll, and
+only during the drag. Import New Asset… runs `rfd`'s blocking file picker on
+its own thread, which answers once on a channel that `handle_os_files` reads.
+
+F2 (`Cmd::Rename`) acts on `EditorUiState::key_focus`, the panel last pressed
+in (set by the tab viewer when a press lands in a tab, Unity's focused
+window): the Assets panel renames its selected file (`InspectedAsset`) or
+folder (`AssetBrowserState::selected_folder`) through its Rename row and
+`asset_ops::move_asset`; anything else renames the selected object inline in
+the Hierarchy.
 
 `file_watch.rs` watches the project folder through the OS (notify, the
 watcher Bevy's asset hot reload uses; build output, `.git` and `.editor/` are

@@ -1,19 +1,25 @@
 //! The Inspector page of an Animator Controller file (`*.animator.ron`):
 //! its parameters, states (the default one marked) and transitions with
-//! their conditions, as plain lists (Unity's Animator window, without the
-//! graph). Every finished edit is written to the file as one undo step.
+//! their conditions, as plain lists, with an Open Animator button for the
+//! graph (`ui/animator_window.rs`). The same field UI shows a state or a
+//! transition selected in the Animator window, and the window's Parameters
+//! panel. Every finished edit is written to the file as one undo step.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
 use editor_runtime::animator::{
-    AnimatorController, AnimatorLive, AnimatorParameter, AnimatorTransition, AnimatorValue, ConditionTest, ControllerState,
-    TransitionCondition, TransitionFrom,
+    AnimatorController, AnimatorLive, AnimatorParameter, AnimatorParams, AnimatorTransition, AnimatorValue, ConditionTest, ControllerState,
+    TransitionCondition, TransitionFrom, transition_label,
 };
 
+use crate::animator_graph::{GraphItem, GraphNode};
+use crate::animator_ops::{ClipChoices, clip_label, clip_ref, split_clip_ref};
 use crate::state::Selection;
 
 const ERROR: egui::Color32 = egui::Color32::from_rgb(230, 110, 110);
 const WARNING: egui::Color32 = egui::Color32::from_rgb(230, 180, 90);
+/// Unity's orange for the default state.
+const DEFAULT_STATE: egui::Color32 = egui::Color32::from_rgb(230, 140, 50);
 
 /// A finished edit: a drag let go, a text field left (or Enter), a click.
 fn finished(r: &egui::Response) -> bool {
@@ -78,8 +84,10 @@ fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     (2..).map(|n| format!("{base} {n}")).find(|n| !taken(n.as_str())).unwrap_or_default()
 }
 
-pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
-    let Some(mut c) = crate::animator_ops::current(world, rel) else {
+/// The controller to edit, or why there is none (shown).
+fn load(ui: &mut egui::Ui, world: &mut World, rel: &str) -> Option<AnimatorController> {
+    let c = crate::animator_ops::current(world, rel);
+    if c.is_none() {
         match crate::animator_ops::load_error(world, rel) {
             Some(err) => {
                 ui.colored_label(ERROR, format!("Can't read it: {err}"));
@@ -89,10 +97,22 @@ pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str)
                 ui.weak("Loading…");
             }
         }
-        return;
-    };
+    }
+    c
+}
+
+/// Hand the edited controller to `animator_ops` when it changed (saved when
+/// the edit is finished; a draft until then).
+fn commit(world: &mut World, rel: &str, before: &AnimatorController, c: AnimatorController, done: &Done) {
+    if c != *before || (done.0 && crate::animator_ops::has_draft(world, rel)) {
+        crate::animator_ops::edit(world, rel, c, done.0);
+    }
+}
+
+pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
+    let Some(mut c) = load(ui, world, rel) else { return };
     let users = crate::animator_ops::users(world, rel);
-    let clips = crate::animator_ops::model_clips(world, rel);
+    let choices = crate::animator_ops::clip_choices(world, rel);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("▶ Animator Controller").strong())
             .on_hover_text("Unity's Animator Controller: an Animator component on a model object plays it");
@@ -105,6 +125,9 @@ pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str)
             world.resource_mut::<Selection>().entities = users.clone();
         }
     });
+    if ui.button("Open Animator").on_hover_text("Edit it as a graph in the Animator window (Unity's Animator window)").clicked() {
+        crate::ui::animator_window::open(world, rel, None);
+    }
     // While playing: what each user's Animator does now.
     for &e in &users {
         if let Some(live) = world.get::<AnimatorLive>(e).filter(|l| l.ready) {
@@ -122,18 +145,14 @@ pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str)
     let before = c.clone();
     let mut done = Done::default();
     ui.add_space(4.0);
-    parameters_ui(ui, &mut c, &mut done);
+    parameters_ui(ui, &mut c, &mut done, None, &mut None);
     ui.add_space(6.0);
-    states_ui(ui, &mut c, &clips, &mut done);
+    states_ui(ui, &mut c, &choices, &mut done);
     ui.add_space(6.0);
     transitions_ui(ui, &mut c, &mut done);
     ui.add_space(4.0);
     ui.weak("Any State transitions are checked first, then the current state's, top to bottom; the first whose conditions all hold is taken. A Trigger is used up by the transition that takes it.");
-
-    let changed = c != before;
-    if changed || (done.0 && crate::animator_ops::has_draft(world, rel)) {
-        crate::animator_ops::edit(world, rel, c, done.0);
-    }
+    commit(world, rel, &before, c, &done);
 }
 
 fn kind_default(kind: &str) -> AnimatorValue {
@@ -145,7 +164,36 @@ fn kind_default(kind: &str) -> AnimatorValue {
     }
 }
 
-fn parameters_ui(ui: &mut egui::Ui, c: &mut AnimatorController, done: &mut Done) {
+/// The value field of a parameter: its default, or its live value while an
+/// Animator runs (`live`: then a change goes to `live_set`, not the file).
+fn value_ui(ui: &mut egui::Ui, value: &mut AnimatorValue, live: bool, done: &mut Done) -> bool {
+    let hint = if live { "Its value now (set it on the running Animator)" } else { "Its value when the Animator starts" };
+    match value {
+        AnimatorValue::Float(v) => done.take(&ui.add(egui::DragValue::new(v).speed(0.05).max_decimals(3)).on_hover_text(hint)),
+        AnimatorValue::Int(v) => done.take(&ui.add(egui::DragValue::new(v)).on_hover_text(hint)),
+        AnimatorValue::Bool(v) => done.take(&ui.checkbox(v, "").on_hover_text(hint)),
+        AnimatorValue::Trigger(v) if live => {
+            let r = ui.radio(*v, "").on_hover_text("Set the trigger (a transition that tests it uses it up); click again to reset it");
+            if r.clicked() {
+                *v = !*v;
+                return true;
+            }
+            false
+        }
+        AnimatorValue::Trigger(_) => false,
+    }
+}
+
+/// The parameter list. With `live` values (an Animator runs) the value
+/// column shows them, and a change is put in `live_set` for the caller to
+/// send to that Animator.
+fn parameters_ui(
+    ui: &mut egui::Ui,
+    c: &mut AnimatorController,
+    done: &mut Done,
+    live: Option<&AnimatorParams>,
+    live_set: &mut Option<(String, AnimatorValue)>,
+) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("Parameters").strong())
             .on_hover_text("Values scripts set (anim_set_float, anim_set_bool, anim_trigger) and transitions test");
@@ -162,6 +210,9 @@ fn parameters_ui(ui: &mut egui::Ui, c: &mut AnimatorController, done: &mut Done)
         .response
         .on_hover_text("Add a parameter");
     });
+    if live.is_some() {
+        ui.weak("Live: the values of the running Animator");
+    }
     let mut action = None;
     let mut rename: Option<(String, String)> = None;
     let count = c.parameters.len();
@@ -174,17 +225,17 @@ fn parameters_ui(ui: &mut egui::Ui, c: &mut AnimatorController, done: &mut Done)
                     rename = Some((p.name.clone(), name));
                 }
                 ui.weak(p.default.kind_name());
-                match &mut p.default {
-                    AnimatorValue::Float(v) => {
-                        done.take(&ui.add(egui::DragValue::new(v).speed(0.05)).on_hover_text("Its value when the Animator starts"));
+                match live {
+                    Some(values) => {
+                        let mut v = values.get(&p.name).filter(|v| v.same_kind(p.default)).unwrap_or(p.default);
+                        let mut ignored = Done::default();
+                        if value_ui(ui, &mut v, true, &mut ignored) {
+                            *live_set = Some((p.name.clone(), v));
+                        }
                     }
-                    AnimatorValue::Int(v) => {
-                        done.take(&ui.add(egui::DragValue::new(v)).on_hover_text("Its value when the Animator starts"));
+                    None => {
+                        value_ui(ui, &mut p.default, false, done);
                     }
-                    AnimatorValue::Bool(v) => {
-                        done.take(&ui.checkbox(v, "").on_hover_text("Its value when the Animator starts"));
-                    }
-                    AnimatorValue::Trigger(_) => {}
                 }
                 row_menu(ui, i, count, "parameter", &mut action);
             });
@@ -196,7 +247,80 @@ fn parameters_ui(ui: &mut egui::Ui, c: &mut AnimatorController, done: &mut Done)
     apply_row_action(&mut c.parameters, action, done);
 }
 
-fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, clips: &[String], done: &mut Done) {
+/// A state's Motion (clip): typed, or picked from the users' models' clips
+/// or (Other models) another model's, stored as `"<model>#<clip>"`.
+fn clip_picker(ui: &mut egui::Ui, clip: &mut String, choices: &ClipChoices, done: &mut Done) {
+    done.take(
+        &ui.add(egui::TextEdit::singleline(clip).desired_width(100.0))
+            .on_hover_text("The model's clip: its name, or its number in the file (0, 1…); another model's as <model path>#<clip>"),
+    );
+    ui.menu_button("⏷", |ui| {
+        if choices.own.is_empty() {
+            ui.weak("No object plays this controller yet: its model's clips show here.");
+        }
+        for name in &choices.own {
+            if ui.selectable_label(*clip == *name, name.as_str()).clicked() {
+                *clip = name.clone();
+                done.0 = true;
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Other models").strong())
+            .on_hover_text("Another model's clip plays on this model by bone names (retargeting)");
+        if choices.others.is_empty() {
+            ui.weak("No other model files under assets/");
+        }
+        for m in &choices.others {
+            let file = m.path.rsplit('/').next().unwrap_or(&m.path);
+            ui.menu_button(file, |ui| match &m.clips {
+                None => {
+                    ui.weak("Not imported yet: add it to a scene or press Reimport in its Inspector.");
+                }
+                Some(list) if list.is_empty() => {
+                    ui.weak("No animation clips");
+                }
+                Some(list) => {
+                    for name in list {
+                        let r = clip_ref(&m.path, name);
+                        if ui.selectable_label(*clip == r, name.as_str()).clicked() {
+                            *clip = r;
+                            done.0 = true;
+                            ui.close();
+                        }
+                    }
+                }
+            })
+            .response
+            .on_hover_text(m.path.as_str());
+        }
+    })
+    .response
+    .on_hover_text("Pick a clip: the models that use this controller, or Other models");
+    if split_clip_ref(clip).is_some() {
+        ui.weak(clip_label(clip)).on_hover_text("Another model's clip, played on this model by matching bone names (retargeting)");
+    } else if !choices.own.is_empty() {
+        let known = choices.own.iter().any(|c| c.eq_ignore_ascii_case(clip.trim())) || clip.trim().parse::<usize>().is_ok();
+        if !known {
+            ui.colored_label(WARNING, "⚠").on_hover_text(format!("The models have no clip '{clip}'"));
+        }
+    }
+}
+
+/// A state's Motion, Speed and Loop.
+fn state_body(ui: &mut egui::Ui, s: &mut ControllerState, choices: &ClipChoices, done: &mut Done) {
+    ui.horizontal(|ui| {
+        ui.label("Motion").on_hover_text("The clip it plays (Unity's Motion)");
+        clip_picker(ui, &mut s.clip, choices, done);
+    });
+    ui.horizontal(|ui| {
+        ui.label("Speed");
+        done.take(&ui.add(egui::DragValue::new(&mut s.speed).speed(0.01).max_decimals(2)));
+        done.take(&ui.checkbox(&mut s.looped, "Loop").on_hover_text("Repeat the clip; otherwise it holds its last frame"));
+    });
+}
+
+fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, choices: &ClipChoices, done: &mut Done) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("States").strong()).on_hover_text("Each plays one clip of the model; the round button marks the state it starts in");
         if ui.button("+ State").on_hover_text("Add a state (then pick its clip)").clicked() {
@@ -204,7 +328,7 @@ fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, clips: &[String], do
             if c.states.is_empty() {
                 c.default_state = name.clone();
             }
-            c.states.push(ControllerState { clip: clips.first().cloned().unwrap_or_default(), name, ..default() });
+            c.states.push(ControllerState { clip: choices.own.first().cloned().unwrap_or_default(), name, ..default() });
             done.0 = true;
         }
     });
@@ -227,34 +351,7 @@ fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, clips: &[String], do
                     }
                     row_menu(ui, i, count, "state", &mut action);
                 });
-                ui.horizontal(|ui| {
-                    let s = &mut c.states[i];
-                    ui.label("Clip").on_hover_text("The model's clip: its name, or its number in the file (0, 1…)");
-                    done.take(&ui.add(egui::TextEdit::singleline(&mut s.clip).desired_width(100.0)));
-                    if !clips.is_empty() {
-                        ui.menu_button("⏷", |ui| {
-                            for clip in clips {
-                                if ui.selectable_label(*clip == s.clip, clip.as_str()).clicked() {
-                                    s.clip = clip.clone();
-                                    done.0 = true;
-                                    ui.close();
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text("The clips of the models that use this controller");
-                        let known = clips.iter().any(|c| c.eq_ignore_ascii_case(s.clip.trim())) || s.clip.trim().parse::<usize>().is_ok();
-                        if !known {
-                            ui.colored_label(WARNING, "⚠").on_hover_text(format!("The models have no clip '{}'", s.clip));
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let s = &mut c.states[i];
-                    ui.label("Speed");
-                    done.take(&ui.add(egui::DragValue::new(&mut s.speed).speed(0.01).max_decimals(2)));
-                    done.take(&ui.checkbox(&mut s.looped, "Loop").on_hover_text("Repeat the clip; otherwise it holds its last frame"));
-                });
+                state_body(ui, &mut c.states[i], choices, done);
             });
         });
     }
@@ -272,6 +369,32 @@ fn from_label(from: &TransitionFrom) -> &str {
     match from {
         TransitionFrom::AnyState => "Any State",
         TransitionFrom::State(s) => s.as_str(),
+    }
+}
+
+/// A transition's timing (Unity's Settings): Has Exit Time, Exit Time,
+/// Transition Duration, Can Transition To Self (Any State only).
+fn transition_settings(ui: &mut egui::Ui, t: &mut AnimatorTransition, done: &mut Done) {
+    ui.horizontal_wrapped(|ui| {
+        let mut has_exit = t.exit_time.is_some();
+        if done.take(&ui.checkbox(&mut has_exit, "Has Exit Time").on_hover_text(
+            "Wait until the state's clip has played this far (1 = its end; on a looping clip 0.75 = at 75 % of a loop)",
+        )) {
+            t.exit_time = has_exit.then_some(0.75);
+        }
+        if let Some(x) = &mut t.exit_time {
+            ui.label("Exit Time");
+            done.take(&ui.add(egui::DragValue::new(x).speed(0.01).range(0.0..=100.0).max_decimals(2)));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Transition Duration").on_hover_text("Crossfade time in seconds");
+        done.take(&ui.add(egui::DragValue::new(&mut t.duration).speed(0.01).range(0.0..=10.0).max_decimals(2).suffix(" s")));
+    });
+    if t.from == TransitionFrom::AnyState {
+        done.take(&ui.checkbox(&mut t.can_transition_to_self, "Can Transition To Self").on_hover_text(
+            "Also when that state already plays (it starts over)",
+        ));
     }
 }
 
@@ -313,24 +436,7 @@ fn transitions_ui(ui: &mut egui::Ui, c: &mut AnimatorController, done: &mut Done
                     });
                     row_menu(ui, i, count, "transition", &mut action);
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Fade").on_hover_text("Crossfade time in seconds (Unity's Transition Duration)");
-                    done.take(&ui.add(egui::DragValue::new(&mut t.duration).speed(0.01).range(0.0..=10.0).max_decimals(2).suffix(" s")));
-                    let mut has_exit = t.exit_time.is_some();
-                    if done.take(&ui.checkbox(&mut has_exit, "Exit time").on_hover_text(
-                        "Wait until the state's clip has played this far (1 = its end; on a looping clip 0.75 = at 75 % of a loop)",
-                    )) {
-                        t.exit_time = has_exit.then_some(1.0);
-                    }
-                    if let Some(x) = &mut t.exit_time {
-                        done.take(&ui.add(egui::DragValue::new(x).speed(0.01).range(0.0..=100.0).max_decimals(2)));
-                    }
-                });
-                if t.from == TransitionFrom::AnyState {
-                    done.take(&ui.checkbox(&mut t.can_transition_to_self, "Can restart its state").on_hover_text(
-                        "Unity's Can Transition To Self: also when that state already plays (it starts over)",
-                    ));
-                }
+                transition_settings(ui, t, done);
                 conditions_ui(ui, t, &params, done);
             });
         });
@@ -390,4 +496,170 @@ fn conditions_ui(ui: &mut egui::Ui, t: &mut AnimatorTransition, params: &[(Strin
         t.conditions.push(cond);
         done.0 = true;
     }
+}
+
+// --- The Animator window's pieces --------------------------------------------
+
+/// The Animator window's Parameters panel for the controller `rel`; with
+/// `live` (an object whose Animator runs it) the values are that
+/// Animator's, and a change is sent to it like a script's `anim_set_*`.
+pub(crate) fn parameters_panel(ui: &mut egui::Ui, world: &mut World, rel: &str, live: Option<Entity>) {
+    let Some(mut c) = crate::animator_ops::current(world, rel) else { return };
+    let values = live.and_then(|e| world.get::<AnimatorLive>(e)).filter(|l| l.ready).map(|l| l.parameters.clone());
+    let before = c.clone();
+    let mut done = Done::default();
+    let mut live_set = None;
+    parameters_ui(ui, &mut c, &mut done, values.as_ref(), &mut live_set);
+    if let (Some(e), Some((name, value))) = (live.filter(|_| values.is_some()), live_set) {
+        crate::animator_ops::set_live_parameter(world, e, &name, value);
+    }
+    commit(world, rel, &before, c, &done);
+}
+
+/// The Inspector for a state selected in the Animator window: its name,
+/// Motion, Speed, Loop and its transitions.
+pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: &str) {
+    let Some(mut c) = load(ui, world, rel) else { return };
+    let Some(i) = c.state_index(name) else {
+        ui.weak(format!("There is no state '{name}' any more."));
+        return;
+    };
+    let choices = crate::animator_ops::clip_choices(world, rel);
+    let before = c.clone();
+    let mut done = Done::default();
+    let file = rel.rsplit('/').next().unwrap_or(rel);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("State").strong().size(15.0));
+        ui.weak(file).on_hover_text(rel);
+    });
+    if c.default_state == name {
+        ui.colored_label(DEFAULT_STATE, "Layer Default State").on_hover_text("The Animator starts in it");
+    } else if ui.button("Set as Layer Default State").on_hover_text("Start in this state").clicked() {
+        // (Laid-out nodes stay where they are drawn: the layout centers on the default state.)
+        crate::animator_graph::pin_layout(&mut c);
+        c.default_state = name.to_string();
+        done.0 = true;
+    }
+    // The name is typed into a buffer and applied when the field is left
+    // (each keystroke would rename through other states' names).
+    let mut renamed: Option<String> = None;
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        let id = ui.id().with(("animator_state_name", rel, name));
+        let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| name.to_string());
+        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+        }
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            let text = text.trim().to_string();
+            if !text.is_empty() && text != name && c.state_index(&text).is_none() {
+                renamed = Some(text);
+                done.0 = true;
+            }
+        }
+        if c.state_index(text.trim()).is_some_and(|k| k != i) {
+            ui.colored_label(WARNING, "⚠").on_hover_text("Another state has this name");
+        }
+    });
+    state_body(ui, &mut c.states[i], &choices, &mut done);
+    ui.separator();
+    ui.label(egui::RichText::new("Transitions").strong()).on_hover_text("Leaving this state, checked top to bottom (after Any State's)");
+    let own: Vec<usize> =
+        c.transitions.iter().enumerate().filter(|(_, t)| t.from == TransitionFrom::State(name.to_string())).map(|(i, _)| i).collect();
+    if own.is_empty() {
+        ui.weak("None yet: right-click the state in the Animator window, Make Transition, then click the state to go to.");
+    }
+    let mut select: Option<GraphItem> = None;
+    let mut remove: Option<usize> = None;
+    for &ti in &own {
+        ui.push_id(("state_transition", ti), |ui| {
+            ui.horizontal(|ui| {
+                let t = &c.transitions[ti];
+                if ui.link(transition_label(t)).on_hover_text("Select it (its settings and conditions)").clicked() {
+                    select = Some(GraphItem::Arrow { from: t.from.clone(), to: t.to.clone() });
+                }
+                if !t.conditions.is_empty() {
+                    ui.weak(format!("{} condition{}", t.conditions.len(), if t.conditions.len() == 1 { "" } else { "s" }));
+                }
+                if ui.small_button("✖").on_hover_text("Delete this transition").clicked() {
+                    remove = Some(ti);
+                }
+            });
+        });
+    }
+    if let Some(ti) = remove {
+        c.transitions.remove(ti);
+        done.0 = true;
+    }
+    if let Some(new) = renamed {
+        let old = c.states[i].name.clone();
+        c.rename_state(&old, &new);
+        crate::ui::animator_window::state_renamed(world, &old, &new);
+    }
+    commit(world, rel, &before, c, &done);
+    if let Some(item) = select {
+        crate::ui::animator_window::select(world, item);
+    }
+}
+
+/// The Inspector for an arrow selected in the Animator window: each of its
+/// transitions (usually one) with its settings and conditions.
+pub(crate) fn arrow_page(ui: &mut egui::Ui, world: &mut World, rel: &str, from: &TransitionFrom, to: &str) {
+    let Some(mut c) = load(ui, world, rel) else { return };
+    let indices: Vec<usize> = c.transitions.iter().enumerate().filter(|(_, t)| t.from == *from && t.to == to).map(|(i, _)| i).collect();
+    let label = format!("{} -> {to}", from_label(from));
+    if indices.is_empty() {
+        ui.weak(format!("There is no transition {label} any more."));
+        return;
+    }
+    let params: Vec<(String, AnimatorValue)> = c.parameters.iter().map(|p| (p.name.clone(), p.default)).collect();
+    let before = c.clone();
+    let mut done = Done::default();
+    ui.label(egui::RichText::new(format!("Transition  {label}")).strong().size(15.0));
+    ui.horizontal(|ui| {
+        ui.label("From");
+        ui.strong(from_label(from));
+        ui.label("To");
+        ui.strong(to);
+    });
+    if indices.len() > 1 {
+        ui.weak(format!("{} transitions: the first whose conditions all hold is taken.", indices.len()));
+    }
+    let mut remove = None;
+    for (k, &ti) in indices.iter().enumerate() {
+        ui.push_id(("arrow_transition", ti), |ui| {
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    if indices.len() > 1 {
+                        ui.strong(format!("Transition {}", k + 1));
+                    }
+                    if ui.small_button("✖").on_hover_text("Delete this transition").clicked() {
+                        remove = Some(ti);
+                    }
+                });
+                let t = &mut c.transitions[ti];
+                transition_settings(ui, t, &mut done);
+                ui.label("Conditions").on_hover_text("All must hold; none: only the exit time decides");
+                conditions_ui(ui, t, &params, &mut done);
+            });
+        });
+    }
+    if let Some(ti) = remove {
+        c.transitions.remove(ti);
+        done.0 = true;
+    }
+    commit(world, rel, &before, c, &done);
+}
+
+/// The Inspector for Entry, Any State or Exit selected in the Animator window.
+pub(crate) fn special_node_page(ui: &mut egui::Ui, node: &GraphNode) {
+    ui.label(egui::RichText::new(node.label()).strong().size(15.0));
+    ui.weak(match node {
+        GraphNode::Entry => "Where the Animator starts: it goes to the Layer Default State (orange). Right-click a state: Set as Layer Default State.",
+        GraphNode::AnyState => "Its transitions are checked first, whatever state plays. Right-click it: Make Transition.",
+        GraphNode::Exit => "Leaves the state machine (used by sub-state machines in Unity; nothing goes here yet).",
+        GraphNode::State(_) => "",
+    });
 }

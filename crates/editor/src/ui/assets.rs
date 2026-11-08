@@ -51,6 +51,12 @@ pub struct AssetBrowserState {
     /// A file highlighted for a moment (an object field's click: Unity's ping).
     pub ping: Option<(String, f64)>,
     ping_scrolled: bool,
+    /// The folder selected (clicked in the tree or the listing), relative to
+    /// assets/: F2 renames it when no file is shown in the Inspector.
+    pub selected_folder: Option<String>,
+    /// Where each folder was drawn this UI pass (tree and listing), for files
+    /// dropped from the OS (`asset_import`): (rectangle in points, folder).
+    drop_targets: Vec<(egui::Rect, PathBuf)>,
 }
 
 impl AssetBrowserState {
@@ -80,6 +86,31 @@ impl AssetBrowserState {
     /// A new ping scrolls its file into view once.
     pub fn reset_ping_scroll(&mut self) {
         self.ping_scrolled = false;
+    }
+
+    /// A new UI pass: the folders record where they are drawn again (so a
+    /// hidden panel has none).
+    pub fn begin_ui_pass(&mut self) {
+        self.drop_targets.clear();
+    }
+
+    /// Folder `folder` (relative to assets/) was drawn at `rect`.
+    fn add_drop_target(&mut self, ui: &egui::Ui, rect: egui::Rect, folder: PathBuf) {
+        let shown = rect.intersect(ui.clip_rect());
+        if shown.is_positive() {
+            self.drop_targets.push((shown, folder));
+        }
+    }
+
+    fn drop_target_at(&self, p: egui::Pos2) -> Option<&(egui::Rect, PathBuf)> {
+        self.drop_targets.iter().rev().find(|(r, _)| r.contains(p))
+    }
+
+    /// Where files dropped at `p` (egui points) go, relative to assets/ with
+    /// forward slashes: the folder drawn there, else the folder shown.
+    pub fn drop_folder(&self, p: Option<egui::Pos2>) -> String {
+        let folder = p.and_then(|p| self.drop_target_at(p)).map_or(&self.current, |(_, f)| f);
+        folder.to_string_lossy().replace('\\', "/")
     }
 }
 
@@ -173,6 +204,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if s.assets.tile_size < 40.0 {
         s.assets.tile_size = 80.0;
     }
+    // Files the OS drags over the editor: where they are (to light up the folder that takes them).
+    let os_hover = crate::asset_import::hover_point(world, s.pixels_per_point);
+    let panel_rect = ui.clip_rect();
 
     // As Unity's Project window: Create (+) and the search on top, the folder
     // path under them (it wraps instead of running under the buttons when the
@@ -309,25 +343,32 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if ui.available_width() >= TWO_COLUMNS_MIN {
         let side = (ui.available_width() * 0.3).clamp(140.0, 260.0);
         egui::Panel::left("assets_folder_tree").resizable(false).exact_size(side).show_inside(ui, |ui| {
-            let mut moves = Vec::new();
+            // Empty space (behind the folders, which are drawn after it and take their own clicks).
+            let background = ui.interact(ui.max_rect(), ui.id().with("assets_tree_background"), egui::Sense::click());
             egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_tree_scroll").show(ui, |ui| {
-                folder_node(ui, &mut s.assets, &assets_root, PathBuf::new(), "Assets", 0, &mut moves);
+                folder_node(ui, world, s, &assets_root, PathBuf::new(), "Assets", 0);
             });
-            for (from, to) in moves {
-                queue_move(s, from, to);
-            }
+            background.context_menu(|ui| background_menu(ui, s, &dir));
         });
     }
+    // The listing's empty space: right-click for Create / Import (like Unity's Project window).
+    let files_rect = ui.available_rect_before_wrap();
+    let background = ui.interact(files_rect, ui.id().with("assets_files_background"), egui::Sense::click());
+    background.context_menu(|ui| background_menu(ui, s, &dir));
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_scroll").show(ui, |ui| {
-        if !s.assets.current.as_os_str().is_empty() && ui.selectable_label(false, "🗀 ..").double_clicked() {
+        if !s.assets.current.as_os_str().is_empty() {
             let mut up = s.assets.current.clone();
             up.pop();
-            s.assets.show_folder(up);
+            let resp = ui.selectable_label(false, "🗀 ..");
+            s.assets.add_drop_target(ui, resp.rect, up.clone());
+            if resp.double_clicked() {
+                s.assets.show_folder(up);
+            }
         }
         if entries.is_empty() && searching {
             ui.weak(format!("Nothing in the project's assets matches \"{}\".", s.assets.search.trim()));
         } else if entries.is_empty() {
-            ui.weak("Empty folder. Drop .glb/.gltf/.fbx models, textures and scenes into the project's assets folder.");
+            ui.weak("Empty folder. Drag models, textures and other files here from the file manager, or right-click > Import New Asset…");
         }
         let layout = if grid { egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true) } else { *ui.layout() };
         ui.with_layout(layout, |ui| {
@@ -340,7 +381,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     .strip_prefix(&assets_root)
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_else(|_| entry.name.clone());
-                let inspected = !entry.is_dir && world.resource::<super::inspector::InspectedAsset>().0.as_deref() == Some(rel.as_str());
+                let inspected = if entry.is_dir {
+                    s.assets.selected_folder.as_deref() == Some(rel.as_str())
+                } else {
+                    world.resource::<super::inspector::InspectedAsset>().0.as_deref() == Some(rel.as_str())
+                };
                 let resp = if grid {
                     asset_tile(ui, world, &entry, &rel, inspected, tile)
                 } else {
@@ -352,6 +397,9 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 if resp.clicked() && !entry.is_dir {
                     world.resource_mut::<crate::state::Selection>().clear();
                     world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.clone());
+                    s.assets.selected_folder = None;
+                } else if resp.clicked() {
+                    select_folder(world, s, Some(rel.clone()));
                 }
                 let resp = match (entry.is_dir, grid) {
                     (true, false) => resp,
@@ -360,6 +408,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 };
                 // Drop a file on a folder: move it there (references follow).
                 if entry.is_dir {
+                    s.assets.add_drop_target(ui, resp.rect, PathBuf::from(&rel));
                     if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
                         let name = p.relative.rsplit('/').next().unwrap_or(&p.relative).to_string();
                         queue_move(s, p.relative.clone(), format!("{rel}/{name}"));
@@ -443,38 +492,49 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                             ui.close();
                         }
                     }
+                    if !entry.is_dir {
+                        ui.separator();
+                    }
+                    // Create / Import into the folder itself, or the file's folder.
+                    let folder = if entry.is_dir { rel.clone() } else { rel.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()) };
+                    folder_actions(ui, s, &folder);
+                    ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(rel.clone());
                         ui.close();
                     }
-                    if ui.button("Show in file manager").clicked() {
-                        crate::project_ops::open_in_file_manager(entry.path.parent().unwrap_or(&entry.path));
+                    if ui.button(crate::asset_import::SHOW_IN_FILE_MANAGER).clicked() {
+                        crate::asset_import::show_in_file_manager(&entry.path);
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("Rename…").on_hover_text("Scenes, prefabs and materials that use it are updated").clicked() {
-                        s.assets.renaming = Some(rel.clone());
-                        s.assets.rename_to = Some(entry.name.clone());
-                        ui.close();
-                    }
-                    if ui.button("Delete…").clicked() {
-                        match crate::asset_ops::uses(world, &rel) {
-                            Ok(u) => s.dialog = super::Dialog::DeleteAsset { rel: rel.clone(), used_by: u.data, named_in: u.code },
-                            Err(e) => crate::state::set_status(world, e),
-                        }
-                        ui.close();
-                    }
+                    rename_delete_items(ui, world, s, &rel, &entry.name);
                 });
             }
         });
     });
+    // Files from the OS over the editor: light up where they would go (the
+    // folder under the mouse, else the shown folder's listing) and say so.
+    if let Some(p) = os_hover {
+        let over_folder = s.assets.drop_target_at(p).filter(|_| panel_rect.contains(p)).map(|(r, _)| *r);
+        drop_highlight(ui, over_folder.unwrap_or(files_rect));
+        let folder = if over_folder.is_some() { s.assets.drop_folder(Some(p)) } else { s.assets.drop_folder(None) };
+        let count = crate::asset_import::hover_count(world);
+        let what = if count == 1 { "1 file".to_string() } else { format!("{count} files") };
+        let into = if folder.is_empty() { "assets/".to_string() } else { format!("{folder}/") };
+        ui.painter().text(
+            files_rect.left_bottom() + egui::vec2(6.0, -6.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("Drop to import {what} into {into}"),
+            egui::FontId::proportional(12.0),
+            ui.visuals().strong_text_color(),
+        );
+    }
 }
 
 /// The Assets panel shows the folder tree beside the listing from this width on.
 const TWO_COLUMNS_MIN: f32 = 420.0;
 
-/// One folder of the tree (and its open subfolders): click to show it, the
-/// arrow opens it. The shown folder is highlighted.
 /// Move a file or folder (after the UI pass) and say what was updated.
 fn queue_move(s: &mut EditorUiState, from: String, to: String) {
     s.queue(move |w| {
@@ -492,18 +552,14 @@ fn drop_highlight(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.5f32, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
 }
 
-fn folder_node(
-    ui: &mut egui::Ui,
-    st: &mut AssetBrowserState,
-    root: &Path,
-    rel: PathBuf,
-    name: &str,
-    depth: usize,
-    moves: &mut Vec<(String, String)>,
-) {
-    let subfolders = st.subfolders(root, &rel).to_vec();
+/// One folder of the tree (and its open subfolders): click to show (and
+/// select) it, the arrow opens it, right-click for its menu. The shown
+/// folder is highlighted.
+fn folder_node(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, root: &Path, rel: PathBuf, name: &str, depth: usize) {
+    let subfolders = s.assets.subfolders(root, &rel).to_vec();
     let is_root = rel.as_os_str().is_empty();
-    let open = is_root || st.open_folders.contains(&rel);
+    let open = is_root || s.assets.open_folders.contains(&rel);
+    let folder = rel.to_string_lossy().replace('\\', "/");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.add_space(depth as f32 * 12.0);
@@ -511,38 +567,150 @@ fn folder_node(
             ui.add_space(16.0);
         } else if ui.add(egui::Button::new(if open { "⏷" } else { "⏵" }).frame(false).min_size(egui::vec2(14.0, 0.0))).clicked() {
             if open {
-                st.open_folders.remove(&rel);
+                s.assets.open_folders.remove(&rel);
             } else {
-                st.open_folders.insert(rel.clone());
+                s.assets.open_folders.insert(rel.clone());
             }
         }
         let icon = if open && !subfolders.is_empty() { "🗁" } else { "🗀" };
-        let resp = ui.add(egui::Button::selectable(st.current == rel, format!("{icon} {name}")));
+        let resp = ui.add(egui::Button::selectable(s.assets.current == rel, format!("{icon} {name}")));
+        s.assets.add_drop_target(ui, resp.rect, rel.clone());
         if resp.clicked() {
-            st.search.clear();
-            st.show_folder(rel.clone());
+            s.assets.search.clear();
+            s.assets.show_folder(rel.clone());
+            select_folder(world, s, (!is_root).then(|| folder.clone()));
         }
         // Drop a file on a folder: move it there (references follow).
         if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
             let file = p.relative.rsplit('/').next().unwrap_or(&p.relative).to_string();
-            let folder = rel.to_string_lossy().replace('\\', "/");
-            moves.push((p.relative.clone(), if is_root { file } else { format!("{folder}/{file}") }));
+            queue_move(s, p.relative.clone(), if is_root { file } else { format!("{folder}/{file}") });
         } else if resp.dnd_hover_payload::<AssetPayload>().is_some() {
             drop_highlight(ui, resp.rect);
         }
         if resp.double_clicked() && !subfolders.is_empty() && !is_root {
             if open {
-                st.open_folders.remove(&rel);
+                s.assets.open_folders.remove(&rel);
             } else {
-                st.open_folders.insert(rel.clone());
+                s.assets.open_folders.insert(rel.clone());
             }
         }
+        resp.context_menu(|ui| {
+            folder_actions(ui, s, &folder);
+            ui.separator();
+            if ui.button(crate::asset_import::SHOW_IN_FILE_MANAGER).clicked() {
+                crate::asset_import::show_in_file_manager(&root.join(&rel));
+                ui.close();
+            }
+            if !is_root {
+                ui.separator();
+                rename_delete_items(ui, world, s, &folder, name);
+            }
+        });
     });
     if open {
         for sub in subfolders {
-            folder_node(ui, st, root, rel.join(&sub), &sub, depth + 1, moves);
+            folder_node(ui, world, s, root, rel.join(&sub), &sub, depth + 1);
         }
     }
+}
+
+/// A folder clicked in the tree or the listing: selected, like Unity (F2
+/// renames it; None for the assets folder itself). The Inspector lets go of
+/// the file it showed.
+fn select_folder(world: &mut World, s: &mut EditorUiState, folder: Option<String>) {
+    s.assets.selected_folder = folder;
+    world.resource_mut::<super::inspector::InspectedAsset>().0 = None;
+}
+
+/// Right-click on empty space (the listing or the tree): for the shown folder `dir`.
+fn background_menu(ui: &mut egui::Ui, s: &mut EditorUiState, dir: &Path) {
+    let folder = s.assets.current.to_string_lossy().replace('\\', "/");
+    folder_actions(ui, s, &folder);
+    ui.separator();
+    if ui.button(crate::asset_import::SHOW_IN_FILE_MANAGER).clicked() {
+        crate::project_ops::open_in_file_manager(dir);
+        ui.close();
+    }
+}
+
+/// The menu items for a folder (relative to assets/, "" = assets/ itself),
+/// like Unity's Project window: Create (the ➕ menu's items, made in that
+/// folder), Import New Asset… and Refresh.
+fn folder_actions(ui: &mut egui::Ui, s: &mut EditorUiState, folder: &str) {
+    ui.menu_button("Create", |ui| {
+        create_menu(ui, s);
+        // An item was picked: its name row creates in the shown folder, so show this one.
+        if ui.will_parent_close() {
+            s.assets.search.clear();
+            s.assets.show_folder(PathBuf::from(folder));
+        }
+    });
+    if ui.button("Import New Asset…").on_hover_text("Copy files from anywhere on disk into this folder").clicked() {
+        let folder = folder.to_string();
+        s.queue(move |w| crate::asset_import::open_import_dialog(w, folder));
+        ui.close();
+    }
+    if ui.button("Refresh").on_hover_text("Read the files again and import changed FBX models (Unity's Assets > Refresh)").clicked() {
+        s.queue(|w| {
+            crate::model_import::prepare_all(w);
+            crate::refresh::refresh(w);
+        });
+        s.assets.invalidate();
+        ui.close();
+    }
+}
+
+/// Rename… and Delete… for a file or folder (`rel` relative to assets/).
+fn rename_delete_items(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, name: &str) {
+    if ui.button("Rename…").on_hover_text("Scenes, prefabs and materials that use it are updated").clicked() {
+        start_rename(s, rel, name);
+        ui.close();
+    }
+    if ui.button("Delete…").clicked() {
+        match crate::asset_ops::uses(world, rel) {
+            Ok(u) => s.dialog = super::Dialog::DeleteAsset { rel: rel.to_string(), used_by: u.data, named_in: u.code },
+            Err(e) => crate::state::set_status(world, e),
+        }
+        ui.close();
+    }
+}
+
+/// Open the Rename row (under the toolbar) for `rel`, named `name` now.
+fn start_rename(s: &mut EditorUiState, rel: &str, name: &str) {
+    s.assets.renaming = Some(rel.to_string());
+    s.assets.rename_to = Some(name.to_string());
+}
+
+/// F2 with the Assets panel last clicked: rename the file shown in the
+/// Inspector, else the selected folder (the Rename row, as right-click >
+/// Rename…; scenes, prefabs and materials that use it are updated).
+pub(crate) fn start_rename_selected(world: &mut World, s: &mut EditorUiState) {
+    let Some(root) = world.resource::<EditorState>().mode.assets_dir() else { return };
+    let file = world.resource::<super::inspector::InspectedAsset>().0.clone();
+    let target = file.or_else(|| s.assets.selected_folder.clone()).filter(|rel| !rel.is_empty() && root.join(rel).exists());
+    let Some(rel) = target else { return };
+    let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+    start_rename(s, &rel, &name);
+    s.open_tab(super::EditorTab::Assets);
+}
+
+/// After an import (`UiRequest::ShowAsset`): show `rel`'s folder with it
+/// selected and highlighted for a moment, like Unity selects what it imported.
+pub(crate) fn reveal(world: &mut World, s: &mut EditorUiState, rel: &str) {
+    let Some(root) = world.resource::<EditorState>().mode.assets_dir() else { return };
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    s.assets.search.clear();
+    s.assets.show_folder(Path::new(rel).parent().map(Path::to_path_buf).unwrap_or_default());
+    if root.join(rel).is_dir() {
+        select_folder(world, s, Some(rel.to_string()));
+    } else {
+        s.assets.selected_folder = None;
+        world.resource_mut::<crate::state::Selection>().clear();
+        world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.to_string());
+    }
+    s.assets.ping = Some((rel.to_string(), now));
+    s.assets.reset_ping_scroll();
+    s.open_tab(super::EditorTab::Assets);
 }
 
 /// One tile of the grid view: thumbnail (image, material ball or icon) and name.
@@ -712,9 +880,10 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
     } else if editor_shaders::is_shader_file(&name) || is_script(&name) || editor_runtime::material_asset::is_material_file(&name) {
         super::code::request_open(world, path.to_path_buf(), 1);
     } else if editor_runtime::animator::is_animator_file(&name) {
-        // Its states and transitions are edited in the Inspector (Unity's Animator window).
+        // Unity: it opens in the Animator window (the Inspector shows its lists).
         world.resource_mut::<crate::state::Selection>().clear();
         world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.to_string());
+        super::animator_window::open(world, rel, None);
     } else {
         crate::project_ops::open_in_file_manager(path);
     }
@@ -814,6 +983,10 @@ fn prompt_row(ui: &mut egui::Ui, label: &str, slot: &mut Option<String>, creates
             field.state.store(ui.ctx(), id);
         }
         let enter = field.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        // Escape cancels (taken here, so it doesn't also clear the selection).
+        if field.response.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            choice = Some(None);
+        }
         for (i, (text, hover)) in creates.iter().enumerate() {
             let button = ui.button(*text);
             let button = if hover.is_empty() { button } else { button.on_hover_text(*hover) };

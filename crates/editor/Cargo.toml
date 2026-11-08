@@ -21,6 +21,9 @@ ufbx = "=0.11.5"
 # The source index honours .gitignore (ripgrep's walker): vendored dependency
 # copies, decompiled dumps and release folders stay out of code navigation.
 ignore = "0.4"
+# Assets > Import New Asset...: the OS's file picker (asset_import.rs). Pinned:
+# written against this version's blocking FileDialog API.
+rfd = "=0.17.2"
 transform-gizmo-egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -28,3 +31,10 @@ ron = { workspace = true }
 editor_runtime = { workspace = true }
 editor_shaders = { workspace = true }
 editor_api_spec = { workspace = true }
+
+# Where an OS file drop landed (asset_import.rs): the window's HWND (Bevy's
+# RawHandleWrapper) and GetCursorPos / ScreenToClient. The versions already in
+# Cargo.lock (windows-sys 0.61 is the one most crates and rfd use).
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
