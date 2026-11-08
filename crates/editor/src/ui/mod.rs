@@ -19,6 +19,7 @@ pub mod layout;
 #[cfg(test)]
 mod glyph_check;
 pub mod object_field;
+pub mod scene_tools;
 pub mod shape_handles;
 pub mod input_settings;
 pub mod project_settings_tab;
@@ -151,6 +152,9 @@ pub struct EditorUiState {
     /// Collider button), and the dot being dragged.
     pub shape_edit: Option<shape_handles::ShapeEdit>,
     pub shape_drag: Option<shape_handles::HandleDrag>,
+    /// The Scene-view tool that owns the mouse (terrain / scatter brush,
+    /// spline or mesh editing), see [`scene_tools`].
+    pub scene_tool: scene_tools::SceneTool,
     /// What the game's plugins add to the Create menu (GameObject ▸ UI…),
     /// copied once at start-up by [`adopt_create_items`].
     pub create_items: Vec<editor_runtime::create_menu::CreateMenuItem>,
@@ -201,6 +205,7 @@ impl EditorUiState {
             picker: None,
             shape_edit: None,
             shape_drag: None,
+            scene_tool: scene_tools::SceneTool::None,
             create_items: Vec::new(),
             ui_drag: None,
             project_settings: Default::default(),
