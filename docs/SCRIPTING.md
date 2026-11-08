@@ -224,6 +224,38 @@ spawned this frame gets its real id there too.
 | `lerp(a, b, t)`, `clamp(v, lo, hi)`, `min`, `max`, `deg(rad)`, `rad(deg)`, `sin`, `cos`, `abs`, `sqrt`… | Math (Rhai's own functions, including string / array / map methods, are in `editor.script_api` and the Code tab's completion with a "Rhai:" doc) |
 | `print(x)` | Write to the Console |
 
+## Animator
+
+Scripts drive an `Animator` (Unity's `Animator.SetFloat` / `SetBool` /
+`SetTrigger` / `Play`) by its controller's parameter names. Each call works on
+the script's own object, or as a method on another one:
+`find("Door").anim_trigger("Open")`, `this.child("Model").anim_set_float(..)`.
+
+| Function | |
+|----------|--|
+| `anim_set_float("Speed", 3.0)`, `anim_set_int("Combo", 2)`, `anim_set_bool("Grounded", true)` | Set a parameter. A name the controller doesn't have, or a value of another type, is an error naming its parameters |
+| `anim_trigger("Jump")`, `anim_reset_trigger("Jump")` | Set / clear a Trigger: it stays set until a transition that tests it is taken |
+| `anim_get("Speed")` | A parameter's value (a Trigger: whether it is set) |
+| `anim_state()`, `anim_state_time()` | The current state's name (while crossfading, the one it blends into) and how far its clip has played (0 start, 1 end, 2.5 halfway through the third loop) |
+| `anim_play("Hit")`, `anim_play("Hit", 0.1)` | Go to a state now, skipping the transitions, or crossfade into it over 0.1 s |
+
+Sets take effect the same frame (the Animator checks its transitions after the
+scripts ran); `anim_state()` is the state as of the start of the frame. Until
+the model and its controller have loaded, `anim_state()` is `""` and
+parameters set are kept for its start.
+
+```rhai
+fn update(dt) {
+    let v = this.velocity;                 // CharacterController3d (physics)
+    anim_set_float("Speed", vec3(v.x, 0.0, v.z).length());
+    anim_set_bool("Grounded", this.grounded);
+    if this.grounded && action_just_pressed("Jump") { anim_trigger("Jump"); }
+}
+```
+
+That is `scripts/character_animator.rhai` in the sample project; the
+controller is [COMPONENTS.md](COMPONENTS.md#animator--editor_gameplayanimatoranimator).
+
 ## Physics
 
 With physics enabled (the default in this editor), scripts on entities with a

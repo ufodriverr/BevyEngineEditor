@@ -162,6 +162,31 @@ entry), other files their path and actions. Value ranges for runtime types
 `InspectorOptions` (`ui::widgets::number_ranges`), so the runtime crate does
 not depend on the inspector.
 
+### Animator Controllers
+
+`runtime::animator` holds what three crates share: the controller file's
+types (`AnimatorController`, serde RON, `*.animator.ron`, with an asset
+loader), the state machine's rules (`AnimatorMachine`: one struct with the
+current state and an `AnimatorPhase` of Playing / Crossfading; transitions
+are picked in `AnimatorController::pick_transition`, triggers used up in
+`AnimatorParams::consume_triggers`), the live view `AnimatorLive` (a
+`LiveState` component) and the `AnimatorRequest` message.
+
+* `gameplay::animator` owns the `Animator` component. Its runtime finds the
+  model's `AnimationPlayer`, builds an `AnimationGraph` of all the model's clips
+  and plays states through Bevy's `AnimationTransitions` (crossfades). Its
+  playback is one enum (Stopped / Starting / Running); Play, Stop, an
+  Inspector change of the component and a controller's `AssetEvent::Modified`
+  (hot reload, or the Inspector's in-memory edit) are the events that change it.
+* `scripting::animator` copies every `AnimatorLive` before the scripts run and
+  sends their `anim_*` calls as `AnimatorRequest`s after; `run_animators`
+  (after `RunScripts`) applies them, then steps each machine.
+* `editor::animator_ops` creates controller files, gives objects an Animator
+  (through the type registry: the editor doesn't depend on the gameplay
+  crate) and keeps the Inspector's draft; `ui::inspector::animator_view` is the
+  list editor. A finished edit writes the file (`history::push_file_step`) and
+  the loaded asset at once.
+
 ### Prefabs
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸

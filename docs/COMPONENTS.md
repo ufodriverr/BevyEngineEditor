@@ -345,6 +345,71 @@ When the model has spawned, the engine finds its `AnimationPlayer`, builds an
 `AnimationGraph` from all clips of the file and plays the chosen one. Stopping
 puts the model back in its rest pose. Sample: `models/windmill.glb` (clip `Spin`).
 
+### Animator — `editor_gameplay::animator::Animator`
+Unity's Animator: plays the entity's `GltfModel` as an **Animator Controller**
+file says. Use it or `ModelAnimation` on an object, not both.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `controller` | "" | The Animator Controller file (`*.animator.ron`). |
+| `speed` | 1 | Multiplies every state's speed (Unity's `Animator.speed`). |
+| `preview` | false | Also run while editing (from the default state, parameters at their defaults). |
+
+An **Animator Controller** (Assets ▸ Create ▸ Animator Controller; Unity's
+`.controller`) holds:
+
+* **Parameters** – Float, Int, Bool or Trigger, each with a default.
+* **States** – a name, the model's clip (its name in the file, or its number),
+  a speed and Loop. One is the default state (where it starts).
+* **Transitions** – from a state or **Any State** to a state, with conditions
+  on parameters (`Speed > 0.1`, `Grounded is true`, `Jump` trigger set), a
+  crossfade time in seconds and an optional **exit time** (Unity's Has Exit
+  Time: 1 = the end of the clip; under 1 on a looping clip, that point of a loop).
+
+Every frame Any State transitions are checked first, then the current state's,
+top to bottom; the first whose conditions all hold (and whose exit time has
+come) is taken and crossfades into its state (Bevy's `AnimationTransitions`).
+No transition is checked while a crossfade runs. A Trigger stays set until a
+transition that tests it is taken, which clears it. A transition with neither
+conditions nor an exit time is never taken. An Any State transition does not
+restart the state that already plays unless *Can restart its state* is on.
+
+Click the file in the Assets panel to edit it in the Inspector: lists of
+parameters, states (the round button marks the default state; once an object
+uses the controller, ⏷ lists its model's clips) and transitions with their
+conditions; problems (an unknown state, a test that doesn't fit a parameter)
+are listed on top. Each finished edit is saved to the file as one undo step and
+reaches running Animators at once; editing the file in another program
+reloads it too (also while playing: the current state and the parameter
+values that still fit are kept). Drop the file on a model object to give it an
+Animator. While playing, the Inspector shows each Animator's live state and
+parameters (`AnimatorLive`).
+
+```ron
+(
+    parameters: [(name: "Speed", default: Float(0.0)), (name: "Jump", default: Trigger(false))],
+    states: [
+        (name: "Idle", clip: "Idle", speed: 1.0, looped: true),
+        (name: "Run", clip: "Run", speed: 1.0, looped: true),
+        (name: "Jump", clip: "Jump", speed: 1.0, looped: false),
+    ],
+    default_state: "Idle",
+    transitions: [
+        (from: State("Idle"), to: "Run", conditions: [(parameter: "Speed", test: Greater(0.1))], duration: 0.15),
+        (from: AnyState, to: "Jump", conditions: [(parameter: "Jump", test: IsTrue)], duration: 0.1),
+        (from: State("Jump"), to: "Idle", conditions: [], duration: 0.15, exit_time: Some(1.0)),
+    ],
+)
+```
+
+Tests: `IsTrue` / `IsFalse` (Bool; `IsTrue` for a Trigger), `Greater(x)` /
+`Less(x)` (Float, Int), `Equals(x)` / `NotEqual(x)` (Int). Scripts drive it
+with `anim_set_float`, `anim_set_bool`, `anim_trigger`, `anim_state()`…
+([SCRIPTING.md](SCRIPTING.md#animator)). Sample: `animators/character.animator.ron`
+(Idle / Run / Jump on Speed, Grounded and a Jump trigger) with
+`scripts/character_animator.rhai`, which feeds them from a
+`CharacterController3d`.
+
 ## UI objects (GameObject ▸ UI)
 
 Unity-like UI made of scene objects (design: [UI_SYSTEM.md](UI_SYSTEM.md);

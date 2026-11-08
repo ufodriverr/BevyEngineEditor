@@ -10,6 +10,7 @@
 //! In both modes the editor serves a JSON-RPC API (Bevy Remote Protocol plus
 //! `editor.*` methods) so an LLM can drive it. See `docs/LLM_CONTROL.md`.
 
+pub mod animator_ops;
 pub mod camera;
 pub mod camera_preview;
 pub mod helpers;
@@ -234,6 +235,9 @@ impl Plugin for EditorPlugin {
             .init_resource::<system_profiler::SystemTimes>()
             .init_resource::<session::TrackedWindow>()
             .init_resource::<material_ops::MaterialEdits>()
+            .init_resource::<animator_ops::AnimatorEdits>()
+            // An Animator Controller edit still being typed is written when the editor closes.
+            .add_systems(Last, animator_ops::flush_now.run_if(on_message::<AppExit>).after(playmode::stop_on_game_exit))
             .init_resource::<log_capture::ConsolePrefs>()
             .add_systems(Last, log_capture::error_pause)
             // Before anything that reacts to AppExit: bevy_winit's despawn_windows

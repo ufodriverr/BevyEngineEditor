@@ -116,6 +116,8 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             physics_material_editor(ui, world, &path);
             ui.add_space(6.0);
             ui.weak("Drag it onto an object with a Collider3d, or pick it in the collider's Material field.");
+        } else if editor_runtime::animator::is_animator_file(&name) {
+            super::animator_view::controller_editor(ui, world, rel);
         } else if crate::ui::assets::is_image(&name) {
             image_preview(ui, world, s, rel);
         } else if crate::ui::assets::is_script(&name) {

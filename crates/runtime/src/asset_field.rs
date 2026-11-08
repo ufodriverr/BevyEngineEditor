@@ -41,6 +41,8 @@ pub enum AssetField {
     Layer,
     /// A physics material file (`*.physics.ron`).
     PhysicsMaterial,
+    /// An Animator Controller file (`*.animator.ron`).
+    AnimatorController,
     /// The name of a function in the script of the object a sibling field
     /// names (an event row's `target`; see [`InspectorLayout::EventAction`]).
     ScriptFunction,
@@ -65,6 +67,8 @@ pub enum FileKind {
     Scene,
     Material,
     PhysicsMaterial,
+    /// An Animator Controller (`*.animator.ron`).
+    AnimatorController,
     /// A component's saved values (the editor's Presets).
     Preset,
     Model,
@@ -94,6 +98,9 @@ pub fn file_kind(path: &str) -> FileKind {
     }
     if lower.ends_with(".preset.ron") {
         return FileKind::Preset;
+    }
+    if lower.ends_with(".animator.ron") {
+        return FileKind::AnimatorController;
     }
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     match ext {
@@ -127,6 +134,7 @@ impl AssetField {
             AssetField::Object => "Object",
             AssetField::Layer => "Layer",
             AssetField::PhysicsMaterial => "Physics Material",
+            AssetField::AnimatorController => "Animator Controller",
             AssetField::ScriptFunction => "Function",
         }
     }
@@ -145,6 +153,7 @@ impl AssetField {
             AssetField::Object => "▣",
             AssetField::Layer => "📑",
             AssetField::PhysicsMaterial => "◎",
+            AssetField::AnimatorController => "▶",
             AssetField::ScriptFunction => "ƒ",
         }
     }
@@ -164,6 +173,7 @@ impl AssetField {
             AssetField::Audio => kind == FileKind::Audio,
             AssetField::Font => kind == FileKind::Font,
             AssetField::PhysicsMaterial => kind == FileKind::PhysicsMaterial,
+            AssetField::AnimatorController => kind == FileKind::AnimatorController,
             AssetField::Object | AssetField::Layer | AssetField::ScriptFunction => false,
         }
     }
@@ -206,5 +216,8 @@ mod tests {
         assert!(AssetField::Image.accepts("textures/Brick.PNG"));
         assert!(!AssetField::Object.accepts("anything.rhai"));
         assert_eq!(file_kind("models/robot.bin"), FileKind::ModelData);
+        assert!(AssetField::AnimatorController.accepts("animators/hero.animator.ron"));
+        assert!(!AssetField::AnimatorController.accepts("materials/gold.material.ron"));
+        assert_eq!(file_kind("animators/Hero.ANIMATOR.RON"), FileKind::AnimatorController);
     }
 }

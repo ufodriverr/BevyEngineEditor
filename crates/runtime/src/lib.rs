@@ -12,6 +12,7 @@
 //!    });
 //! ```
 
+pub mod animator;
 pub mod asset_field;
 pub mod create_menu;
 pub mod ui_rect;
@@ -93,6 +94,12 @@ impl Plugin for RuntimePlugin {
             .init_asset_loader::<physics_material::PhysicsMaterialLoader>()
             .register_type::<physics_material::PhysicsMaterial>()
             .register_type::<physics_material::Combine>()
+            // Animator Controllers (`*.animator.ron`) and what scripts send the Animator.
+            .init_asset::<animator::AnimatorControllerAsset>()
+            .init_asset_loader::<animator::AnimatorControllerLoader>()
+            .register_type::<animator::AnimatorController>()
+            .register_type::<animator::AnimatorLive>()
+            .add_message::<animator::AnimatorRequest>()
             .init_resource::<material_asset::SharedMaterialCache>()
             .init_resource::<GameCamerasActive>()
             .init_resource::<DerivedDataChanges>();

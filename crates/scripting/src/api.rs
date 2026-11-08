@@ -949,6 +949,7 @@ impl ScriptHost {
         }
 
         player::register(&mut engine, ctx);
+        animator::register(&mut engine, ctx);
         #[cfg(feature = "physics")]
         physics::register(&mut engine, ctx);
 
