@@ -106,6 +106,8 @@ pub struct Picker {
 }
 
 const ROOT_ID: &str = "object_field_assets_root";
+/// Imported FBX models: generated GLB → the FBX (set by [`begin`]).
+const FBX_SOURCES_ID: &str = "object_field_fbx_sources";
 /// The project's collision layers, for Layer fields (set by [`begin`]).
 const LAYERS_ID: &str = "object_field_layers";
 
@@ -188,7 +190,7 @@ fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, _: egu
     let value = value.downcast_ref::<String>().expect("a String");
     match options.downcast_ref::<ObjectFieldOptions>() {
         Some(o) => {
-            let (text, _) = asset_label(value, o.0, None);
+            let (text, _) = asset_label(value, o.0, None, None);
             ui.label(text);
         }
         None => {
@@ -232,10 +234,14 @@ fn file_title(path: &str) -> &str {
 }
 
 /// The field's text and whether it points at nothing that exists.
-fn asset_label(value: &str, kind: AssetField, root: Option<&Path>) -> (egui::RichText, bool) {
+/// `fbx`: the FBX an imported model's GLB came from (its name is shown).
+fn asset_label(value: &str, kind: AssetField, root: Option<&Path>, fbx: Option<&str>) -> (egui::RichText, bool) {
     let type_name = kind.label();
     if value.trim().is_empty() {
         return (egui::RichText::new(format!("None ({type_name})")).weak(), false);
+    }
+    if let Some(source) = fbx {
+        return (egui::RichText::new(format!("{} {}  (FBX {type_name})", kind.icon(), file_title(source))), false);
     }
     // A built-in asset (e.g. the Toggle's checkmark) lives in the program.
     let built_in = value.starts_with("embedded://");
@@ -298,7 +304,9 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui
         changed |= *value != picked;
         *value = picked;
     }
-    let (text, missing) = asset_label(value, kind, root.as_deref());
+    let sources = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<std::collections::HashMap<String, String>>>(egui::Id::new(FBX_SOURCES_ID)));
+    let fbx = sources.as_ref().and_then(|s| s.get(value.as_str())).map(String::as_str);
+    let (text, missing) = asset_label(value, kind, root.as_deref(), fbx);
     ui.horizontal(|ui| {
         // What hovers: a file (Assets panel) or an object (Hierarchy).
         let file = egui::DragAndDrop::payload::<AssetPayload>(ui.ctx());
@@ -704,6 +712,8 @@ fn script_functions(world: &mut World, target: &str) -> FunctionList {
 pub fn begin(ctx: &egui::Context, world: &World) {
     let layers = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.physics.layers.clone()).unwrap_or_default();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAYERS_ID), layers));
+    let sources = world.get_resource::<crate::model_import::FbxImports>().map(|i| i.sources()).unwrap_or_default();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(FBX_SOURCES_ID), std::sync::Arc::new(sources)));
     let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
     ctx.data_mut(|d| match root {
         Some(r) => {

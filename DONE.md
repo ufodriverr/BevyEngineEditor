@@ -19,6 +19,13 @@ tests (`cargo test --workspace`) and the API smoke test
   symbol is drawable (a test checks) and means one thing (☉ pick, ☰ menu);
   ui_demo's toggle tick, input caret and Fullscreen (maximizes the Game
   view, Stop restores it).
+- Prototype checkpoint (three parallel agents, merged and tested live):
+  FBX import (ufbx to GLB, skins, blend shapes, takes as clips, reimport on
+  change, FBX Inspector); the Animator (Unity's Animator Controller as a
+  `.animator.ron` file with an Inspector editor, crossfades, script
+  parameters); the third-person player (ThirdPersonCamera, camera-relative
+  CharacterController3d, GameObject > Character > Third Person Player,
+  third_person_demo and prototype_demo with the Fox).
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

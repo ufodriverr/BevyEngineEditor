@@ -5,15 +5,20 @@ What is being worked on and what comes next. Finished items move to
 
 ## In progress
 
+**Prototype checkpoint** (owner, 2026-11-08: "I will import some GLB / FBX,
+assign animations, use a Character Controller ... make a very small game
+prototype"): FBX import, the Animator and the third-person player are in
+(dist/BevyEngineEditor/PROTOTYPE_GUIDE.txt); waiting for the owner's
+prototype test. Known gaps listed there (blend trees, root motion, step-up,
+sprint, instantiate of an .fbx path).
+
 **Owner's test session 2** (`TestingFeedbackHistory/FeedbackSession2`): all
-nine done and checked live (synthetic input); waiting for the owner's test
-of the new build. Open from it:
+nine done and checked live (synthetic input). Open from it:
 1. ☐ ui_demo's Dropdown: works with synthetic clicks (normal and maximized
    Game view); asked the owner whether the list doesn't open or picking does
    nothing. (The toggle's tick, the input caret and Fullscreen are fixed.)
-2. ☐ The Time page is cramped in the narrow right dock (the Time Scale
-   slider and the hints are clipped): give Project Settings' pages a
-   two-row layout when narrow.
+2. ☑ The Time page was cramped in the narrow right dock: below 520 points
+   the categories are a dropdown and the page gets the full width.
 
 **Owner's test session 1** (`TestingFeedbackHistory/FeedbackSession1`): make
 it work like Unity, so Unity users can work in Bevy. In order:
