@@ -72,10 +72,10 @@ HUD components, games' own bevy_ui code runs and is clickable.
 - ◐ Editing UI in the Game view: select / move / resize with handles and
   snapping to the parent's and siblings' edges and centres (done,
   ui/ui_edit.rs); to do: rotating, a canvas outline.
-- ◐ Events without code: On Click / On Value Changed lists (call a script
-  function, show / hide, load a scene) and `on_click` / `on_value_changed`
-  callbacks work; to do: Unity's compact one-line rows in the Inspector
-  (action, object, function picked from the target's script).
+- ✅ Events without code: On Click / On Value Changed lists (call a script
+  function, show / hide, load a scene), `on_click` / `on_value_changed`
+  callbacks, Unity's compact rows in the Inspector (action + function on one
+  line, the object under it; the function picked from the target's script).
 - ✅ Styles: fonts as assets (UiText.font), 9-slice borders (UiImage
   slice_border), Presets (Unity's) for a reusable look of any component.
 - ✅ UI prefabs (a menu screen, or a whole Canvas, as a prefab: instances

@@ -691,6 +691,14 @@ tests (`cargo test --workspace`) and the API smoke test
     apply_preset; PresetIndex and the quick search's asset list rebuilt on
     file events (no 3 s walk). Checked live: Title's UiText applied to
     Status (font 36 → 56), undone in one step; the submenu screenshot.
+  - Unity's compact event rows: UiAction carries
+    InspectorLayout::EventAction (a type attribute) and its `function`
+    AssetField::ScriptFunction; the Inspector draws action + function on one
+    line (stacked when narrow), the object under it; the function dropdown
+    lists the target's script functions (read when the pointer comes onto
+    it), No Function, a red line for a name gone from the script. Checked
+    live: Start's On Click shows start_game among the 7 functions of
+    ui_demo.rhai; picking name_entered changed it, one undo restored it.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

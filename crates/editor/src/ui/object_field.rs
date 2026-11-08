@@ -21,14 +21,18 @@
 
 use std::any::{Any, TypeId};
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 
+use bevy::ptr::PtrMut;
 use bevy::prelude::*;
-use bevy::reflect::{PartialReflect, ReflectRef, TypeRegistry};
+use bevy::reflect::structs::Struct;
+use bevy::reflect::{PartialReflect, ReflectFromPtr, ReflectMut, ReflectRef, TypeInfo, TypeRegistry};
 use bevy_egui::egui;
 use bevy_inspector_egui::inspector_egui_impls::InspectorEguiImpl;
 use bevy_inspector_egui::inspector_options::{InspectorOptions, ReflectInspectorOptions, Target};
 use bevy_inspector_egui::reflect_inspector::{InspectorUi, ProjectorReflect};
 use bevy_inspector_egui::restricted_world_view::ReflectBorrow;
+use editor_runtime::asset_field::InspectorLayout;
 use editor_runtime::{AssetField, EditorOnly};
 
 use super::EditorUiState;
@@ -52,6 +56,18 @@ enum Action {
     Ping(Target2),
     Open(Target2),
     Pick { field: egui::Id, kind: PickKind, current: String },
+    /// A function dropdown opened: list the functions of `target`'s script
+    /// (empty: the inspected object) into egui memory at `key`.
+    ScriptFunctions { key: egui::Id, target: String },
+}
+
+/// What a function dropdown lists (read when it opens, dropped when it closes).
+#[derive(Clone, Debug)]
+enum FunctionList {
+    /// Why there is nothing to pick.
+    Note(String),
+    /// The script and its functions: (name, "name(args)").
+    Functions { script: String, names: Vec<(String, String)> },
 }
 
 #[derive(Clone, Default)]
@@ -132,6 +148,20 @@ pub fn install_in(registry: &mut TypeRegistry) {
         }
         reg.insert(ReflectInspectorOptions(options));
     }
+    // Event rows (InspectorLayout::EventAction).
+    let rows: Vec<TypeId> = registry
+        .iter()
+        .filter(|r| match r.type_info() {
+            TypeInfo::Struct(s) => s.custom_attributes().get::<InspectorLayout>() == Some(&InspectorLayout::EventAction),
+            _ => false,
+        })
+        .map(|r| r.type_id())
+        .collect();
+    for t in rows {
+        if let Some(reg) = registry.get_mut(t) {
+            reg.insert(InspectorEguiImpl::new(event_row_mut, event_row_readonly, event_row_many));
+        }
+    }
     if let Some(reg) = registry.get_mut(TypeId::of::<String>()) {
         reg.insert(InspectorEguiImpl::new(string_mut, string_readonly, string_many));
     }
@@ -146,6 +176,8 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
     let value = value.downcast_mut::<String>().expect("a String");
     match options.downcast_ref::<ObjectFieldOptions>() {
         Some(o) if o.0 == AssetField::Layer => layer_field(ui, value, id),
+        // Outside an event row: the inspected object's script.
+        Some(o) if o.0 == AssetField::ScriptFunction => function_field(ui, value, id, "", 160.0),
         Some(o) => asset_field(ui, value, o.0, id, env),
         None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
         None => ui.text_edit_singleline(value).changed(),
@@ -426,6 +458,230 @@ fn layer_field(ui: &mut egui::Ui, value: &mut String, id: egui::Id) -> bool {
     changed
 }
 
+// ---- event rows ----------------------------------------------------------------
+
+/// The struct behind a drawer's `&mut dyn Any` (bevy-inspector-egui hands
+/// drawers the value as `Any`; its type's `ReflectFromPtr` gives it back as
+/// reflect, to reach the fields by name).
+fn as_struct<'v>(value: &'v mut dyn Any, registry: &TypeRegistry) -> Option<&'v mut dyn Struct> {
+    let t = (*value).type_id();
+    let from_ptr = registry.get_type_data::<ReflectFromPtr>(t)?;
+    // SAFETY: `value` is a value of type `t` (the drawer is registered for
+    // `t` only, and `Any::type_id` is the concrete type's), and `from_ptr` is
+    // `t`'s ReflectFromPtr, so it reads the pointer as the right type.
+    let reflect = unsafe { from_ptr.as_reflect_mut(PtrMut::new(NonNull::from(value).cast::<u8>())) };
+    match reflect.reflect_mut() {
+        ReflectMut::Struct(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The inspector options of field `name` of struct type `t` (an object field's kind).
+fn field_options<'r>(registry: &'r TypeRegistry, t: TypeId, name: &str) -> &'r dyn Any {
+    let Some(reg) = registry.get(t) else { return &() };
+    let TypeInfo::Struct(info) = reg.type_info() else { return &() };
+    let Some(i) = info.index_of(name) else { return &() };
+    reg.data::<ReflectInspectorOptions>().and_then(|o| o.0.get(Target::Field(i))).unwrap_or(&())
+}
+
+fn variant_of(s: &dyn Struct, field: &str) -> String {
+    match s.field(field).map(|f| f.reflect_ref()) {
+        Some(ReflectRef::Enum(e)) => e.variant_name().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Unity's event row: the action and its function (or scene) on one line,
+/// the object it acts on under it (instead of four labelled rows).
+fn event_row_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
+    let t = (*value).type_id();
+    let registry = env.type_registry;
+    let Some(s) = as_struct(value, registry) else {
+        ui.weak("(this entry can't be shown)");
+        return false;
+    };
+    let action = variant_of(s, "action");
+    let target = s.field("target").and_then(|f| f.try_downcast_ref::<String>()).cloned().unwrap_or_default();
+    let mut changed = false;
+    // The visible width, not the available one (in a grid cell that is last
+    // frame's column width, which this row would widen every frame).
+    let visible = ui.clip_rect().right() - ui.cursor().min.x;
+    // Unity puts the action and its function on one line; a narrow
+    // Inspector stacks them.
+    let one_line = visible >= 300.0;
+    let width = if one_line { (visible - 40.0) / 2.0 } else { (visible - 30.0).max(90.0) };
+    ui.vertical(|ui| {
+        let mut action_line = |ui: &mut egui::Ui| {
+            // The action's dropdown (bevy-inspector-egui's enum combo) takes the default combo width.
+            ui.spacing_mut().combo_width = width;
+            if let Some(f) = s.field_mut("action") {
+                changed |= env.ui_for_reflect_with_options(f, ui, id.with("action"), field_options(registry, t, "action"));
+            }
+            match action.as_str() {
+                "CallFunction" => {
+                    if let Some(f) = s.field_mut("function").and_then(|f| f.try_downcast_mut::<String>()) {
+                        changed |= function_field(ui, f, id.with("function"), &target, width);
+                    }
+                }
+                "LoadScene" => {
+                    if let Some(f) = s.field_mut("scene") {
+                        changed |= env.ui_for_reflect_with_options(f, ui, id.with("scene"), field_options(registry, t, "scene"));
+                    }
+                }
+                _ => {}
+            }
+        };
+        if one_line {
+            ui.horizontal(|ui| action_line(ui));
+        } else {
+            action_line(ui);
+        }
+        // A scene switch acts on no object.
+        if action != "LoadScene"
+            && let Some(f) = s.field_mut("target")
+        {
+            changed |= env.ui_for_reflect_with_options(f, ui, id.with("target"), field_options(registry, t, "target"));
+        }
+    });
+    changed
+}
+
+fn event_row_readonly(_: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) {
+    ui.weak("(an event: edit it on an object you can change)");
+}
+
+fn event_row_many(
+    ui: &mut egui::Ui,
+    _: &dyn Any,
+    _: egui::Id,
+    _: InspectorUi<'_, '_>,
+    _: &mut [&mut dyn PartialReflect],
+    _: &dyn ProjectorReflect,
+) -> bool {
+    ui.weak("Select one object to edit its events");
+    false
+}
+
+/// A function of the script on `target` (an object's name; empty: the
+/// inspected object), picked from a list read when the pointer comes onto
+/// the dropdown (so the popup opens with it and sizes to it) or, opened by
+/// keyboard, when it opens. Like Unity's, it only lists; editor.set_component
+/// sets any name.
+fn function_field(ui: &mut egui::Ui, value: &mut String, id: egui::Id, target: &str, width: f32) -> bool {
+    let key = id.with("functions");
+    let shown = if value.is_empty() { egui::RichText::new("No Function").weak() } else { egui::RichText::new(format!("{value} ()")) };
+    let mut changed = false;
+    let has_list = ui.ctx().data(|d| d.get_temp::<FunctionList>(key).is_some());
+    let combo = egui::ComboBox::from_id_salt(id.with("function"))
+        .selected_text(shown)
+        .width(width)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            // As wide as the button: a wider popup at the panel's edge flips
+            // to the left, and egui then shrinks its list to a few rows.
+            // Long names are cut short; hovering shows them whole.
+            ui.set_max_width(width);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            match ui.ctx().data(|d| d.get_temp::<FunctionList>(key)) {
+                None => {
+                    push(ui, Action::ScriptFunctions { key, target: target.to_string() });
+                    ui.weak("Reading the script…");
+                }
+                Some(FunctionList::Note(note)) => {
+                    // A note wraps (it explains; nothing to pick).
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    ui.weak(note);
+                }
+                Some(FunctionList::Functions { script, names }) => {
+                    ui.weak(&script).on_hover_text(&script);
+                    if !value.is_empty() && !names.iter().any(|(n, _)| n == value) {
+                        let missing = format!("{value}: not in the script");
+                        ui.colored_label(ui.visuals().error_fg_color, &missing).on_hover_text(missing);
+                    }
+                    if ui.selectable_label(value.is_empty(), "No Function").clicked() {
+                        changed |= !value.is_empty();
+                        value.clear();
+                        ui.close();
+                    }
+                    if names.is_empty() {
+                        ui.weak("It has no functions yet.");
+                    }
+                    for (name, label) in names {
+                        if ui.selectable_label(*value == name, &label).on_hover_text(&label).clicked() {
+                            changed |= *value != name;
+                            *value = name;
+                            ui.close();
+                        }
+                    }
+                }
+            }
+        });
+    let open = combo.inner.is_some();
+    let hovered = combo.response.hovered();
+    // While the button is pressed it isn't "hovered" in egui; the list must
+    // stay for the popup that the release opens (a popup that opens with a
+    // one-line placeholder keeps that size, egui sizes it once).
+    let pressed = combo.response.is_pointer_button_down_on();
+    if hovered && !has_list {
+        push(ui, Action::ScriptFunctions { key, target: target.to_string() });
+    } else if !open && !hovered && !pressed && has_list {
+        // Read again next time: the script may change meanwhile.
+        ui.ctx().data_mut(|d| d.remove::<FunctionList>(key));
+    }
+    changed
+}
+
+/// `fn name(args)` lines of a Rhai script: (name, "name(args)").
+fn rhai_functions(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let l = line.trim_start();
+            let l = l.strip_prefix("private ").unwrap_or(l);
+            let rest = l.strip_prefix("fn ")?;
+            let open = rest.find('(')?;
+            let name = rest[..open].trim();
+            if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                return None;
+            }
+            let close = rest[open..].find(')').map_or(rest.len(), |c| open + c + 1);
+            Some((name.to_string(), format!("{name}{}", &rest[open..close])))
+        })
+        .collect()
+}
+
+/// The functions of the script on the object named `target` (empty: the
+/// inspected object).
+fn script_functions(world: &mut World, target: &str) -> FunctionList {
+    let entity = if target.trim().is_empty() {
+        world.resource::<crate::state::Selection>().primary()
+    } else {
+        world
+            .query_filtered::<(Entity, &Name), Without<EditorOnly>>()
+            .iter(world)
+            .find(|(_, n)| n.as_str() == target)
+            .map(|(e, _)| e)
+    };
+    let Some(e) = entity else { return FunctionList::Note(format!("No object named \"{target}\" in the scene")) };
+    let label = crate::ops::entity_label(world, e);
+    let path = crate::ops::resolve_component_type(world, "Script").ok().and_then(|(t, _)| {
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let registry = registry.read();
+        let rc = registry.get(t)?.data::<ReflectComponent>()?;
+        let value = rc.reflect(world.get_entity(e).ok()?)?;
+        value.reflect_path("path").ok()?.try_downcast_ref::<String>().cloned()
+    });
+    let Some(path) = path.filter(|p| !p.trim().is_empty()) else {
+        return FunctionList::Note(format!("{label} has no Script: add one, then pick its function"));
+    };
+    let Some(root) = world.resource::<crate::state::EditorState>().mode.assets_dir() else {
+        return FunctionList::Note("No project is open".into());
+    };
+    match std::fs::read_to_string(root.join(&path)) {
+        Ok(text) => FunctionList::Functions { script: path, names: rhai_functions(&text) },
+        Err(err) => FunctionList::Note(format!("{path}: {err}")),
+    }
+}
+
 /// Before the Inspector draws: where the assets are (for "Missing") and the
 /// project's collision layers (for Layer fields).
 pub fn begin(ctx: &egui::Context, world: &World) {
@@ -460,6 +716,12 @@ pub fn process(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
                 if let Some(e) = resolve(world, &target) {
                     world.resource_mut::<crate::state::Selection>().set(e);
                 }
+            }
+            Action::ScriptFunctions { key, target } => {
+                let list = script_functions(world, &target);
+                ctx.data_mut(|d| d.insert_temp(key, list));
+                // The open dropdown shows it (and sizes to it) on the next frame.
+                ctx.request_repaint();
             }
             Action::Pick { field, kind, current } => {
                 let inspected = world.resource::<crate::state::Selection>().primary();
@@ -752,6 +1014,13 @@ pub fn picker_window(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_functions_are_its_fn_lines() {
+        let text = "// x\nfn start() {}\n  fn name_entered(text) {\n}\nprivate fn helper(a, b) {}\nlet fn_x = 1;\n";
+        let names: Vec<String> = rhai_functions(text).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(names, ["start()", "name_entered(text)", "helper(a, b)"]);
+    }
 
     #[test]
     fn titles_drop_known_extensions() {

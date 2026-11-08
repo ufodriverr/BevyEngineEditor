@@ -42,6 +42,16 @@ the Inspector, each a target object (an object field) and an action: call a
 script function, set active, load a scene, send a message. Scripts also get
 `on_click`, `on_value_changed`, `on_end_edit` callbacks.
 
+The Inspector draws each entry like Unity's UnityEvent row: the action and
+its function (or scene) on one line, the target object under it (stacked
+when the Inspector is narrow). The function is a dropdown of the target's
+script (`fn` lines of its `.rhai`, read when the pointer comes onto it, so a
+script edited meanwhile is current), with No Function to clear it and a red
+line when the saved name is no longer in the script. A struct gets this row
+with `#[reflect(@editor_runtime::asset_field::InspectorLayout::EventAction)]`
+and the fields `target`, `action`, `function`
+(`AssetField::ScriptFunction`) and `scene`; `ui/object_field.rs` draws it.
+
 ## How it becomes Bevy UI
 
 Sync systems react to the components being added or changed (explicit
