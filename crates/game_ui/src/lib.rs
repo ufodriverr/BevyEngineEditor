@@ -72,11 +72,16 @@ pub enum GameUiSystems {
     Events,
 }
 
+/// Unity's built-in Checkmark sprite (a white tick, tinted by the image's
+/// color): Toggles made with GameObject > UI > Toggle use it.
+pub const CHECKMARK_SPRITE: &str = "embedded://editor_game_ui/checkmark.png";
+
 pub struct GameUiPlugin;
 
 impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
         const CATEGORY: &str = "UI";
+        bevy::asset::embedded_asset!(app, "checkmark.png");
         app.register_scene_component::<UiCanvas>(CATEGORY)
             .register_scene_component::<RectTransform>(CATEGORY)
             .register_scene_component::<UiImage>(CATEGORY)

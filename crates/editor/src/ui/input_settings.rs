@@ -188,14 +188,14 @@ pub(super) fn input_ui(ui: &mut egui::Ui, world: &mut World, page: &mut InputPag
                 });
                 if let Some(state) = live.and_then(|l| l.get(&action.name)) {
                     let text = match action.kind {
-                        ActionKind::Button => if state.pressed { "● pressed".to_string() } else { "○".to_string() },
+                        ActionKind::Button => if state.pressed { "⏺ pressed".to_string() } else { "○".to_string() },
                         ActionKind::Axis => format!("{:+.2}", state.value.x),
                         ActionKind::Vector2 => format!("({:+.2}, {:+.2})", state.value.x, state.value.y),
                     };
                     let color = if state.pressed { egui::Color32::from_rgb(110, 200, 120) } else { ui.visuals().weak_text_color() };
                     ui.colored_label(color, text).on_hover_text("Its value now (while playing)");
                 }
-                ui.menu_button("⋮", |ui| {
+                ui.menu_button("☰", |ui| {
                     if ui.add_enabled(ai > 0, egui::Button::new("Move Up")).clicked() {
                         move_action = Some((ai, ai - 1));
                         ui.close();

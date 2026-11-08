@@ -417,7 +417,13 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "assets" => EditorTab::Assets,
         "console" => EditorTab::Console,
         "systems" => EditorTab::Systems,
-        "resources" => EditorTab::Resources,
+        // A page of Project Settings now (one place for global data).
+        "resources" => {
+            world.resource_scope(|w, mut s: Mut<crate::ui::EditorUiState>| {
+                crate::ui::project_settings_tab::open(&mut s, w, Some(crate::ui::project_settings_tab::SettingsCategory::Resources));
+            });
+            return Ok(json!({ "tab": name, "note": "Resources is a page of Project Settings" }));
+        }
         "profiler" => EditorTab::Profiler,
         "physics_debugger" => EditorTab::PhysicsDebugger,
         "input_debugger" => EditorTab::InputDebugger,

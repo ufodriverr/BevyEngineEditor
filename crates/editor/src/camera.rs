@@ -254,6 +254,36 @@ pub fn spawn_editor_camera(commands: &mut Commands, window: Option<Entity>) -> E
     ec.id()
 }
 
+/// Draws the game's UI over the Scene view (`EditorState::scene_ui`), in
+/// the Game view's frame: only UI (no render layer), blended over the
+/// Scene view like the editor's own panels; between the Scene view (50)
+/// and the camera preview (60).
+#[derive(Component)]
+pub struct SceneUiCamera;
+
+pub fn spawn_scene_ui_camera(commands: &mut Commands, window: Option<Entity>) {
+    use bevy::camera::CameraOutputMode;
+    use bevy::render::render_resource::BlendState;
+    let mut ec = commands.spawn((
+        Name::new("Scene UI Camera"),
+        editor_runtime::EditorView,
+        editor_runtime::game_code::UiPreviewView,
+        SceneUiCamera,
+        Camera2d,
+        RenderLayers::none(),
+        Camera {
+            order: 55,
+            is_active: false,
+            output_mode: CameraOutputMode::Write { blend_state: Some(BlendState::ALPHA_BLENDING), clear_color: ClearColorConfig::None },
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            ..default()
+        },
+    ));
+    if let Some(w) = window {
+        ec.insert(RenderTarget::Window(WindowRef::Entity(w)));
+    }
+}
+
 /// Input as seen by the editor. In attached mode, input that arrives while the
 /// editor window is focused is moved here and hidden from the game.
 #[derive(Resource, Default)]
@@ -684,6 +714,36 @@ fn to_viewport(r: Rect, pixels_per_point: f32, window: &Window) -> Option<Viewpo
 pub fn game_viewport(state: &EditorState, window: &Window) -> Option<Viewport> {
     let rect = state.game_rect.or(state.viewport_rect).filter(|_| !state.hidden)?;
     to_viewport(rect, state.pixels_per_point, window)
+}
+
+/// The Scene view's UI camera: on while the Scene view shows its UI frame
+/// (`EditorState::scene_ui_frame`, set by the Scene view each frame while
+/// editing with the UI toggle on), rendering into that frame; the game's UI
+/// goes to it while it is on ([`editor_runtime::game_code::UiPreviewCamera`]).
+pub fn update_scene_ui_camera(
+    state: Res<EditorState>,
+    windows: Query<&Window>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    ui_window: Res<crate::EditorWindow>,
+    mut cams: Query<(Entity, &mut Camera), With<SceneUiCamera>>,
+    mut preview: ResMut<editor_runtime::game_code::UiPreviewCamera>,
+) {
+    let window_entity = ui_window.0.or_else(|| primary.single().ok());
+    let Some(window) = window_entity.and_then(|w| windows.get(w).ok()) else { return };
+    let frame = state.scene_ui_frame.filter(|_| !state.hidden).and_then(|r| to_viewport(r, state.pixels_per_point, window));
+    for (e, mut cam) in &mut cams {
+        let on = frame.is_some();
+        if cam.is_active != on {
+            cam.is_active = on;
+        }
+        if frame.is_some() && !same_viewport(&cam.viewport, &frame) {
+            cam.viewport = frame.clone();
+        }
+        let target = on.then_some(e);
+        if preview.0 != target {
+            preview.0 = target;
+        }
+    }
 }
 
 /// Keep the active cameras' viewports in sync with the Scene tab rect.

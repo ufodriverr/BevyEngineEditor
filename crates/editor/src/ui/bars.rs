@@ -49,7 +49,6 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::Assets,
                 EditorTab::Console,
                 EditorTab::Systems,
-                EditorTab::Resources,
                 EditorTab::Profiler,
                 EditorTab::PhysicsDebugger,
                 EditorTab::InputDebugger,
@@ -218,8 +217,8 @@ pub(super) fn status_bar(ui: &mut egui::Ui, world: &mut World, _s: &EditorUiStat
             ui.weak(format!("{entity_count} entities"));
             ui.separator();
             if let Some(port) = port {
-                ui.label(egui::RichText::new(format!("● LLM API :{port}")).color(egui::Color32::from_rgb(120, 200, 140)))
-                    .on_hover_text(format!("Bevy Remote Protocol at http://127.0.0.1:{port} — see Help ▸ About / LLM Control"));
+                ui.label(egui::RichText::new(format!("⏺ LLM API :{port}")).color(egui::Color32::from_rgb(120, 200, 140)))
+                    .on_hover_text(format!("Bevy Remote Protocol at http://127.0.0.1:{port} — see Help › About / LLM Control"));
                 ui.separator();
             }
             if world.resource::<EditorState>().mode.is_standalone() {

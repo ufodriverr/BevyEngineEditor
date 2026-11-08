@@ -202,6 +202,16 @@ fn frame_scene_now(world: &mut World) {
 
 /// All scene files in the assets folder: (relative path, absolute path).
 pub fn list_scenes(world: &World) -> Vec<(String, PathBuf)> {
+    list_with_suffix(world, ".scn.ron")
+}
+
+/// All Rhai scripts in the assets folder: (relative path, absolute path).
+pub fn list_scripts(world: &World) -> Vec<(String, PathBuf)> {
+    list_with_suffix(world, ".rhai")
+}
+
+/// The assets folder's files whose name ends with `suffix`, sorted.
+fn list_with_suffix(world: &World, suffix: &str) -> Vec<(String, PathBuf)> {
     let Ok(root) = assets_dir(world) else { return Vec::new() };
     let mut out = Vec::new();
     let mut stack = vec![root.clone()];
@@ -211,7 +221,7 @@ pub fn list_scenes(world: &World) -> Vec<(String, PathBuf)> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.to_string_lossy().ends_with(".scn.ron") {
+            } else if p.to_string_lossy().ends_with(suffix) {
                 let rel = p.strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
                 out.push((rel, p));
             }

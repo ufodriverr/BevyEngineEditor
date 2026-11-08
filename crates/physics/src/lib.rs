@@ -21,6 +21,7 @@ mod character;
 mod debug;
 mod gizmos;
 mod joints;
+mod shape_edit;
 mod shapes;
 
 use avian3d::prelude::*;
@@ -226,6 +227,8 @@ impl Plugin for PhysicsPlugin {
             .init_gizmo_group::<gizmos::ColliderGizmos>()
             .init_gizmo_group::<joints::JointGizmos>();
         debug::build(app);
+        editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);
+        editor_runtime::shape_edit::ShapeEditorAppExt::add_shape_editor::<Collider3d>(app, shape_edit::EDITOR);
 
         app.configure_sets(
             Update,

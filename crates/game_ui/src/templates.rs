@@ -136,7 +136,10 @@ fn toggle(world: &mut World, context: Option<Entity>) -> Entity {
         world,
         "Checkmark",
         Some(background),
-        (RectTransform::at(Vec2::splat(0.5), Vec2::splat(30.0)), UiImage { color: DARK_TEXT, raycast_target: false, ..default() }),
+        (
+            RectTransform::at(Vec2::splat(0.5), Vec2::splat(36.0)),
+            UiImage { sprite: crate::CHECKMARK_SPRITE.into(), color: DARK_TEXT, raycast_target: false, ..default() },
+        ),
     );
     object(
         world,

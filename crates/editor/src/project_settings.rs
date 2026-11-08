@@ -71,6 +71,21 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
     if !(0.0..=100.0).contains(&config.time.time_scale) {
         problems.push(format!("time.time_scale {} is outside 0..100", config.time.time_scale));
     }
+    if config.time.target_frame_rate > 1000 {
+        problems.push(format!("time.target_frame_rate {} is above 1000 (0 = no limit)", config.time.target_frame_rate));
+    }
+    if !(0.01..=10.0).contains(&config.time.maximum_delta) {
+        problems.push(format!("time.maximum_delta {} is outside 0.01..10 seconds", config.time.maximum_delta));
+    }
+    let mut seen_scripts = std::collections::HashSet::new();
+    for s in &config.script_order {
+        if !editor_runtime::project::SCRIPT_ORDER_RANGE.contains(&s.order) {
+            problems.push(format!("script_order: {} has order {}, outside -32000..32000", s.script, s.order));
+        }
+        if !seen_scripts.insert(s.script.as_str()) {
+            problems.push(format!("script_order lists {} twice", s.script));
+        }
+    }
     let q = &config.quality;
     let (lo, hi) = (editor_runtime::project::QualitySettings::MIN_SHADOW_DISTANCE, editor_runtime::project::QualitySettings::MAX_SHADOW_DISTANCE);
     if !(lo..=hi).contains(&q.shadow_distance) {
@@ -158,6 +173,9 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("physics.ignored_pairs", a.physics.ignored_pairs != b.physics.ignored_pairs);
     diff("time.fixed_timestep", a.time.fixed_timestep != b.time.fixed_timestep);
     diff("time.time_scale", a.time.time_scale != b.time.time_scale);
+    diff("time.target_frame_rate", a.time.target_frame_rate != b.time.target_frame_rate);
+    diff("time.maximum_delta", a.time.maximum_delta != b.time.maximum_delta);
+    diff("script_order", a.script_order != b.script_order);
     diff("audio.volume", a.audio.volume != b.audio.volume);
     diff("quality", a.quality != b.quality);
     diff("input", a.input != b.input);
@@ -205,6 +223,22 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     }
     if changed.contains(&"time.time_scale") {
         out.push(format!("The game runs at {}x speed while playing.", config.time.time_scale));
+    }
+    if changed.contains(&"time.target_frame_rate") {
+        out.push(match config.time.target_frame_rate {
+            0 => "Frames run as fast as they can while playing (or at the display's rate with VSync).".to_string(),
+            n => format!("The game aims for {n} frames a second while playing."),
+        });
+    }
+    if changed.contains(&"time.maximum_delta") {
+        out.push(format!("A frame counts as at most {} s.", config.time.maximum_delta));
+    }
+    if changed.contains(&"script_order") {
+        let mut list: Vec<String> = config.script_order.iter().map(|s| format!("{} {}", s.script, s.order)).collect();
+        if list.is_empty() {
+            list.push("all at 0".into());
+        }
+        out.push(format!("Script Execution Order: {} (other scripts run at 0).", list.join(", ")));
     }
     if changed.contains(&"build_scenes") || changed.contains(&"startup_scene") {
         let list: Vec<String> = config.scenes_in_build().iter().enumerate().map(|(i, s)| format!("{i} {s}")).collect();

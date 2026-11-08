@@ -142,8 +142,8 @@ impl AssetField {
             AssetField::Image => "🖼",
             AssetField::Audio => "🔊",
             AssetField::Font => "🗛",
-            AssetField::Object => "🧊",
-            AssetField::Layer => "🗂",
+            AssetField::Object => "▣",
+            AssetField::Layer => "📑",
             AssetField::PhysicsMaterial => "◎",
             AssetField::ScriptFunction => "ƒ",
         }

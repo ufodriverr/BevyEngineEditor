@@ -169,8 +169,8 @@ this binary, the game's player binary, this build's profile). Then:
    that changed but can't be copied. Add `Clone` to their derive (and to the
    types of their fields). For editing them in the Inspector, derive
    `Reflect` with `#[reflect(Component)]`. A state type: derive `Reflect` and
-   add `.register_type_mutable_state::<MyState>()` (the Resources tab then
-   shows the state, and an `Entity` a resource remembers is remapped on Stop
+   add `.register_type_mutable_state::<MyState>()` (Project Settings ▸
+   Resources then shows the state, and an `Entity` a resource remembers is remapped on Stop
    only when that resource is reflected).
 5. Nothing to do for the cursor or quitting: the editor's Game view focus
    keeps a cursor lock inside Play, and quitting stops Play.

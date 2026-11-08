@@ -297,7 +297,7 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
                         for (hi, line) in handlers {
                             let hf = &index.files[map.scripts[hi].file as usize];
                             let name = hf.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                            ui.weak("→");
+                            ui.weak("➡");
                             if ui.link(format!("{name}:{line}")).on_hover_text("Handled here (on_message); click to open").clicked() {
                                 action = Some(Action::Open(hf.path.clone(), line as usize));
                             }
@@ -320,7 +320,7 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
                                 for x in other.sends.iter().filter(|x| msg == "*" || x.message == *msg) {
                                     let of = &index.files[other.file as usize];
                                     let name = of.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                    ui.weak("←");
+                                    ui.weak("⬅");
                                     if ui.link(format!("{name}:{}", x.line)).on_hover_text(format!("sends \"{}\"", x.message)).clicked() {
                                         action = Some(Action::Open(of.path.clone(), x.line as usize));
                                     }

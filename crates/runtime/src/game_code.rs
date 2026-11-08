@@ -182,14 +182,30 @@ pub fn remeasure_window_sized_cameras(
     }
 }
 
+/// While set, the game's UI is drawn on this camera instead of a game
+/// camera: the Scene view's UI overlay (the editor sets it while editing in
+/// the Scene view with its UI toggle on, and clears it otherwise).
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct UiPreviewCamera(pub Option<Entity>);
+
+/// The editor's camera for [`UiPreviewCamera`].
+#[derive(Component, Default)]
+pub struct UiPreviewView;
+
 /// The game's UI goes to the primary game camera (the game's own one first),
-/// so it lives inside the Game view and is hidden with it.
-pub fn route_game_ui(mut commands: Commands, cams: Query<(Entity, &GameCamera, Has<GameOwnedCamera>, Has<IsDefaultUiCamera>)>) {
-    let target = cams
-        .iter()
-        .filter(|(_, gc, ..)| gc.primary)
-        .max_by_key(|(e, _, owned, _)| (*owned, std::cmp::Reverse(e.index())))
-        .map(|(e, ..)| e);
+/// so it lives inside the Game view and is hidden with it; or to the Scene
+/// view's UI camera while that is on ([`UiPreviewCamera`]).
+pub fn route_game_ui(
+    mut commands: Commands,
+    preview: Option<Res<UiPreviewCamera>>,
+    cams: Query<(Entity, Option<&GameCamera>, Has<GameOwnedCamera>, Has<IsDefaultUiCamera>), Or<(With<GameCamera>, With<UiPreviewView>)>>,
+) {
+    let target = preview.and_then(|p| p.0).or_else(|| {
+        cams.iter()
+            .filter(|(_, gc, ..)| gc.is_some_and(|g| g.primary))
+            .max_by_key(|(e, _, owned, _)| (*owned, std::cmp::Reverse(e.index())))
+            .map(|(e, ..)| e)
+    });
     for (e, _, _, is_default) in &cams {
         if Some(e) == target && !is_default {
             commands.entity(e).insert(IsDefaultUiCamera);

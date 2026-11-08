@@ -21,8 +21,11 @@ pub struct PickRequest {
     pub requested: bool,
     /// Cursor position in logical window pixels (None = current cursor position).
     pub position: Option<Vec2>,
-    /// Ctrl/Shift held: toggle instead of replace.
+    /// Shift held: toggle instead of replace.
     pub additive: bool,
+    /// Ctrl held: pick what has no mesh to click (trigger and other
+    /// colliders, particle emitters: [`process_volume_pick`]).
+    pub volumes: bool,
 }
 
 /// Objects with bounds, for picking in the 2D Scene view (not UI nodes).
@@ -163,7 +166,7 @@ pub fn process_pick(
     models: Query<(), InstanceRoots>,
     cursor: crate::synthetic_input::EditorCursor,
 ) {
-    if !request.requested {
+    if !request.requested || request.volumes {
         return;
     }
     request.requested = false;
@@ -185,6 +188,39 @@ pub fn process_pick(
             }
         }
     }
+}
+
+/// Ctrl+click: the nearest object without a mesh to click that the ray hits
+/// (`editor_runtime::scene_pick::VolumePickers`: colliders and triggers,
+/// particle emitters). Nothing hit is like a click on nothing.
+pub fn process_volume_pick(
+    mut request: ResMut<PickRequest>,
+    state: Res<EditorState>,
+    cams: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    cursor: crate::synthetic_input::EditorCursor,
+    mut commands: Commands,
+) {
+    if !request.requested || !request.volumes {
+        return;
+    }
+    request.requested = false;
+    let additive = request.additive;
+    let Some(pos) = request.position.take().or_else(|| cursor.position()) else { return };
+    if state.view != ViewMode::Scene {
+        return;
+    }
+    let Some((camera, cam_t)) = cams.iter().next() else { return };
+    let Ok(ray) = camera.viewport_to_world(cam_t, pos) else { return };
+    commands.queue(move |world: &mut World| {
+        let hit = editor_runtime::scene_pick::VolumePickers::pick(world, ray).map(|(e, _)| e);
+        let mut selection = world.resource_mut::<Selection>();
+        match hit {
+            Some(e) if additive => selection.toggle(e),
+            Some(e) => selection.set(e),
+            None if !additive => selection.clear(),
+            None => {}
+        }
+    });
 }
 
 /// Select every visible object whose bounds centre (or position, for lights and

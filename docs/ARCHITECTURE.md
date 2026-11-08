@@ -120,7 +120,7 @@ the leaves) and applies only those paths to the other objects
 selected object and keeps their own `x` and `z`. An enum that switches variant
 or a list that changes length is copied whole. The whole edit is one undo step.
 
-Each card's ⚙ button (or a right-click on its title) offers Copy Component,
+Each card's ☰ button (or a right-click on its title) offers Copy Component,
 Paste Component Values, Paste Component As New, Reset (needs `ReflectDefault`),
 Remove Component and Copy type path. Copy keeps a reflected clone in
 `InspectorState::clipboard` and also puts the values on the system clipboard as
@@ -436,8 +436,8 @@ has its own watch on the index roots (`source_index/indexer.rs`).
 `EditorUiState::open_tab` only queues the tab: it is applied just before and
 just after the dock pass, because while egui_dock draws the tabs the dock is
 checked out of the UI state (a placeholder is in its place), so a tab that
-asked for another tab (the Resources panel's Project Settings link, an object
-field's ping) used to change the placeholder. Where a closed tab opens is
+asked for another tab (an object field's ping) used to change the
+placeholder. Where a closed tab opens is
 decided there too (Project Settings next to the Inspector).
 `ui/project_settings_tab.rs` is the Project Settings tab: it shows the saved
 settings and keeps a copy only of an edit with a problem; a finished edit

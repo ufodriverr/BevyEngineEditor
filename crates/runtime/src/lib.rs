@@ -30,6 +30,8 @@ pub mod quality;
 pub mod reflect_json;
 pub mod script_lint;
 pub mod scene;
+pub mod scene_pick;
+pub mod shape_edit;
 pub mod scene_switch;
 pub mod script_api;
 pub mod script_debug;
@@ -158,6 +160,7 @@ impl Plugin for RuntimePlugin {
         .add_observer(sync::record_child_link)
         .add_systems(PostUpdate, repair_child_links.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(PreUpdate, play::apply_time_settings)
+        .add_systems(Last, play::limit_frame_rate)
         // Prefab overrides: baseline on spawn, re-applied when they change.
         .add_observer(prefab_overrides::on_instance_ready)
         .add_systems(Last, prefab_overrides::prefab_override_system)

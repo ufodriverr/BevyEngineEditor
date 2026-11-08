@@ -60,7 +60,7 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
                 acts.push(Act::Save);
             }
             if o.dirty {
-                ui.colored_label(egui::Color32::from_rgb(240, 180, 80), "● modified");
+                ui.colored_label(egui::Color32::from_rgb(240, 180, 80), "⏺ modified");
             } else if !o.editable {
                 ui.weak("read-only");
             }

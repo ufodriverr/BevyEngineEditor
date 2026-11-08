@@ -20,14 +20,15 @@ pub enum LayoutNode {
     Column { fraction: f32, top: Box<LayoutNode>, bottom: Box<LayoutNode> },
 }
 
-const TABS: [(EditorTab, &str); 13] = [
+/// (A layout saved with the Resources tab, now a Project Settings page,
+/// loses that tab: unknown names are skipped.)
+const TABS: [(EditorTab, &str); 12] = [
     (EditorTab::Scene, "Scene"),
     (EditorTab::Hierarchy, "Hierarchy"),
     (EditorTab::Inspector, "Inspector"),
     (EditorTab::Assets, "Assets"),
     (EditorTab::Console, "Console"),
     (EditorTab::Systems, "Systems"),
-    (EditorTab::Resources, "Resources"),
     (EditorTab::Profiler, "Profiler"),
     (EditorTab::PhysicsDebugger, "PhysicsDebugger"),
     (EditorTab::InputDebugger, "InputDebugger"),

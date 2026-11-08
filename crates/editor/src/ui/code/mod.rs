@@ -152,6 +152,9 @@ impl OpenFile {
 
 #[derive(Default)]
 pub struct CodeState {
+    /// The file list's width, set by dragging the divider (None: 30% of the
+    /// tab; a double-click on the divider goes back to it).
+    side_width: Option<f32>,
     query: String,
     filter: Option<KindFilter>,
     results: Vec<u32>,
@@ -528,9 +531,11 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         }
     }
 
-    // Fixed proportional width: a resizable panel grows to its maximum with full-width content.
-    let side = (ui.available_width() * 0.3).clamp(180.0, 380.0);
-    egui::Panel::left("code_tab_side")
+    // The width is ours, not the panel's: an egui resizable panel grows to
+    // its maximum with full-width content, so the divider is our own handle.
+    let full = ui.available_width();
+    let side = st.side_width.unwrap_or((full * 0.3).clamp(180.0, 380.0)).clamp(140.0, (full - 240.0).max(140.0));
+    let panel = egui::Panel::left("code_tab_side")
         .resizable(false)
         .exact_size(side)
         .show_inside(ui, |ui| {
@@ -542,6 +547,7 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             }
             side_panel(ui, st, indexer.as_ref(), index.as_deref())
         });
+    let divider = panel.response.rect;
     egui::CentralPanel::no_frame().show_inside(ui, |ui| {
         if st.completion_source.is_none() && st.open.as_ref().is_some_and(|o| o.editable && o.lang == Lang::Rhai) {
             st.completion_source = Some(super::completion::Source::build(world));
@@ -553,6 +559,21 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             st.find_references(index, name);
         }
     });
+    // The divider between the file list and the code: drag to resize,
+    // double-click for the default width. After the code view, so it is on top.
+    let grip = egui::Rect::from_x_y_ranges(divider.right() - 3.0..=divider.right() + 3.0, divider.y_range());
+    let grip = ui.interact(grip, ui.id().with("code_tab_divider"), egui::Sense::click_and_drag());
+    if grip.hovered() || grip.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        let x = divider.right();
+        ui.painter().vline(x, divider.y_range(), ui.visuals().widgets.hovered.fg_stroke);
+    }
+    if grip.dragged() {
+        st.side_width = Some(side + grip.drag_delta().x);
+    }
+    if grip.double_clicked() {
+        st.side_width = None;
+    }
     if let (Some((cursor, delta)), Some(view)) = (st.line_shift.take(), st.debug_view.as_ref())
         && let Some(mut b) = world.get_resource_mut::<editor_runtime::script_debug::ScriptBreakpoints>()
     {

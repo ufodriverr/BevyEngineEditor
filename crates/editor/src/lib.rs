@@ -273,6 +273,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<playmode::PlaySession>()
             .init_resource::<game_build::Recompile>()
             .init_resource::<picking::PickRequest>()
+            .init_resource::<editor_runtime::game_code::UiPreviewCamera>()
             .init_resource::<ui::EguiFocus>()
             .init_resource::<ui::world_panels::ScheduleInfo>()
             .init_resource::<EditorWindow>()
@@ -330,7 +331,7 @@ impl Plugin for EditorPlugin {
                 (camera::editor_camera_activity, camera::scene_view_background),
                 camera_preview::preview_activity,
                 asset_preview::update_asset_preview,
-                picking::process_pick,
+                (picking::process_pick, picking::process_volume_pick),
                 (helpers::update_grid, helpers::draw_selection, helpers::draw_icons),
                 handle_close_requests,
             ),
@@ -355,7 +356,7 @@ impl Plugin for EditorPlugin {
         .add_systems(EguiPrimaryContextPass, ui::editor_ui_system)
         .add_systems(
             PostUpdate,
-            (camera::update_viewports, camera_preview::update_preview_view)
+            (camera::update_viewports, camera::update_scene_ui_camera, camera_preview::update_preview_view)
                 .after(EguiPostUpdateSet::EndPass)
                 .before(CameraUpdateSystems),
         )
@@ -422,6 +423,7 @@ fn setup_editor(
         ui_cam.insert(RenderTarget::Window(WindowRef::Entity(w)));
     }
     camera::spawn_editor_camera(&mut commands, window);
+    camera::spawn_scene_ui_camera(&mut commands, window);
     camera_preview::spawn_preview_camera(&mut commands, window);
 }
 

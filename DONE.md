@@ -6,7 +6,19 @@ tests (`cargo test --workspace`) and the API smoke test
 
 ## Editor and scene editing
 - Dockable Scene / Hierarchy / Inspector / Assets / Console / Systems /
-  Resources / Profiler / Code / Code Map panels; Reset Layout.
+  Profiler / Code / Code Map panels; Reset Layout. (Resources is a Project
+  Settings page.)
+- Owner's test session 2: Ctrl+click picks trigger colliders, mesh-less
+  colliders and particle emitters (Shift+click adds); Edit Collider dots
+  (box faces, radius, capsule / cylinder ends; the opposite side stays);
+  the game's UI shown and edited in the Scene view (UI toggle, the Game
+  view's frame); the Code tab's divider drags; Project Settings ▸ Time has
+  Target Frame Rate and Maximum Allowed Timestep; Script Order (Unity's
+  Script Execution Order) orders scripts' start() / update(); the Systems
+  tab explains itself and lists the scene's scripts in run order; every UI
+  symbol is drawable (a test checks) and means one thing (☉ pick, ☰ menu);
+  ui_demo's toggle tick, input caret and Fullscreen (maximizes the Game
+  view, Stop restores it).
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

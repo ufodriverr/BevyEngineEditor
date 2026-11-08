@@ -3,7 +3,7 @@
 A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can drive.
 
 * **Scene editor** – dockable Scene / Hierarchy / Inspector / Assets / Console /
-  Systems / Resources / Profiler / Code panels, a translate/rotate/scale gizmo,
+  Systems / Profiler / Code panels, a translate/rotate/scale gizmo,
   click and drag-rectangle selection, a picture-in-picture preview of the selected
   game camera, drag-and-drop reparenting and reordering, undo/redo, multi-object
   editing (an edited field changes on every selected object; a "mixed: N"
@@ -17,7 +17,7 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   and type ("📜 trigger_zone (Script)", "None (Texture)", "Missing (Model)").
   Drop a file from Assets (an object from the Hierarchy) onto it, click it to
   find it (the file in Assets, the object in the Hierarchy, highlighted), double-click
-  to open it, ⊙ to pick from the project's matching files or the scene's
+  to open it, ☉ to pick from the project's matching files or the scene's
   objects. Your own components get them with `#[reflect(@AssetField::Image)]` on
   a field ([docs/COMPONENTS.md](docs/COMPONENTS.md#object-fields)); `Entity` fields
   always do.
@@ -27,6 +27,11 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   orientation gizmo in the other: click an axis to look from that side (Top,
   Right, Front…), the centre or the label for Persp / Iso, Shift+click the
   centre for a free perspective view, right-click for the list of views.
+  A click selects what is under it, Shift+click adds or removes, and
+  Ctrl+click picks what has no mesh to click: trigger and other colliders,
+  particle emitters. Its **UI** toggle shows the game's UI over the Scene
+  view while editing, in the Game view's frame, where UI objects are
+  selected, moved and resized as in the Game view.
   Right-click the Hierarchy to create objects (on a row: under it). The
   Hierarchy's top row is the open scene, like Unity's: its name (* when
   unsaved), its arrow folds the objects away, drop an object on it to make it
@@ -65,8 +70,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   editing; scripts get `on_click()` / `on_value_changed(value)`.
   `editor.ui_layout` gives every UI object's rectangle on screen. The
   Inspector shows Unity's Rect Transform card with anchor presets; in the
-  Game view a click selects a UI object, dragging moves it and its handles
-  resize it.
+  Game view (and in the Scene view, with its UI toggle on) a click selects a
+  UI object, dragging moves it and its handles resize it.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
   Project window: image thumbnails (decoded at 128 px on a background thread),
   a shaded ball per material that follows live edits, and icons for the rest;
@@ -117,8 +122,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   while playing, and the selected body's mass, velocities and contacts.
 * **Physics** – Unity-style `RigidBody3d`, `Collider3d` and
   `CharacterController3d` powered by avian3d, collider gizmos, and physics in
-  scripts (velocity, impulses, raycasts, collision callbacks). See
-  [docs/PHYSICS.md](docs/PHYSICS.md).
+  scripts (velocity, impulses, raycasts, collision callbacks). The collider
+  card's **Edit Collider** button puts Unity's dots on the shape in the Scene
+  view: drag a box face, a radius or a capsule's end, and the opposite side
+  stays put. See [docs/PHYSICS.md](docs/PHYSICS.md).
 * **Understand existing games** – attach the editor to any Bevy 0.19 game and see
   its live entities, components, resources, states and every system of every
   schedule in run order, with a free camera and pause/step.
@@ -145,13 +152,17 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   size, transparent window, VSync), **Quality** (shadow resolution, distance,
   cascades, soft shadows), **Input** (actions and bindings with Listen),
   **Physics** (gravity, collision layers and the Layer Collision Matrix),
-  **Tags**, **Time** (fixed timestep, time scale while playing), **Audio**
-  (global volume) and **Editor** (code folders). The editor uses a change at once, Play and the
+  **Tags**, **Time** (target frame rate and maximum allowed timestep for the
+  regular frame, fixed timestep for physics, time scale while playing),
+  **Audio** (global volume), **Editor** (code folders) and **Script Order**
+  (Unity's Script Execution Order: which scripts' start() and update() run
+  first). The editor uses a change at once, Play and the
   built game use the same values; `editor.set_project_settings` for an LLM
   (`{"physics": {"gravity": [0, -3, 0]}}`), and a hand edit of the file is
-  picked up too. The Resources panel shows the live values (Gravity links to
-  Project Settings ▸ Physics); the Systems and Resources panels say what they
-  are at the top.
+  picked up too. Project Settings ▸ Resources shows the world's other
+  resources live (gravity, the timestep and the volume are on their own
+  pages: one place each). The Systems panel lists the scene's scripts in the
+  order they run, then every schedule's systems in run order.
 
 ## Quick start
 

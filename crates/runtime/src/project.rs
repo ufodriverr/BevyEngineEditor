@@ -45,6 +45,36 @@ pub struct ProjectConfig {
     /// startup scene, in order. The startup scene is build index 0, these are
     /// 1, 2, …; scripts load them by index (`load_scene(2)`).
     pub build_scenes: Vec<String>,
+    /// Unity's Script Execution Order: scripts whose start() / update() run
+    /// before (negative) or after (positive) the others (0, Unity's Default
+    /// Time). See [`script_run_order`].
+    pub script_order: Vec<ScriptOrder>,
+}
+
+/// One script's place in Project Settings ▸ Script Execution Order.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ScriptOrder {
+    /// The script, relative to `assets/` ("scripts/player.rhai").
+    pub script: String,
+    /// Lower runs first; scripts not listed are at 0.
+    pub order: i32,
+}
+
+/// Unity's Script Execution Order range.
+pub const SCRIPT_ORDER_RANGE: std::ops::RangeInclusive<i32> = -32000..=32000;
+
+/// A script's order (0 when it isn't listed).
+pub fn script_order_of(list: &[ScriptOrder], script: &str) -> i32 {
+    list.iter().find(|s| s.script == script).map_or(0, |s| s.order)
+}
+
+/// The run order of scripted objects: by the script's order, then by the
+/// script's path, then by when the object was made (its entity index), so
+/// every frame and every Play runs them the same way.
+pub fn script_run_order<T>(objects: &mut [(bevy::prelude::Entity, String, T)], list: &[ScriptOrder]) {
+    objects.sort_by(|a, b| {
+        (script_order_of(list, &a.1), &a.1, a.0.index().index()).cmp(&(script_order_of(list, &b.1), &b.1, b.0.index().index()))
+    });
 }
 
 /// Unity's built-in tags (EditorOnly aside: here that is a component).
@@ -144,11 +174,19 @@ pub struct TimeSettings {
     pub fixed_timestep: f64,
     /// The game's speed while playing (Unity's Time Scale): 0.5 = slow motion.
     pub time_scale: f64,
+    /// The regular frame (Update): frames a second the game aims for while
+    /// playing (Unity's Application.targetFrameRate). 0 = as fast as the
+    /// machine allows, or the display's rate with VSync on.
+    pub target_frame_rate: u32,
+    /// The longest one frame counts as, in seconds (Unity's Maximum Allowed
+    /// Timestep): after a hitch the game moves on at most this much, instead
+    /// of running physics many steps to catch up. Bevy's default is 0.25 s.
+    pub maximum_delta: f64,
 }
 
 impl Default for TimeSettings {
     fn default() -> Self {
-        Self { fixed_timestep: 1.0 / 64.0, time_scale: 1.0 }
+        Self { fixed_timestep: 1.0 / 64.0, time_scale: 1.0, target_frame_rate: 0, maximum_delta: 0.25 }
     }
 }
 
@@ -180,6 +218,8 @@ pub struct GameSettings {
     pub quality: QualitySettings,
     /// Build index → scene path (see [`ProjectConfig::scenes_in_build`]).
     pub scenes_in_build: Vec<String>,
+    /// Script Execution Order (see [`script_run_order`]).
+    pub script_order: Vec<ScriptOrder>,
 }
 
 impl ProjectConfig {
@@ -212,6 +252,7 @@ impl From<&ProjectConfig> for GameSettings {
             input: config.input.clone(),
             quality: config.quality.clone(),
             scenes_in_build: config.scenes_in_build(),
+            script_order: config.script_order.clone(),
         }
     }
 }
@@ -233,6 +274,7 @@ impl Default for ProjectConfig {
             tags: default_tags(),
             quality: QualitySettings::default(),
             build_scenes: Vec::new(),
+            script_order: Vec::new(),
         }
     }
 }
@@ -365,5 +407,26 @@ mod tests {
         assert_eq!(c.scenes_in_build(), ["scenes/menu.scn.ron", "scenes/a.scn.ron", "scenes/b.scn.ron"]);
         c.make_first("scenes/b.scn.ron");
         assert_eq!(c.scenes_in_build(), ["scenes/b.scn.ron", "scenes/menu.scn.ron", "scenes/a.scn.ron"]);
+    }
+
+    #[test]
+    fn scripts_run_by_order_then_path_then_creation() {
+        use bevy::prelude::Entity;
+        let e = |i: u32| Entity::from_raw_u32(i).expect("index");
+        let list = vec![
+            ScriptOrder { script: "late.rhai".into(), order: 100 },
+            ScriptOrder { script: "early.rhai".into(), order: -5 },
+        ];
+        let mut objects = vec![
+            (e(9), "b.rhai".to_string(), ()),
+            (e(1), "late.rhai".to_string(), ()),
+            (e(4), "a.rhai".to_string(), ()),
+            (e(2), "b.rhai".to_string(), ()),
+            (e(7), "early.rhai".to_string(), ()),
+        ];
+        script_run_order(&mut objects, &list);
+        let got: Vec<(u32, &str)> = objects.iter().map(|(e, p, _)| (e.index().index(), p.as_str())).collect();
+        assert_eq!(got, [(7, "early.rhai"), (4, "a.rhai"), (2, "b.rhai"), (9, "b.rhai"), (1, "late.rhai")]);
+        assert_eq!(script_order_of(&list, "a.rhai"), 0);
     }
 }

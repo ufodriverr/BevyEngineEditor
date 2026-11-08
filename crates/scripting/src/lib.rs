@@ -302,6 +302,8 @@ struct Ctx {
     timers: HashMap<u64, Vec<ScriptTimer>>,
     /// `lock_cursor(..)` this frame.
     cursor_lock: Option<bool>,
+    /// `set_fullscreen(..)` this frame.
+    fullscreen_request: Option<bool>,
     /// `global_set` values: kept across `load_scene` / `reload_scene`,
     /// cleared when Play stops.
     globals: Map,
@@ -343,6 +345,8 @@ struct ScreenSnapshot {
     size: Vec2,
     /// The primary game camera (or the game's only one) and where it is.
     camera: Option<(Camera, GlobalTransform)>,
+    /// The window is fullscreen (in the editor: the Game view is maximized).
+    fullscreen: bool,
 }
 
 impl ScreenSnapshot {

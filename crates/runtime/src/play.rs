@@ -64,6 +64,39 @@ pub fn apply_time_settings(
     if virt.relative_speed() != speed {
         virt.set_relative_speed(speed);
     }
+    let max_delta = std::time::Duration::from_secs_f64(settings.time.maximum_delta.clamp(0.01, 10.0));
+    if virt.max_delta() != max_delta {
+        virt.set_max_delta(max_delta);
+    }
+}
+
+/// Project Settings > Time > Target Frame Rate, while playing (Unity's
+/// targetFrameRate): the frame waits out what is left of its share of a
+/// second. Frame pacing is about time itself, so the end of the last frame
+/// is kept (no event says "a frame's worth of time has passed").
+pub fn limit_frame_rate(
+    settings: Option<Res<crate::project::GameSettings>>,
+    state: Option<Res<State<SimulationState>>>,
+    mut last_end: Local<Option<std::time::Instant>>,
+) {
+    let target = settings.map_or(0, |s| s.time.target_frame_rate);
+    let playing = state.is_none_or(|s| *s.get() == SimulationState::Playing);
+    if target > 0
+        && playing
+        && let Some(prev) = *last_end
+    {
+        let frame = std::time::Duration::from_secs_f64(1.0 / f64::from(target));
+        let until = prev + frame;
+        // Sleep most of it (Windows sleeps in ~1 ms steps), spin the rest.
+        let now = std::time::Instant::now();
+        if until > now + std::time::Duration::from_millis(2) {
+            std::thread::sleep(until - now - std::time::Duration::from_millis(1));
+        }
+        while std::time::Instant::now() < until {
+            std::hint::spin_loop();
+        }
+    }
+    *last_end = Some(std::time::Instant::now());
 }
 
 pub fn pause_virtual_time_on_pause(mut time: ResMut<Time<Virtual>>) {

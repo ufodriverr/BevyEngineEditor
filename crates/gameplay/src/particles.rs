@@ -153,7 +153,23 @@ pub struct ParticleRenderMesh {
 #[derive(Resource)]
 struct ParticleTexture(Handle<Image>);
 
+/// How far around an emitter the Scene view's Ctrl+click finds it (metres,
+/// times its scale): an emitter has no mesh to click.
+const EMITTER_PICK_RADIUS: f32 = 0.5;
+
+/// The Scene view's Ctrl+click: the nearest emitter the ray passes.
+fn pick_emitters(world: &mut World, ray: Ray3d) -> Option<(Entity, f32)> {
+    let mut q = world.query_filtered::<(Entity, &GlobalTransform), (With<ParticleEmitter>, Without<EditorOnly>)>();
+    q.iter(world)
+        .filter_map(|(e, gt)| {
+            let radius = EMITTER_PICK_RADIUS * gt.scale().abs().max_element();
+            editor_runtime::scene_pick::ray_sphere(ray, gt.translation(), radius).map(|t| (e, t))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 pub(crate) fn build(app: &mut App) {
+    editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "particle emitters", pick_emitters);
     app.add_observer(despawn_particle_mesh)
         .add_systems(Startup, create_particle_texture)
         .add_systems(

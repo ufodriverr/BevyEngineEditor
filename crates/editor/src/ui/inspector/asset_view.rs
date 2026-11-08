@@ -100,7 +100,7 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
         } else if crate::presets::is_preset_file(&name) {
             ui.label(egui::RichText::new("Preset").strong())
                 .on_hover_text("A component's values (Unity's Preset). Applying copies them; nothing links back to the file.");
-            ui.weak("Apply it to the selected objects that have its component, from a component's menu ▸ Presets, or drop the file on an object.");
+            ui.weak("Apply it to the selected objects that have its component, from a component's menu › Presets, or drop the file on an object.");
             if ui.button("Apply to selection").clicked() {
                 let r = rel.to_string();
                 s.queue(move |w| {

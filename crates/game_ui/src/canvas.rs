@@ -94,16 +94,21 @@ fn find_camera(wanted: &str, cams: &Query<(Entity, &GameCamera, Option<&Name>), 
 }
 
 /// The canvas's node fills its camera's view; without a game camera it is
-/// hidden (Bevy would otherwise draw it over the editor's own camera).
-/// Runs when a canvas changes or a game camera comes, goes or is renamed.
+/// hidden (Bevy would otherwise draw it over the editor's own camera). The
+/// Scene view's UI camera ([`editor_runtime::game_code::UiPreviewCamera`]),
+/// while on, takes every canvas. Runs when a canvas changes, a game camera
+/// comes, goes or is renamed, or the Scene view's UI camera turns on or off.
 pub(crate) fn sync_canvases(
     mut commands: Commands,
     mut canvases: Query<(Entity, Ref<UiCanvas>, &mut Node, Option<&UiTargetCamera>)>,
     cams: Query<(Entity, &GameCamera, Option<&Name>), With<Camera>>,
     camera_changes: Query<(), (With<GameCamera>, Or<(Added<Camera>, Changed<Name>, Changed<GameCamera>)>)>,
     mut cameras_gone: RemovedComponents<Camera>,
+    preview: Option<Res<editor_runtime::game_code::UiPreviewCamera>>,
 ) {
-    let cameras_changed = !camera_changes.is_empty() | (cameras_gone.read().count() > 0);
+    let preview_changed = preview.as_ref().is_some_and(|p| p.is_changed());
+    let preview = preview.and_then(|p| p.0);
+    let cameras_changed = !camera_changes.is_empty() | (cameras_gone.read().count() > 0) | preview_changed;
     if cameras_changed && !canvases.is_empty() {
         warn_order_ties(&cams);
     }
@@ -111,7 +116,7 @@ pub(crate) fn sync_canvases(
         if !(canvas.is_changed() || cameras_changed) {
             continue;
         }
-        let camera = find_camera(&canvas.camera, &cams);
+        let camera = preview.or_else(|| find_camera(&canvas.camera, &cams));
         let want = Node {
             position_type: PositionType::Absolute,
             left: Val::Px(0.0),

@@ -551,7 +551,7 @@ fn component_card(
             {
                 *remove = Some(t);
             }
-            let menu = ui.small_button("⚙").on_hover_text("Copy, paste, reset…");
+            let menu = ui.small_button("☰").on_hover_text("Component menu: copy, paste, reset, presets…");
             egui::Popup::menu(&menu).show(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
         });
     });
@@ -572,6 +572,10 @@ fn component_card(
         if row.live {
             live_state_ui(world, e, t, ui);
             return;
+        }
+        // Unity's Edit Collider: Scene view dots for the component's shape.
+        if let Some(editor) = world.get_resource::<editor_runtime::shape_edit::ShapeEditors>().and_then(|r| r.get(t)) {
+            super::shape_handles::inspector_button(ui, world, s, e, t, editor);
         }
         let before = (!others.is_empty()).then(|| crate::multi_edit::clone_component(world, e, t)).flatten();
         let changed = named_fields_ui(world, e, t, ui) | component_ui(world, e, t, ui);

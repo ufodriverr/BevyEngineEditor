@@ -56,16 +56,21 @@ pub fn type_link(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
 }
 
 /// "📄" (fn definition) and "⚙" (the `add_systems` line registering it) buttons for a system name.
-pub fn system_links(ui: &mut egui::Ui, world: &mut World, system_name: &str) {
-    let Some(index) = current_index(world) else { return };
+/// 📄 opens a system's function and ⚙ the add_systems line that adds it,
+/// when the code index has them. Returns whether there was any link.
+pub fn system_links(ui: &mut egui::Ui, world: &mut World, system_name: &str) -> bool {
+    let Some(index) = current_index(world) else { return false };
     let mut target = None;
-    if let Some(f) = index.find_fn(system_name)
-        && link_button(ui, "📄", &index, f, "System fn — click to open in the Code tab")
-    {
-        target = Some((index.file(f).path.clone(), f.line as usize));
+    let mut any = false;
+    if let Some(f) = index.find_fn(system_name) {
+        any = true;
+        if link_button(ui, "📄", &index, f, "The system's code: click to open it in the Code tab") {
+            target = Some((index.file(f).path.clone(), f.line as usize));
+        }
     }
     for r in index.find_system_registrations(system_name).into_iter().take(3) {
-        let what = format!("Registered in {} — click to open the add_systems line", r.container);
+        any = true;
+        let what = format!("Where it is added (add_systems in {}): click to open that line", r.container);
         if link_button(ui, "⚙", &index, r, &what) {
             target = Some((index.file(r).path.clone(), r.line as usize));
         }
@@ -73,4 +78,5 @@ pub fn system_links(ui: &mut egui::Ui, world: &mut World, system_name: &str) {
     if let Some((p, l)) = target {
         request_open(world, p, l);
     }
+    any
 }
