@@ -52,6 +52,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::Resources,
                 EditorTab::Profiler,
                 EditorTab::PhysicsDebugger,
+                EditorTab::InputDebugger,
                 EditorTab::Code,
                 EditorTab::CodeMap,
             ] {

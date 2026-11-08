@@ -88,9 +88,15 @@ add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
 - Project Settings ▸ Input: the actions as a list (name, kind, bindings),
   add / remove / reorder; a binding is a picker of key / mouse / gamepad
   controls, with "Listen" to take the next key or button pressed.
-- While playing, each action shows its live value (an input debugger).
+- While playing, each action shows its live value.
+- **Window ▸ Input Debugger** (Unity's Input Debugger; opens next to the
+  Inspector): whether the game has the input, the keys held, the mouse's
+  buttons, position, movement and wheel, each connected gamepad (name,
+  vendor / product id, sticks, D-pad, triggers, buttons), and every action's
+  value with its bindings (the player's rebound ones marked). Read as the
+  panel draws (`editor::input_debug`); nothing is collected while closed.
 - `editor.input_actions` (list with live values, the player's overrides,
-  the rebind waiting for a press), `editor.player_prefs` and the settings API
+  the rebind waiting for a press, the devices as the Input Debugger shows them), `editor.player_prefs` and the settings API
   (`editor.set_project_settings {input: ...}`) for an LLM.
 
 ## Phases

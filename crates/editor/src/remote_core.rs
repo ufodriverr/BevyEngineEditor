@@ -420,6 +420,7 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "resources" => EditorTab::Resources,
         "profiler" => EditorTab::Profiler,
         "physics_debugger" => EditorTab::PhysicsDebugger,
+        "input_debugger" => EditorTab::InputDebugger,
         "code" => EditorTab::Code,
         "code_map" => EditorTab::CodeMap,
         "project_settings" => EditorTab::ProjectSettings,
