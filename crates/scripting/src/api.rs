@@ -238,7 +238,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("rotate_z", "Rotate around the local Z axis (roll) by degrees."),
     ("look_at", "Turn to face a point in world space."),
     ("distance_to", "World distance to another entity."),
-    ("parent", "The parent entity, or () at the top of the hierarchy."),
+    ("parent", "The parent entity, or () at the top of the hierarchy; set it to move the object under another (it keeps its local position, like Unity's SetParent(parent, false)) or to () to put it at the top. A UI prefab goes under a canvas: let m = instantiate(\"prefabs/Menu.scn.ron\"); m.parent = find(\"Canvas\")."),
     ("children", "The entity's direct children as an array of entities."),
     ("child", "The entity below this one with that name (nearest first), or a path of child names like \"Arm/Hand\"; () when there is none (Unity's transform.Find)."),
     ("get", "A component as a map, or () when missing, e.g. this.get(\"PointLight\").intensity."),
@@ -632,6 +632,41 @@ impl ScriptHost {
                     .filter(|p| g.entities.contains_key(p))
                     .map_or(Dynamic::UNIT, |id| Dynamic::from(ScriptEntity { id })))
             });
+            // Set: the snapshot changes at once (parent / children read it this
+            // frame); the world after the scripts ran, after this frame's spawns.
+            fn reparent(g: &mut Ctx, child: u64, parent: Option<u64>) -> Result<(), Box<EvalAltResult>> {
+                if !g.entities.contains_key(&child) {
+                    return Err(err(format!("entity {child} no longer exists")));
+                }
+                if let Some(p) = parent {
+                    let mut cur = Some(p);
+                    while let Some(a) = cur {
+                        if a == child {
+                            return Err(err("an object can't be put under itself or one of its children"));
+                        }
+                        cur = g.entities.get(&a).and_then(|d| d.parent);
+                    }
+                    if !g.entities.contains_key(&p) {
+                        return Err(err(format!("parent entity {p} no longer exists")));
+                    }
+                }
+                let old = g.entities.get(&child).and_then(|d| d.parent);
+                if let Some(o) = old.and_then(|o| g.entities.get_mut(&o)) {
+                    o.children.retain(|c| *c != child);
+                }
+                if let Some(n) = parent.and_then(|p| g.entities.get_mut(&p)) {
+                    n.children.push(child);
+                }
+                if let Some(d) = g.entities.get_mut(&child) {
+                    d.parent = parent;
+                }
+                g.reparents.push((child, parent));
+                Ok(())
+            }
+            let c2 = c.clone();
+            engine.register_set("parent", move |e: &mut ScriptEntity, p: ScriptEntity| reparent(&mut lock(&c2), e.id, Some(p.id)));
+            let c2 = c.clone();
+            engine.register_set("parent", move |e: &mut ScriptEntity, _: ()| reparent(&mut lock(&c2), e.id, None));
             let c2 = c.clone();
             engine.register_get("children", move |e: &mut ScriptEntity| -> Result<rhai::Array, Box<EvalAltResult>> {
                 let g = lock(&c2);
@@ -797,10 +832,15 @@ impl ScriptHost {
                 let mut g = lock(&c2);
                 let id = g.next_pending;
                 g.next_pending += 1;
+                // A prefab instance is named after its file, as in the editor.
+                let name = match kind.strip_suffix(".scn.ron") {
+                    Some(stem) => stem.rsplit('/').next().unwrap_or(stem).to_string(),
+                    None => kind.to_string(),
+                };
                 g.entities.insert(
                     id,
                     EntityData {
-                        name: kind.to_string(),
+                        name,
                         transform: Transform::from_translation(pos),
                         color: None,
                         visible: true,

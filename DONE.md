@@ -678,6 +678,13 @@ tests (`cargo test --workspace`) and the API smoke test
     actions' values and bindings (rebound marked); the same devices in
     editor.input_actions. Checked live: Shift+W held showed KeyW and
     ShiftLeft, Move (0, 1) and Sprint pressed.
+  - UI prefabs: a prefab instance holding UI is a Bevy GhostNode (the
+    ghost_nodes feature, game_ui), so Create Prefab on a UI panel or a
+    whole Canvas keeps the layout (it collapsed to 0×0 before) and a
+    script's copy lays out under the canvas. Scripts set `parent` (Unity's
+    SetParent; loops refused); a script's prefab instance is named after
+    its file, as in the editor. Checked live: the Menu kept 219,44
+    449×633 as an instance, in Play and spawned by a script.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

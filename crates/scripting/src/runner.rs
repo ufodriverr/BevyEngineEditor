@@ -190,6 +190,7 @@ pub fn run_scripts(world: &mut World) {
             let mut ctx = lock(&host.ctx);
             ctx.destroy.clear();
             ctx.spawns.clear();
+            ctx.reparents.clear();
             ctx.next_pending = PENDING_BASE;
             ctx.time = now;
             ctx.dt = dt;
@@ -420,6 +421,27 @@ pub fn run_scripts(world: &mut World) {
                 ec.insert(editor_runtime::Prefab { path: req.kind.clone() });
             }
             spawned.insert(req.pending_id, ec.id());
+        }
+        // `e.parent = ..`: after the spawns, so a new instance can go under a
+        // canvas (or another new object) in the frame it was made.
+        let resolve = |id: u64| spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id));
+        for (child, parent) in std::mem::take(&mut ctx.reparents) {
+            let Some(child) = resolve(child).filter(|e| world.get_entity(*e).is_ok()) else { continue };
+            match parent.map(resolve) {
+                None => {
+                    world.entity_mut(child).remove::<ChildOf>();
+                }
+                Some(Some(p)) if world.get_entity(p).is_ok() => {
+                    // (The script checked for loops in its snapshot; the world can differ.)
+                    let mut ancestors = std::iter::successors(Some(p), |a| world.get::<ChildOf>(*a).map(|c| c.parent()));
+                    if ancestors.any(|a| a == child) {
+                        warn!(target: "script", "parent: {child} can't go under its own descendant {p}");
+                    } else {
+                        world.entity_mut(child).insert(ChildOf(p));
+                    }
+                }
+                Some(_) => {}
+            }
         }
         // Only what a script changed (most of the snapshot is untouched).
         // (The snapshot is kept for the next frame, so the flags are reset.)
