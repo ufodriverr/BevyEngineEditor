@@ -146,7 +146,8 @@ While playing each collider gets avian `CollisionLayers` (its layer's bit;
 the bits of the layers it collides with), again for all of them when the
 settings change. Scripts' `raycast` skips the Ignore Raycast layer, as
 Unity's does; `raycast_layers(origin, dir, max, ["Enemy", "Default"])` hits
-only the layers named. Renaming a layer in the settings updates the matrix,
+only the layers named (the overlap queries likewise). A character
+controller moves only against the layers its layer collides with. Renaming a layer in the settings updates the matrix,
 not the colliders that named the old name (they fall back to the first
 layer until set again).
 
@@ -213,6 +214,9 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `this.apply_force(v)`, `this.apply_torque(v)` | Continuous push for this frame (call every frame) |
 | `raycast(origin, dir, max)`, `raycast(origin, dir, max, ignore)` | Map `#{hit, point, normal, distance, entity}` (`entity` is `()` when nothing was hit); skips the Ignore Raycast layer |
 | `raycast_layers(origin, dir, max, ["Enemy"])`, `raycast_layers(origin, dir, max, layers, ignore)` | The same, hitting only colliders on those layers (an unknown name is an error listing the layers) |
+| `overlap_sphere(center, radius)`, `overlap_box(center, half_extents)` | The colliders inside (an array of objects; Unity's `Physics.OverlapSphere` / `OverlapBox`, the box axis-aligned); all layers but Ignore Raycast, triggers included |
+| `check_sphere(center, radius)` | Whether anything is inside (Unity's `Physics.CheckSphere`) |
+| `overlap_sphere_layers(c, r, ["Enemy"])`, `overlap_box_layers(..)`, `check_sphere_layers(..)` | The same on those layers only |
 | `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
 | `fn on_collision(other)` | Called when this entity's collider starts touching another |
 | `fn on_trigger(other)` | Same, when one of the two is a sensor |

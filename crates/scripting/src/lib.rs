@@ -400,9 +400,10 @@ pub struct ScriptHost {
     /// change ticks went by unseen). Otherwise only what changed, and what
     /// lost a part ([`SnapshotRemovals`]), is refreshed.
     snapshot_stale: bool,
-    /// Scripts that call `raycast` (they need a collider snapshot each frame).
+    /// Scripts that call `raycast` or an overlap query (they need a collider
+    /// snapshot each frame).
     #[cfg(feature = "physics")]
-    raycast_paths: std::collections::HashSet<String>,
+    collider_query_paths: std::collections::HashSet<String>,
 }
 
 fn normalize_key(name: &str) -> String {
@@ -503,7 +504,7 @@ impl ScriptHost {
             entity_errors: HashMap::new(),
             state_refreshed: f64::NEG_INFINITY,
             #[cfg(feature = "physics")]
-            raycast_paths: Default::default(),
+            collider_query_paths: Default::default(),
         }
     }
 
@@ -550,10 +551,10 @@ impl ScriptHost {
             warn!(target: "script", "{path}:{}:{}: {}", l.line, l.column, l.message);
         }
         #[cfg(feature = "physics")]
-        if source.contains("raycast") {
-            self.raycast_paths.insert(path.to_string());
+        if ["raycast", "overlap_", "check_sphere"].iter().any(|f| source.contains(f)) {
+            self.collider_query_paths.insert(path.to_string());
         } else {
-            self.raycast_paths.remove(path);
+            self.collider_query_paths.remove(path);
         }
         self.errors_logged.remove(path);
         Ok(ast)
