@@ -568,8 +568,17 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     {
         gizmo_focused = super::shape_handles::scene_handles(ui, world, s, rect, camera, cam_t, pointer_in);
     }
+    // A Scene-view tool (terrain / scatter brush, spline or mesh editing) owns the mouse.
+    let tool_on = s.scene_tool != super::scene_tools::SceneTool::None;
+    if tool_on
+        && let Some((camera, cam_t)) = cam.as_ref()
+        && camera.is_active
+    {
+        gizmo_focused |= super::scene_tools::scene_input(ui, world, s, rect, camera, cam_t, pointer_in);
+    }
     if state.tool != GizmoTool::Select
         && !editing_shape
+        && !tool_on
         && !selection.is_empty()
         && let Some((camera, cam_t)) = cam
         && camera.is_active
