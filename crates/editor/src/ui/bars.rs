@@ -39,6 +39,10 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
         if standalone {
             ui.menu_button("GameObject", |ui| {
                 create_menu(ui, s, None);
+                ui.separator();
+                for cmd in [Cmd::AlignWithView, Cmd::MoveToView] {
+                    menu_item(ui, world, s, cmd);
+                }
             });
         }
         ui.menu_button("Window", |ui| {

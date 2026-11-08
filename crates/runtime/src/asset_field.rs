@@ -46,6 +46,11 @@ pub enum AssetField {
     /// The name of a function in the script of the object a sibling field
     /// names (an event row's `target`; see [`InspectorLayout::EventAction`]).
     ScriptFunction,
+    /// An animation clip of a model, Unity's AnimationClip field: a
+    /// reference `"<model path>#<clip name>"` (`retarget::clip_ref`), or a
+    /// plain clip name of the object's own model (older files). The editor
+    /// lists every clip in the project, the object's own model's first.
+    AnimationClip,
 }
 
 /// How the editor's Inspector lays out a struct (a type-level attribute:
@@ -136,6 +141,7 @@ impl AssetField {
             AssetField::PhysicsMaterial => "Physics Material",
             AssetField::AnimatorController => "Animator Controller",
             AssetField::ScriptFunction => "Function",
+            AssetField::AnimationClip => "Animation Clip",
         }
     }
 
@@ -155,6 +161,7 @@ impl AssetField {
             AssetField::PhysicsMaterial => "◎",
             AssetField::AnimatorController => "▶",
             AssetField::ScriptFunction => "ƒ",
+            AssetField::AnimationClip => "▶",
         }
     }
 
@@ -174,6 +181,8 @@ impl AssetField {
             AssetField::Font => kind == FileKind::Font,
             AssetField::PhysicsMaterial => kind == FileKind::PhysicsMaterial,
             AssetField::AnimatorController => kind == FileKind::AnimatorController,
+            // A model dropped on a clip field gives its first clip.
+            AssetField::AnimationClip => kind == FileKind::Model,
             AssetField::Object | AssetField::Layer | AssetField::ScriptFunction => false,
         }
     }

@@ -6,15 +6,26 @@
 //! crate reloads on the asset's change event, as for a file edited outside).
 //! The Animator window (`ui/animator_window.rs`) edits through the same
 //! [`edit`] / [`edit_as`].
+//!
+//! Clips are picked like Unity's object fields (`ui/clip_field.rs`): every
+//! model's clips in the project ([`ModelClips`], read from the files), the
+//! ones of the models the clip plays on first ([`order_clip_groups`]). A
+//! picked clip is stored as a reference `"<model path>#<clip name>"`, also
+//! one of the object's own model, so a controller works on any model; a
+//! plain name of an older file still means the object's own clip
+//! ([`check_clip`] warns when the model has no such clip and suggests the
+//! reference to the one model that has it).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use editor_runtime::animator::{
     ANIMATOR_EXTENSION, AnimatorCommand, AnimatorController, AnimatorControllerAsset, AnimatorRequest, AnimatorValue, is_animator_file,
 };
+use editor_runtime::retarget::{self, ClipRef};
+use serde_json::{Value, json};
 
 use crate::ops;
 use crate::state::set_status;
@@ -53,15 +64,13 @@ pub fn new_controller_file(world: &mut World, dir: &Path, name: &str) -> Option<
 }
 
 /// Drafts of the controllers being edited in the Inspector, and handles that
-/// keep the inspected files (and their users' models, for the clip lists)
-/// loaded.
+/// keep the inspected files loaded.
 #[derive(Resource, Default)]
 pub struct AnimatorEdits {
     handles: HashMap<String, Handle<AnimatorControllerAsset>>,
     /// rel path -> the edited controller and the file's text before the edit
     /// (the undo step restores it exactly).
     drafts: HashMap<String, Draft>,
-    models: HashMap<String, Handle<Gltf>>,
 }
 
 struct Draft {
@@ -218,32 +227,6 @@ pub fn user_models(world: &World, rel: &str) -> Vec<String> {
     out
 }
 
-/// The clip names of the models the controller's users play (their
-/// `GltfModel`s), for the Inspector's clip lists; empty when no object uses
-/// it yet (or its models are still loading).
-pub fn model_clips(world: &mut World, rel: &str) -> Vec<String> {
-    let models = user_models(world, rel);
-    let mut out: Vec<String> = Vec::new();
-    for path in models {
-        let h = match world.get_resource::<AnimatorEdits>().and_then(|m| m.models.get(&path)) {
-            Some(h) => h.clone(),
-            None => {
-                let h: Handle<Gltf> = world.resource::<AssetServer>().load(path.clone());
-                world.get_resource_or_insert_with(AnimatorEdits::default).models.insert(path.clone(), h.clone());
-                h
-            }
-        };
-        let Some(gltf) = world.resource::<Assets<Gltf>>().get(&h) else { continue };
-        for clip in &gltf.animations {
-            let name = gltf.named_animations.iter().find(|(_, c)| *c == clip).map(|(n, _)| n.to_string()).unwrap_or_default();
-            if !name.is_empty() && !out.contains(&name) {
-                out.push(name);
-            }
-        }
-    }
-    out
-}
-
 /// Give `target` an Animator using the controller `rel` (added when it has
 /// none; the component comes from the type registry, so the editor does not
 /// depend on the gameplay crate).
@@ -285,24 +268,66 @@ pub fn assign_controller(world: &mut World, target: Entity, rel: &str) {
     }
 }
 
-/// What a state's Motion (clip) picker offers.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ClipChoices {
-    /// The clips of the models that use the controller (stored by name).
-    pub own: Vec<String>,
-    /// Every other model file under assets/ with its clips (stored as
-    /// `"<model path>#<clip>"`, played on the user's model by retargeting).
-    pub others: Vec<OtherModel>,
-}
-
+/// One model file and its clips (a model, or a clips-only file such as
+/// `run.anim.glb`), for the clip fields and their picker.
 #[derive(Clone, Debug, PartialEq)]
-pub struct OtherModel {
-    /// The model file, relative to assets/ (an `.fbx` as itself).
+pub struct ModelClips {
+    /// The model file as the user sees it, relative to assets/ (an `.fbx` as itself).
     pub path: String,
     /// An FBX's imported GLB (what objects using it load).
     pub glb: Option<String>,
-    /// Its clip names; None when it can't be read (an FBX not imported yet).
+    /// Its clip names in file order; None when it can't be read (an FBX not imported yet).
     pub clips: Option<Vec<String>>,
+}
+
+impl ModelClips {
+    /// Whether it is the model `file` names: its path, or the GLB an object
+    /// showing it loads (an FBX's generated one).
+    pub fn is_file(&self, file: &str) -> bool {
+        let file = normalize(file);
+        let file = file.trim_start_matches("./");
+        self.path == file || self.glb.as_deref() == Some(file)
+    }
+
+    /// "creature_wolf.fbx".
+    pub fn file_name(&self) -> &str {
+        file_name(&self.path)
+    }
+
+    /// The clip a field's `name` means, found as the runtime finds it
+    /// (exact, any case, the part after an FBX take's `|`, its number): its
+    /// full name.
+    pub fn find(&self, name: &str) -> Option<&str> {
+        let clips = self.clips.as_ref()?;
+        let names: Vec<&str> = clips.iter().map(String::as_str).collect();
+        retarget::find_clip(&names, name).map(|i| clips[i].as_str())
+    }
+}
+
+/// A model's clips in the clip picker: `own` when the clip plays on that
+/// model (the inspected object's model, the models of the objects using the
+/// controller), which are listed first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipGroup {
+    pub model: ModelClips,
+    pub own: bool,
+}
+
+/// What a clip field knows about where it is: the models the clip plays on
+/// and every model's clips in the project.
+#[derive(Clone, Debug, Default)]
+pub struct ClipContext {
+    pub own: Vec<ModelClips>,
+    pub all: Arc<Vec<ModelClips>>,
+    /// What `own` is, for the picker's headers ("this object's model").
+    pub own_note: &'static str,
+}
+
+/// A clip field's warning, and the reference that fixes it when there is one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipCheck {
+    pub warning: String,
+    pub fix: Option<String>,
 }
 
 /// Every model file under assets/ with its clips, read when first asked
@@ -310,7 +335,7 @@ pub struct OtherModel {
 #[derive(Resource, Default)]
 pub struct ModelClipCache {
     /// (assets folder, its models).
-    models: Option<(PathBuf, Vec<OtherModel>)>,
+    models: Option<(PathBuf, Arc<Vec<ModelClips>>)>,
 }
 
 /// Files under the project changed (`file_watch.rs`): model clips are read
@@ -358,7 +383,7 @@ fn read_model_clips(assets: &Path, rel: &str) -> Option<Vec<String>> {
 }
 
 /// Every model file under assets/ (not the generated ones) with its clips.
-fn all_models(world: &mut World) -> Vec<OtherModel> {
+pub fn all_models(world: &mut World) -> Arc<Vec<ModelClips>> {
     let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
     if let Some((cached_root, models)) = world.get_resource::<ModelClipCache>().and_then(|c| c.models.as_ref())
         && Some(cached_root) == root.as_ref()
@@ -366,58 +391,208 @@ fn all_models(world: &mut World) -> Vec<OtherModel> {
         return models.clone();
     }
     let (root, files) = crate::quick_search::asset_files(world);
-    let Some(root) = root else { return Vec::new() };
+    let Some(root) = root else { return Arc::default() };
     let generated = format!("{}/", crate::model_import::GENERATED_DIR);
-    let models: Vec<OtherModel> = files
-        .iter()
-        .filter(|f| crate::model_import::is_model_file(f) && !f.starts_with(&generated))
-        .map(|file| OtherModel {
-            path: file.clone(),
-            glb: if crate::model_import::is_fbx(file) { crate::model_import::generated_for(&root, file) } else { None },
-            clips: read_model_clips(&root, file),
-        })
-        .collect();
+    let models: Arc<Vec<ModelClips>> = Arc::new(
+        files
+            .iter()
+            .filter(|f| crate::model_import::is_model_file(f) && !f.starts_with(&generated))
+            .map(|file| ModelClips {
+                path: file.clone(),
+                glb: if crate::model_import::is_fbx(file) { crate::model_import::generated_for(&root, file) } else { None },
+                clips: read_model_clips(&root, file),
+            })
+            .collect(),
+    );
     world.get_resource_or_insert_with(ModelClipCache::default).models = Some((root, models.clone()));
     models
 }
 
-/// The Motion picker's lists for the controller `rel`: its users' clips and
-/// every other model file's.
-pub fn clip_choices(world: &mut World, rel: &str) -> ClipChoices {
-    let own = model_clips(world, rel);
-    let used = user_models(world, rel);
-    // The users' own models are listed above (an FBX is used through its GLB).
-    let others = all_models(world)
-        .into_iter()
-        .filter(|m| !used.contains(&m.path) && !m.glb.as_ref().is_some_and(|g| used.contains(g)))
-        .collect();
-    ClipChoices { own, others }
+/// The models `files` name (objects' `GltfModel` paths: a GLB, or an FBX's
+/// generated GLB), found in `all`; one that isn't there is `read`.
+pub fn resolve_own(files: &[String], all: &[ModelClips], read: impl Fn(&str) -> ModelClips) -> Vec<ModelClips> {
+    let mut out: Vec<ModelClips> = Vec::new();
+    for f in files {
+        let m = all.iter().find(|m| m.is_file(f)).cloned().unwrap_or_else(|| read(f));
+        if !out.iter().any(|o| o.path == m.path) {
+            out.push(m);
+        }
+    }
+    out
 }
 
-/// A state's clip written as `"<model path>#<clip>"` (another model's
-/// clip, retargeted), split into (model path, clip); None for a plain clip
-/// name of the object's own model.
+/// The clip picker's list: the models the clip plays on first (in their
+/// order), then every other model by path.
+pub fn order_clip_groups(own: &[ModelClips], all: &[ModelClips]) -> Vec<ClipGroup> {
+    let mut out: Vec<ClipGroup> = Vec::new();
+    for m in own {
+        if !out.iter().any(|g| g.model.path == m.path) {
+            out.push(ClipGroup { model: m.clone(), own: true });
+        }
+    }
+    let mut rest: Vec<&ModelClips> = all.iter().filter(|m| !out.iter().any(|g| g.model.path == m.path)).collect();
+    rest.sort_by_key(|m| m.path.to_lowercase());
+    out.extend(rest.into_iter().map(|m| ClipGroup { model: m.clone(), own: false }));
+    out
+}
+
+/// The clip field context for clips that play on the model files `own_files`.
+pub fn clip_context(world: &mut World, own_files: &[String], own_note: &'static str) -> ClipContext {
+    let all = all_models(world);
+    let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
+    let own = resolve_own(own_files, &all, |file| {
+        let path = retarget::model_source(root.as_deref(), file);
+        ModelClips {
+            glb: (path != normalize(file)).then(|| normalize(file)),
+            clips: root.as_deref().and_then(|r| read_model_clips(r, file)),
+            path,
+        }
+    });
+    ClipContext { own, all, own_note }
+}
+
+/// The clip field context of the controller `rel`: its users' models first.
+pub fn controller_clip_context(world: &mut World, rel: &str) -> ClipContext {
+    let own = user_models(world, rel);
+    clip_context(world, &own, "used with this controller")
+}
+
+/// The clip field context of an object: its own model (`GltfModel`) first.
+pub fn entity_clip_context(world: &mut World, e: Entity) -> ClipContext {
+    let own: Vec<String> =
+        world.get::<editor_runtime::GltfModel>(e).map(|m| normalize(&m.path)).filter(|p| !p.is_empty()).into_iter().collect();
+    clip_context(world, &own, "this object's model")
+}
+
+/// A state's clip written as `"<model path>#<clip>"`, split into (model
+/// path, clip); None for a plain clip name of the object's own model.
 pub fn split_clip_ref(clip: &str) -> Option<(&str, &str)> {
     clip.match_indices('#').map(|(i, _)| (&clip[..i], &clip[i + 1..])).find(|(model, _)| crate::model_import::is_model_file(model))
 }
 
-/// `"<model path>#<clip>"` for a clip of another model.
+/// `"<model path>#<clip>"`: how a picked clip is stored (also one of the
+/// object's own model).
 pub fn clip_ref(model: &str, clip: &str) -> String {
-    format!("{}#{clip}", normalize(model))
+    retarget::clip_ref(model, clip)
 }
 
-/// How a state's clip reads in the UI: its name, and for another model's
-/// clip `"run (creature_wolf_corrupted.fbx)"` (without the `Armature|` part
-/// FBX takes have).
+/// "creature_wolf.fbx" for "models/creature_wolf.fbx".
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// A clip's name without the `Armature|` part FBX takes have ("idle" for
+/// "WolfCorrupted_Rig|idle").
+pub fn short_clip_name(name: &str) -> &str {
+    name.rsplit('|').next().filter(|s| !s.is_empty()).unwrap_or(name)
+}
+
+/// How a state's clip reads in the graph: its name, and for a reference
+/// `"run (creature_wolf_corrupted.fbx)"`.
 pub fn clip_label(clip: &str) -> String {
     match split_clip_ref(clip) {
-        Some((model, name)) => {
-            let file = model.rsplit('/').next().unwrap_or(model);
-            let short = name.rsplit('|').next().filter(|s| !s.is_empty()).unwrap_or(name);
-            format!("{short} ({file})")
-        }
+        Some((model, name)) => format!("{} ({})", short_clip_name(name), file_name(model)),
         None => clip.to_string(),
     }
+}
+
+/// A clip field's text, like Unity's object fields: the clip's name and
+/// its model, "idle  (creature_wolf_corrupted.fbx)". A plain name is a clip
+/// of the first of `own`.
+pub fn clip_text(value: &str, own: &[ModelClips]) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        return "None (Animation Clip)".to_string();
+    }
+    match retarget::parse_clip_ref(value) {
+        ClipRef::Other { model, clip } => format!("{}  ({})", short_clip_name(clip), file_name(model)),
+        ClipRef::Own(name) => match own.first() {
+            Some(m) => format!("{}  ({})", short_clip_name(m.find(name).unwrap_or(name)), m.file_name()),
+            None => format!("{}  (the object's model)", short_clip_name(name)),
+        },
+    }
+}
+
+/// The model a clip field's value comes from: a reference's model, else the
+/// first of `own` (for "show in Assets").
+pub fn clip_model<'a>(value: &'a str, own: &'a [ModelClips]) -> Option<&'a str> {
+    match retarget::parse_clip_ref(value) {
+        ClipRef::Other { model, .. } => Some(model),
+        ClipRef::Own(_) => own.first().map(|m| m.path.as_str()),
+    }
+}
+
+/// The reference a plain clip name should be: the one model in `all` that
+/// has a clip of that name (an exact name first, else as the runtime finds
+/// it); None when no model or several have it, and for a number.
+pub fn suggest_reference(name: &str, all: &[ModelClips]) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || name.parse::<usize>().is_ok() {
+        return None;
+    }
+    let found = |exact: bool| {
+        all.iter()
+            .filter_map(|m| {
+                let hit = if exact { m.clips.as_ref()?.iter().find(|c| c.eq_ignore_ascii_case(name)).map(String::as_str) } else { m.find(name) };
+                hit.map(|c| (m, c))
+            })
+            .collect::<Vec<(&ModelClips, &str)>>()
+    };
+    let exact = found(true);
+    let hits = if exact.is_empty() { found(false) } else { exact };
+    match hits.as_slice() {
+        [(m, clip)] => Some(clip_ref(&m.path, clip)),
+        _ => None,
+    }
+}
+
+/// What is wrong with a clip field's value, if anything: a reference to a
+/// model or clip that isn't there, or a plain name one of the models it
+/// plays on (`own`) doesn't have (with the reference that fixes it, see
+/// [`suggest_reference`]).
+pub fn check_clip(value: &str, own: &[ModelClips], all: &[ModelClips]) -> Option<ClipCheck> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    match retarget::parse_clip_ref(value) {
+        ClipRef::Other { model, clip } => {
+            let Some(m) = all.iter().chain(own).find(|m| m.is_file(model)) else {
+                return Some(ClipCheck { warning: format!("Missing model {model}"), fix: None });
+            };
+            match &m.clips {
+                None => Some(ClipCheck { warning: format!("{} is not imported yet", m.file_name()), fix: None }),
+                Some(_) if m.find(clip).is_none() => Some(ClipCheck { warning: format!("{} has no clip '{clip}'", m.file_name()), fix: None }),
+                Some(_) => None,
+            }
+        }
+        ClipRef::Own(name) => {
+            let missing: Vec<&str> = own.iter().filter(|m| m.clips.is_some() && m.find(name).is_none()).map(|m| m.file_name()).collect();
+            if missing.is_empty() {
+                return None;
+            }
+            Some(ClipCheck { warning: format!("not a clip of {}", missing.join(", ")), fix: suggest_reference(name, all) })
+        }
+    }
+}
+
+/// The reference to a model file's first clip (a model dropped on a clip
+/// field); None when it has none (or isn't a model).
+pub fn first_clip_ref(model: &str, all: &[ModelClips]) -> Option<String> {
+    let m = all.iter().find(|m| m.is_file(model))?;
+    let first = m.clips.as_ref()?.first()?;
+    Some(clip_ref(&m.path, first))
+}
+
+/// A state's name for a clip: its short name ("idle" for
+/// "models/wolf.fbx#Wolf_Rig|idle").
+pub fn state_name_for_clip(clip: &str) -> String {
+    let name = match retarget::parse_clip_ref(clip) {
+        ClipRef::Other { clip, .. } => clip,
+        ClipRef::Own(name) => name,
+    };
+    let short = short_clip_name(name).trim();
+    if short.is_empty() { "New State".to_string() } else { short.to_string() }
 }
 
 /// Set a parameter of `entity`'s running Animator the way scripts do (an
@@ -428,6 +603,126 @@ pub fn set_live_parameter(world: &mut World, entity: Entity, parameter: &str, va
         return;
     }
     world.write_message(AnimatorRequest { entity, command: AnimatorCommand::Set { parameter: parameter.to_string(), value } });
+}
+
+// --- API -----------------------------------------------------------------------
+
+/// A `String` field of `e`'s component `component` (a gameplay type: read
+/// through reflection). None: no such component or field.
+fn component_string(world: &World, e: Entity, component: &str, field: &str) -> Option<String> {
+    let (t, _) = ops::resolve_component_type(world, component).ok()?;
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let reg = registry.read();
+    let rc = reg.get(t)?.data::<ReflectComponent>()?;
+    let value = rc.reflect(world.get_entity(e).ok()?)?;
+    value.reflect_path(field).ok()?.try_downcast_ref::<String>().cloned()
+}
+
+/// A clip field's value as the field shows it.
+fn clip_json(value: &str, cx: &ClipContext) -> Value {
+    let check = check_clip(value, &cx.own, &cx.all);
+    json!({
+        "clip": value,
+        "text": clip_text(value, &cx.own),
+        "warning": check.as_ref().map(|c| c.warning.clone()),
+        "fix": check.and_then(|c| c.fix),
+    })
+}
+
+/// `editor.clip_choices`: the clip picker's list for an object or a
+/// controller, in order, and how its clip fields read.
+pub fn m_clip_choices(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use crate::remote::{p, p_str, resolve_entity};
+    let entity = match p(&params, "entity").cloned() {
+        Some(v) => Some(resolve_entity(world, &v)?),
+        None => None,
+    };
+    let (cx, controller) = match (p_str(&params, "controller").or_else(|| p_str(&params, "path")), entity) {
+        (Some(path), Some(e)) => (entity_clip_context(world, e), Some(normalize(&path))),
+        (Some(path), None) => {
+            let rel = normalize(&path);
+            (controller_clip_context(world, &rel), Some(rel))
+        }
+        (None, Some(e)) => (entity_clip_context(world, e), animator_controller_of(world, e).filter(|r| !r.is_empty())),
+        (None, None) => {
+            return Err("give 'entity' (an object: its model's clips first) or 'controller' (an .animator.ron: its objects' models first)".into());
+        }
+    };
+    let groups = order_clip_groups(&cx.own, &cx.all);
+    let references: Vec<String> =
+        groups.iter().flat_map(|g| g.model.clips.iter().flatten().map(move |c| clip_ref(&g.model.path, c))).collect();
+    let groups_json: Vec<Value> = groups
+        .iter()
+        .map(|g| {
+            json!({
+                "model": g.model.path,
+                "file": g.model.file_name(),
+                "own": g.own,
+                "imported": g.model.clips.is_some(),
+                "clips": g.model.clips.iter().flatten().map(|c| json!({
+                    "name": c,
+                    "label": short_clip_name(c),
+                    "reference": clip_ref(&g.model.path, c),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let states = match &controller {
+        Some(rel) => match current(world, rel) {
+            Some(c) => json!(c.states.iter().map(|s| json!({ "state": s.name, "motion": clip_json(&s.clip, &cx) })).collect::<Vec<_>>()),
+            None => json!(format!("{rel} has not loaded yet (or does not parse): call again")),
+        },
+        None => Value::Null,
+    };
+    let model_animation = entity.and_then(|e| component_string(world, e, "ModelAnimation", "clip")).map(|v| clip_json(&v, &cx));
+    Ok(json!({
+        "own_models": cx.own.iter().map(|m| m.path.clone()).collect::<Vec<_>>(),
+        "groups": groups_json,
+        "references": references,
+        "controller": controller,
+        "states": states,
+        "model_animation": model_animation,
+    }))
+}
+
+/// `editor.set_state_motion`: set a state's Motion (one undo step), as the
+/// clip field does when a clip is picked, dropped or fixed.
+pub fn m_set_state_motion(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use crate::remote::{p, p_bool, p_str, resolve_entity};
+    let rel = match (p_str(&params, "path"), p(&params, "entity").cloned()) {
+        (Some(path), _) => normalize(&path),
+        (None, Some(v)) => {
+            let e = resolve_entity(world, &v)?;
+            animator_controller_of(world, e)
+                .filter(|r| !r.is_empty())
+                .ok_or_else(|| format!("{} has no Animator with a controller", ops::entity_label(world, e)))?
+        }
+        (None, None) => return Err("give 'path' (an .animator.ron under assets/) or 'entity' (an object with an Animator)".into()),
+    };
+    if !is_animator_file(&rel) {
+        return Err(format!("'{rel}' is not an Animator Controller (*.animator.ron)"));
+    }
+    let mut c = current(world, &rel).ok_or_else(|| format!("{rel} has not loaded yet (or does not parse): call again"))?;
+    let state = p_str(&params, "state").ok_or("give 'state' (the state's name)")?;
+    let Some(i) = c.state_index(&state) else {
+        let names: Vec<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
+        return Err(format!("{rel} has no state '{state}' (it has: {})", names.join(", ")));
+    };
+    let cx = controller_clip_context(world, &rel);
+    let clip = if p_bool(&params, "fix") == Some(true) {
+        check_clip(&c.states[i].clip, &cx.own, &cx.all).and_then(|k| k.fix).ok_or_else(|| {
+            format!("state '{state}': nothing to fix ('{}' is fine, or no single model has a clip of that name)", c.states[i].clip)
+        })?
+    } else {
+        let clip = p_str(&params, "clip").ok_or("give 'clip' (a reference 'models/x.fbx#Run', or the clip's name with 'model'), or fix: true")?;
+        match p_str(&params, "model") {
+            Some(model) => clip_ref(&model, &clip),
+            None => clip.trim().to_string(),
+        }
+    };
+    c.states[i].clip = clip.clone();
+    edit_as(world, &rel, c, true, "Set Motion");
+    Ok(json!({ "controller": rel, "state": state, "motion": clip_json(&clip, &cx) }))
 }
 
 #[cfg(test)]
@@ -445,6 +740,112 @@ mod tests {
         assert_eq!(split_clip_ref("Run#2"), None, "a # in a plain clip name is no reference");
         assert_eq!(split_clip_ref("a/b.glb#Walk"), Some(("a/b.glb", "Walk")));
         assert_eq!(clip_ref("models\\fox.glb", "Survey"), "models/fox.glb#Survey");
+        // The own model's clip is stored as a reference too, and splits back.
+        let own = clip_ref("models/Wolf/creature_wolf.fbx", "Wolf_Rig|idle");
+        assert_eq!(own, "models/Wolf/creature_wolf.fbx#Wolf_Rig|idle");
+        assert_eq!(split_clip_ref(&own), Some(("models/Wolf/creature_wolf.fbx", "Wolf_Rig|idle")));
+        assert_eq!(short_clip_name("WolfCorrupted_Rig|idle"), "idle");
+        assert_eq!(state_name_for_clip("models/x.fbx#Rig|idle"), "idle");
+        assert_eq!(state_name_for_clip("Run"), "Run");
+        assert_eq!(state_name_for_clip(""), "New State");
+    }
+
+    /// The owner's project: two wolves, a clips-only file, the Fox, an FBX not imported yet.
+    fn models() -> Vec<ModelClips> {
+        let m = |path: &str, glb: Option<&str>, clips: Option<&[&str]>| ModelClips {
+            path: path.into(),
+            glb: glb.map(str::to_string),
+            clips: clips.map(|c| c.iter().map(|s| s.to_string()).collect()),
+        };
+        vec![
+            m("anims/jump.anim.glb", None, Some(&["Jump"])),
+            m("models/Fox.glb", None, Some(&["Survey", "Walk", "Run"])),
+            m("models/new.fbx", None, None),
+            m("models/Wolf/creature_wolf.fbx", Some("_imported/fbx/dff6/model.glb"), Some(&["Wolf_Rig|idle", "Wolf_Rig|run"])),
+            m(
+                "models/WolfCorrupted/creature_wolf_corrupted.fbx",
+                Some("_imported/fbx/e4e3/model.glb"),
+                Some(&["WolfCorrupted_Rig|idle", "WolfCorrupted_Rig|run", "WolfCorrupted_Rig|howl"]),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_own_model_is_listed_first() {
+        let all = models();
+        let own = resolve_own(&["_imported/fbx/e4e3/model.glb".to_string()], &all, |_| unreachable!("it is in the list"));
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].path, "models/WolfCorrupted/creature_wolf_corrupted.fbx");
+        let order: Vec<(String, bool)> = order_clip_groups(&own, &all).into_iter().map(|g| (g.model.path, g.own)).collect();
+        assert_eq!(
+            order,
+            [
+                ("models/WolfCorrupted/creature_wolf_corrupted.fbx".to_string(), true),
+                ("anims/jump.anim.glb".to_string(), false),
+                ("models/Fox.glb".to_string(), false),
+                ("models/new.fbx".to_string(), false),
+                ("models/Wolf/creature_wolf.fbx".to_string(), false),
+            ]
+        );
+        // A model file that isn't in the listing is read; each model once.
+        let read = |f: &str| ModelClips { path: f.to_string(), glb: None, clips: Some(vec!["Spin".into()]) };
+        let own = resolve_own(&["other/box.glb".to_string(), "models/Fox.glb".to_string(), "other/box.glb".to_string()], &all, read);
+        let paths: Vec<&str> = own.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!(paths, ["other/box.glb", "models/Fox.glb"]);
+        let order = order_clip_groups(&own, &all);
+        assert_eq!(order.len(), 6);
+        assert!(order[0].own && order[1].own && !order[2].own);
+        assert_eq!(order[1].model.path, "models/Fox.glb");
+    }
+
+    #[test]
+    fn clip_fields_read_like_object_fields() {
+        let all = models();
+        let wolf = [all[3].clone()];
+        assert_eq!(clip_text("models/WolfCorrupted/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|idle", &wolf), "idle  (creature_wolf_corrupted.fbx)");
+        assert_eq!(clip_text("Wolf_Rig|run", &wolf), "run  (creature_wolf.fbx)");
+        assert_eq!(clip_text("run", &wolf), "run  (creature_wolf.fbx)");
+        assert_eq!(clip_text("run", &[]), "run  (the object's model)");
+        assert_eq!(clip_text(" ", &wolf), "None (Animation Clip)");
+        assert_eq!(clip_model("run", &wolf), Some("models/Wolf/creature_wolf.fbx"));
+        assert_eq!(clip_model("models/Fox.glb#Run", &wolf), Some("models/Fox.glb"));
+        // A model dropped on the field: its first clip.
+        assert_eq!(first_clip_ref("models/Fox.glb", &all).as_deref(), Some("models/Fox.glb#Survey"));
+        assert_eq!(first_clip_ref("_imported/fbx/dff6/model.glb", &all).as_deref(), Some("models/Wolf/creature_wolf.fbx#Wolf_Rig|idle"));
+        assert_eq!(first_clip_ref("models/new.fbx", &all), None, "not imported: no clips known");
+    }
+
+    #[test]
+    fn plain_names_the_model_lacks_get_a_fix() {
+        let all = models();
+        let wolf = [all[3].clone()];
+        let corrupted_idle = "models/WolfCorrupted/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|idle";
+        // The owner's controller on creature_wolf: the corrupted wolf's take names.
+        let check = check_clip("WolfCorrupted_Rig|idle", &wolf, &all).expect("a warning");
+        assert_eq!(check.warning, "not a clip of creature_wolf.fbx");
+        assert_eq!(check.fix.as_deref(), Some(corrupted_idle));
+        assert_eq!(suggest_reference("WolfCorrupted_Rig|howl", &all).as_deref(), Some("models/WolfCorrupted/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|howl"));
+        // Found by its short name, but only one model has it.
+        assert_eq!(suggest_reference("howl", &all).as_deref(), Some("models/WolfCorrupted/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|howl"));
+        assert_eq!(suggest_reference("Survey", &all).as_deref(), Some("models/Fox.glb#Survey"));
+        // Several models have it, a number, nothing: no fix.
+        assert_eq!(suggest_reference("idle", &all), None);
+        assert_eq!(suggest_reference("Run", &all).as_deref(), Some("models/Fox.glb#Run"), "the exact name wins over the wolves' |run");
+        assert_eq!(suggest_reference("Walk", &all).as_deref(), Some("models/Fox.glb#Walk"));
+        assert_eq!(suggest_reference("0", &all), None);
+        assert_eq!(suggest_reference("Nope", &all), None);
+        assert_eq!(check_clip("Nope", &wolf, &all), Some(ClipCheck { warning: "not a clip of creature_wolf.fbx".into(), fix: None }));
+        // Fine as they are.
+        assert_eq!(check_clip("Wolf_Rig|idle", &wolf, &all), None);
+        assert_eq!(check_clip("idle", &wolf, &all), None, "the part after | finds it");
+        assert_eq!(check_clip("1", &wolf, &all), None, "its number");
+        assert_eq!(check_clip(corrupted_idle, &wolf, &all), None, "a reference plays on any model");
+        assert_eq!(check_clip("WolfCorrupted_Rig|idle", &[], &all), None, "no object uses it: nothing to compare with");
+        assert_eq!(check_clip("", &wolf, &all), None);
+        // Broken references.
+        assert_eq!(check_clip("models/Fox.glb#Nope", &wolf, &all).unwrap().warning, "Fox.glb has no clip 'Nope'");
+        assert_eq!(check_clip("models/gone.glb#Run", &wolf, &all).unwrap().warning, "Missing model models/gone.glb");
+        assert_eq!(check_clip("models/new.fbx#Run", &wolf, &all).unwrap().warning, "new.fbx is not imported yet");
     }
 
     #[test]

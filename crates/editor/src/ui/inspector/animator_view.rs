@@ -13,7 +13,7 @@ use editor_runtime::animator::{
 };
 
 use crate::animator_graph::{GraphItem, GraphNode};
-use crate::animator_ops::{ClipChoices, clip_label, clip_ref, split_clip_ref};
+use crate::animator_ops::{ClipContext, check_clip};
 use crate::state::Selection;
 
 const ERROR: egui::Color32 = egui::Color32::from_rgb(230, 110, 110);
@@ -112,7 +112,7 @@ fn commit(world: &mut World, rel: &str, before: &AnimatorController, c: Animator
 pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
     let Some(mut c) = load(ui, world, rel) else { return };
     let users = crate::animator_ops::users(world, rel);
-    let choices = crate::animator_ops::clip_choices(world, rel);
+    let cx = crate::animator_ops::controller_clip_context(world, rel);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("▶ Animator Controller").strong())
             .on_hover_text("Unity's Animator Controller: an Animator component on a model object plays it");
@@ -139,15 +139,16 @@ pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str)
         ui.colored_label(WARNING, format!("⚠ {p}"));
     }
     if users.is_empty() {
-        ui.weak("Drop the file on a model object (or pick it in an Animator's Controller field) to use it; its clip names then show in the lists.");
+        ui.weak("Drop the file on a model object (or pick it in an Animator's Controller field) to use it; its model's clips then come first in the clip picker.");
     }
 
     let before = c.clone();
     let mut done = Done::default();
+    fix_all_ui(ui, &mut c, &cx, &mut done);
     ui.add_space(4.0);
     parameters_ui(ui, &mut c, &mut done, None, &mut None);
     ui.add_space(6.0);
-    states_ui(ui, &mut c, &choices, &mut done);
+    states_ui(ui, rel, &mut c, &cx, &mut done);
     ui.add_space(6.0);
     transitions_ui(ui, &mut c, &mut done);
     ui.add_space(4.0);
@@ -247,71 +248,42 @@ fn parameters_ui(
     apply_row_action(&mut c.parameters, action, done);
 }
 
-/// A state's Motion (clip): typed, or picked from the users' models' clips
-/// or (Other models) another model's, stored as `"<model>#<clip>"`.
-fn clip_picker(ui: &mut egui::Ui, clip: &mut String, choices: &ClipChoices, done: &mut Done) {
-    done.take(
-        &ui.add(egui::TextEdit::singleline(clip).desired_width(100.0))
-            .on_hover_text("The model's clip: its name, or its number in the file (0, 1…); another model's as <model path>#<clip>"),
-    );
-    ui.menu_button("⏷", |ui| {
-        if choices.own.is_empty() {
-            ui.weak("No object plays this controller yet: its model's clips show here.");
+/// The clip field id of state `i` of the controller `rel` (the same in the
+/// Inspector's list and on the state's own page; the picker hands its pick
+/// back by it).
+fn motion_id(rel: &str, i: usize, name: &str) -> egui::Id {
+    egui::Id::new(("state_motion", rel, i, name))
+}
+
+/// The plain clip names the models using the controller don't have, all
+/// turned into references at once (see `animator_ops::check_clip`).
+fn fix_all_ui(ui: &mut egui::Ui, c: &mut AnimatorController, cx: &ClipContext, done: &mut Done) {
+    let fixes: Vec<(usize, String)> =
+        c.states.iter().enumerate().filter_map(|(i, s)| check_clip(&s.clip, &cx.own, &cx.all)?.fix.map(|f| (i, f))).collect();
+    if fixes.is_empty() {
+        return;
+    }
+    let n = fixes.len();
+    let label = format!("Fix {n} clip name{}", if n == 1 { "" } else { "s" });
+    if ui
+        .button(label)
+        .on_hover_text("Turn the clip names the objects' models don't have into references to the model that has them (a reference plays on any model)")
+        .clicked()
+    {
+        for (i, fix) in fixes {
+            c.states[i].clip = fix;
         }
-        for name in &choices.own {
-            if ui.selectable_label(*clip == *name, name.as_str()).clicked() {
-                *clip = name.clone();
-                done.0 = true;
-                ui.close();
-            }
-        }
-        ui.separator();
-        ui.label(egui::RichText::new("Other models").strong())
-            .on_hover_text("Another model's clip plays on this model by bone names (retargeting)");
-        if choices.others.is_empty() {
-            ui.weak("No other model files under assets/");
-        }
-        for m in &choices.others {
-            let file = m.path.rsplit('/').next().unwrap_or(&m.path);
-            ui.menu_button(file, |ui| match &m.clips {
-                None => {
-                    ui.weak("Not imported yet: add it to a scene or press Reimport in its Inspector.");
-                }
-                Some(list) if list.is_empty() => {
-                    ui.weak("No animation clips");
-                }
-                Some(list) => {
-                    for name in list {
-                        let r = clip_ref(&m.path, name);
-                        if ui.selectable_label(*clip == r, name.as_str()).clicked() {
-                            *clip = r;
-                            done.0 = true;
-                            ui.close();
-                        }
-                    }
-                }
-            })
-            .response
-            .on_hover_text(m.path.as_str());
-        }
-    })
-    .response
-    .on_hover_text("Pick a clip: the models that use this controller, or Other models");
-    if split_clip_ref(clip).is_some() {
-        ui.weak(clip_label(clip)).on_hover_text("Another model's clip, played on this model by matching bone names (retargeting)");
-    } else if !choices.own.is_empty() {
-        let known = choices.own.iter().any(|c| c.eq_ignore_ascii_case(clip.trim())) || clip.trim().parse::<usize>().is_ok();
-        if !known {
-            ui.colored_label(WARNING, "⚠").on_hover_text(format!("The models have no clip '{clip}'"));
-        }
+        done.0 = true;
     }
 }
 
-/// A state's Motion, Speed and Loop.
-fn state_body(ui: &mut egui::Ui, s: &mut ControllerState, choices: &ClipChoices, done: &mut Done) {
+/// A state's Motion (the clip field, `ui/clip_field.rs`), Speed and Loop.
+fn state_body(ui: &mut egui::Ui, s: &mut ControllerState, motion_id: egui::Id, cx: &ClipContext, done: &mut Done) {
     ui.horizontal(|ui| {
-        ui.label("Motion").on_hover_text("The clip it plays (Unity's Motion)");
-        clip_picker(ui, &mut s.clip, choices, done);
+        ui.label("Motion").on_hover_text("The clip it plays (Unity's Motion): a clip of any model; another model's plays on this one by its bone names");
+        if crate::ui::clip_field::clip_field(ui, &mut s.clip, motion_id, cx) {
+            done.0 = true;
+        }
     });
     ui.horizontal(|ui| {
         ui.label("Speed");
@@ -320,7 +292,7 @@ fn state_body(ui: &mut egui::Ui, s: &mut ControllerState, choices: &ClipChoices,
     });
 }
 
-fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, choices: &ClipChoices, done: &mut Done) {
+fn states_ui(ui: &mut egui::Ui, rel: &str, c: &mut AnimatorController, cx: &ClipContext, done: &mut Done) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("States").strong()).on_hover_text("Each plays one clip of the model; the round button marks the state it starts in");
         if ui.button("+ State").on_hover_text("Add a state (then pick its clip)").clicked() {
@@ -328,7 +300,9 @@ fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, choices: &ClipChoice
             if c.states.is_empty() {
                 c.default_state = name.clone();
             }
-            c.states.push(ControllerState { clip: choices.own.first().cloned().unwrap_or_default(), name, ..default() });
+            // The first clip of the objects' model, by reference (pick another with ☉).
+            let clip = cx.own.first().and_then(|m| m.clips.as_ref()?.first().map(|first| crate::animator_ops::clip_ref(&m.path, first)));
+            c.states.push(ControllerState { clip: clip.unwrap_or_default(), name, ..default() });
             done.0 = true;
         }
     });
@@ -351,7 +325,8 @@ fn states_ui(ui: &mut egui::Ui, c: &mut AnimatorController, choices: &ClipChoice
                     }
                     row_menu(ui, i, count, "state", &mut action);
                 });
-                state_body(ui, &mut c.states[i], choices, done);
+                let id = motion_id(rel, i, &c.states[i].name);
+                state_body(ui, &mut c.states[i], id, cx, done);
             });
         });
     }
@@ -524,7 +499,7 @@ pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: 
         ui.weak(format!("There is no state '{name}' any more."));
         return;
     };
-    let choices = crate::animator_ops::clip_choices(world, rel);
+    let cx = crate::animator_ops::controller_clip_context(world, rel);
     let before = c.clone();
     let mut done = Done::default();
     let file = rel.rsplit('/').next().unwrap_or(rel);
@@ -563,7 +538,7 @@ pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: 
             ui.colored_label(WARNING, "⚠").on_hover_text("Another state has this name");
         }
     });
-    state_body(ui, &mut c.states[i], &choices, &mut done);
+    state_body(ui, &mut c.states[i], motion_id(rel, i, name), &cx, &mut done);
     ui.separator();
     ui.label(egui::RichText::new("Transitions").strong()).on_hover_text("Leaving this state, checked top to bottom (after Any State's)");
     let own: Vec<usize> =

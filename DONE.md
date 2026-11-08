@@ -35,6 +35,18 @@ tests (`cargo test --workspace`) and the API smoke test
   the Animator window (node graph). Fixed: a crash opening a scene with
   unsaved changes (UI actions ran with the UI state checked out), the
   FBX + Animator respawn loop; a crash now leaves .editor/crash.log.
+- Owner's test session 4 (five parallel agents, merged and tested live):
+  Assets multi-select and deselect on empty space; renames end on Escape or
+  a click elsewhere (name selected without its extension); a file dropped
+  on the Inspector adds its component; Align With View (Ctrl+Shift+F);
+  Create > Scene; model parts as rows in Assets, Duplicate (make editable)
+  of a clip / material / texture, Extract Materials / Textures with Unity's
+  material remap; Texture Import Settings in Bevy's `.meta` files; Unity
+  clip object fields with a picker (own model's clips first) storing
+  "model#clip"; model instance overrides (renames, transforms, added
+  components on a model's parts survive Play / Stop and reload), no
+  "Scene0" node. Fixed: a playing game's UI lost held clicks to the editor
+  (egui's pointer capture), so the UI demo's controls didn't react.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

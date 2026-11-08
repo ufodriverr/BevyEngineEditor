@@ -7,9 +7,11 @@
 
 use super::*;
 use crate::model_import::info::{self, ClipInfo, ModelFacts, ModelInfo};
+use crate::model_extract::{self, SubAsset, SubAssetKind};
 use crate::model_import::{self, FbxImports, ImportSettings, ImportStatus};
 use crate::model_preview::{self, ClipRequest, PreviewRequest};
 use crate::ui::assets::AssetPayload;
+use editor_runtime::AssetField;
 
 const ERROR: egui::Color32 = egui::Color32::from_rgb(230, 110, 110);
 const WARNING: egui::Color32 = egui::Color32::from_rgb(230, 180, 90);
@@ -52,6 +54,18 @@ struct ModelPage {
     preview_model: Option<String>,
     /// Settings edited but not applied yet (None: nothing pending).
     pending: Option<ImportSettings>,
+    /// The Materials tab's Extract... folder prompt.
+    extract: ExtractPrompt,
+}
+
+/// Unity's Extract Textures... / Extract Materials... ask for a folder; the
+/// Materials tab asks inline, with the default folder filled in.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum ExtractPrompt {
+    #[default]
+    Closed,
+    Textures { folder: String },
+    Materials { folder: String },
 }
 
 #[derive(Resource)]
@@ -141,8 +155,8 @@ pub(super) fn model_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             match tab {
                 ModelTab::Model => model_tab(ui, world, rel, &facts),
                 ModelTab::Rig => super::model_rig::rig_tab(ui, world, s, rel),
-                ModelTab::Animation => animation_tab(ui, world, rel, &facts),
-                ModelTab::Materials => materials_tab(ui, &facts),
+                ModelTab::Animation => animation_tab(ui, world, s, rel, &facts),
+                ModelTab::Materials => materials_tab(ui, world, s, rel, &facts),
             }
             let pending = world.resource::<ModelInspector>().page.pending.is_some();
             // The Rig tab may keep its own Apply; ours shows there only for pending edits.
@@ -294,7 +308,7 @@ fn stats_grid(ui: &mut egui::Ui, rel: &str, info: &ModelInfo) {
     });
 }
 
-fn animation_tab(ui: &mut egui::Ui, world: &mut World, rel: &str, facts: &ModelFacts) {
+fn animation_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, facts: &ModelFacts) {
     let fbx = model_import::is_fbx(rel);
     let settings = shown_settings(world, rel);
     if fbx {
@@ -341,11 +355,11 @@ fn animation_tab(ui: &mut egui::Ui, world: &mut World, rel: &str, facts: &ModelF
         ui.weak("Pick a clip to see it and play it in the preview.");
         return;
     };
-    clip_details(ui, world, rel, clip, &settings, facts);
+    clip_details(ui, world, s, rel, clip, &settings, facts);
 }
 
 /// The picked clip, like Unity's clip panel under the list.
-fn clip_details(ui: &mut egui::Ui, world: &mut World, rel: &str, clip: &ClipInfo, settings: &ImportSettings, facts: &ModelFacts) {
+fn clip_details(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, clip: &ClipInfo, settings: &ImportSettings, facts: &ModelFacts) {
     ui.add_space(6.0);
     ui.label(egui::RichText::new(clip.name.as_str()).strong().size(14.0));
     let fps = match clip.fps {
@@ -373,10 +387,138 @@ fn clip_details(ui: &mut egui::Ui, world: &mut World, rel: &str, clip: &ClipInfo
         ui.weak(format!("Apply saves it in {}.import.ron beside the model.", std::path::Path::new(rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     }
     ui.weak("Drop a model from the Assets panel on the preview to play this clip on it.");
+    ui.add_space(4.0);
+    if ui
+        .button("Duplicate (make editable)")
+        .on_hover_text(
+            "Write this clip into its own file next to the model (<clip>.anim.glb, the skeleton and this clip only, \
+             keys copied exactly): reference it from any clip field, it retargets like the model's own clips",
+        )
+        .clicked()
+    {
+        let sub = SubAsset { model: rel.to_string(), kind: SubAssetKind::Clip, name: clip.name.clone() };
+        s.queue(move |w| {
+            if let Err(e) = model_extract::duplicate(w, &sub) {
+                crate::state::set_status(w, format!("Could not duplicate {}: {e}", sub.name));
+            }
+        });
+    }
 }
 
-fn materials_tab(ui: &mut egui::Ui, facts: &ModelFacts) {
-    ui.weak("The model's material slots (read-only for now: they are used as the file has them).");
+/// `models/Materials/fur.material.ron` -> `fur`.
+fn material_title(path: &str) -> &str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.strip_suffix(".material.ron").unwrap_or(name)
+}
+
+/// Unity's Extract Textures... / Extract Materials... buttons and the folder
+/// they ask for.
+fn extract_buttons(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, has_materials: bool) {
+    let prompt = world.resource::<ModelInspector>().page.extract.clone();
+    ui.horizontal_wrapped(|ui| {
+        let open = |world: &mut World, p: ExtractPrompt| world.resource_mut::<ModelInspector>().page.extract = p;
+        if ui
+            .button("Extract Textures...")
+            .on_hover_text("Write the textures embedded in the model out as image files")
+            .clicked()
+        {
+            open(world, ExtractPrompt::Textures { folder: model_extract::default_folder(rel, SubAssetKind::Texture) });
+        }
+        if ui
+            .add_enabled(has_materials, egui::Button::new("Extract Materials..."))
+            .on_hover_text("Write each material as an editable .material.ron and make the model use them (the slots below)")
+            .clicked()
+        {
+            open(world, ExtractPrompt::Materials { folder: model_extract::default_folder(rel, SubAssetKind::Material) });
+        }
+    });
+    let (what, mut folder) = match &prompt {
+        ExtractPrompt::Closed => return,
+        ExtractPrompt::Textures { folder } => ("Extract Textures into", folder.clone()),
+        ExtractPrompt::Materials { folder } => ("Extract Materials into", folder.clone()),
+    };
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(what);
+            let edit = ui.add(egui::TextEdit::singleline(&mut folder).desired_width(200.0)).on_hover_text("A folder under assets/ (made if missing)");
+            if edit.changed() {
+                let p = match &prompt {
+                    ExtractPrompt::Textures { .. } => ExtractPrompt::Textures { folder: folder.clone() },
+                    _ => ExtractPrompt::Materials { folder: folder.clone() },
+                };
+                world.resource_mut::<ModelInspector>().page.extract = p;
+            }
+            if ui.button("Extract").clicked() {
+                let (r, f) = (rel.to_string(), folder.clone());
+                let textures = matches!(prompt, ExtractPrompt::Textures { .. });
+                s.queue(move |w| {
+                    let result = if textures {
+                        model_extract::extract_textures(w, &r, Some(&f)).map(|_| ())
+                    } else {
+                        model_extract::extract_materials(w, &r, Some(&f)).map(|_| ())
+                    };
+                    if let Err(e) = result {
+                        crate::state::set_status(w, e);
+                    }
+                });
+                world.resource_mut::<ModelInspector>().page.extract = ExtractPrompt::Closed;
+            }
+            if ui.button("Cancel").clicked() {
+                world.resource_mut::<ModelInspector>().page.extract = ExtractPrompt::Closed;
+            }
+        });
+    });
+}
+
+/// A material slot's remap, as an object field: the material file the slot
+/// uses, or "None" (the model's own material). Drop a `.material.ron` on it
+/// to remap the slot; click it to show the file.
+fn remap_field(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, slot: &str, file: Option<&str>) {
+    let kind = AssetField::Material;
+    let missing = file.is_some_and(|f| world.resource::<EditorState>().mode.assets_dir().is_some_and(|d| !d.join(f).is_file()));
+    let text = match file {
+        None => egui::RichText::new(format!("None ({}, the model's own)", kind.label())).weak(),
+        Some(f) if missing => egui::RichText::new(format!("Missing ({}) {}", kind.label(), material_title(f))).color(ERROR),
+        Some(f) => egui::RichText::new(format!("{} {}  ({})", kind.icon(), material_title(f), kind.label())),
+    };
+    let hovering = egui::DragAndDrop::payload::<AssetPayload>(ui.ctx());
+    let resp = ui.add(egui::Button::new(text).min_size(egui::vec2(180.0, 0.0)));
+    if let Some(p) = hovering.filter(|_| resp.contains_pointer()) {
+        let fits = kind.accepts(&p.relative);
+        let color = if fits { egui::Color32::from_rgb(110, 200, 120) } else { egui::Color32::from_rgb(220, 90, 80) };
+        ui.painter().rect_stroke(resp.rect.expand(1.0), 3.0, egui::Stroke::new(1.5f32, color), egui::StrokeKind::Outside);
+    }
+    if let Some(p) = resp.dnd_release_payload::<AssetPayload>()
+        && kind.accepts(&p.relative)
+    {
+        let (r, sl, f) = (rel.to_string(), slot.to_string(), p.relative.clone());
+        s.queue(move |w| {
+            if let Err(e) = model_extract::set_remap(w, &r, &sl, Some(f)) {
+                crate::state::set_status(w, e);
+            }
+        });
+    }
+    let resp = resp.on_hover_text(match file {
+        Some(f) => format!("{slot} uses {f}: click to show it. Drop another material file here to use that one."),
+        None => format!("{slot} uses the model's own material. Drop a material file (.material.ron) here to use it instead."),
+    });
+    if resp.clicked()
+        && let Some(f) = file
+    {
+        let now = ui.input(|i| i.time);
+        crate::ui::object_field::ping_file(world, s, f, now);
+    }
+    if file.is_some() && ui.small_button("Remove remap").on_hover_text("Use the model's own material for this slot again").clicked() {
+        let (r, sl) = (rel.to_string(), slot.to_string());
+        s.queue(move |w| {
+            if let Err(e) = model_extract::set_remap(w, &r, &sl, None) {
+                crate::state::set_status(w, e);
+            }
+        });
+    }
+}
+
+fn materials_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str, facts: &ModelFacts) {
     let info = match &facts.info {
         Ok(info) => info,
         Err(e) => {
@@ -384,36 +526,48 @@ fn materials_tab(ui: &mut egui::Ui, facts: &ModelFacts) {
             return;
         }
     };
+    extract_buttons(ui, world, s, rel, !info.materials.is_empty());
+    ui.weak(
+        "Extract Materials writes each material as a .material.ron and remaps the slots to them: every object \
+         showing the model, and the built game, then use the files, so editing one changes the model.",
+    );
     if info.materials.is_empty() {
         ui.weak("No materials.");
         return;
     }
-    egui::Grid::new("model_materials_grid").num_columns(3).striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
-        ui.weak("Slot");
-        ui.weak("Base Color");
-        ui.weak("Texture");
-        ui.end_row();
-        for m in &info.materials {
-            ui.label(m.name.as_str());
-            let c = Color::linear_rgba(m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3]).to_srgba();
-            let color = egui::Color32::from_rgba_unmultiplied(
-                (c.red * 255.0).round() as u8,
-                (c.green * 255.0).round() as u8,
-                (c.blue * 255.0).round() as u8,
-                (c.alpha * 255.0).round() as u8,
-            );
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 14.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, color);
-                ui.weak(format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()));
-            });
-            match &m.texture {
-                Some(t) => ui.label(t.as_str()),
-                None => ui.weak("none"),
-            };
-            ui.end_row();
+    let remap = model_extract::remap(world, rel);
+    // Unity's "Remapped Materials" list: each slot, then the material it uses
+    // under it (the Inspector is too narrow for one wide table).
+    ui.add_space(4.0);
+    for (i, m) in info.materials.iter().enumerate() {
+        if i > 0 {
+            ui.separator();
         }
-    });
+        let c = Color::linear_rgba(m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3]).to_srgba();
+        let color = egui::Color32::from_rgba_unmultiplied(
+            (c.red * 255.0).round() as u8,
+            (c.green * 255.0).round() as u8,
+            (c.blue * 255.0).round() as u8,
+            (c.alpha * 255.0).round() as u8,
+        );
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 2.0, color);
+            let detail = format!(
+                "{}\nBase color #{:02x}{:02x}{:02x}, texture: {}",
+                m.name,
+                color.r(),
+                color.g(),
+                color.b(),
+                m.texture.as_deref().unwrap_or("none")
+            );
+            ui.add(egui::Label::new(m.name.as_str()).truncate()).on_hover_text(detail);
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            remap_field(ui, world, s, rel, &m.name, remap.file_for(&m.name));
+        });
+    }
 }
 
 /// The pane under the settings: splitter, title bar (with the clip

@@ -8,7 +8,7 @@ use bevy::gltf::Gltf;
 use bevy::mesh::morph::MorphWeights;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
-use editor_runtime::retarget::{self, ClipRef, RetargetDone, RetargetRequest, RigSettingsChanged};
+use editor_runtime::retarget::{self, ClipRef, ModelAssetsDir, RetargetDone, RetargetRequest, RigSettingsChanged};
 use editor_runtime::{GltfModel, SimulationState};
 use editor_scripting::ScriptEvent;
 
@@ -18,8 +18,11 @@ use crate::{GameplaySystems, event_str, event_target};
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ModelAnimation {
-    /// Clip to play: its name in the glTF file, or its index ("0", "1"…). Empty = the first clip.
-    /// Another model's clip: "models/wolf.fbx#run" (retargeted, see the Rig tab).
+    /// Clip to play (Unity's AnimationClip field): a reference
+    /// "models/wolf.fbx#run" (what the editor stores; another model's clip is
+    /// retargeted, see the Rig tab), or a name / number ("0", "1"…) of the
+    /// object's own model's clip. Empty = the first clip.
+    #[reflect(@editor_runtime::AssetField::AnimationClip)]
     pub clip: String,
     /// Playback speed (1 = normal, negative = backwards).
     pub speed: f32,
@@ -41,6 +44,9 @@ impl Default for ModelAnimation {
 #[derive(Component)]
 pub struct ModelAnimationState {
     gltf: Handle<Gltf>,
+    /// The model file the object shows (its `GltfModel` path), to tell a
+    /// reference to its own model from another model's.
+    model_file: String,
     /// The entity with the `AnimationPlayer` inside the spawned model.
     player: Option<Entity>,
     /// Set up failed for good (model without animations / player).
@@ -71,6 +77,9 @@ pub(crate) enum ExternalClip {
     Waiting,
     /// Retargeted and added to the player's graph.
     Ready { node: AnimationNodeIndex, clip: Handle<AnimationClip> },
+    /// The reference names the object's own model file: its own clip,
+    /// played directly (nothing retargeted).
+    Own { node: AnimationNodeIndex, clip: Handle<AnimationClip> },
     /// It can't play (said once, in the log).
     Failed,
 }
@@ -246,6 +255,7 @@ fn setup_model_animations(
         }
         commands.entity(entity).insert(ModelAnimationState {
             gltf: asset_server.load(path.to_string()),
+            model_file: path.to_string(),
             player: None,
             failed: false,
             clips: Vec::new(),
@@ -312,6 +322,7 @@ fn pick_clip(state: &ModelAnimationState, clip: &str) -> Option<AnimationNodeInd
 
 fn apply_model_animations(
     sim: Res<State<SimulationState>>,
+    assets: Option<Res<ModelAssetsDir>>,
     mut requests: MessageWriter<RetargetRequest>,
     mut q: Query<(Entity, Ref<ModelAnimation>, &mut ModelAnimationState, &Name)>,
     mut players: Query<&mut AnimationPlayer>,
@@ -348,10 +359,20 @@ fn apply_model_animations(
             continue;
         }
         let clip = state.script_clip.clone().unwrap_or_else(|| anim.clip.clone());
-        let node = match retarget::parse_clip_ref(&clip) {
+        // A reference to the model file the object shows: its own clip, played
+        // directly (nothing retargeted).
+        let own_reference = retarget::own_model_clip(&clip, assets.as_deref().map(|a| a.0.as_path()), &state.model_file);
+        let node = match (retarget::parse_clip_ref(&clip), own_reference) {
+            (ClipRef::Other { .. }, Some(own)) => match pick_clip(&state, own) {
+                Some(node) => node,
+                None => {
+                    warn!("ModelAnimation on {}: '{clip}': the model has no clip '{own}'", name.as_str());
+                    continue;
+                }
+            },
             // Another model's clip: asked for once; its answer marks the state dirty.
-            ClipRef::Other { .. } => match state.external.get(clip.trim()) {
-                Some(ExternalClip::Ready { node, .. }) => *node,
+            (ClipRef::Other { .. }, None) => match state.external.get(clip.trim()) {
+                Some(ExternalClip::Ready { node, .. } | ExternalClip::Own { node, .. }) => *node,
                 Some(ExternalClip::Waiting | ExternalClip::Failed) => continue,
                 None => {
                     state.external.insert(clip.trim().to_string(), ExternalClip::Waiting);
@@ -359,7 +380,7 @@ fn apply_model_animations(
                     continue;
                 }
             },
-            ClipRef::Own(_) => match pick_clip(&state, &clip) {
+            (ClipRef::Own(_), _) => match pick_clip(&state, &clip) {
                 Some(node) => node,
                 None if state.clips.is_empty() => {
                     warn!("ModelAnimation on {}: the model has no clips of its own (another model's clip: \"models/x.fbx#Run\")", name.as_str());

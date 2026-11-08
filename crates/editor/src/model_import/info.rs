@@ -255,6 +255,8 @@ pub fn forget(world: &mut World) {
     if let Some(mut cache) = world.get_resource_mut::<ModelFactsCache>() {
         cache.0.clear();
     }
+    // The sub-asset listings (and material remaps) read the same files.
+    crate::model_extract::forget(world);
 }
 
 /// The file watcher's report: a changed model file, sidecar or generated
@@ -262,7 +264,7 @@ pub fn forget(world: &mut World) {
 pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
     let touches_models = changed.iter().any(|p| {
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        is_model_file(&name) || is_sidecar(&name)
+        is_model_file(&name) || is_sidecar(&name) || editor_runtime::model_materials::is_remap_file(&name)
     });
     if touches_models {
         forget(world);

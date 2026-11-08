@@ -152,9 +152,16 @@ pub fn resolve_entity(world: &mut World, v: &Value) -> Result<Entity, String> {
     }
     // Name or path.
     let parts: Vec<&str> = s.split('/').filter(|p| !p.is_empty()).collect();
-    let mut q = world.query_filtered::<(Entity, &Name, Option<&ChildOf>), Without<editor_runtime::EditorOnly>>();
-    let named: Vec<(Entity, String, Option<Entity>)> =
-        q.iter(world).map(|(e, n, c)| (e, n.as_str().to_string(), c.map(|c| c.parent()))).collect();
+    // A model's glTF scene root ("Scene0") is not a name of the scene: paths
+    // go from the model object straight to its top nodes, as the Hierarchy shows them.
+    let mut q = world.query_filtered::<(Entity, &Name), (
+        Without<editor_runtime::EditorOnly>,
+        Without<editor_runtime::prefab_overrides::ModelSceneRoot>,
+    )>();
+    let named: Vec<(Entity, String, Option<Entity>)> = q
+        .iter(world)
+        .map(|(e, n)| (e, n.as_str().to_string(), editor_runtime::prefab_overrides::shown_parent(world, e)))
+        .collect();
     let last = *parts.last().ok_or("empty entity name")?;
     let mut candidates: Vec<&(Entity, String, Option<Entity>)> = named.iter().filter(|(_, n, _)| n == last).collect();
     if candidates.is_empty() {
@@ -384,16 +391,28 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.show_tab", crate::remote_core::m_show_tab),
     ("editor.open_animator", crate::ui::animator_window::m_open_animator),
     ("editor.animator_graph", crate::ui::animator_window::m_animator_graph),
+    ("editor.clip_choices", crate::animator_ops::m_clip_choices),
+    ("editor.set_state_motion", crate::animator_ops::m_set_state_motion),
     ("editor.refresh", crate::refresh::m_refresh),
     ("editor.ui_layout", crate::ui_layout::m_ui_layout),
     ("editor.move_asset", crate::asset_ops::m_move_asset),
     ("editor.asset_uses", crate::asset_ops::m_asset_uses),
     ("editor.delete_asset", crate::asset_ops::m_delete_asset),
+    ("editor.select_assets", crate::ui::assets::m_select_assets),
+    ("editor.assets_rows", crate::ui::assets::m_assets_rows),
+    ("editor.expand_model", crate::ui::assets::m_expand_model),
+    ("editor.align_with_view", crate::ops::m_align_with_view),
     ("editor.import_files", crate::asset_import::m_import_files),
     ("editor.drop_files", crate::asset_import::m_drop_files),
     ("editor.model_rig", crate::rig_ops::m_model_rig),
     ("editor.set_model_rig", crate::rig_ops::m_set_model_rig),
     ("editor.retarget_check", crate::rig_ops::m_retarget_check),
+    ("editor.model_sub_assets", crate::model_extract::m_model_sub_assets),
+    ("editor.duplicate_sub_asset", crate::model_extract::m_duplicate_sub_asset),
+    ("editor.extract_materials", crate::model_extract::m_extract_materials),
+    ("editor.extract_textures", crate::model_extract::m_extract_textures),
+    ("editor.texture_settings", crate::texture_settings::m_texture_settings),
+    ("editor.set_texture_settings", crate::texture_settings::m_set_texture_settings),
     ("editor.profiler", crate::remote_core::m_profiler),
     ("editor.physics_debug", crate::remote_world::m_physics_debug),
     ("editor.player_prefs", crate::project_settings::m_player_prefs),

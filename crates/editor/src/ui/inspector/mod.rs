@@ -18,8 +18,10 @@ use crate::state::{EditorState, Selection};
 mod rect_card;
 pub(crate) mod animator_view;
 mod asset_view;
+mod drop_target;
 mod model_view;
 mod model_rig;
+mod texture_view;
 mod add_component;
 mod fields;
 use asset_view::*;
@@ -171,9 +173,12 @@ fn components_of(world: &World, e: Entity) -> Vec<ComponentRow> {
 
 pub fn inspector_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     super::object_field::begin(ui.ctx(), world);
+    let panel = ui.max_rect();
     inspector_body(ui, world, s);
     // What the object fields asked for (show, open, pick), with the whole world.
     super::object_field::process(ui.ctx(), world, s);
+    // A file dropped on the panel (not on a field): its component (Unity).
+    drop_target::asset_drop(ui, world, s, panel);
 }
 
 fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
@@ -287,12 +292,11 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         }
         ui.horizontal(|ui| {
             ui.weak(format!("Entity {}  (id {})", e, e.to_bits()));
-            if let Some(p) = world.get::<ChildOf>(e).map(|c| c.parent()) {
+            // (A model's top node: the model object, not its hidden scene root.)
+            if let Some(p) = editor_runtime::prefab_overrides::shown_parent(world, e) {
                 ui.weak(format!("· parent: {}", ops::entity_label(world, p)));
             }
         });
-        // Part of a prefab instance / imported model: spawned from the asset,
-        // so edits here are not saved (Unity would record overrides).
         // The object's shader or script has an error.
         if let Some(assets) = world.resource::<EditorState>().mode.assets_dir() {
             let shader = world.get::<editor_shaders::ShaderMaterial>(e).map(|m| m.shader.clone()).filter(|p| !p.is_empty());
@@ -308,17 +312,27 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             && others.is_empty()
             && let Some((owner, path, is_prefab)) = crate::prefab_ops::owning_instance(world, e)
         {
+            // Spawned from the file (its changes are overrides), or an object
+            // of this scene put under the instance.
+            let part = editor_runtime::prefab_overrides::part_of(world, e).is_some();
+            let (kind, icon) = if is_prefab { ("prefab", "🔷") } else { ("model", "📦") };
+            let path = if is_prefab { path } else { crate::model_import::shown_model_path(world, &path) };
+            let overrides = editor_runtime::prefab_overrides::object_overrides(world, e);
             ui.horizontal_wrapped(|ui| {
-                if is_prefab {
-                    ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 Part of the prefab {path}"))
-                        .on_hover_text("Changes here are saved as overrides of this instance (Revert / Apply on the instance)");
-                    let names = overridden_names(world, e);
-                    if !names.is_empty() {
-                        ui.label(egui::RichText::new(format!("overridden: {}", names.join(", "))).strong().color(egui::Color32::from_rgb(120, 175, 255)));
-                    }
+                let (text, hover) = if part {
+                    (
+                        format!("{icon} Part of the {kind} {path}"),
+                        "Changes here are saved with the scene as overrides of this instance (blue bar) and come back \
+                         whenever it spawns. Revert puts the file's value back.",
+                    )
                 } else {
-                    ui.colored_label(egui::Color32::from_rgb(230, 190, 80), format!("⚠ Part of the model {path}: changes here are not saved."));
-                }
+                    (
+                        format!("{icon} Added to the {kind} {path}"),
+                        "An object of this scene under the instance: saved with the scene and put back here whenever the \
+                         instance spawns.",
+                    )
+                };
+                ui.colored_label(OVERRIDE_BLUE, text).on_hover_text(hover);
                 if ui.small_button("Select instance").clicked() {
                     world.resource_mut::<Selection>().set(owner);
                 }
@@ -330,6 +344,19 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     });
                 }
             });
+            // This part's overrides, each with its own Revert (also those
+            // without a card: Name, Visibility, Tag, a removed component).
+            if !overrides.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Overridden:").strong().color(OVERRIDE_BLUE));
+                    for (component, removed) in overrides {
+                        let short = component.rsplit("::").next().unwrap_or(&component).to_string();
+                        let label = if removed { format!("{short} (removed)") } else { short.clone() };
+                        ui.label(egui::RichText::new(label).strong());
+                        revert_override_button(ui, s, e, component);
+                    }
+                });
+            }
         }
         ui.separator();
 
@@ -362,9 +389,16 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             // The same header as other components: 📄 (Bevy's source) and 🔗 (who uses it).
             let type_path = <Transform as bevy::reflect::TypePath>::type_path();
             let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), egui::Id::new(("transform", e)), true);
+            let overridden = override_of(world, e, &others, Some(TypeId::of::<Transform>()));
             state
                 .show_header(ui, |ui| {
+                    if overridden.is_some() {
+                        override_bar(ui);
+                    }
                     ui.label(egui::RichText::new("Transform").strong());
+                    if let Some(path) = overridden.clone() {
+                        revert_override_button(ui, s, e, path);
+                    }
                     mixed_badge(ui, world, e, &others, Some(TypeId::of::<Transform>()));
                     super::code::type_link(ui, world, type_path);
                     uses_button(ui, world, type_path);
@@ -435,6 +469,49 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     }
                 });
             }
+            ui.separator();
+        }
+
+        // Model instance banner: its overrides and Unity's "Revert All".
+        if standalone
+            && others.is_empty()
+            && let Some(path) = world.get::<editor_runtime::GltfModel>(e).map(|m| m.path.clone())
+            && !path.trim().is_empty()
+        {
+            let path = crate::model_import::shown_model_path(world, &path);
+            let n = crate::prefab_ops::override_count(world, e).unwrap_or(0);
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(OVERRIDE_BLUE, format!("📦 Model instance: {path}")).on_hover_text(
+                    "Its parts are spawned from the file. Changes to them (rename, move, hide, add or remove \
+                     components, add objects under them) are saved with the scene as overrides.",
+                );
+                if n == 0 {
+                    ui.weak("no overrides");
+                    return;
+                }
+                let o = world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(e);
+                let mut list: Vec<String> = o
+                    .map(|o| {
+                        o.entries
+                            .iter()
+                            .map(|x| {
+                                let c = x.component.rsplit("::").next().unwrap_or(&x.component);
+                                if x.value.is_empty() { format!("{} − {c}", x.object) } else { format!("{} · {c}", x.object) }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                list.extend(o.map(|o| o.removed.iter().map(|r| format!("{r} (deleted)")).collect::<Vec<_>>()).unwrap_or_default());
+                ui.label(egui::RichText::new(format!("{n} override{}", if n == 1 { "" } else { "s" })).strong().color(OVERRIDE_BLUE))
+                    .on_hover_text(format!("Changed in this instance (saved with the scene):\n{}", list.join("\n")));
+                if ui.small_button("Revert all overrides").on_hover_text("Every part back to the model file (added objects go)").clicked() {
+                    s.queue(move |w| {
+                        if let Err(err) = crate::prefab_ops::revert_overrides(w, e) {
+                            crate::state::set_status(w, err);
+                        }
+                    });
+                }
+            });
             ui.separator();
         }
 
@@ -540,7 +617,11 @@ fn component_card(
 ) {
     let id = egui::Id::new(("card", e, row.id.index()));
     let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, row.reflected && row.size > 0);
+    let overridden = override_of(world, e, others, row.type_id);
     let header_res = state.show_header(ui, |ui| {
+        if overridden.is_some() {
+            override_bar(ui);
+        }
         let mut title = egui::RichText::new(&row.short).strong();
         if !row.reflected {
             title = title.weak();
@@ -549,6 +630,9 @@ fn component_card(
             .add(egui::Label::new(title).sense(egui::Sense::click()))
             .on_hover_text(format!("{}\nRight-click: copy / paste / reset", row.name));
         title.context_menu(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
+        if let Some(path) = overridden.clone() {
+            revert_override_button(ui, s, e, path);
+        }
         mixed_badge(ui, world, e, others, row.type_id.filter(|_| row.reflected));
         super::code::type_link(ui, world, &row.name);
         uses_button(ui, world, &row.name);
@@ -611,6 +695,40 @@ fn component_card(
             super::animator_window::open(world, &path, Some(e));
         }
     });
+}
+
+/// Unity's blue of instance overrides.
+const OVERRIDE_BLUE: egui::Color32 = egui::Color32::from_rgb(120, 175, 255);
+
+/// The type path of component `t` when it is an override on `e` (a part of a
+/// prefab instance or model; one object selected).
+fn override_of(world: &World, e: Entity, others: &[Entity], t: Option<TypeId>) -> Option<String> {
+    if !others.is_empty() {
+        return None;
+    }
+    let path = world.resource::<AppTypeRegistry>().read().get(t?).map(|r| r.type_info().type_path().to_string())?;
+    editor_runtime::prefab_overrides::object_overrides(world, e).iter().any(|(c, _)| *c == path).then_some(path)
+}
+
+/// The blue bar in front of an overridden component's title (Unity's).
+fn override_bar(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, OVERRIDE_BLUE);
+}
+
+/// "Revert" for one overridden component of a part (one undo step).
+fn revert_override_button(ui: &mut egui::Ui, s: &mut EditorUiState, e: Entity, type_path: String) {
+    if ui
+        .small_button("Revert")
+        .on_hover_text("Changed in this instance (saved with the scene as an override). Revert: back to the file's value.")
+        .clicked()
+    {
+        s.queue(move |w| {
+            if let Err(err) = crate::prefab_ops::revert_component_override(w, e, &type_path) {
+                crate::state::set_status(w, err);
+            }
+        });
+    }
 }
 
 /// With several objects selected: which fields of this component differ

@@ -11,6 +11,7 @@ name = "bevy-player"
 path = "src/main.rs"
 
 [dependencies]
-bevy = { workspace = true, features = ["default", "bevy_remote"] }
+# jpeg: the editor loads JPEG textures (and Extract Textures may write them), so the built game must too.
+bevy = { workspace = true, features = ["default", "bevy_remote", "jpeg"] }
 editor_runtime = { workspace = true }
 game_plugins = { workspace = true }

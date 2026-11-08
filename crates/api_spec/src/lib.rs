@@ -289,10 +289,16 @@ pub static METHODS: &[MethodSpec] = &[
                removed_objects: [path]} (object / under = path below the instance, e.g. 'Lamp/Bulb'); revert drops \
                them (back to the prefab: added objects go, deleted ones return); apply writes the instance, added \
                objects included, into the prefab file so every instance gets the changes (prefabs with one root \
-               object). Revert and apply are undoable.",
+               object). Revert and apply are undoable. Model instances (a GltfModel object, like Unity's model \
+               prefab instance) work the same way: renaming a node, moving it, hiding it, adding or removing \
+               components on it are overrides saved with the model object (paths start below the model, e.g. \
+               'Armature/Hips'; the result's 'model' is its file); apply is not available for models. revert with \
+               'component' (and 'object', or a part as 'entity') reverts just that component of that part.",
         params_schema: schema!({
-            "entity": entity!("The prefab instance, or any object inside it."),
+            "entity": entity!("The prefab instance or model, or any object inside it."),
             "action": enumeration!("What to do (default list).", ["list", "revert", "apply"]),
+            "object": string!("revert one component: the part's path below the instance, e.g. 'Armature/Hips' (default: the part given as entity)."),
+            "component": string!("revert one component: its short name or type path, e.g. 'Name', 'Transform', 'Collider3d'."),
         }, required: ["entity"]),
         mutates: false,
     },
@@ -442,6 +448,18 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.align_with_view",
+        help: "Unity's GameObject > Align With View (Ctrl+Shift+F): put objects at the Scene view camera's position \
+               and rotation (their scale stays; a child keeps its parent). mode 'move' is Move To View (Ctrl+Alt+F): \
+               only to the point the Scene view looks at, rotation kept. In the 2D Scene view objects keep their z. \
+               Returns {placed, objects: [{entity, name, position, rotation}]} (world space, rotation in degrees).",
+        params_schema: schema!({
+            "mode": enumeration!("align (default): the camera's position and rotation; move: the point the view looks at.", ["align", "move"]),
+            "entities": entities!("Objects to place (default: the selection)."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
         name: "editor.camera",
         help: "Move the editor (scene view) camera and return its pose {position, pivot, distance, yaw, pitch, two_d, \
                center_2d, height_2d}. In 3D it orbits a pivot: set position+look_at, or pivot/distance/yaw/pitch. \
@@ -510,6 +528,7 @@ pub static METHODS: &[MethodSpec] = &[
             "y": number!("Pixels from the top of the window screenshot (without target)."),
             "button": enumeration!("Mouse button (default left).", ["left", "right", "middle"]),
             "double": boolean!("Double click. Default false."),
+            "hold": integer!("Frames the button stays down between press and release (default 2, like a real click; 0 releases on the next frame)."),
             "modifiers": r#"{"type":"array","items":{"type":"string","enum":["ctrl","shift","alt"]},"description":"Keys held during the click, e.g. ['shift'] to add to the selection; in the Scene view ['ctrl'] picks what has no mesh (colliders, triggers, particle emitters)."}"#,
         }),
         mutates: false,
@@ -863,18 +882,56 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.animator_graph",
         help: "The Animator window's graph as drawn last, in pixels of an editor.screenshot region=window image (for \
                editor.ui_click / ui_drag / ui_scroll): {controller, object, visible, canvas, zoom, nodes: [{kind: \
-               state|entry|any_state|exit, name, clip, clip_label, default, selected, current, rect [x, y, w, h], \
+               state|entry|any_state|exit, name, clip (its Motion: a reference 'model path#clip name', or an older \
+               plain name of the object's own clip), clip_label, default, selected, current, rect [x, y, w, h], \
                center [x, y], position (graph units), saved_position}], transitions: [{from, to, transitions (indices in \
                the file), count, selected, in_progress, point (click here to select it), start, end, self_loop}], \
                selection, gesture (idle|drag|box_select|make_transition), renaming, default_state, parameters {name: \
                {type, value}} (live values while its Animator runs), live {state, state_time, crossfading, transition} \
                or null, problems}. Drive it like a user: click a node or a transition point to select it (the \
                Inspector shows it), right-click a node (button right) for Make Transition / Set as Layer Default State \
-               / Rename / Delete then click the menu item by text, right-click empty canvas for Create State, drag a \
-               node center to move it, middle-drag to pan, ui_scroll over it to zoom, ui_key Delete / F2 / Escape.",
+               / Rename / Delete then click the menu item by text, right-click empty canvas for Create State (Empty, \
+               or From Clip... which opens the clip picker), ui_drag a clip row (or a model) from the Assets panel \
+               onto the canvas to make a state that plays it, drag a node center to move it, middle-drag to pan, \
+               ui_scroll over it to zoom, ui_key Delete / F2 / Escape.",
         params_schema: schema!({
             "path": string!("Open this controller first if the window shows another (then call again after a frame)."),
         }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.clip_choices",
+        help: "The animation clip picker's list (the round button of a clip field: an Animator state's Motion, \
+               ModelAnimation.clip), in order: the clips of the models the clip plays on first (an object's own \
+               model, or the models of the objects using a controller), then every other model file in the project \
+               by path (clips-only files such as run.anim.glb too). Returns {own_models, groups: [{model, file, own, \
+               imported, clips: [{name, label, reference}]}], references (every pickable reference in list order), \
+               controller, states: [{state, motion: {clip, text (as the field shows it), warning, fix}}] for the \
+               controller, model_animation (the object's ModelAnimation clip, the same way) or null}. A warning's \
+               fix is the reference the field's Fix button sets. Drive the picker itself with editor.ui_click on \
+               the field's button, then the clip row (double: true) or ui_key Enter.",
+        params_schema: schema!({
+            "entity": entity!("An object: its own model's clips come first; with an Animator, its controller's states are checked against this model."),
+            "controller": string!("Or: an Animator Controller file relative to assets/, e.g. 'animators/wolf.animator.ron' (the models of the objects using it come first)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.set_state_motion",
+        help: "Set an Animator state's Motion (its clip) in a controller file, one undo step, as picking or dropping \
+               a clip on the field does. A clip is stored as a reference 'model path#clip name', e.g. \
+               'models/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|idle': it plays on any model, retargeted when the object shows another model. Give clip as a full reference, or the \
+               clip's name with model; or fix: true to apply the field's suggested fix (a plain clip name the \
+               objects' models lack becomes the reference to the one model that has it). Returns {controller, state, \
+               motion: {clip, text, warning, fix}}.",
+        params_schema: schema!({
+            "path": string!("Controller file relative to assets/, e.g. 'animators/wolf.animator.ron'."),
+            "entity": entity!("Or: an object with an Animator (its controller)."),
+            "state": string!("The state's name, e.g. 'Idle'."),
+            "clip": string!("A reference 'models/x.fbx#Run', or with model the clip's name in that model ('run' also finds an FBX take named 'Armature|run')."),
+            "model": string!("The model the clip comes from, relative to assets/, e.g. 'models/creature_wolf_corrupted.fbx'."),
+            "fix": boolean!("Apply the suggested fix of the state's clip (see editor.clip_choices) instead of clip."),
+        }, required: ["state"]),
         mutates: false,
     },
     MethodSpec {
@@ -917,6 +974,41 @@ pub static METHODS: &[MethodSpec] = &[
                it as Missing.",
         params_schema: schema!({ "path": string!("Path relative to assets/.") }, required: ["path"]),
         mutates: true,
+    },
+    MethodSpec {
+        name: "editor.select_assets",
+        help: "Select files and folders in the Assets panel, as Ctrl+clicks there would (Unity's Project window \
+               multi-selection): the last one is the active one the Inspector shows (a folder shows nothing), the \
+               panel comes to front and Delete / F2 / Ctrl+D act on it. Dragging one of them onto a folder then \
+               moves them all, Delete deletes them all after one confirmation. Without paths it only reports. \
+               Returns {selected (active last), active, sub_asset: the selected model part or null}.",
+        params_schema: schema!({
+            "paths": r#"{"type":"array","items":{"type":"string"},"description":"Files and folders relative to assets/, e.g. ['textures/a.png', 'textures/b.png']; [] deselects."}"#,
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.assets_rows",
+        help: "The Assets panel's listing as last drawn: {folder, grid, selected, active, sub_asset, rows: [{kind \
+               (folder, file, model, sub_asset), path (a part's model), selected, expanded (models), rect: [x, y, w, \
+               h] in window screenshot pixels, arrow_rect (a model's open/close arrow), sub_asset: {model, kind, name, \
+               clip_ref}, visible}]}. Click or drag rows with editor.ui_click / editor.ui_drag at these rects (with \
+               modifiers ['ctrl'] or ['shift'] to multi-select).",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.expand_model",
+        help: "Show (or hide) a model's parts under its row in the Assets panel's list view, like the arrow on a \
+               model in Unity's Project window: its materials, meshes, skeleton root and every clip, each a row that \
+               can be clicked (shows the model), dragged (a clip onto a clip field) or duplicated into a file of its \
+               own. Shows the model's folder. Returns {path, expanded, sub_assets: [{model, kind, name, clip_ref}], \
+               list_view (false: the panel shows tiles, where parts are not listed)}.",
+        params_schema: schema!({
+            "path": string!("Model relative to assets/, e.g. 'models/creature_wolf.fbx'."),
+            "expanded": boolean!("true shows the parts (default), false hides them."),
+        }, required: ["path"]),
+        mutates: false,
     },
     MethodSpec {
         name: "editor.import_files",
@@ -973,8 +1065,9 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.retarget_check",
-        help: "Which bones match when a clip of one model plays on another (a clip reference 'source#clip', e.g. \
-               in ModelAnimation.clip or an Animator state): Generic by node names, Humanoid through the avatars, \
+        help: "Which bones match when a clip of one model plays on another (a clip reference 'source#clip', as \
+               ModelAnimation.clip and Animator states store every picked clip; one of the object's own model plays \
+               directly): Generic by node names, Humanoid through the avatars, \
                as the target's rig settings say. Returns {mode, matched_count, unmatched_count, matched: [[source \
                node, target node]], unmatched (animated source nodes whose motion is dropped), reference}. With \
                entity it retargets onto that spawned model object the way Play mode does. Answers 'still loading' \
@@ -985,6 +1078,94 @@ pub static METHODS: &[MethodSpec] = &[
             "target": string!("Model the clip plays on, relative to assets/, e.g. 'models/creature_wolf.fbx'. Not needed with entity."),
             "entity": entity!("A model object in the scene to retarget onto instead of target."),
         }, required: ["source", "clip"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.model_sub_assets",
+        help: "A model's sub-assets, as Unity's Project window lists them under a model: materials, embedded \
+               textures, meshes, the skeleton root and the clips, sorted by name. Returns {path, sub_assets: [{kind \
+               (Material, Texture, Mesh, Skeleton or Clip), name, clip_ref (clips: 'model#clip', what a clip field \
+               takes)}], remap (material slot -> material file the model uses instead of its own, after Extract \
+               Materials), remap_file}.",
+        params_schema: schema!({
+            "path": string!("Model path relative to assets/, e.g. 'models/Fox.glb' or 'models/creature_wolf.fbx'."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.duplicate_sub_asset",
+        help: "Unity's Duplicate of a model's sub-asset: a standalone, editable file next to the model. A Clip \
+               becomes '<clip>.anim.glb' (the model's node tree and only that clip, keys copied exactly; plays \
+               and retargets like any model clip, the model's rig settings and the clip's Loop Time go along), a \
+               Material a '.material.ron' (its embedded base color texture written to <model folder>/Textures), \
+               a Texture a .png / .jpg. Meshes and the skeleton can't be extracted yet. Returns {file, clip_ref}.",
+        params_schema: schema!({
+            "model": string!("Model path relative to assets/, e.g. 'models/Fox.glb'."),
+            "kind": enumeration!("What the sub-asset is (as editor.model_sub_assets lists it).", ["Clip", "Material", "Texture", "Mesh", "Skeleton"]),
+            "name": string!("The sub-asset's name as editor.model_sub_assets lists it, e.g. 'Walk' or 'fox_material'."),
+        }, required: ["model", "kind", "name"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.extract_materials",
+        help: "Unity's Extract Materials... (model Import Settings, Materials tab): every material of the model \
+               becomes a '.material.ron' in a folder (embedded base color textures go to <model folder>/Textures) \
+               and the model's material slots are remapped to them (<model>.materials.ron, shipped with builds): \
+               every object showing the model, and the built game, use the files, so editing one changes the \
+               model. A slot already remapped to an existing file keeps it. Returns {folder, materials: [{slot, \
+               file}], remap_file}.",
+        params_schema: schema!({
+            "path": string!("Model path relative to assets/, e.g. 'models/creature_wolf.fbx'."),
+            "folder": string!("Folder relative to assets/ (created if missing). Default: <model folder>/Materials."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.extract_textures",
+        help: "Unity's Extract Textures... (model Import Settings, Materials tab): every texture embedded in the \
+               model is written out as a .png / .jpg (a file with the same name and bytes is reused). Returns \
+               {folder, textures: [{name, file}]}.",
+        params_schema: schema!({
+            "path": string!("Model path relative to assets/, e.g. 'models/Fox.glb'."),
+            "folder": string!("Folder relative to assets/ (created if missing). Default: <model folder>/Textures."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.texture_settings",
+        help: "An image's Texture Import Settings (Unity's texture Inspector), stored in Bevy's own <image>.meta \
+               file beside it, which the editor and the built game both load with (builds ship it). PNG and JPEG \
+               only. Returns {path, settings_file (null: none yet, Bevy's defaults apply), settings_error, settings: \
+               {texture_type, srgb, alpha_source, alpha_is_transparency, read_write, generate_mip_maps, wrap_u, wrap_v, \
+               filter_mode, aniso_level, max_size}, effective (Bevy's sampler and sRGB as used), loaded {width, height, \
+               format, mip_levels, bytes, line} as Bevy loaded it (null until loaded), inspector_pending (unapplied \
+               Inspector edits), not_supported (Unity settings shown greyed out, with why)}.",
+        params_schema: schema!({
+            "path": string!("Image path relative to assets/, e.g. 'textures/grass.png'."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.set_texture_settings",
+        help: "Change and apply an image's Texture Import Settings (the Inspector's Apply): only the given fields \
+               change; texture_type first takes that type's defaults as in Unity (NormalMap: linear, mip maps; \
+               Sprite: alpha is transparency, clamp, no mip maps). Writes <image>.meta and reloads the image, so every \
+               material, sprite and UI image using it updates. Returns what editor.texture_settings returns.",
+        params_schema: schema!({
+            "path": string!("Image path relative to assets/, e.g. 'textures/grass.png'."),
+            "texture_type": enumeration!("Texture Type.", ["Default", "NormalMap", "Sprite"]),
+            "srgb": boolean!("sRGB (Color Texture); a normal map is always linear."),
+            "alpha_source": enumeration!("Alpha Source.", ["None", "InputTextureAlpha", "FromGrayScale"]),
+            "alpha_is_transparency": boolean!("Fill transparent pixels with their nearest visible colour."),
+            "read_write": boolean!("Read/Write Enabled: keep the pixels on the CPU after upload."),
+            "generate_mip_maps": boolean!("Generate Mip Maps at load."),
+            "wrap_mode": enumeration!("Wrap Mode of both axes.", ["Repeat", "Clamp", "Mirror"]),
+            "wrap_u": enumeration!("Wrap Mode of U only.", ["Repeat", "Clamp", "Mirror"]),
+            "wrap_v": enumeration!("Wrap Mode of V only.", ["Repeat", "Clamp", "Mirror"]),
+            "filter_mode": enumeration!("Filter Mode.", ["Point", "Bilinear", "Trilinear"]),
+            "aniso_level": integer!("Aniso Level 1 (off) to 16; applies with Trilinear only (wgpu)."),
+            "max_size": integer!("Max Size: 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192 or 16384."),
+        }, required: ["path"]),
         mutates: false,
     },
     MethodSpec {

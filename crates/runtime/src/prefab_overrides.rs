@@ -27,6 +27,25 @@
 //! detached ([`detach_added`]), or the respawn would despawn them with their
 //! parent. A deleted object of the prefab is listed in
 //! [`PrefabOverrides::removed`] and despawned again whenever the instance spawns.
+//!
+//! **Model instances** (a [`GltfModel`] object, Unity's model prefab instance)
+//! use the same machinery: renaming a part, moving it, hiding it, adding or
+//! removing components on it, adding objects under it and deleting parts are
+//! saved as the model object's `PrefabOverrides` and re-applied whenever the
+//! model spawns (scene load, reimport of the file, Stop). Bevy spawns a glTF
+//! scene as one root entity (named after the scene, "Scene0") holding the top
+//! nodes; the file has no such node, so it is marked [`ModelSceneRoot`] and
+//! skipped: paths start below it ("Armature/Hips"), the Hierarchy lists its
+//! children directly under the model object, and objects added to the model
+//! object go under it ([`content_root`]). Every part keeps the name it has in
+//! the file as [`ModelNodeName`]: animation binds by those names (Bevy's
+//! `AnimationTargetId` is set when the model spawns), so renaming a part is a
+//! label in this scene and does not change what animates it.
+//!
+//! Animated parts: while an animation plays on a model in edit mode (an
+//! Animator or ModelAnimation preview), the Transform of the parts it drives
+//! is the animation's, not an edit: it is neither recorded as an override nor
+//! taken into the baseline ([`is_driven`]).
 
 use std::collections::HashMap;
 
@@ -35,10 +54,10 @@ use bevy::ecs::archetype::ArchetypeId;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
-use bevy::world_serialization::WorldInstanceReady;
+use bevy::world_serialization::{DynamicWorldRoot, WorldAssetRoot, WorldInstanceReady, WorldInstanceSpawner};
 use serde::de::DeserializeSeed;
 
-use crate::components::{EditorOnly, Prefab, is_instance_root};
+use crate::components::{EditorOnly, GltfModel, Prefab, is_instance_root};
 use crate::play::SimulationState;
 use crate::scene::SceneComponentRegistry;
 
@@ -103,6 +122,76 @@ pub struct PrefabRespawning;
 #[derive(Component)]
 pub struct PrefabRespawnCheck;
 
+/// The entity Bevy's spawner puts between a glTF scene's object and the
+/// scene's top nodes (named after the scene, "Scene0"). The model file has no
+/// such node and Unity shows none, so the editor never shows it: its children
+/// are listed under the model object, paths skip it. It stays because it
+/// carries the file's coordinate conversion. Set when the scene spawns
+/// (runtime only, never saved).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ModelSceneRoot;
+
+/// A model part's name in the model file, set when the model spawns (runtime
+/// only). Animation and retargeting go by these names, so a renamed part
+/// (an override) still animates.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct ModelNodeName(pub String);
+
+/// The `ModelSceneRoot` under a model object (a `GltfModel`, or a glTF scene
+/// a game spawns with `WorldAssetRoot`), once the scene has spawned.
+pub fn model_scene_root(world: &World, model: Entity) -> Option<Entity> {
+    world.get::<Children>(model)?.iter().find(|c| world.get::<ModelSceneRoot>(*c).is_some())
+}
+
+/// The entity whose children are an instance's top objects: a model's scene
+/// root, else the instance itself. Objects added at the top of an instance
+/// go under it.
+pub fn content_root(world: &World, root: Entity) -> Entity {
+    model_scene_root(world, root).unwrap_or(root)
+}
+
+/// The parent as the editor shows it: a model's top node's parent is the
+/// model object (its [`ModelSceneRoot`] is skipped).
+pub fn shown_parent(world: &World, e: Entity) -> Option<Entity> {
+    let p = world.get::<ChildOf>(e)?.parent();
+    if world.get::<ModelSceneRoot>(p).is_some() { world.get::<ChildOf>(p).map(|c| c.parent()) } else { Some(p) }
+}
+
+/// The children as the editor shows them: a [`ModelSceneRoot`] child is
+/// replaced by its own children.
+pub fn shown_children(world: &World, e: Entity) -> Vec<Entity> {
+    let Some(children) = world.get::<Children>(e) else { return Vec::new() };
+    let mut out = Vec::with_capacity(children.len());
+    for c in children.iter() {
+        if world.get::<ModelSceneRoot>(c).is_some() {
+            out.extend(world.get::<Children>(c).map(|cc| cc.to_vec()).unwrap_or_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// An instance whose objects carry overrides: a prefab instance or a model.
+pub fn is_override_root(world: &World, e: Entity) -> bool {
+    world.get::<Prefab>(e).is_some() || world.get::<GltfModel>(e).is_some()
+}
+
+/// The type path of `Transform` (what an animation drives).
+fn transform_path() -> &'static str {
+    <Transform as bevy::reflect::TypePath>::type_path()
+}
+
+/// Whether an animation plays on `e` now (its player is playing a clip): its
+/// Transform is the animation's. Only in edit mode does this matter (an
+/// Animator or ModelAnimation preview); overrides are not recorded in Play.
+pub fn is_driven(world: &World, e: Entity) -> bool {
+    world
+        .get::<bevy::animation::AnimatedBy>(e)
+        .and_then(|by| world.get::<bevy::animation::AnimationPlayer>(by.0))
+        .is_some_and(|p| p.playing_animations().next().is_some())
+}
+
 fn is_removed(removed: &[String], path: &str) -> bool {
     removed.iter().any(|r| r == path || path.strip_prefix(r.as_str()).is_some_and(|rest| rest.starts_with('/')))
 }
@@ -134,11 +223,36 @@ pub struct PrefabSpawned;
 
 const SETTLE_FRAMES: u8 = 3;
 
-pub fn on_instance_ready(ev: On<WorldInstanceReady>, prefabs: Query<(), With<Prefab>>, mut commands: Commands) {
-    if prefabs.contains(ev.entity)
+/// An instance spawned (Bevy's `WorldInstanceReady`, which carries the
+/// instance id): a glTF scene's own root entity is marked
+/// [`ModelSceneRoot`] and its parts get their file names
+/// ([`ModelNodeName`]); prefab and model instances take their baseline in
+/// `Last` ([`PrefabSpawned`]).
+pub fn on_instance_ready(
+    ev: On<WorldInstanceReady>,
+    roots: Query<(Has<Prefab>, Has<GltfModel>, Has<WorldAssetRoot>)>,
+    parents: Query<&ChildOf>,
+    names: Query<&Name>,
+    spawner: Res<WorldInstanceSpawner>,
+    mut commands: Commands,
+) {
+    let Ok((prefab, model, gltf_scene)) = roots.get(ev.entity) else { return };
+    if gltf_scene {
+        // The instance's entities as the spawner mapped them: exactly one of
+        // them (the scene's root) hangs directly from the object.
+        for e in spawner.iter_instance_entities(ev.instance_id) {
+            let Ok(mut ec) = commands.get_entity(e) else { continue };
+            if parents.get(e).is_ok_and(|c| c.parent() == ev.entity) {
+                ec.insert(ModelSceneRoot);
+            } else if let Ok(name) = names.get(e) {
+                ec.insert(ModelNodeName(name.as_str().to_string()));
+            }
+        }
+    }
+    if (prefab || model)
         && let Ok(mut ec) = commands.get_entity(ev.entity)
     {
-        debug!("prefab instance {} spawned", ev.entity);
+        debug!("instance {} spawned", ev.entity);
         ec.insert(PrefabSpawned);
     }
 }
@@ -154,7 +268,8 @@ fn component_types(world: &World) -> Vec<(std::any::TypeId, bevy::ecs::component
         .collect()
 }
 
-/// The objects of an instance with their paths (depth first, not into nested instances).
+/// The objects of an instance with their paths (depth first, not into nested
+/// instances). A model's paths start below its scene root ([`content_root`]).
 fn objects(world: &World, root: Entity) -> Vec<(String, Entity)> {
     let mut out = Vec::new();
     let mut stack: Vec<(String, Entity)> = Vec::new();
@@ -179,7 +294,7 @@ fn objects(world: &World, root: Entity) -> Vec<(String, Entity)> {
         }
         stack.extend(named.into_iter().rev());
     };
-    push_children(&mut stack, "", root);
+    push_children(&mut stack, "", content_root(world, root));
     while let Some((path, e)) = stack.pop() {
         if !is_instance_root(world, e) {
             push_children(&mut stack, &path, e);
@@ -215,10 +330,16 @@ fn write_component(world: &mut World, e: Entity, type_path: &str, value: &str) -
         }
         return Ok(());
     }
-    let mut server = world.resource::<AssetServer>().clone();
-    let mut processor = HandleDeserializeProcessor { load_from_path: &mut server };
     let mut de = ron::de::Deserializer::from_str(value).map_err(|e| e.to_string())?;
-    let v = TypedReflectDeserializer::with_processor(reg, &registry, &mut processor).deserialize(&mut de).map_err(|e| e.to_string())?;
+    // (Without an asset server, as in unit tests, asset handles can't load.)
+    let v = match world.get_resource::<AssetServer>().cloned() {
+        Some(mut server) => {
+            let mut processor = HandleDeserializeProcessor { load_from_path: &mut server };
+            TypedReflectDeserializer::with_processor(reg, &registry, &mut processor).deserialize(&mut de)
+        }
+        None => TypedReflectDeserializer::new(reg, &registry).deserialize(&mut de),
+    }
+    .map_err(|e| e.to_string())?;
     let mut em = world.get_entity_mut(e).map_err(|e| e.to_string())?;
     rc.insert(&mut em, v.as_partial_reflect(), &registry);
     Ok(())
@@ -270,6 +391,10 @@ pub fn apply(world: &mut World, root: Entity) {
         for t in current.keys().filter(|t| !desired.contains_key(*t)) {
             writes.push((t.clone(), String::new()));
         }
+        // A playing animation owns the Transform (its rest pose has the override).
+        if is_driven(world, e) {
+            writes.retain(|(t, _)| t != transform_path());
+        }
         for (t, v) in writes {
             if let Err(err) = write_component(world, e, &t, &v) {
                 warn!("prefab override {path} {t}: {err}");
@@ -282,10 +407,11 @@ pub fn apply(world: &mut World, root: Entity) {
     }
 }
 
-/// The instance's object at `path` ("" = the instance itself).
+/// The instance's object at `path` ("" = the instance itself; a model's
+/// scene root).
 fn object_at(world: &World, root: Entity, path: &str) -> Option<Entity> {
     if path.is_empty() {
-        return Some(root);
+        return Some(content_root(world, root));
     }
     world.get::<PrefabBaseline>(root)?.objects.iter().find(|(p, e, _)| p == path && world.get_entity(*e).is_ok()).map(|(_, e, _)| *e)
 }
@@ -298,7 +424,8 @@ fn added_of(world: &mut World, root: Entity) -> Vec<Entity> {
 /// Take an instance's added objects off its spawned objects (they would be
 /// despawned with them); they go back after the next spawn.
 pub fn detach_added(world: &mut World, root: Entity) {
-    if world.get::<Prefab>(root).is_some() && world.get::<bevy::world_serialization::DynamicWorldRoot>(root).is_some() {
+    let spawns = world.get::<DynamicWorldRoot>(root).is_some() || world.get::<WorldAssetRoot>(root).is_some();
+    if is_override_root(world, root) && spawns {
         world.entity_mut(root).insert(PrefabRespawning);
     }
     for e in added_of(world, root) {
@@ -309,10 +436,14 @@ pub fn detach_added(world: &mut World, root: Entity) {
     }
 }
 
-/// Spawn the instance's objects again from the prefab (keeping added objects).
+/// Spawn the instance's objects again from the prefab or model file
+/// (keeping added objects).
 pub fn respawn(world: &mut World, root: Entity) {
     detach_added(world, root);
-    if let Some(mut r) = world.get_mut::<bevy::world_serialization::DynamicWorldRoot>(root) {
+    if let Some(mut r) = world.get_mut::<DynamicWorldRoot>(root) {
+        r.set_changed();
+    }
+    if let Some(mut r) = world.get_mut::<WorldAssetRoot>(root) {
         r.set_changed();
     }
 }
@@ -354,9 +485,15 @@ fn mark_loaded_added(world: &mut World, state: &mut QueryState<(Entity, Option<&
 }
 
 /// `SpawnScene`, right before Bevy's spawner (which reads the same events in
-/// the same run): an instance's prefab file was reloaded and Bevy is about to
-/// respawn its objects, so its added objects step aside first.
-pub fn protect_added_on_reload(world: &mut World, mut reader: Local<Option<bevy::ecs::message::MessageCursor<AssetEvent<bevy::world_serialization::DynamicWorld>>>>) {
+/// the same run): an instance's prefab file (or a model's file: reimported,
+/// changed on disk) was reloaded and Bevy is about to respawn its objects, so
+/// its added objects step aside first.
+#[allow(clippy::type_complexity)]
+pub fn protect_added_on_reload(
+    world: &mut World,
+    mut reader: Local<Option<bevy::ecs::message::MessageCursor<AssetEvent<bevy::world_serialization::DynamicWorld>>>>,
+    mut model_reader: Local<Option<bevy::ecs::message::MessageCursor<AssetEvent<bevy::world_serialization::WorldAsset>>>>,
+) {
     let reader = reader.get_or_insert_with(Default::default);
     let modified: Vec<AssetId<bevy::world_serialization::DynamicWorld>> = reader
         .read(world.resource::<Messages<AssetEvent<bevy::world_serialization::DynamicWorld>>>())
@@ -365,15 +502,35 @@ pub fn protect_added_on_reload(world: &mut World, mut reader: Local<Option<bevy:
             _ => None,
         })
         .collect();
-    if modified.is_empty() {
+    let model_reader = model_reader.get_or_insert_with(Default::default);
+    let models_modified: Vec<AssetId<bevy::world_serialization::WorldAsset>> = match world
+        .get_resource::<Messages<AssetEvent<bevy::world_serialization::WorldAsset>>>()
+    {
+        Some(messages) => model_reader
+            .read(messages)
+            .filter_map(|ev| match ev {
+                AssetEvent::Modified { id } => Some(*id),
+                _ => None,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    if modified.is_empty() && models_modified.is_empty() {
         return;
     }
-    let roots: Vec<Entity> = world
-        .query_filtered::<(Entity, &bevy::world_serialization::DynamicWorldRoot), With<Prefab>>()
+    let mut roots: Vec<Entity> = world
+        .query_filtered::<(Entity, &DynamicWorldRoot), With<Prefab>>()
         .iter(world)
         .filter(|(_, r)| modified.contains(&r.0.id()))
         .map(|(e, _)| e)
         .collect();
+    roots.extend(
+        world
+            .query_filtered::<(Entity, &WorldAssetRoot), With<GltfModel>>()
+            .iter(world)
+            .filter(|(_, r)| models_modified.contains(&r.0.id()))
+            .map(|(e, _)| e),
+    );
     for root in roots {
         debug!("prefab instance {root}: file modified, waiting for it to respawn (spawned before: {})", world.get::<PrefabBaseline>(root).is_some());
         detach_added(world, root);
@@ -436,7 +593,12 @@ pub fn prefab_override_system(
         {
             let reg = registry.read();
             for (path, e, base) in baseline.objects.iter_mut() {
+                // (A preview that started meanwhile poses parts: not the file's values.)
+                let driven = is_driven(world, *e);
                 for (t, v) in values(world, &reg, &types, *e) {
+                    if driven && t == transform_path() {
+                        continue;
+                    }
                     if !overridden.iter().any(|(p, c)| p == path && *c == t) {
                         base.insert(t, v);
                     }
@@ -471,10 +633,13 @@ pub fn refresh(world: &mut World) {
     if !editing(world) {
         return;
     }
-    let roots: Vec<Entity> = world.query_filtered::<Entity, With<PrefabBaseline>>().iter(world).collect();
+    let mut roots: Vec<Entity> = world.query_filtered::<Entity, With<PrefabBaseline>>().iter(world).collect();
     if roots.is_empty() {
         return;
     }
+    // Inner instances first (a model inside a prefab): their overrides are a
+    // component the outer instance records in the same pass.
+    roots.sort_by_cached_key(|e| std::cmp::Reverse(depth(world, *e)));
     let types = component_types(world);
     let ids: Vec<bevy::ecs::component::ComponentId> = types.iter().map(|(_, c)| *c).collect();
     let registry = world.resource::<AppTypeRegistry>().clone();
@@ -524,7 +689,15 @@ pub fn refresh(world: &mut World) {
                     baseline.seen.insert(*e, (archetype, now));
                 }
                 let now = &baseline.seen[e].1;
+                // A playing preview poses the part: its Transform override stays as it was.
+                let driven = is_driven(world, *e);
+                if driven {
+                    entries.extend(stored.iter().filter(|o| o.object == *path && o.component == transform_path()).cloned());
+                }
                 for (t, v) in now {
+                    if driven && t == transform_path() {
+                        continue;
+                    }
                     if base.get(t) != Some(v) {
                         entries.push(PrefabOverride { object: path.clone(), component: t.clone(), value: v.clone() });
                     }
@@ -548,6 +721,35 @@ pub fn refresh(world: &mut World) {
             world.entity_mut(root).insert(fresh);
         }
     }
+}
+
+/// How many ancestors `e` has.
+fn depth(world: &World, e: Entity) -> usize {
+    let mut n = 0;
+    let mut cur = world.get::<ChildOf>(e).map(|c| c.parent());
+    while let Some(p) = cur {
+        n += 1;
+        cur = world.get::<ChildOf>(p).map(|c| c.parent());
+    }
+    n
+}
+
+/// Drop one override of an instance: the object's component goes back to
+/// the file's value (an added component goes, a removed one comes back).
+/// Returns whether there was such an override.
+pub fn revert_component(world: &mut World, root: Entity, object: &str, component: &str) -> bool {
+    let matches = |x: &PrefabOverride| x.object == object && x.component == component;
+    if !world.get::<PrefabOverrides>(root).is_some_and(|o| o.entries.iter().any(matches)) {
+        return false;
+    }
+    if let Some(mut o) = world.get_mut::<PrefabOverrides>(root) {
+        o.entries.retain(|x| !matches(x));
+    }
+    apply(world, root);
+    if let Some(mut b) = world.get_mut::<PrefabBaseline>(root) {
+        b.seen.clear();
+    }
+    true
 }
 
 /// Drop an instance's overrides: its objects go back to the prefab's values.
@@ -597,11 +799,12 @@ pub fn rebase(world: &mut World, root: Entity) {
 fn mark_added(world: &mut World, root: Entity) {
     let Some(baseline) = world.get::<PrefabBaseline>(root) else { return };
     let mut parents: HashMap<Entity, String> = baseline.objects.iter().map(|(p, e, _)| (*e, p.clone())).collect();
-    parents.insert(root, String::new());
+    let content = content_root(world, root);
+    parents.insert(content, String::new());
     let mut want: Vec<(Entity, String)> = Vec::new();
     for (&parent, path) in &parents {
         // Nested instances and models own their children.
-        if parent != root && is_instance_root(world, parent) {
+        if parent != content && is_instance_root(world, parent) {
             continue;
         }
         let Some(children) = world.get::<Children>(parent) else { continue };
@@ -612,14 +815,39 @@ fn mark_added(world: &mut World, root: Entity) {
             want.push((c, path.clone()));
         }
     }
-    // Like Unity: an object put on an instance whose prefab has one root
-    // object goes under that object (the Hierarchy shows them as one).
-    let tops: Vec<(String, Entity)> = baseline_tops(world, root);
-    if let [(top_path, top)] = &tops[..] {
-        for (e, path) in want.iter_mut() {
-            if path.is_empty() {
-                world.entity_mut(*e).insert(ChildOf(*top));
-                *path = top_path.clone();
+    if content != root {
+        // A model: an object put on the model object itself goes under its
+        // scene root (where the Hierarchy shows it), keeping its place.
+        let loose: Vec<Entity> = world
+            .get::<Children>(root)
+            .map(|c| {
+                c.iter()
+                    .filter(|c| {
+                        *c != content
+                            && world.get::<EditorOnly>(*c).is_none()
+                            && world.get::<Transform>(*c).is_some()
+                            && world.get::<PrefabAttachPending>(*c).is_none()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scene = world.get::<Transform>(content).copied().unwrap_or_default();
+        for c in loose {
+            let local = world.get::<Transform>(c).copied().unwrap_or_default();
+            let moved = GlobalTransform::from(local).reparented_to(&GlobalTransform::from(scene));
+            world.entity_mut(c).insert((ChildOf(content), moved));
+            want.push((c, String::new()));
+        }
+    } else {
+        // Like Unity: an object put on an instance whose prefab has one root
+        // object goes under that object (the Hierarchy shows them as one).
+        let tops: Vec<(String, Entity)> = baseline_tops(world, root);
+        if let [(top_path, top)] = &tops[..] {
+            for (e, path) in want.iter_mut() {
+                if path.is_empty() {
+                    world.entity_mut(*e).insert(ChildOf(*top));
+                    *path = top_path.clone();
+                }
             }
         }
     }
@@ -662,19 +890,42 @@ fn baseline_tops(world: &World, root: Entity) -> Vec<(String, Entity)> {
 /// The overridden components of `object` (an entity inside an instance): the
 /// instance and the type paths.
 pub fn overrides_of(world: &World, object: Entity) -> Option<(Entity, Vec<String>)> {
+    let (root, path) = part_of(world, object)?;
+    let list = world
+        .get::<PrefabOverrides>(root)
+        .map(|o| o.entries.iter().filter(|x| x.object == path).map(|x| x.component.clone()).collect())
+        .unwrap_or_default();
+    Some((root, list))
+}
+
+/// The instance (prefab instance or model) whose file spawned `object`, and
+/// the object's path in it ("Armature/Hips"). None for anything else
+/// (including objects added to an instance).
+pub fn part_of(world: &World, object: Entity) -> Option<(Entity, String)> {
     let mut cur = world.get::<ChildOf>(object).map(|c| c.parent());
     while let Some(root) = cur {
         if let Some(b) = world.get::<PrefabBaseline>(root) {
             let (path, _, _) = b.objects.iter().find(|(_, e, _)| *e == object)?;
-            let list = world
-                .get::<PrefabOverrides>(root)
-                .map(|o| o.entries.iter().filter(|x| x.object == *path).map(|x| x.component.clone()).collect())
-                .unwrap_or_default();
-            return Some((root, list));
+            return Some((root, path.clone()));
         }
         cur = world.get::<ChildOf>(root).map(|c| c.parent());
     }
     None
+}
+
+/// The part of an instance at `path` ("Armature/Hips"), as spawned.
+pub fn part_at(world: &World, root: Entity, path: &str) -> Option<Entity> {
+    world.get::<PrefabBaseline>(root)?.objects.iter().find(|(p, e, _)| p == path && world.get_entity(*e).is_ok()).map(|(_, e, _)| *e)
+}
+
+/// The overrides of `object` (inside an instance) as (component type path,
+/// removed): what its Inspector marks and reverts.
+pub fn object_overrides(world: &World, object: Entity) -> Vec<(String, bool)> {
+    let Some((root, path)) = part_of(world, object) else { return Vec::new() };
+    world
+        .get::<PrefabOverrides>(root)
+        .map(|o| o.entries.iter().filter(|x| x.object == path).map(|x| (x.component.clone(), x.value.is_empty())).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -712,5 +963,199 @@ mod tests {
                 ("Lamp/Inner".to_string(), nested),
             ]
         );
+    }
+
+    // --- Model instances -------------------------------------------------
+
+    use bevy::ecs::system::RunSystemOnce;
+
+    use crate::components::Rotator;
+    use crate::scene::{SceneComponentInfo, SceneComponentRegistry};
+
+    fn name_path() -> &'static str {
+        <Name as bevy::reflect::TypePath>::type_path()
+    }
+
+    fn rotator_path() -> &'static str {
+        <Rotator as bevy::reflect::TypePath>::type_path()
+    }
+
+    /// A world that saves Name, Transform, Visibility, Rotator and the overrides.
+    fn model_world() -> World {
+        let mut world = World::new();
+        let registry = AppTypeRegistry::default();
+        {
+            let mut r = registry.write();
+            r.register::<Name>();
+            r.register::<Transform>();
+            r.register::<Visibility>();
+            r.register::<Rotator>();
+            r.register::<GltfModel>();
+            r.register::<PrefabOverrides>();
+            r.register::<PrefabAttach>();
+        }
+        world.insert_resource(registry);
+        let mut scene = SceneComponentRegistry::default();
+        let mut add = |type_id: std::any::TypeId, type_path: &str| {
+            scene.entries.push(SceneComponentInfo {
+                type_id,
+                type_path: type_path.to_string(),
+                name: type_path.rsplit("::").next().unwrap_or(type_path).to_string(),
+                category: "Test".into(),
+                addable: true,
+            });
+        };
+        add(std::any::TypeId::of::<Name>(), name_path());
+        add(std::any::TypeId::of::<Transform>(), transform_path());
+        add(std::any::TypeId::of::<Visibility>(), <Visibility as bevy::reflect::TypePath>::type_path());
+        add(std::any::TypeId::of::<Rotator>(), rotator_path());
+        add(std::any::TypeId::of::<GltfModel>(), <GltfModel as bevy::reflect::TypePath>::type_path());
+        add(std::any::TypeId::of::<PrefabOverrides>(), <PrefabOverrides as bevy::reflect::TypePath>::type_path());
+        world.insert_resource(scene);
+        world
+    }
+
+    /// What Bevy's spawner makes of a model file: the scene's own root
+    /// ("Scene0") under the object, the file's nodes under it. Returns
+    /// (scene root, Armature, Hips).
+    fn spawn_model_scene(world: &mut World, model: Entity) -> (Entity, Entity, Entity) {
+        let scene = world.spawn((ModelSceneRoot, Name::new("Scene0"), Transform::default(), Visibility::default(), ChildOf(model))).id();
+        let arm = world
+            .spawn((Name::new("Armature"), ModelNodeName("Armature".into()), Transform::default(), Visibility::default(), ChildOf(scene)))
+            .id();
+        let hips = world
+            .spawn((Name::new("Hips"), ModelNodeName("Hips".into()), Transform::from_xyz(0.0, 1.0, 0.0), Visibility::default(), ChildOf(arm)))
+            .id();
+        (scene, arm, hips)
+    }
+
+    /// The model spawned: what `on_instance_ready` and `Last` do.
+    fn spawned(world: &mut World, model: Entity) {
+        world.entity_mut(model).insert(PrefabSpawned);
+        world.run_system_once(prefab_override_system).unwrap();
+    }
+
+    fn entries(world: &World, model: Entity) -> Vec<(String, String)> {
+        world
+            .get::<PrefabOverrides>(model)
+            .map(|o| o.entries.iter().map(|x| (x.object.clone(), x.component.clone())).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn model_paths_skip_the_scene_root() {
+        let mut world = model_world();
+        let model = world.spawn((Name::new("Wolf"), GltfModel { path: "wolf.glb".into(), scene: 0 })).id();
+        let (scene, arm, hips) = spawn_model_scene(&mut world, model);
+        assert_eq!(content_root(&world, model), scene);
+        assert_eq!(objects(&world, model), vec![("Armature".to_string(), arm), ("Armature/Hips".to_string(), hips)]);
+        // As the editor shows it: no "Scene0" level.
+        assert_eq!(shown_children(&world, model), vec![arm]);
+        assert_eq!(shown_parent(&world, arm), Some(model));
+        assert_eq!(shown_parent(&world, hips), Some(arm));
+        spawned(&mut world, model);
+        assert_eq!(part_of(&world, hips), Some((model, "Armature/Hips".to_string())));
+        assert_eq!(part_of(&world, scene), None, "the scene root is not a part");
+        assert_eq!(part_of(&world, model), None);
+    }
+
+    #[test]
+    fn model_overrides_are_saved_and_come_back_after_a_respawn() {
+        let mut world = model_world();
+        let model = world.spawn((Name::new("Wolf"), GltfModel { path: "wolf.glb".into(), scene: 0 })).id();
+        let (scene, arm, hips) = spawn_model_scene(&mut world, model);
+        spawned(&mut world, model);
+        assert!(entries(&world, model).is_empty(), "a fresh model has no overrides");
+
+        // The owner's case: rename a node; also a component added to a part.
+        world.entity_mut(hips).insert(Name::new("HipsRenamed"));
+        world.entity_mut(arm).insert(Rotator::default());
+        refresh(&mut world);
+        let mut want = vec![("Armature".to_string(), rotator_path().to_string()), ("Armature/Hips".to_string(), name_path().to_string())];
+        want.sort();
+        assert_eq!(entries(&world, model), want);
+
+        // Saved with the model object in the scene file.
+        let text = crate::scene::serialize_entities(&world, &[model]).unwrap();
+        assert!(text.contains("PrefabOverrides") && text.contains("Armature/Hips") && text.contains("HipsRenamed"), "{text}");
+        // The component itself reads back the same.
+        let saved = world.get::<PrefabOverrides>(model).unwrap().clone();
+        let ron_text = {
+            let registry = world.resource::<AppTypeRegistry>().read();
+            ron::to_string(&TypedReflectSerializer::new(&saved, &registry)).unwrap()
+        };
+        let back = {
+            let registry = world.resource::<AppTypeRegistry>().read();
+            let reg = registry.get(std::any::TypeId::of::<PrefabOverrides>()).unwrap();
+            let mut de = ron::de::Deserializer::from_str(&ron_text).unwrap();
+            let v = TypedReflectDeserializer::new(reg, &registry).deserialize(&mut de).unwrap();
+            <PrefabOverrides as bevy::reflect::FromReflect>::from_reflect(v.as_partial_reflect()).unwrap()
+        };
+        assert_eq!(back, saved);
+
+        // Respawn (Stop, reimport): new entities with the file's names; the
+        // overrides are applied again.
+        world.entity_mut(scene).despawn();
+        let (_, arm2, hips2) = spawn_model_scene(&mut world, model);
+        spawned(&mut world, model);
+        assert_eq!(world.get::<Name>(hips2).map(|n| n.as_str()), Some("HipsRenamed"));
+        assert!(world.get::<Rotator>(arm2).is_some(), "the added component is back");
+        assert_eq!(world.get::<ModelNodeName>(hips2).map(|n| n.0.as_str()), Some("Hips"), "the file's name stays known");
+        refresh(&mut world);
+        assert_eq!(entries(&world, model), want, "nothing new after the respawn");
+
+        // Revert one component: back to the file's name; the other stays.
+        assert!(revert_component(&mut world, model, "Armature/Hips", name_path()));
+        assert_eq!(world.get::<Name>(hips2).map(|n| n.as_str()), Some("Hips"));
+        refresh(&mut world);
+        assert_eq!(entries(&world, model), vec![("Armature".to_string(), rotator_path().to_string())]);
+        // Reverting the added component removes it.
+        assert!(revert_component(&mut world, model, "Armature", rotator_path()));
+        assert!(world.get::<Rotator>(arm2).is_none());
+        assert!(!revert_component(&mut world, model, "Armature", rotator_path()), "nothing left to revert");
+    }
+
+    #[test]
+    fn objects_put_on_a_model_go_under_its_scene_root() {
+        let mut world = model_world();
+        let model = world.spawn((Name::new("Wolf"), GltfModel { path: "wolf.glb".into(), scene: 0 })).id();
+        let (scene, _, _) = spawn_model_scene(&mut world, model);
+        world.entity_mut(scene).insert(Transform::from_xyz(0.0, 2.0, 0.0));
+        spawned(&mut world, model);
+        let added = world.spawn((Name::new("Sword"), Transform::from_xyz(1.0, 2.0, 0.0), ChildOf(model))).id();
+        refresh(&mut world);
+        assert_eq!(world.get::<ChildOf>(added).map(|c| c.parent()), Some(scene));
+        assert_eq!(world.get::<PrefabAttach>(added), Some(&PrefabAttach { instance: model, path: String::new() }));
+        // Same place in the world: (1, 2, 0) under the model = (1, 0, 0) under the scene root at y 2.
+        assert!(world.get::<Transform>(added).unwrap().translation.abs_diff_eq(Vec3::new(1.0, 0.0, 0.0), 1e-5));
+        assert!(entries(&world, model).is_empty(), "an added object is not a component override");
+    }
+
+    #[test]
+    fn a_playing_preview_is_not_an_override() {
+        let mut world = model_world();
+        let model = world.spawn((Name::new("Wolf"), GltfModel { path: "wolf.glb".into(), scene: 0 })).id();
+        let (_, arm, hips) = spawn_model_scene(&mut world, model);
+        world.entity_mut(arm).insert(bevy::animation::AnimationPlayer::default());
+        world.entity_mut(hips).insert(bevy::animation::AnimatedBy(arm));
+        spawned(&mut world, model);
+        // An edit before the preview is an override.
+        world.entity_mut(hips).insert(Transform::from_xyz(0.0, 3.0, 0.0));
+        refresh(&mut world);
+        let edited = world.get::<PrefabOverrides>(model).unwrap().entries.clone();
+        assert_eq!(edited.len(), 1);
+        // The preview plays and poses the bone: the override stays as it was.
+        world
+            .get_mut::<bevy::animation::AnimationPlayer>(arm)
+            .unwrap()
+            .play(bevy::animation::graph::AnimationNodeIndex::new(0));
+        assert!(is_driven(&world, hips));
+        world.entity_mut(hips).insert(Transform::from_xyz(0.5, 1.7, 0.2));
+        refresh(&mut world);
+        assert_eq!(world.get::<PrefabOverrides>(model).unwrap().entries, edited);
+        // A part the animation doesn't drive still records edits.
+        world.entity_mut(arm).insert(Transform::from_xyz(4.0, 0.0, 0.0));
+        refresh(&mut world);
+        assert_eq!(world.get::<PrefabOverrides>(model).unwrap().entries.len(), 2);
     }
 }

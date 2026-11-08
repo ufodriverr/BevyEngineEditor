@@ -29,6 +29,8 @@ pub enum Cmd {
     Duplicate,
     Delete,
     Frame,
+    AlignWithView,
+    MoveToView,
     SelectAll,
     ClearSelection,
     Rename,
@@ -79,6 +81,7 @@ const NONE: Modifiers = Modifiers::NONE;
 const CTRL: Modifiers = Modifiers::CTRL;
 const SHIFT: Modifiers = Modifiers::SHIFT;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
+const CTRL_ALT: Modifiers = Modifiers::CTRL.plus(Modifiers::ALT);
 
 const fn k(m: Modifiers, key: Key) -> KeyboardShortcut {
     KeyboardShortcut::new(m, key)
@@ -112,6 +115,9 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Duplicate, "Duplicate", &[k(CTRL, Key::D)], Editing),
     c(Cmd::Delete, "Delete", &[k(NONE, Key::Delete)], Plain),
     c(Cmd::Frame, "Frame Selected", &[k(NONE, Key::F)], Plain),
+    // Unity's GameObject > Align With View / Move To View.
+    c(Cmd::AlignWithView, "Align With View", &[k(CTRL_SHIFT, Key::F)], Editing),
+    c(Cmd::MoveToView, "Move To View", &[k(CTRL_ALT, Key::F)], Editing),
     c(Cmd::SelectAll, "Select All", &[k(CTRL, Key::A)], Editing),
     hidden(Cmd::ClearSelection, "Clear selection", &[k(NONE, Key::Escape)], Plain),
     c(Cmd::Rename, "Rename", &[k(NONE, Key::F2)], Plain),
@@ -193,7 +199,7 @@ pub fn enabled(world: &World, cmd: Cmd) -> bool {
     match cmd {
         Cmd::Undo => editing && world.resource::<History>().can_undo(),
         Cmd::Redo => editing && world.resource::<History>().can_redo(),
-        Cmd::Duplicate | Cmd::Delete | Cmd::Frame => selection,
+        Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::AlignWithView | Cmd::MoveToView => selection,
         Cmd::Rename => selection || world.resource::<super::inspector::InspectedAsset>().0.is_some(),
         Cmd::Pause => !standalone(world) || playmode::sim_state(world) != SimulationState::Editing,
         Cmd::Step => {
@@ -267,9 +273,21 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::Exit => s.queue(super::request_exit),
         Cmd::Undo => s.queue(|w| super::run_and_report(w, crate::history::undo)),
         Cmd::Redo => s.queue(|w| super::run_and_report(w, crate::history::redo)),
-        Cmd::Duplicate => s.queue(super::duplicate_selection),
-        Cmd::Delete => s.queue(super::delete_selection),
+        // Like Unity, in the panel last clicked: the Assets panel's selected
+        // model part (Ctrl+D) or files (Delete), else the selected objects.
+        Cmd::Duplicate => {
+            if !(s.key_focus == EditorTab::Assets && super::assets::duplicate_selected(world, s)) {
+                s.queue(super::duplicate_selection);
+            }
+        }
+        Cmd::Delete => {
+            if !(s.key_focus == EditorTab::Assets && super::assets::delete_selected(world, s)) {
+                s.queue(super::delete_selection);
+            }
+        }
         Cmd::Frame => s.queue(super::frame_selection),
+        Cmd::AlignWithView => s.queue(|w| align_selection(w, crate::ops::ViewAlign::AlignWithView)),
+        Cmd::MoveToView => s.queue(|w| align_selection(w, crate::ops::ViewAlign::MoveToView)),
         Cmd::SelectAll => s.queue(super::select_all),
         Cmd::ClearSelection => world.resource_mut::<Selection>().clear(),
         // Like Unity, in the panel last clicked: the Assets panel's selected
@@ -323,6 +341,23 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::DebugInto => debug(s, DebugAction::Step(StepAction::Into)),
         Cmd::DebugOut => debug(s, DebugAction::Step(StepAction::Out)),
     }
+}
+
+/// Align With View / Move To View on the selected objects (one undo step).
+fn align_selection(world: &mut World, how: crate::ops::ViewAlign) {
+    let sel = world.resource::<Selection>().entities.clone();
+    let n = crate::ops::align_to_view(world, &sel, how);
+    if n == 0 {
+        crate::state::set_status(world, "Select objects to place at the Scene view first");
+        return;
+    }
+    let label = get(match how {
+        crate::ops::ViewAlign::AlignWithView => Cmd::AlignWithView,
+        crate::ops::ViewAlign::MoveToView => Cmd::MoveToView,
+    })
+    .title;
+    crate::history::commit(world, label);
+    crate::state::set_status(world, format!("{label}: {n} object(s)"));
 }
 
 /// A menu entry for `cmd` (label, shortcut, greyed out when it can't run).

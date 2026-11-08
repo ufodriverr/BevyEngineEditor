@@ -165,13 +165,31 @@ pub fn unpack(world: &mut World, e: Entity) -> Result<Entity, String> {
     Ok(result)
 }
 
-/// Throw away an instance's overrides (one undo step).
+/// Throw away an instance's overrides (one undo step). Prefab instances and
+/// models (Unity's "Revert All" on a model instance).
 pub fn revert_overrides(world: &mut World, instance: Entity) -> Result<usize, String> {
-    let n = override_count(world, instance).ok_or("not a prefab instance")?;
+    let n = override_count(world, instance).ok_or("not a prefab instance or model")?;
     editor_runtime::prefab_overrides::revert(world, instance);
-    history::commit(world, "Revert Prefab Overrides");
+    let what = if world.get::<Prefab>(instance).is_some() { "Revert Prefab Overrides" } else { "Revert Model Overrides" };
+    history::commit(world, what);
     set_status(world, format!("Reverted {n} override(s)"));
     Ok(n)
+}
+
+/// Throw away one override of a part of an instance: `component` (type
+/// path) on `object` goes back to the file's value (one undo step).
+pub fn revert_component_override(world: &mut World, object: Entity, component: &str) -> Result<(), String> {
+    let (instance, path) = editor_runtime::prefab_overrides::part_of(world, object)
+        .ok_or_else(|| format!("{} is not part of a prefab instance or model", ops::entity_label(world, object)))?;
+    // Up to date with edits made since the last undo step.
+    editor_runtime::prefab_overrides::refresh(world);
+    if !editor_runtime::prefab_overrides::revert_component(world, instance, &path, component) {
+        return Err(format!("{path} has no override of {component}"));
+    }
+    let short = component.rsplit("::").next().unwrap_or(component).to_string();
+    history::commit(world, "Revert Override");
+    set_status(world, format!("Reverted {short} of {path}"));
+    Ok(())
 }
 
 /// Write an instance (with its overrides) into its prefab file, so every
@@ -190,9 +208,11 @@ pub fn apply_overrides(world: &mut World, instance: Entity) -> Result<String, St
     Ok(rel)
 }
 
-/// How many overrides an instance has (None = not a prefab instance).
+/// How many overrides an instance has (None = not a prefab instance or model).
 pub fn override_count(world: &World, instance: Entity) -> Option<usize> {
-    world.get::<Prefab>(instance)?;
+    if !editor_runtime::prefab_overrides::is_override_root(world, instance) {
+        return None;
+    }
     let added = world
         .try_query::<&editor_runtime::prefab_overrides::PrefabAttach>()
         .map_or(0, |mut q| q.iter(world).filter(|a| a.instance == instance).count());

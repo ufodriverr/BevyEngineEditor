@@ -59,6 +59,9 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                 .set(AssetPlugin {
                     file_path: assets.to_string_lossy().to_string(),
                     watch_for_changes_override: Some(true),
+                    // Per-asset `.meta` files carry the Texture Import Settings
+                    // (editor_runtime::texture_import); the player reads them too.
+                    meta_check: bevy::asset::AssetMetaCheck::Always,
                     ..default()
                 })
                 .set(WindowPlugin {

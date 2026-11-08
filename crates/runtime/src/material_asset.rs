@@ -275,6 +275,28 @@ pub struct SharedMaterialCache {
     by_path: HashMap<String, SharedEntry>,
 }
 
+impl SharedMaterialCache {
+    /// The one `StandardMaterial` of the material file at `path` (made on
+    /// first use, kept up to date by [`sync_shared_materials`] when the file
+    /// changes). [`SharedMaterial`] objects and models whose material slots
+    /// are remapped to files (`model_materials`) use it.
+    pub fn material_for(
+        &mut self,
+        path: &str,
+        asset_server: &AssetServer,
+        standard: &mut Assets<StandardMaterial>,
+        files: &Assets<MaterialAsset>,
+    ) -> Handle<StandardMaterial> {
+        let path = path.trim().replace('\\', "/");
+        let entry = self.by_path.entry(path.clone()).or_insert_with(|| {
+            let asset: Handle<MaterialAsset> = asset_server.load(path);
+            let initial = files.get(&asset).map(|f| material_from_spec(&f.spec, asset_server)).unwrap_or_default();
+            SharedEntry { asset, material: standard.add(initial) }
+        });
+        entry.material.clone()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sync_shared_materials(
     mut commands: Commands,
@@ -295,12 +317,8 @@ pub fn sync_shared_materials(
             commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>();
             continue;
         }
-        let entry = cache.by_path.entry(path.clone()).or_insert_with(|| {
-            let asset: Handle<MaterialAsset> = asset_server.load(path);
-            let initial = files.get(&asset).map(|f| material_from_spec(&f.spec, &asset_server)).unwrap_or_default();
-            SharedEntry { asset, material: standard.add(initial) }
-        });
-        commands.entity(entity).insert(MeshMaterial3d(entry.material.clone()));
+        let material = cache.material_for(&path, &asset_server, &mut standard, &files);
+        commands.entity(entity).insert(MeshMaterial3d(material));
     }
     // A file loaded or changed (on disk, or edited in memory): update its material.
     for event in events.read() {

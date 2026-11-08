@@ -20,6 +20,7 @@ pub mod components;
 pub mod game_code;
 pub mod input_actions;
 pub mod material_asset;
+pub mod model_materials;
 pub mod named_fields;
 pub mod physics_debug;
 pub mod physics_material;
@@ -40,6 +41,7 @@ pub mod script_debug;
 pub mod script_params;
 pub mod snapshot;
 pub mod sync;
+pub mod texture_import;
 
 use bevy::prelude::*;
 
@@ -95,6 +97,8 @@ impl Plugin for RuntimePlugin {
             .init_asset_loader::<physics_material::PhysicsMaterialLoader>()
             .register_type::<physics_material::PhysicsMaterial>()
             .register_type::<physics_material::Combine>()
+            // Texture Import Settings: images whose `.meta` file names this loader.
+            .init_asset_loader::<texture_import::TextureImportLoader>()
             // Animator Controllers (`*.animator.ron`) and what scripts send the Animator.
             .init_asset::<animator::AnimatorControllerAsset>()
             .init_asset_loader::<animator::AnimatorControllerLoader>()
@@ -107,6 +111,8 @@ impl Plugin for RuntimePlugin {
             .add_message::<retarget::RetargetDone>()
             .add_message::<retarget::RigSettingsChanged>()
             .add_systems(PostUpdate, retarget::process_retarget_requests)
+            // A reloaded image (Texture Import Settings applied) re-cuts the sprite sheets using it.
+            .add_systems(PostUpdate, texture_import::refresh_sprite_sheets.before(RuntimeSystems::Sync))
             .init_resource::<material_asset::SharedMaterialCache>()
             .init_resource::<GameCamerasActive>()
             .init_resource::<DerivedDataChanges>();
@@ -177,6 +183,9 @@ impl Plugin for RuntimePlugin {
         .add_systems(Last, play::limit_frame_rate)
         // Prefab overrides: baseline on spawn, re-applied when they change.
         .add_observer(prefab_overrides::on_instance_ready)
+        // Models whose material slots use material files (`<model>.materials.ron`).
+        .init_resource::<model_materials::MaterialRemapCache>()
+        .add_observer(model_materials::on_instance_ready)
         .add_systems(Last, prefab_overrides::prefab_override_system)
         .add_systems(
             bevy::app::SpawnScene,

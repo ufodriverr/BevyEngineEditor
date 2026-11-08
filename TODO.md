@@ -5,6 +5,35 @@ What is being worked on and what comes next. Finished items move to
 
 ## In progress
 
+**Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
+parallel agents, merged, checked live with synthetic input). Items:
+1. ☑ Multi-select in Assets (Ctrl / Shift click, group move and delete).
+2. ☑ A click on empty space in Assets deselects.
+3. ☑ Texture Import Settings like Unity's, stored in Bevy's own `.meta`
+   (editor and built game), with the channel preview.
+4. ☑ Model parts as expandable rows in Assets; Duplicate (make editable) a
+   clip (`.anim.glb`), material or texture; Extract Materials / Textures
+   with Unity's material remap (`<model>.materials.ron`, ships with builds).
+5. ☑ No "Scene0": the model's own nodes sit under the object.
+6. ☑ Clip fields like Unity's object fields (◎ picker, drag and drop, own
+   model's clips first), always storing "model#clip"; "Other models" gone.
+7. ☑ Any rename ends on Escape (cancel) or a click elsewhere (keeps); the
+   name is selected without its extension.
+8. ☑ The Animator window uses the same clip field (and From Clip...).
+9. ☑ UI demo: the editor took the pointer from the playing game mid-click
+   (egui "used" the pointer while the button was held), so releases never
+   reached the game's buttons. `pointer_capture.rs` leaves the Game view's
+   picture to the game; `editor.ui_click` now holds the button 2 frames.
+10. ☑ Dropping a file on the Inspector adds and assigns its component.
+11. ☑ Ctrl+Shift+F Align With View (and Ctrl+Alt+F Move To View).
+12. ☑ Renamed / edited model parts survive Play / Stop (model overrides on
+   the prefab-override machinery); the wolf controller's plain clip names
+   get a Fix to full references, so the corrupted wolf's clips play on the
+   plain wolf.
+Follow-ups: moving or renaming a model doesn't rewrite `"model#clip"`
+references in `.animator.ron` files; a `.gltf` whose external texture has a
+`.meta` gets Bevy's settings-type error (the texture import loader wins).
+
 **Owner's test session 3** (`TestingFeedbackHistory/FeedbackSession3`, the
 prototype test). FBX import and Ctrl+click confirmed working. Items:
 1. ☑ Opening a scene from the Assets panel with unsaved changes crashed the
@@ -19,10 +48,10 @@ prototype test). FBX import and Ctrl+click confirmed working. Items:
 7. ☑ Rig types: Generic (bone-name matching, the wolf case) and Humanoid
    (avatar mapping, rest-relative retargeting); other models' clips in the Animator.
 8. ☑ Animator window with a node graph (Unity's).
-9. ☐ ModelAnimation's Clip field is a plain text box (a long "models/x.fbx#run"
+9. ☑ (session 4) ModelAnimation's Clip field is a plain text box (a long "models/x.fbx#run"
    shows as "mode"): give it the Animator's Motion picker (own clips + other
    models' clips) through a `#[reflect(@AssetField::AnimationClip)]` field kind.
-10. ☐ Assets > Create has no Scene entry (Unity's Create > Scene).
+10. ☑ (session 4) Assets > Create > Scene.
 
 **Prototype checkpoint** (owner, 2026-11-08: "I will import some GLB / FBX,
 assign animations, use a Character Controller ... make a very small game
@@ -33,7 +62,7 @@ sprint, instantiate of an .fbx path).
 
 **Owner's test session 2** (`TestingFeedbackHistory/FeedbackSession2`): all
 nine done and checked live (synthetic input). Open from it:
-1. ☐ ui_demo's Dropdown: works with synthetic clicks (normal and maximized
+1. ☑ (session 4: the editor took the pointer mid-click) ui_demo's Dropdown: works with synthetic clicks (normal and maximized
    Game view); asked the owner whether the list doesn't open or picking does
    nothing. (The toggle's tick, the input caret and Fullscreen are fixed.)
 2. ☑ The Time page was cramped in the narrow right dock: below 520 points

@@ -34,6 +34,25 @@ matching files (Assets) or the scene's objects and the files the scene uses
 `assets/` (or the object's `Name`), so scene files, scripts and the API are
 unchanged.
 
+Dropped anywhere else on an object's Inspector (not on a field), a file adds
+the component it belongs to and fills it in, like Unity; when the object has
+that component already, only the file changes. One undo step. While you drag,
+the Inspector's outline (blue: it takes the file, red: it doesn't) and a line
+at its bottom say what the drop will do.
+
+| File | What the drop does |
+|---|---|
+| `.animator.ron` | Animator, its `controller` |
+| `.rhai` | Script, its `path` |
+| `.material.ron` | the object's material (SharedMaterial) |
+| `.physics.ron` | the Collider3d's `material` (needs a Collider3d) |
+| `.ogg` `.wav` `.mp3` `.flac` | AudioSource3d, its `path` |
+| `.wgsl` object shader | ShaderMaterial, its `shader` |
+| `.wgsl` full-screen effect | PostProcessShader on a camera |
+| `.png` `.jpg` | the SpriteRenderer's image, else the MaterialSpec's texture |
+| `.fbx` `.glb` `.gltf` | GltfModel, when the object has no model yet (refused otherwise: drop it on the Hierarchy row to add it as a child) |
+| `.preset.ron` | applies the preset |
+
 The built-in components mark their fields; your own (a ported game's)
 components can too, with a Bevy reflect attribute on a `String` field:
 
@@ -138,7 +157,35 @@ A glTF / GLB model from the assets folder.
 | `path` | "" | e.g. `models/windmill.glb`. |
 | `scene` | 0 | Which glTF scene to spawn. |
 
-Its spawned children are generated (not saved). Animate it with `ModelAnimation`.
+Its parts (the file's nodes) are spawned from the file, like a Unity model
+instance: the Hierarchy lists the file's top nodes directly under the object
+(the entity Bevy spawns for the glTF scene itself, "Scene0", is not a node of
+the file and never shows). Changes to the parts are **model overrides**, saved
+with the object (`PrefabOverrides`, by the part's path below the model, e.g.
+`Armature/Hips`) and re-applied whenever the model spawns (scene load, the
+file reimported, Stop): rename a node, move it, hide it, add components to it
+(a collider on a bone, a script on the head) or remove ones you added, put
+objects under it, delete it. The part's Inspector marks each overridden
+component with a blue bar and a **Revert**; the model object's Inspector shows
+how many overrides there are and **Revert all overrides**. Undo / redo cover
+them; `editor.prefab_overrides` lists and reverts them for the LLM. Parts stay
+where the file puts them (they can't be dragged elsewhere, as in Unity).
+
+Renaming a part does not change what animates it: Bevy binds animation to
+the names in the file (`AnimationTargetId`, set when the model spawns), and
+the model's own clips, Generic and Humanoid retargeting all match the file's
+names, so a renamed bone keeps playing. While an Animator or ModelAnimation
+preview plays in edit mode, the Transforms it drives are not recorded as
+overrides. Animate it with `ModelAnimation` or an `Animator`.
+
+**Material remap.** After the model's Import Settings ▸ Materials ▸ *Extract
+Materials...* (or a `.material.ron` dropped on a slot there), its material
+slots use material files instead of the materials inside the model, like
+Unity's remapped materials: `<model>.materials.ron` next to the model
+(`models/creature_wolf.fbx.materials.ron`, slot name -> file) is applied when
+the model spawns, in the editor and in the built game (the file ships with
+it), and editing one of the `.material.ron` files changes every object showing
+the model. *Remove remap* on a slot brings the model's own material back.
 
 ### MeshAsset — `editor_runtime::components::MeshAsset`
 One mesh from a file, drawn with the entity's `MaterialSpec` (Unity's
@@ -186,6 +233,11 @@ sprite sets its image.
 A sheet's frame grid is built once its image has loaded and is shared by
 every sprite with the same image size and grid (Bevy `TextureAtlasLayout`).
 Add a `SpriteAnimation` to play the frames.
+
+How the image is filtered comes from its Texture Import Settings (select the
+image in the Assets panel): Texture Type Sprite (2D and UI) takes Unity's
+sprite defaults, and pixel art wants Filter Mode Point. See
+[ARCHITECTURE.md](ARCHITECTURE.md#texture-import-settings).
 
 ### CameraEffects — `editor_gameplay::camera_fx::CameraEffects`
 Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.
@@ -335,7 +387,7 @@ Plays an animation clip of the entity's `GltfModel`.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `clip` | "" | Clip name in the glTF file, or its index (`"0"`). Empty = first clip. Another model's clip: `"models/wolf.fbx#run"` ([clip references](#clip-references-and-rigs)). |
+| `clip` | "" | The clip, a [clip field](#the-clip-field): picked or dropped clips are stored as `"<model path>#<clip name>"` (another model's clip is retargeted); a plain name or index (`"0"`) is a clip of the object's own model. Empty = first clip. |
 | `speed` | 1 | Playback speed (negative = backwards). |
 | `looped` | true | Repeat forever. |
 | `play_on_start` | true | Start when Play starts. |
@@ -364,10 +416,11 @@ An **Animator Controller** (Assets ▸ Create ▸ Animator Controller; Unity's
 `.controller`) holds:
 
 * **Parameters** – Float, Int, Bool or Trigger, each with a default.
-* **States** – a name, the model's clip (its name in the file, or its number;
-  or another model's clip, `"models/wolf_corrupted.fbx#run"`, see
-  [clip references](#clip-references-and-rigs)), a speed and Loop. One is the
-  default state (where it starts). An Animator whose states name other
+* **States** – a name, its **Motion** (the clip, a [clip field](#the-clip-field):
+  stored as `"<model path>#<clip name>"`, so the controller plays on any model
+  like Unity's; an older plain name or number means the object's own clip), a
+  speed and Loop. One is the default state (where it starts). A clip of the
+  model the object shows plays directly; an Animator whose states name other
   models' clips starts once they are all retargeted.
 * **Transitions** – from a state or **Any State** to a state, with conditions
   on parameters (`Speed > 0.1`, `Grounded is true`, `Jump` trigger set), a
@@ -395,14 +448,16 @@ selected object's Animator's controller, else the one opened last.
 * Pan: middle-drag or Alt + left drag. Zoom: the wheel, about the pointer.
   Drag nodes to move them (several when several are selected; one undo step
   per drag); drag on empty space to box-select (Ctrl / Shift adds).
-* Right-click empty space: **Create State ▸ Empty / From Clip** (the clips of
-  the models that use the controller, and **Other models**: every model file
-  under assets/ with its clips). Right-click a state: **Make Transition** (a
+* Right-click empty space: **Create State ▸ Empty / From Clip…** (the clip
+  picker: double-click or Enter makes a state that plays the clip). Dropping a
+  clip from the Assets panel on the graph (a model's clip, or a model: its
+  first clip) makes a state there, as in Unity. Right-click a state: **Make Transition** (a
   line follows the pointer: click the state to go to; Esc or a click on empty
-  space cancels), **Set as Layer Default State**, **Rename** (or F2), **Delete**
+  space cancels), **Set as Layer Default State**, **Rename** (or F2; Enter or
+  a mouse press anywhere else keeps the name, Escape cancels), **Delete**
   (or the Delete key, also for a selected arrow). Any State has Make Transition.
-* A selected state shows in the Inspector: Name, **Motion** (the clip: type it
-  or pick it with ⏷), Speed, Loop and its transitions (click one to select
+* A selected state shows in the Inspector: Name, **Motion** (the
+  [clip field](#the-clip-field)), Speed, Loop and its transitions (click one to select
   it). A selected arrow shows each of its transitions: From / To, **Has Exit
   Time**, **Exit Time**, **Transition Duration**, **Can Transition To Self**
   (Any State) and the **Conditions** (parameter, test, value; + Condition, ✖).
@@ -417,14 +472,15 @@ selected object's Animator's controller, else the one opened last.
   (entry, any_state, exit)`); a file without them is laid out automatically
   (the default state in the middle, the others around it, never overlapping)
   and keeps that layout once a node is moved.
-* Another model's clip is stored as `"<model path>#<clip>"`, e.g.
+* A clip is stored as `"<model path>#<clip>"`, e.g.
   `"models/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|run"`, and shown as
-  `run (creature_wolf_corrupted.fbx)`: the Animator plays it on the object's
-  own model by bone names (retargeting).
+  `run (creature_wolf_corrupted.fbx)`: on the corrupted wolf it plays its own
+  clip, on another model by bone names (retargeting).
 
 Click the file in the Assets panel to edit it in the Inspector as lists:
-parameters, states (the round button marks the default state; once an object
-uses the controller, ⏷ lists its model's clips and other models' clips) and
+parameters, states (the round button marks the default state; each Motion is a
+[clip field](#the-clip-field); **Fix N clip names** turns every plain name the
+objects' models lack into a reference at once) and
 transitions with their conditions; problems (an unknown state, a test that
 doesn't fit a parameter) are listed on top. Each finished edit is saved to the file as one undo step and
 reaches running Animators at once; editing the file in another program
@@ -458,9 +514,38 @@ with `anim_set_float`, `anim_set_bool`, `anim_trigger`, `anim_state()`…
 `scripts/character_animator.rhai`, which feeds them from a
 `CharacterController3d`.
 
+### The clip field
+Wherever a clip is chosen (an Animator state's Motion, `ModelAnimation.clip`)
+the Inspector shows Unity's object field for an AnimationClip: the clip's name
+and its model, `idle  (creature_wolf_corrupted.fbx)`, and the round ☉ button.
+
+* **Drag and drop** a clip from the Assets panel (a model's clip, under the
+  model) onto it, or a model file: its first clip. A red outline refuses
+  anything else.
+* **☉** opens the picker with every clip in the project: the clips of the
+  models the clip plays on first (the object's own model; for a controller,
+  the models of the objects using it), then every other model file (also
+  clips-only files such as `run.anim.glb`) under its name, by path. Type to
+  search clips and models, arrow keys move, **Enter** or a double-click picks,
+  Esc closes. An FBX not imported yet says so.
+* A click shows the clip's model in the Assets panel; right-click: Show in
+  Assets, Copy, Clear.
+* A picked clip is always stored as a reference, `"<model path>#<clip name>"`,
+  also a clip of the object's own model, so a controller works on any model
+  (Unity's Motion names one clip asset).
+* A plain name (older files) still means the object's own clip. When the
+  model has no clip of that name the field warns (`⚠ not a clip of
+  creature_wolf.fbx`); when exactly one model in the project has it, **Fix**
+  turns it into that model's reference (e.g. a controller made on the
+  corrupted wolf, with `WolfCorrupted_Rig|idle`, then put on `creature_wolf`).
+
+`editor.clip_choices` returns the picker's list and each field's text, warning
+and fix; `editor.set_state_motion` sets a state's Motion (or applies its fix).
+
 ### Clip references and rigs
 A clip field (`ModelAnimation.clip`, an Animator state's clip, a script's
-`play_animation` clip) can name **another model's clip**:
+`play_animation` clip) can name **any model's clip**, the way the editor
+stores every clip it picks:
 
 ```
 "<model path>#<clip name>"      e.g.  "models/creature_wolf_corrupted.fbx#run"
@@ -473,7 +558,15 @@ panel). The clip name is found like an own clip: exact, any case, the part
 after the last `|` of an FBX take (`run` finds `WolfCorrupted_Rig|run`), or
 its number. A plain name (no `model#`) keeps meaning the object's own clip,
 and a `#` after something that is no `.glb` / `.gltf` / `.fbx` path is part
-of a plain name.
+of a plain name. A reference to the model file the object shows (an FBX and
+its imported GLB are the same file) plays its own clip directly, nothing
+retargeted.
+
+A clip can also live in **its own file**: the model's Animation tab ▸
+*Duplicate (make editable)* (or `editor.duplicate_sub_asset`) writes
+`<clip>.anim.glb` next to the model, a GLB with the model's node tree (no
+meshes) and that one clip, keys copied exactly; reference it like any model
+clip (`"models/idle.anim.glb#idle"`). The model's `.rig.ron` is copied along.
 
 The clip is **retargeted** onto the object's model once (a new clip whose
 curves drive the target's nodes), cached per (source model, clip, target

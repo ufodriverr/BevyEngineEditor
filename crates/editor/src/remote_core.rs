@@ -183,15 +183,26 @@ pub fn m_unpack_prefab(world: &mut World, params: Option<Value>) -> Result<Value
     Ok(json!({ "unpacked": entity_ref_json(world, e) }))
 }
 
-/// `editor.prefab_overrides`: list, revert or apply an instance's overrides.
+/// A scene component's type path from its short name or type path.
+fn component_type_path(world: &World, name: &str) -> Result<String, String> {
+    world
+        .resource::<editor_runtime::SceneComponentRegistry>()
+        .find(name)
+        .map(|i| i.type_path.clone())
+        .ok_or_else(|| format!("unknown component '{name}'"))
+}
+
+/// `editor.prefab_overrides`: list, revert or apply an instance's overrides
+/// (a prefab instance or a model).
 pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
-    let mut e = resolve_entity(world, &v)?;
+    let picked = resolve_entity(world, &v)?;
+    let mut e = picked;
     // An object inside an instance stands for its instance.
-    if world.get::<editor_runtime::Prefab>(e).is_none() {
-        e = editor_runtime::prefab_overrides::overrides_of(world, e)
-            .map(|(root, _)| root)
-            .ok_or_else(|| format!("{} is not a prefab instance or part of one", crate::ops::entity_label(world, e)))?;
+    if !editor_runtime::prefab_overrides::is_override_root(world, e) {
+        e = editor_runtime::prefab_overrides::overrides_of(world, e).map(|(root, _)| root).ok_or_else(|| {
+            format!("{} is not a prefab instance or model, or part of one", crate::ops::entity_label(world, e))
+        })?;
     }
     // Up to date with edits made since the last undo step.
     editor_runtime::prefab_overrides::refresh(world);
@@ -199,8 +210,25 @@ pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Va
     let mut out = json!({ "instance": entity_ref_json(world, e) });
     match action.as_str() {
         "list" => {}
+        // One component of one part: `object` (a part's path, or the part
+        // given as `entity`) and `component`.
+        "revert" if p_str(&params, "component").is_some() => {
+            let component = p_str(&params, "component").unwrap_or_default();
+            let object = match p_str(&params, "object") {
+                Some(path) => editor_runtime::prefab_overrides::part_at(world, e, &path)
+                    .ok_or_else(|| format!("the instance has no part '{path}'"))?,
+                None if picked != e => picked,
+                None => return Err("pass 'object' (the part's path, e.g. 'Armature/Hips') or a part as 'entity'".into()),
+            };
+            let type_path = component_type_path(world, &component)?;
+            crate::prefab_ops::revert_component_override(world, object, &type_path)?;
+            out["reverted"] = json!(1);
+        }
         "revert" => {
             out["reverted"] = json!(crate::prefab_ops::revert_overrides(world, e)?);
+        }
+        "apply" if world.get::<editor_runtime::Prefab>(e).is_none() => {
+            return Err("a model instance's overrides stay in the scene (the model file is not changed); use revert".into());
         }
         "apply" => {
             out["applied_to"] = json!(crate::prefab_ops::apply_overrides(world, e)?);
@@ -208,8 +236,10 @@ pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Va
         other => return Err(format!("unknown action '{other}' (list, revert, apply)")),
     }
     let prefab = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()).unwrap_or_default();
+    let model = world.get::<editor_runtime::GltfModel>(e).map(|m| m.path.clone()).unwrap_or_default();
     let entries = world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(e).map(|o| o.entries.clone()).unwrap_or_default();
     out["prefab"] = json!(prefab);
+    out["model"] = json!(model);
     out["overrides"] = json!(entries
         .iter()
         .map(|o| json!({

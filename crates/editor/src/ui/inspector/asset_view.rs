@@ -1,5 +1,5 @@
 //! The Inspector for an asset file picked in the Assets panel: material fields,
-//! image preview, script / shader info.
+//! image preview (KTX2; PNG / JPEG get `texture_view`), script / shader info.
 
 use super::*;
 
@@ -79,6 +79,11 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
     // A model: Unity's Import Settings with tabs and the preview pane at the bottom.
     if crate::model_import::is_model_file(&name) {
         super::model_view::model_inspector(ui, world, s, rel);
+        return;
+    }
+    // A PNG / JPEG: Unity's texture Import Settings with the preview pane at the bottom.
+    if editor_runtime::texture_import::supports_import_settings(&name) {
+        super::texture_view::texture_inspector(ui, world, s, rel);
         return;
     }
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("asset_inspector_scroll").show(ui, |ui| {

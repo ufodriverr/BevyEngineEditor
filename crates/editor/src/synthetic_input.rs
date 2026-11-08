@@ -102,18 +102,22 @@ impl EditorCursor<'_, '_> {
     }
 }
 
-/// A click: move there and press, then release (twice for a double click),
-/// with modifier keys held around it.
-pub fn click(at: Vec2, button: MouseButton, double: bool, modifiers: &[(KeyCode, Key)]) -> Vec<Frame> {
+/// A click: move there and press, hold the button for `hold` frames, then
+/// release (twice for a double click), with modifier keys held around it.
+/// A real click holds the button for a few frames; a press released the next
+/// frame hid a bug where the editor took the pointer from the game mid-click.
+pub fn click(at: Vec2, button: MouseButton, double: bool, hold: usize, modifiers: &[(KeyCode, Key)]) -> Vec<Frame> {
     let mut frames = Vec::new();
     if !modifiers.is_empty() {
         frames.push(modifiers.iter().map(|(c, k)| key_event(*c, k.clone(), None, true)).collect());
     }
     let gap = if double { DOUBLE_CLICK_GAP } else { SINGLE_CLICK_GAP };
     frames.push(vec![Synth::Gap(gap), Synth::Move(at), Synth::Button(button, true)]);
+    frames.extend(std::iter::repeat_n(Vec::new(), hold));
     frames.push(vec![Synth::Button(button, false)]);
     if double {
         frames.push(vec![Synth::Button(button, true)]);
+        frames.extend(std::iter::repeat_n(Vec::new(), hold));
         frames.push(vec![Synth::Button(button, false)]);
     }
     if !modifiers.is_empty() {
@@ -377,8 +381,12 @@ mod tests {
 
     #[test]
     fn click_and_drag_frames() {
-        let c = click(Vec2::new(10.0, 20.0), MouseButton::Left, true, &[parse_modifier("ctrl").unwrap()]);
+        let c = click(Vec2::new(10.0, 20.0), MouseButton::Left, true, 0, &[parse_modifier("ctrl").unwrap()]);
         assert_eq!(c.len(), 6, "ctrl down, press, release, press, release, ctrl up: {c:?}");
+        let held = click(Vec2::new(10.0, 20.0), MouseButton::Left, false, 3, &[]);
+        assert_eq!(held.len(), 5, "press, three frames held, release: {held:?}");
+        assert!(held[1..4].iter().all(Vec::is_empty));
+        assert_eq!(held[4], vec![Synth::Button(MouseButton::Left, false)]);
         assert_eq!(
             c[1],
             vec![Synth::Gap(DOUBLE_CLICK_GAP), Synth::Move(Vec2::new(10.0, 20.0)), Synth::Button(MouseButton::Left, true)]

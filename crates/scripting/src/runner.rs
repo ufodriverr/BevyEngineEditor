@@ -56,8 +56,13 @@ fn snapshot_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World, out: &
             EntityData {
                 name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
                 tag: tag.map_or(editor_runtime::UNTAGGED, |t| t.0.as_str()).to_string(),
-                parent: parent.map(|p| p.parent().to_bits()),
-                children: children.map(|c| c.iter().map(|c| c.to_bits()).collect()).unwrap_or_default(),
+                // A model's glTF scene root is skipped (like the Hierarchy):
+                // `find("Armature/Hips")` and `parent` go from the model
+                // object straight to its top nodes.
+                parent: parent.and_then(|_| editor_runtime::prefab_overrides::shown_parent(world, e)).map(|p| p.to_bits()),
+                children: children
+                    .map(|_| editor_runtime::prefab_overrides::shown_children(world, e).iter().map(|c| c.to_bits()).collect())
+                    .unwrap_or_default(),
                 transform: *t,
                 parent_world: parent
                     .and_then(|p| world.get::<GlobalTransform>(p.parent()))

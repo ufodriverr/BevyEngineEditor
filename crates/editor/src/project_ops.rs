@@ -105,6 +105,54 @@ pub fn populate_default_scene(world: &mut World) {
     world.entity_mut(ground).insert(MaterialSpec::with_color(Color::srgb(0.35, 0.42, 0.35)));
 }
 
+/// The text of a new scene file: what File > New Scene makes (environment,
+/// sun, camera, ground), built in a world of its own so the open scene is
+/// untouched.
+pub fn default_scene_text(world: &World) -> Result<String, String> {
+    let mut scratch = World::new();
+    scratch.insert_resource(world.resource::<AppTypeRegistry>().clone());
+    scratch.insert_resource(world.resource::<editor_runtime::scene::SceneComponentRegistry>().clone());
+    let mut state = world.resource::<EditorState>().clone();
+    state.scene_2d = false;
+    scratch.insert_resource(state);
+    populate_default_scene(&mut scratch);
+    let entities = editor_runtime::scene::collect_scene_entities(&mut scratch);
+    editor_runtime::scene::serialize_entities(&scratch, &entities)
+}
+
+/// Assets > Create > Scene: a new scene file in `dir` named `name` (a number
+/// is added when it is taken), with what File > New Scene makes. The open
+/// scene stays open (double-click the file to open it).
+pub fn new_scene_file(world: &mut World, dir: &Path, name: &str) -> Option<PathBuf> {
+    let stem: String = name
+        .trim()
+        .trim_end_matches(".ron")
+        .trim_end_matches(".scn")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' || c == ' ' { c } else { '_' })
+        .collect();
+    let stem = stem.trim();
+    let stem = if stem.is_empty() { "new_scene" } else { stem };
+    let mut path = dir.join(format!("{stem}.scn.ron"));
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem}_{n}.scn.ron"));
+        n += 1;
+    }
+    let written = default_scene_text(world)
+        .and_then(|text| std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, text)).map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => {
+            set_status(world, format!("Created {} (double-click it to open it)", path.display()));
+            Some(path)
+        }
+        Err(e) => {
+            set_status(world, format!("Could not create the scene: {e}"));
+            None
+        }
+    }
+}
+
 pub fn reset_editor_camera(world: &mut World) {
     let mut q = world.query::<&mut EditorCamera>();
     for mut cam in q.iter_mut(world) {
@@ -689,73 +737,265 @@ fn is_image_path(lower: &str) -> bool {
     lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")
 }
 
+/// What a file dropped on an object is, for what the drop does: the one list
+/// the Hierarchy, the Scene view ([`drop_asset_on`]) and the Inspector
+/// ([`drop_asset_on_inspector`]) share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropKind {
+    Material,
+    PhysicsMaterial,
+    AnimatorController,
+    Preset,
+    Script,
+    /// A full-screen effect shader (PostProcessShader, on a camera).
+    Effect,
+    /// An object shader (ShaderMaterial).
+    Shader,
+    Image,
+    Audio,
+    Model,
+    Prefab,
+    Unknown,
+}
+
+/// What `rel` (relative to assets/) is when dropped on an object. A `.wgsl`
+/// file is read to tell an effect from an object shader.
+pub fn drop_kind(world: &World, rel: &str) -> DropKind {
+    let lower = rel.to_ascii_lowercase();
+    if material_asset::is_material_file(&lower) {
+        DropKind::Material
+    } else if editor_runtime::physics_material::is_physics_material_file(&lower) {
+        DropKind::PhysicsMaterial
+    } else if editor_runtime::animator::is_animator_file(&lower) {
+        DropKind::AnimatorController
+    } else if crate::presets::is_preset_file(&lower) {
+        DropKind::Preset
+    } else if lower.ends_with(".rhai") {
+        DropKind::Script
+    } else if editor_shaders::is_shader_file(&lower) && is_post_process_file(world, rel) {
+        DropKind::Effect
+    } else if editor_shaders::is_shader_file(&lower) {
+        DropKind::Shader
+    } else if is_image_path(&lower) {
+        DropKind::Image
+    } else if editor_runtime::asset_field::file_kind(&lower) == editor_runtime::asset_field::FileKind::Audio {
+        DropKind::Audio
+    } else if crate::model_import::is_model_file(&lower) {
+        DropKind::Model
+    } else if lower.ends_with(".scn.ron") {
+        DropKind::Prefab
+    } else {
+        DropKind::Unknown
+    }
+}
+
+/// The component type `name` is registered here (`None`), and `e` has it.
+fn has_component_named(world: &World, e: Entity, name: &str) -> Option<bool> {
+    let (t, _) = ops::resolve_component_type(world, name).ok()?;
+    Some(world.get_entity(e).is_ok_and(|er| er.contains_type_id(t)))
+}
+
+/// The game's audio source component (the gameplay crate's, found by name).
+const AUDIO_SOURCE: &str = "AudioSource3d";
+
 /// An asset dropped onto an object (a Hierarchy row, or the object under the
 /// cursor in the Scene view): scripts attach, shaders and textures apply,
-/// models and prefabs become its children.
+/// sounds get an audio source, models and prefabs become its children.
 pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
-    let lower = rel.to_ascii_lowercase();
     let label = ops::entity_label(world, target);
-    if material_asset::is_material_file(&lower) {
-        crate::material_ops::assign_material(world, &[target], rel);
-    } else if editor_runtime::physics_material::is_physics_material_file(&lower) {
-        assign_physics_material(world, target, rel);
-    } else if editor_runtime::animator::is_animator_file(&lower) {
-        crate::animator_ops::assign_controller(world, target, rel);
-    } else if crate::presets::is_preset_file(&lower) {
-        let status = match crate::presets::apply_preset(world, &[target], rel) {
-            Ok((_, short)) => format!("Applied {rel} to {label}'s {short}"),
-            Err(err) => err,
-        };
-        set_status(world, status);
-    } else if lower.ends_with(".rhai") {
-        attach_script(world, &[target], rel);
-    } else if editor_shaders::is_shader_file(&lower) && is_post_process_file(world, rel) {
-        if editor_shaders::apply_post_process(world, target, rel) {
-            crate::history::commit(world, "Set Effect");
-            set_status(world, format!("Applied effect {rel} to {label}"));
-        } else {
-            set_status(world, format!("{rel} is a full-screen effect: drop it on a camera"));
+    match drop_kind(world, rel) {
+        DropKind::Material => {
+            crate::material_ops::assign_material(world, &[target], rel);
         }
-    } else if editor_shaders::is_shader_file(&lower) {
-        if editor_shaders::apply_shader(world, target, rel) {
-            crate::history::commit(world, "Set Shader");
-            set_status(world, format!("Applied shader {rel} to {label}"));
+        DropKind::PhysicsMaterial => assign_physics_material(world, target, rel),
+        DropKind::AnimatorController => crate::animator_ops::assign_controller(world, target, rel),
+        DropKind::Preset => {
+            let status = match crate::presets::apply_preset(world, &[target], rel) {
+                Ok((_, short)) => format!("Applied {rel} to {label}'s {short}"),
+                Err(err) => err,
+            };
+            set_status(world, status);
         }
-    } else if is_image_path(&lower) {
-        if let Some(mut sprite) = world.get_mut::<editor_runtime::SpriteRenderer>(target) {
-            sprite.image = rel.to_string();
-            crate::history::commit(world, "Set Sprite Image");
-            set_status(world, format!("Set the image of {label} to {rel}"));
-            return;
+        DropKind::Script => {
+            attach_script(world, &[target], rel);
         }
-        match world.get_mut::<MaterialSpec>(target) {
-            Some(mut m) => {
-                m.texture = rel.to_string();
-                crate::history::commit(world, "Set Texture");
-                set_status(world, format!("Applied {rel} to {label}"));
+        DropKind::Effect => {
+            if editor_shaders::apply_post_process(world, target, rel) {
+                crate::history::commit(world, "Set Effect");
+                set_status(world, format!("Applied effect {rel} to {label}"));
+            } else {
+                set_status(world, format!("{rel} is a full-screen effect: drop it on a camera"));
             }
-            None => set_status(world, format!("{label} has no MaterialSpec or SpriteRenderer to put the image on")),
         }
-    } else if crate::model_import::is_model_file(&lower) {
-        let model = match crate::model_import::resolve_model(world, rel) {
-            Ok(m) => m,
-            Err(e) => {
-                set_status(world, e);
+        DropKind::Shader => {
+            if editor_shaders::apply_shader(world, target, rel) {
+                crate::history::commit(world, "Set Shader");
+                set_status(world, format!("Applied shader {rel} to {label}"));
+            }
+        }
+        DropKind::Image => {
+            if let Some(mut sprite) = world.get_mut::<editor_runtime::SpriteRenderer>(target) {
+                sprite.image = rel.to_string();
+                crate::history::commit(world, "Set Sprite Image");
+                set_status(world, format!("Set the image of {label} to {rel}"));
                 return;
             }
-        };
-        let e = ops::spawn_object(world, SpawnKind::Model(model.path), model.name, None, Some(target));
-        world.resource_mut::<Selection>().set(e);
-        crate::history::commit(world, "Add Model");
-        set_status(world, format!("Added {rel} under {label}"));
-    } else if lower.ends_with(".scn.ron") {
-        let e = crate::prefab_ops::instantiate(world, rel, None, Some(target));
-        world.resource_mut::<Selection>().set(e);
-        crate::history::commit(world, "Add Prefab");
-        set_status(world, format!("Added prefab {rel} under {label}"));
-    } else {
-        set_status(world, format!("Don't know how to put {rel} on an object"));
+            match world.get_mut::<MaterialSpec>(target) {
+                Some(mut m) => {
+                    m.texture = rel.to_string();
+                    crate::history::commit(world, "Set Texture");
+                    set_status(world, format!("Applied {rel} to {label}"));
+                }
+                None => set_status(world, format!("{label} has no MaterialSpec or SpriteRenderer to put the image on")),
+            }
+        }
+        DropKind::Audio => attach_audio(world, target, rel),
+        DropKind::Model => {
+            let model = match crate::model_import::resolve_model(world, rel) {
+                Ok(m) => m,
+                Err(e) => {
+                    set_status(world, e);
+                    return;
+                }
+            };
+            let e = ops::spawn_object(world, SpawnKind::Model(model.path), model.name, None, Some(target));
+            world.resource_mut::<Selection>().set(e);
+            crate::history::commit(world, "Add Model");
+            set_status(world, format!("Added {rel} under {label}"));
+        }
+        DropKind::Prefab => {
+            let e = crate::prefab_ops::instantiate(world, rel, None, Some(target));
+            world.resource_mut::<Selection>().set(e);
+            crate::history::commit(world, "Add Prefab");
+            set_status(world, format!("Added prefab {rel} under {label}"));
+        }
+        DropKind::Unknown => set_status(world, format!("Don't know how to put {rel} on an object")),
     }
+}
+
+/// Give `target` an audio source playing `rel` (adds the component, or
+/// points the one it has at the file), like Unity's drop of an AudioClip.
+fn attach_audio(world: &mut World, target: Entity, rel: &str) {
+    let label = ops::entity_label(world, target);
+    let Ok((t, _)) = ops::resolve_component_type(world, AUDIO_SOURCE) else {
+        set_status(world, "No audio source component is registered here (the gameplay plugin adds AudioSource3d)");
+        return;
+    };
+    if let Err(e) = ops::add_component_default(world, target, t) {
+        set_status(world, format!("Could not add an audio source to {label}: {e}"));
+        return;
+    }
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let set = {
+        let reg = registry.read();
+        let Some(rc) = reg.get(t).and_then(|r| r.data::<ReflectComponent>()) else { return };
+        let mut ec = world.entity_mut(target);
+        rc.reflect_mut(&mut ec)
+            .and_then(|mut value| {
+                let field = value.reflect_path_mut("path").ok()?.try_downcast_mut::<String>()?;
+                *field = rel.replace('\\', "/");
+                Some(())
+            })
+            .is_some()
+    };
+    if set {
+        crate::history::commit(world, "Set Audio Clip");
+        set_status(world, format!("{label} plays {rel}"));
+    } else {
+        set_status(world, format!("The {AUDIO_SOURCE} component has no path field"));
+    }
+}
+
+/// What dropping `rel` on `target`'s Inspector does (Unity: the component the
+/// file belongs to is added, or the one there gets the file), or why it
+/// can't: shown while the file is dragged over the Inspector.
+pub fn inspector_drop(world: &World, target: Entity, rel: &str) -> Result<String, String> {
+    let label = ops::entity_label(world, target);
+    let add_or_set = |name: &str, what: &str| match has_component_named(world, target, name) {
+        None => Err(format!("No {name} component is registered here")),
+        Some(true) => Ok(format!("Set the {name}'s {what}")),
+        Some(false) => Ok(format!("Add {name} with this {what}")),
+    };
+    match drop_kind(world, rel) {
+        DropKind::Material => {
+            if world.get::<UsesCustomMaterial>(target).is_some() {
+                Err(format!("{label} uses a custom shader (ShaderMaterial): remove it first"))
+            } else {
+                Ok("Use this material".into())
+            }
+        }
+        DropKind::PhysicsMaterial => match has_component_named(world, target, "Collider3d") {
+            Some(true) => Ok("Set the collider's physics material".into()),
+            _ => Err(format!("{label} has no Collider3d: add one first (Add Component > Physics)")),
+        },
+        DropKind::AnimatorController => add_or_set("Animator", "controller"),
+        DropKind::Preset => Ok("Apply this preset".into()),
+        DropKind::Script => add_or_set("Script", "script"),
+        DropKind::Effect => {
+            if world.get::<Camera>(target).is_some() {
+                Ok(if world.get::<editor_shaders::PostProcessShader>(target).is_some() {
+                    "Set the PostProcessShader's effect".into()
+                } else {
+                    "Add PostProcessShader with this effect".into()
+                })
+            } else {
+                Err("A full-screen effect goes on a camera".into())
+            }
+        }
+        DropKind::Shader => Ok(if world.get::<editor_shaders::ShaderMaterial>(target).is_some() {
+            "Set the ShaderMaterial's shader".into()
+        } else {
+            "Add ShaderMaterial with this shader".into()
+        }),
+        DropKind::Image => {
+            if world.get::<editor_runtime::SpriteRenderer>(target).is_some() {
+                Ok("Set the sprite's image".into())
+            } else if world.get::<MaterialSpec>(target).is_some() {
+                Ok("Set the material's texture".into())
+            } else {
+                Err(format!("{label} has no MaterialSpec or SpriteRenderer to put the image on"))
+            }
+        }
+        DropKind::Audio => add_or_set(AUDIO_SOURCE, "clip"),
+        DropKind::Model => {
+            if world.get::<GltfModel>(target).is_some() {
+                Err(format!("{label} has a model already: drop it on its Hierarchy row to add it as a child"))
+            } else {
+                Ok("Add GltfModel with this model".into())
+            }
+        }
+        DropKind::Prefab => Err("A prefab goes into the Hierarchy or the Scene view".into()),
+        DropKind::Unknown => Err(format!("Don't know how to put {rel} on an object")),
+    }
+}
+
+/// A file dropped on the Inspector while `target` is shown (Unity): the
+/// component it belongs to is added and given the file, or the one there
+/// gets it ([`inspector_drop`] says which); one undo step. A model becomes
+/// the object's own GltfModel (a Hierarchy row drop adds a child instead).
+pub fn drop_asset_on_inspector(world: &mut World, target: Entity, rel: &str) {
+    if world.get_entity(target).is_err() {
+        return;
+    }
+    if let Err(why) = inspector_drop(world, target, rel) {
+        set_status(world, why);
+        return;
+    }
+    if drop_kind(world, rel) != DropKind::Model {
+        drop_asset_on(world, target, rel);
+        return;
+    }
+    let label = ops::entity_label(world, target);
+    let model = match crate::model_import::resolve_model(world, rel) {
+        Ok(m) => m,
+        Err(e) => {
+            set_status(world, e);
+            return;
+        }
+    };
+    world.entity_mut(target).insert(GltfModel { path: model.path, scene: 0 });
+    crate::history::commit(world, "Add Model");
+    set_status(world, format!("{label} shows {rel}"));
 }
 
 /// Open a file with the program the OS associates with it (e.g. a code editor for .wgsl).
@@ -785,5 +1025,69 @@ pub fn update_window_title(world: &mut World) {
         if (window_entity.is_none() || window_entity == Some(e)) && w.title != title {
             w.title = title.clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    fn world() -> World {
+        let mut w = World::new();
+        w.insert_resource(EditorState::new(EditorMode::Attached));
+        w.init_resource::<AppTypeRegistry>();
+        w.init_resource::<editor_runtime::scene::SceneComponentRegistry>();
+        w
+    }
+
+    #[test]
+    fn files_are_told_apart_by_name() {
+        let w = world();
+        assert_eq!(drop_kind(&w, "anim/wolf.animator.ron"), DropKind::AnimatorController);
+        assert_eq!(drop_kind(&w, "m/gold.material.ron"), DropKind::Material);
+        assert_eq!(drop_kind(&w, "m/ice.physics.ron"), DropKind::PhysicsMaterial);
+        assert_eq!(drop_kind(&w, "presets/UiButton.preset.ron"), DropKind::Preset);
+        assert_eq!(drop_kind(&w, "scripts/spin.rhai"), DropKind::Script);
+        // Without a project to read it from, a .wgsl is an object shader.
+        assert_eq!(drop_kind(&w, "shaders/toon.wgsl"), DropKind::Shader);
+        assert_eq!(drop_kind(&w, "t/brick.PNG"), DropKind::Image);
+        assert_eq!(drop_kind(&w, "audio/hit.ogg"), DropKind::Audio);
+        assert_eq!(drop_kind(&w, "audio/hit.WAV"), DropKind::Audio);
+        assert_eq!(drop_kind(&w, "models/wolf.fbx"), DropKind::Model);
+        assert_eq!(drop_kind(&w, "models/fox.glb"), DropKind::Model);
+        assert_eq!(drop_kind(&w, "prefabs/Lamp.scn.ron"), DropKind::Prefab);
+        assert_eq!(drop_kind(&w, "notes.txt"), DropKind::Unknown);
+    }
+
+    #[test]
+    fn the_inspector_says_what_a_drop_does() {
+        let mut w = world();
+        let bare = w.spawn(Name::new("Bare")).id();
+        let modelled = w.spawn((Name::new("Wolf"), GltfModel { path: "models/wolf.glb".into(), scene: 0 })).id();
+        // A model: the object's own GltfModel, only when it has none.
+        assert!(inspector_drop(&w, bare, "models/fox.glb").is_ok());
+        assert!(inspector_drop(&w, modelled, "models/fox.glb").is_err());
+        // Prefabs go into the Hierarchy or the Scene view.
+        assert!(inspector_drop(&w, bare, "prefabs/Lamp.scn.ron").is_err());
+        // An image needs something that shows it.
+        assert!(inspector_drop(&w, bare, "t/brick.png").is_err());
+        let painted = w.spawn(MaterialSpec::default()).id();
+        assert!(inspector_drop(&w, painted, "t/brick.png").is_ok());
+        // Components this app doesn't register are refused, saying so.
+        let err = inspector_drop(&w, bare, "scripts/spin.rhai").unwrap_err();
+        assert!(err.contains("Script"), "{err}");
+        assert!(inspector_drop(&w, bare, "audio/hit.ogg").is_err());
+        // A material, unless the object has its own shader.
+        assert!(inspector_drop(&w, bare, "m/gold.material.ron").is_ok());
+        let custom = w.spawn(UsesCustomMaterial).id();
+        assert!(inspector_drop(&w, custom, "m/gold.material.ron").is_err());
+    }
+
+    #[test]
+    fn a_new_scene_file_leaves_the_open_scene_alone() {
+        let w = world();
+        let before = w.entities().len();
+        assert!(default_scene_text(&w).is_ok());
+        assert_eq!(w.entities().len(), before);
     }
 }

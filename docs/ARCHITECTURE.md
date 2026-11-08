@@ -267,7 +267,9 @@ whatever picks a clip and wants Unity's default.
 shows Unity's "<name> Import Settings" with tabs Model (Scale Factor, Import
 BlendShapes / Animation, read-only mesh stats), Rig (`model_rig.rs`),
 Animation (the clip list with frames and seconds at the clip's frame rate,
-Loop Time) and Materials (slots, read-only). Edits are pending until Apply
+Loop Time, Duplicate (make editable)) and Materials (slots with their
+remapped material files, Extract Textures... / Extract Materials...; see
+*Model sub-assets* below). Edits are pending until Apply
 (`model_import::apply_settings`); Revert drops them. Stats, clips and
 materials come from the glTF JSON (`model_import::info`: a GLB's header and
 JSON chunk only, a `.gltf`, or an FBX's generated GLB), cached per file and
@@ -292,6 +294,138 @@ frame (play / pause, scrub, 0.1x to 3x speed, looping by Loop Time). The
 instance is despawned when `InspectedAsset` changes away from the model
 (Bevy's change flag is the event). A model dropped on the clip preview gets
 the clip through `editor_runtime::retarget::clip_for_model`.
+
+**Model sub-assets** (`editor/src/model_extract.rs`): Unity's sub-assets of
+a model, `sub_assets(world, model) -> Vec<SubAsset { model, kind, name }>`
+(kinds Material, Texture (embedded images only), Mesh, Skeleton (each
+skin's `skeleton`, else its top joint or the armature it hangs from), Clip),
+sorted by name as Unity's Project window does; `SubAsset::clip_ref()` gives a
+clip's `"model#clip"`. Read from the glTF JSON only and cached per model;
+`info::forget` drops the cache too. Making them editable:
+- `duplicate(world, sub)`: a **clip** becomes `<clip>.anim.glb` next to the
+  model (Unity's numbered name when taken): every node of the model in the
+  same order with its name, children and rest transform (no meshes, skins,
+  cameras), the same scenes, and only that clip, renamed after the file.
+  Key times and values are read from the model's accessors (normalized and
+  sparse ones decoded, floats bit for bit) and written as float accessors
+  with the same interpolation (`glb_writer::frame_glb` frames the GLB).
+  Same node indices and names mean the same name paths, so the clip binds
+  to the model as its own clips do, and retargeting (`retarget.rs` reads only
+  the node tree) works on it like on any model. Morph-weight curves are left
+  out (no meshes) and said so. The model's `.rig.ron` is copied to the new
+  file's, and a looping clip gets Loop Time in the new file's sidecar. A
+  **material** becomes a `.material.ron` (`MaterialSpec`: base color,
+  metallic / roughness, emissive with KHR_materials_emissive_strength,
+  unlit, double sided, BLEND or MASK as transparent, the base color texture:
+  an embedded one written to `<model folder>/Textures`, an identical file
+  reused). A **texture** becomes its image file. Meshes and the skeleton
+  answer an `Err` (not extractable yet).
+- `extract_textures` / `extract_materials` (the Materials tab's buttons,
+  folder asked inline, default `<model folder>/Textures` / `Materials`):
+  every embedded image / material written out; Extract Materials then
+  remaps every slot to its file (a slot already remapped to an existing file
+  keeps it, so running it again adds nothing).
+- **Remap at runtime** (`editor_runtime::model_materials`): `<model>.materials.ron`
+  next to the model (slot name -> material file) ships with builds like
+  `.rig.ron` and is hidden in the Assets panel like the sidecars; a move or
+  delete of the model takes it along. A `WorldInstanceReady` observer reads
+  it (cached per model, found from the instance's `GltfModel` path through
+  the FBX index) and gives each mesh entity of a remapped slot (its
+  `GltfMaterialName`, else the `Material<n>/std` label of its material
+  handle for unnamed materials, slot "Material <n>") the material file's
+  shared `StandardMaterial` (`SharedMaterialCache::material_for`, the one
+  `SharedMaterial` objects use, so editing the file updates the model), and
+  remembers the embedded one in `RemappedMaterial`. The editor calls
+  `model_materials::remap_changed` after writing a remap (and when the file
+  watcher reports one), which applies it again to every spawned instance;
+  a slot no longer remapped gets its own material back.
+- API: `editor.model_sub_assets`, `editor.duplicate_sub_asset`,
+  `editor.extract_materials`, `editor.extract_textures`.
+
+### Texture import settings
+
+Unity's texture Import Settings for PNG / JPEG images
+(`editor_runtime::texture_import`, used by the editor and the player).
+
+**Where they live: Bevy's own `.meta` file.** Bevy's `AssetServer` reads
+`<asset>.meta` beside every asset it loads when `AssetPlugin::meta_check`
+is `AssetMetaCheck::Always` (Bevy's default; the editor app and the player
+set it explicitly), and the meta file names the loader and its settings.
+An image's meta file names `editor_runtime::texture_import::TextureImportLoader`
+with `TextureImportSettings` (texture_type, srgb, alpha_source,
+alpha_is_transparency, read_write, generate_mip_maps, wrap_u / wrap_v,
+filter_mode, aniso_level, max_size). This was chosen over a sidecar applied
+with `load_with_settings` because every load goes through the meta file
+without the loading code knowing: materials, sprites, UI images, glTF
+references and a game's own `asset_server.load("x.png")`, in the editor and
+in a built game. Build copies the `.meta` files with the assets (only FBX
+sources and their sidecars are left out). The loader claims no file
+extensions, so an image without a meta file keeps Bevy's `ImageLoader`;
+`TextureImportSettings::default()` describes exactly that (sRGB, Bevy's
+default linear clamped sampler = Trilinear / Clamp, no mip maps, Read/Write
+on, Max Size 16384 = no downscale), so the Inspector shows what is really
+used and Apply without changes changes nothing. A meta file written for
+Bevy's `ImageLoader` is read and converted (Apply rewrites it for ours).
+Consequence: code that loads such an image with
+`load_with_settings::<ImageLoaderSettings>` gets a Bevy error that the
+settings type does not match, and the import settings win (as in Unity).
+The loader is registered by `RuntimePlugin`: a game that loads such an
+image without it (an attached game that doesn't use the runtime) can't load
+it.
+
+**What the loader does**: `Image::from_buffer` with Bevy's own
+`ImageLoaderSettings` part (`is_srgb` = sRGB and not a normal map; an
+explicit sampler: Point = all nearest, Bilinear = linear with nearest
+between mips, Trilinear = all linear; Repeat / Clamp / Mirror per axis;
+anisotropy only with Trilinear, because wgpu rejects it with any nearest
+filter; `RenderAssetUsages` from Read/Write), then on 8-bit RGBA pixels
+(`apply_to_image`): Alpha Source (None = opaque, From Gray Scale), Alpha Is
+Transparency (a breadth-first fill gives every fully transparent pixel the
+colour of its nearest visible one, so filtering and mips don't bleed dark
+edges), Max Size (area-average downscale, in linear light for sRGB) and
+Generate Mip Maps (Bevy has no runtime mip generation: a box-filtered chain
+down to 1x1, each level from the one before, normal maps renormalised,
+uploaded as the image's levels; such images drop `COPY_DST` so that a
+reload creates a new texture, because Bevy's re-upload into an unchanged
+texture writes level 0 only). A 16-bit PNG decodes to a 16-bit format; the
+pixel settings are skipped for it with a warning in the log and the
+Inspector. Unity settings Bevy can't do are shown greyed out with the
+reason on hover (`texture_settings::NOT_SUPPORTED`, also returned by the
+API): Texture Shape other than 2D, Non Power of 2, Streaming Mip Maps, mip
+filtering other than box, Border / Preserve Coverage / Fadeout mips, Mirror
+Once (no wgpu address mode), Resize Algorithm, Format, Compression and
+Crunch (no compressor at load time; use KTX2 files), and Unity's other
+texture types (Single Channel would sample red only: no swizzle in wgpu).
+
+Texture types: Normal map forces linear (the sRGB box is greyed) and turns
+mip maps on; Sprite (2D and UI) takes Unity's sprite defaults (alpha is
+transparency, Clamp, no mip maps). `SpriteRenderer` draws any type; pixel
+art wants Filter Mode Point. A sprite with size [0, 0] is the image's
+pixel size, so Max Size makes it smaller on screen. A reloaded image sends
+`AssetEvent::Modified`; `texture_import::refresh_sprite_sheets` marks the
+sheets using it so their frame grid is cut again from the new size.
+
+**Texture Inspector** (`ui::inspector::texture_view`): Unity's layout
+(Texture Type, sRGB, Alpha Source, Alpha Is Transparency, Advanced,
+Wrap Mode with Per-axis rows, Filter Mode, Aniso Level, the Default platform
+box with Max Size); edits are pending in `texture_settings::TexturePage`
+until Apply (`texture_settings::apply`: writes the meta file and calls
+`AssetServer::reload`, so every material, sprite and UI image using it
+updates; Bevy's watcher also sees the meta change) and Revert drops them.
+The page holds a handle to the image while it is shown, for the info line.
+**Preview** (`editor/src/texture_preview.rs`): the pane at the bottom (a
+splitter sets its height) decodes the file on one worker thread, applies
+the same pixel functions as the loader (alpha, Max Size, at most 512 px)
+and shows it fitted to the pane over a checkerboard; RGB / R / G / B / A
+rebuild the shown texture from the kept pixels (`channel_view`, one channel
+as grey). Only the inspected image is kept; a new file, a change on disk or
+newly applied settings decode it again. The line under it is the image as
+Bevy loaded it: size, GPU format, mip levels and GPU memory.
+
+The Assets panel, its search, pickers and `editor.list_assets` hide `.meta`
+files (`model_import::is_hidden_entry`); moving, renaming and deleting an
+image take its meta file along (`asset_ops`). API: `editor.texture_settings`
+/ `editor.set_texture_settings`.
 
 ### Prefabs
 
@@ -319,12 +453,47 @@ root object is spawned as its child. When there is exactly one
 (`prefab_ops::merged_root`), the Hierarchy shows its children directly under
 the instance and the Inspector shows its components below the instance's
 ("From prefabs/Lamp.scn.ron"), so an instance looks like one object as in
-Unity. Objects inside an imported model are spawned from the asset and not
-saved (their Inspector says so). `editor.scene_tree` still reports the real
-entity tree.
+Unity. `editor.scene_tree` still reports the real entity tree for prefabs.
+
+**Model instances.** A `GltfModel` object is Unity's model prefab instance.
+Bevy spawns the glTF scene as one root entity (named after the scene,
+"Scene0", carrying the file's coordinate conversion) holding the file's top
+nodes. The file has no such node, so `prefab_overrides::on_instance_ready`
+(Bevy's `WorldInstanceReady`, with `WorldInstanceSpawner::iter_instance_entities`
+for the instance's entities) marks it `ModelSceneRoot`, and gives every part a
+`ModelNodeName` (its name in the file). Everything that shows the tree skips
+the marked entity: the Hierarchy and its search, `editor.scene_tree`,
+`editor.find`, `editor.entity`'s parent / children, entity paths and
+`resolve_entity` ("Wolf/Armature/Hips"), the Inspector's parent label and the
+scripts' snapshot (`find("Armature/Hips")`, `parent`), all through
+`prefab_overrides::shown_parent` / `shown_children`. Dropping or spawning an
+object onto the model object puts it under the scene root (`content_root`),
+next to the top nodes. Picking in the Scene view selects the model object, as
+before. Parts can't be reparented (`ops::reparent` refuses, as Unity does): a
+moved part would be saved twice.
+
+Model parts get overrides exactly like prefab instances (below): the model
+object's `PrefabOverrides` (paths start below the scene root,
+`Armature/Hips`), the baseline taken on `WorldInstanceReady`, re-applied on
+every spawn: scene load, the file reimported (`protect_added_on_reload` also
+watches `AssetEvent<WorldAsset>`), Stop (`respawn_instances` sets
+`WorldAssetRoot` changed; the overrides come back from the Play snapshot like
+any component). Animation binds by the file's names: Bevy's
+`AnimationTargetId` is set at spawn, and retargeting matches the model files'
+names and finds parts by `ModelNodeName` (`retarget::ensure_targets`), so a
+renamed bone keeps animating. A part whose animation player is playing (an
+edit-mode preview) is *driven* (`prefab_overrides::is_driven`): its
+Transform is neither recorded, nor taken into the baseline while settling,
+nor written by `apply`. The Inspector marks each overridden component of a
+part with a blue bar and a Revert (`revert_component`, one undo step; a
+banner lists the overrides without a card, such as Name), the model object
+shows the count and **Revert all overrides**; the Hierarchy shows model
+objects in blue and overridden parts in bold. Apply does not exist for models
+(the model file is the importer's).
 
 **Overrides** (`runtime/src/prefab_overrides.rs`): edits to the objects inside
-an instance are saved with the scene, like Unity's prefab overrides. Nothing
+an instance (a prefab instance or a model) are saved with the scene, like
+Unity's prefab overrides. Nothing
 records edits as they happen: when an instance has spawned
 (`WorldInstanceReady`), the values the prefab produced become its
 `PrefabBaseline` (runtime only; values that systems fill in during the next
@@ -577,7 +746,36 @@ in (set by the tab viewer when a press lands in a tab, Unity's focused
 window): the Assets panel renames its selected file (`InspectedAsset`) or
 folder (`AssetBrowserState::selected_folder`) through its Rename row and
 `asset_ops::move_asset`; anything else renames the selected object inline in
-the Hierarchy.
+the Hierarchy. Every rename (that row, the Hierarchy's field, an Animator
+state's field) ends the same way (`ui/rename.rs`): each field records where
+it was drawn in this UI pass, and after the dock pass `end_renames` looks at
+this frame's events once: Escape cancels, a mouse press outside the field
+keeps the name (a field not drawn this pass, its panel behind another tab,
+counts every press as outside). Enter and the fields' own buttons still end
+them where they are drawn.
+
+The Assets panel's selection (`AssetBrowserState::selection`) is the files
+and folders picked by clicks (Ctrl toggles, Shift takes the range from the
+anchor in listing order, `assets::picked`), the active one last; it holds
+while that active one is still what the Inspector shows (`InspectedAsset`)
+or the selected folder, else the selection is just that one (an import, a
+search result or a ping chose it). Dragging one selected file onto a folder
+moves the outermost selected paths; Delete… / the Delete key opens one
+`Dialog::DeleteAsset { rels }`. Ctrl+D and Delete go to the Assets panel
+when it is `key_focus`. A model row's arrow lists its parts
+(`model_extract::sub_assets`, kept until files change; an empty answer is
+asked again while the model loads) as rows that carry `SubAssetPayload` when
+dragged and `model_extract::duplicate` on Ctrl+D / Duplicate (make editable).
+
+A file dropped on the Inspector while it shows an object
+(`ui/inspector/drop_target.rs`) goes through
+`project_ops::drop_asset_on_inspector`: `project_ops::drop_kind` is the one
+classification the Hierarchy, the Scene view and the Inspector share
+(`drop_asset_on` does the rest), `inspector_drop` says what will happen or
+why not (drawn on the panel while dragging); there a model becomes the
+object's own GltfModel instead of a child. Object fields inside the
+Inspector take a file they accept first (they draw before the panel's
+check, which only sees a payload no field took).
 
 `file_watch.rs` watches the project folder through the OS (notify, the
 watcher Bevy's asset hot reload uses; build output, `.git` and `.editor/` are
