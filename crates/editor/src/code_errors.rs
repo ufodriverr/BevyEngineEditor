@@ -66,7 +66,10 @@ pub struct CodeErrors {
     /// By path relative to assets/, e.g. `shaders/water.wgsl`.
     pub by_file: BTreeMap<String, CodeError>,
     next_seq: u64,
-    checked: f64,
+    /// The source index's generation the errors were last checked against:
+    /// a new one means it saw source files change (its own OS watch covers
+    /// the project and every code folder, Rust included).
+    index_generation: u64,
 }
 
 /// One parsed error: (asset path, kind, line, column, message).
@@ -138,6 +141,29 @@ fn mtime(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+impl CodeErrors {
+    /// Drop errors whose file was saved (or deleted) since they came; an
+    /// error newer than the save carries the file's new time and stays.
+    fn drop_stale(&mut self, assets: &std::path::Path) {
+        self.by_file.retain(|path, e| {
+            let m = mtime(&assets.join(path));
+            m.is_some() && m == e.mtime
+        });
+    }
+}
+
+/// The project's file watch reported changes (`file_watch::dispatch`, also
+/// while playing): files the source index skips (`_` folders, ignored ones)
+/// count too.
+pub fn files_changed(world: &mut World) {
+    let Some(assets) = world.resource::<crate::state::EditorState>().mode.assets_dir() else { return };
+    if let Some(mut errs) = world.get_resource_mut::<CodeErrors>()
+        && !errs.by_file.is_empty()
+    {
+        errs.drop_stale(&assets);
+    }
+}
+
 /// Play started (`playmode::play`): the run reports its script errors again.
 pub fn forget_script_errors(world: &mut World) {
     if let Some(mut errs) = world.get_resource_mut::<CodeErrors>() {
@@ -145,27 +171,24 @@ pub fn forget_script_errors(world: &mut World) {
     }
 }
 
-/// Read new log entries for errors and drop stale ones (4 times a second).
+/// Every frame: read new log entries for errors (an in-memory queue, empty
+/// most frames), and when the source index saw files change, drop errors
+/// whose file was saved (or deleted) since they came.
 pub fn collect(
     mut errs: ResMut<CodeErrors>,
     st: Res<crate::state::EditorState>,
-    time: Res<Time<Real>>,
+    indexer: Option<Res<crate::source_index::SourceIndexer>>,
 ) {
-    let now = time.elapsed_secs_f64();
-    if now - errs.checked < 0.25 {
-        return;
-    }
-    errs.checked = now;
     let Some(assets) = st.mode.assets_dir() else { return };
     let new = crate::log_capture::entries_since(errs.next_seq);
     if let Some(last) = new.last() {
         errs.next_seq = last.seq + 1;
     }
-    // Saved (or deleted) since the error: it is stale.
-    errs.by_file.retain(|path, e| {
-        let m = mtime(&assets.join(path));
-        m.is_some() && m == e.mtime
-    });
+    let generation = indexer.and_then(|i| i.index()).map_or(0, |i| i.generation);
+    if generation != errs.index_generation {
+        errs.index_generation = generation;
+        errs.drop_stale(&assets);
+    }
     for e in new.iter().filter(|e| e.level <= bevy::log::tracing::Level::WARN) {
         if let Some((path, kind, line, column, message)) =
             parse_shader(&e.message).or_else(|| parse_script(&e.message)).or_else(|| parse_rust(&e.message))
