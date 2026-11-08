@@ -82,6 +82,7 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
         ui.weak(format!("{rel} · {} KB", size / 1024 + 1));
         ui.separator();
         let text_file = editor_runtime::material_asset::is_material_file(&name)
+            || crate::presets::is_preset_file(&name)
             || crate::ui::assets::is_script(&name)
             || editor_shaders::is_shader_file(&name)
             || name.ends_with(".ron")
@@ -95,6 +96,21 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             if ui.button("Assign to selection").on_hover_text("Or drag the file onto an object").clicked() {
                 let r = rel.to_string();
                 s.queue(move |w| crate::material_ops::assign_to_selection(w, &r));
+            }
+        } else if crate::presets::is_preset_file(&name) {
+            ui.label(egui::RichText::new("Preset").strong())
+                .on_hover_text("A component's values (Unity's Preset). Applying copies them; nothing links back to the file.");
+            ui.weak("Apply it to the selected objects that have its component, from a component's menu ▸ Presets, or drop the file on an object.");
+            if ui.button("Apply to selection").clicked() {
+                let r = rel.to_string();
+                s.queue(move |w| {
+                    let targets = w.resource::<Selection>().entities.clone();
+                    let status = match crate::presets::apply_preset(w, &targets, &r) {
+                        Ok((n, short)) => format!("Applied {r} to {n} {short}"),
+                        Err(err) => err,
+                    };
+                    crate::state::set_status(w, status);
+                });
             }
         } else if editor_runtime::physics_material::is_physics_material_file(&name) {
             physics_material_editor(ui, world, &path);

@@ -92,6 +92,8 @@ pub fn dispatch(world: &mut World) {
     }
     // Errors of saved files go now, also while playing.
     crate::code_errors::files_changed(world);
+    crate::quick_search::files_changed(world);
+    crate::presets::files_changed(world, &changed);
     // While the game plays, Stop re-reads everything (refresh.rs).
     let playing = world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
     if playing {

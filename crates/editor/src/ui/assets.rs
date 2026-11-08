@@ -100,6 +100,8 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         "🎨"
     } else if n.ends_with(".physics.ron") {
         "◎"
+    } else if n.ends_with(".preset.ron") {
+        "⚙"
     } else if n.ends_with(".scn.ron") || n.ends_with(".scn") {
         "🎬"
     } else if n.ends_with(".glb") || n.ends_with(".gltf") {

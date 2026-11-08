@@ -107,12 +107,24 @@ pub fn parse_query(query: &str) -> (Option<Kind>, String) {
     (kind, rest.trim().to_lowercase())
 }
 
-/// Asset files under the assets folder (relative paths with '/'), cached.
-#[derive(Resource, Default)]
+/// Asset files under the assets folder (relative paths with '/'), walked
+/// again when files changed (the project's file watch) or the project did.
+#[derive(Resource)]
 pub struct AssetFiles {
     root: Option<PathBuf>,
     files: Vec<String>,
-    at: f64,
+    stale: bool,
+}
+
+impl Default for AssetFiles {
+    fn default() -> Self {
+        Self { root: None, files: Vec::new(), stale: true }
+    }
+}
+
+/// Files under the project changed: walk the assets again on the next search.
+pub fn files_changed(world: &mut World) {
+    world.get_resource_or_insert_with(AssetFiles::default).stale = true;
 }
 
 const MAX_ASSET_FILES: usize = 50_000;
@@ -136,12 +148,11 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// The asset file list, walked again when older than `max_age` seconds.
-pub fn asset_files(world: &mut World, max_age: f64) -> (Option<PathBuf>, Vec<String>) {
-    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+/// The asset file list (walked again after files changed).
+pub fn asset_files(world: &mut World) -> (Option<PathBuf>, Vec<String>) {
     let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
     let mut cache = world.get_resource_or_insert_with(AssetFiles::default);
-    if cache.root != root || now - cache.at > max_age || cache.at == 0.0 {
+    if cache.stale || cache.root != root {
         let mut files = Vec::new();
         if let Some(r) = &root {
             walk(r, r, &mut files);
@@ -149,7 +160,7 @@ pub fn asset_files(world: &mut World, max_age: f64) -> (Option<PathBuf>, Vec<Str
         files.sort();
         cache.root = root.clone();
         cache.files = files;
-        cache.at = now.max(1e-6);
+        cache.stale = false;
     }
     (cache.root.clone(), cache.files.clone())
 }
@@ -226,7 +237,7 @@ pub fn search(
         }
     }
     if wants(Kind::Asset) {
-        let (root, files) = asset_files(world, 3.0);
+        let (root, files) = asset_files(world);
         if let Some(root) = root {
             let mut found: Vec<(u8, &String)> = files
                 .iter()

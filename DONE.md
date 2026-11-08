@@ -685,6 +685,12 @@ tests (`cargo test --workspace`) and the API smoke test
     SetParent; loops refused); a script's prefab instance is named after
     its file, as in the editor. Checked live: the Menu kept 219,44
     449×633 as an instance, in Play and spawned by a script.
+  - Presets (Unity's): a component's menu ▸ Presets ▸ Save as Preset /
+    Apply <name>, *.preset.ron (untyped reflect RON), drop on an object,
+    the asset Inspector's Apply to selection, editor.save_preset /
+    apply_preset; PresetIndex and the quick search's asset list rebuilt on
+    file events (no 3 s walk). Checked live: Title's UiText applied to
+    Status (font 36 → 56), undone in one step; the submenu screenshot.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

@@ -772,6 +772,28 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.save_preset",
+        help: "Save a component's values as a preset (Unity's Presets): assets/presets/<Component>.preset.ron, or path. \
+               The file is untyped reflect RON naming its component. Returns {path, component}.",
+        params_schema: schema!({
+            "entity": entity!("The object to take the values from."),
+            "component": string!("Short name or type path, e.g. UiButton or editor_game_ui::UiButton."),
+            "path": string!("Where to write it, relative to assets/ (optional).")
+        }, required: ["entity", "component"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.apply_preset",
+        help: "Apply a preset file to objects that have its component: their values become the preset's (one undo \
+               step; nothing links back to the file). Returns {applied, component}.",
+        params_schema: schema!({
+            "path": string!("The preset, relative to assets/, e.g. presets/UiButton.preset.ron."),
+            "entity": entity!("One object."),
+            "entities": any!("Several objects (an array of ids or names).")
+        }, required: ["path"]),
+        mutates: true,
+    },
+    MethodSpec {
         name: "editor.player_prefs",
         help: "The editor's player prefs (Unity's PlayerPrefs; <project>/.editor/player_prefs.ron, apart from a built \
                game's, which live in the user's data folder): what scripts keep with prefs_set, and the player's \
