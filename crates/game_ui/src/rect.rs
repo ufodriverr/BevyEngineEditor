@@ -5,6 +5,7 @@ use bevy::prelude::*;
 pub use editor_runtime::ui_rect::RectTransform;
 
 use crate::layout::{LayoutKind, UiLayoutGroup};
+use crate::scroll::UiScrollView;
 
 /// Nine ways to line content up in a rectangle.
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -68,20 +69,30 @@ impl UiAlignment {
 }
 
 /// How a UI object's own content is arranged: by a layout group, as text
-/// (one child line up per the alignment) or not at all.
+/// (one child line up per the alignment), as a scroll view, or not at all.
 pub enum Content<'a> {
     Free,
     Group(&'a UiLayoutGroup),
     Text(UiAlignment),
+    Scroll(&'a UiScrollView),
+}
+
+/// What places a UI object: its anchors, its parent's layout group, or its
+/// parent scroll view.
+pub enum Placement<'a> {
+    Anchors,
+    Group(&'a UiLayoutGroup),
+    Scroll(&'a UiScrollView),
 }
 
 /// The Bevy UI node for a UI object. `scale` is its canvas's scale (canvas
-/// pixels → logical pixels); `in_group` is the parent's layout group.
-pub fn node_for(rect: &RectTransform, in_group: Option<&UiLayoutGroup>, content: Content, scale: f32) -> Node {
+/// pixels → logical pixels).
+pub fn node_for(rect: &RectTransform, placement: Placement, content: Content, scale: f32) -> Node {
     let mut node = Node::default();
     let px = |v: f32| Val::Px(v * scale);
-    match in_group {
-        None => {
+    match placement {
+        Placement::Scroll(view) => view.child_node(rect, scale, &mut node),
+        Placement::Anchors => {
             // Absolute insets at the anchors (percent of the parent) plus
             // margins of the pixel offsets: CSS solves the width from
             // left + right + margins, the same sum as Unity's anchors plus
@@ -95,7 +106,7 @@ pub fn node_for(rect: &RectTransform, in_group: Option<&UiLayoutGroup>, content:
             node.top = Val::Percent((1.0 - rect.anchor_max.y) * 100.0);
             node.margin = UiRect { left: px(min.x), right: px(-max.x), bottom: px(min.y), top: px(-max.y) };
         }
-        Some(group) => {
+        Placement::Group(group) => {
             node.position_type = PositionType::Relative;
             match group.kind {
                 // The cell decides the size.
@@ -130,6 +141,7 @@ pub fn apply_content(node: &mut Node, content: Content, scale: f32) {
     match content {
         Content::Free => {}
         Content::Group(group) => group.apply_to(node, scale),
+        Content::Scroll(view) => view.apply_to(node),
         Content::Text(alignment) => {
             // The text's line box is the one flex child: vertical alignment
             // is the column's main axis; horizontal is the text's own
@@ -176,7 +188,7 @@ mod tests {
     }
 
     fn placed(rect: &RectTransform, parent: Vec2) -> Rect {
-        let n = node_for(rect, None, Content::Free, 1.0);
+        let n = node_for(rect, Placement::Anchors, Content::Free, 1.0);
         let (x, w) = solve(parent.x, n.left, n.right, n.margin.left, n.margin.right);
         let (y_bottom, h) = solve(parent.y, n.bottom, n.top, n.margin.bottom, n.margin.top);
         Rect::from_corners(Vec2::new(x, y_bottom), Vec2::new(x + w, y_bottom + h))
@@ -233,8 +245,8 @@ mod tests {
     #[test]
     fn canvas_scale_multiplies_pixels_not_percentages() {
         let r = RectTransform::at(Vec2::new(0.5, 0.5), Vec2::new(100.0, 50.0));
-        let a = insets(&node_for(&r, None, Content::Free, 1.0));
-        let b = insets(&node_for(&r, None, Content::Free, 2.0));
+        let a = insets(&node_for(&r, Placement::Anchors, Content::Free, 1.0));
+        let b = insets(&node_for(&r, Placement::Anchors, Content::Free, 2.0));
         assert_eq!(a[..4], b[..4]);
         assert_eq!(b[4], Val::Px(-100.0));
         assert_eq!(a[4], Val::Px(-50.0));

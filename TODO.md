@@ -33,7 +33,8 @@ HUD components, games' own bevy_ui code runs and is clickable.
 - ✅ UI objects like Unity's uGUI on top of bevy_ui: Canvas (screen space,
   scaler), Panel, Text, Image, Button, Toggle, Slider; layout groups;
   GameObject ▸ UI; `on_click` / `on_value_changed`; `editor.ui_layout`.
-- ◐ Input Field (done); Scroll View, Dropdown; a world-space canvas.
+- ◐ Input Field and Scroll View (done); scrollbars, Dropdown; a world-space
+  canvas.
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
 - ◐ Editing UI in the Game view: select / move / resize with handles

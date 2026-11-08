@@ -560,6 +560,11 @@ tests (`cargo test --workspace`) and the API smoke test
     decimal, alphanumeric filters), on_value_changed / on_end_edit lists
     and script hooks; typed text flows back on EditableTextGeneration
     changes, end edit on FocusLost. Checked live (typing, filter, Stop).
+  - UI Scroll View (GameObject > UI > Scroll View, ui/scroll.rs): clips and
+    scrolls its Content child, which grows with its items; mouse wheel
+    (Bevy's ScrollArea) and drag-to-scroll, the drag converted with the
+    node's own layout scale so content stays under the pointer in the
+    editor's scaled Game view. Checked live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

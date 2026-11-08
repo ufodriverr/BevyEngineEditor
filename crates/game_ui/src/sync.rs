@@ -8,7 +8,8 @@ use bevy::prelude::*;
 use crate::canvas::{CanvasScale, UiCanvas};
 use crate::graphic::{UiText, UiTextContent, UiTextParts, apply_text};
 use crate::layout::UiLayoutGroup;
-use crate::rect::{Content, RectTransform, node_for, pivot_translation};
+use crate::rect::{Content, Placement, RectTransform, node_for, pivot_translation};
+use crate::scroll::UiScrollView;
 
 /// Logical pixels per canvas pixel for `e`: its nearest canvas's scale (1
 /// outside a canvas).
@@ -44,6 +45,7 @@ pub(crate) fn sync_nodes(
             Or<(
                 Changed<RectTransform>,
                 Changed<UiLayoutGroup>,
+                Changed<UiScrollView>,
                 Changed<UiText>,
                 Added<UiTextParts>,
                 Changed<ChildOf>,
@@ -51,13 +53,18 @@ pub(crate) fn sync_nodes(
         ),
     >,
     rescaled: Query<Entity, (With<UiCanvas>, Changed<CanvasScale>)>,
-    regrouped: Query<Entity, Changed<UiLayoutGroup>>,
+    regrouped: Query<Entity, Or<(Changed<UiLayoutGroup>, Changed<UiScrollView>)>>,
     mut ungrouped: RemovedComponents<UiLayoutGroup>,
+    mut unscrolled: RemovedComponents<UiScrollView>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     canvases: Query<&CanvasScale, With<UiCanvas>>,
-    objects: Query<(&RectTransform, Option<&UiLayoutGroup>, Option<&UiText>, Option<&UiTextParts>), Without<UiCanvas>>,
+    objects: Query<
+        (&RectTransform, Option<&UiLayoutGroup>, Option<&UiScrollView>, Option<&UiText>, Option<&UiTextParts>),
+        Without<UiCanvas>,
+    >,
     groups: Query<&UiLayoutGroup>,
+    scrolls: Query<&UiScrollView>,
     mut nodes: Query<&mut Node>,
     mut text_nodes: Query<(&mut Text, &mut TextFont, &mut TextColor, &mut TextLayout), With<UiTextContent>>,
     assets: Res<AssetServer>,
@@ -66,22 +73,28 @@ pub(crate) fn sync_nodes(
     for canvas in &rescaled {
         descendants(canvas, &children, &mut dirty);
     }
-    // A group's children are placed by it: they change with it.
-    for group in regrouped.iter().chain(ungrouped.read()) {
+    // A group's or scroll view's children are placed by it: they change with it.
+    for group in regrouped.iter().chain(ungrouped.read()).chain(unscrolled.read()) {
         dirty.insert(group);
         dirty.extend(children.get(group).into_iter().flatten().copied());
     }
     for e in dirty {
-        let Ok((rect, group, text, parts)) = objects.get(e) else { continue };
+        let Ok((rect, group, scroll, text, parts)) = objects.get(e) else { continue };
         let scale = scale_of(e, &parents, &canvases);
-        let in_group = parents.get(e).ok().and_then(|p| groups.get(p.parent()).ok());
-        let content = match (group, text) {
-            (Some(g), _) => Content::Group(g),
-            (None, Some(t)) => Content::Text(t.alignment),
-            (None, None) => Content::Free,
+        let parent = parents.get(e).ok().map(|p| p.parent());
+        let placement = match parent {
+            Some(p) if groups.contains(p) => Placement::Group(groups.get(p).expect("checked")),
+            Some(p) if scrolls.contains(p) => Placement::Scroll(scrolls.get(p).expect("checked")),
+            _ => Placement::Anchors,
+        };
+        let content = match (group, scroll, text) {
+            (Some(g), ..) => Content::Group(g),
+            (None, Some(v), _) => Content::Scroll(v),
+            (None, None, Some(t)) => Content::Text(t.alignment),
+            (None, None, None) => Content::Free,
         };
         if let Ok(mut node) = nodes.get_mut(e) {
-            node.set_if_neq(node_for(rect, in_group, content, scale));
+            node.set_if_neq(node_for(rect, placement, content, scale));
         }
         if let (Some(text), Some(parts)) = (text, parts)
             && let Ok((mut t, mut font, mut color, mut layout)) = text_nodes.get_mut(parts.content)
