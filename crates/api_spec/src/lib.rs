@@ -645,8 +645,18 @@ pub static METHODS: &[MethodSpec] = &[
             "vsync": boolean!("The built game waits for the display between frames."),
             "physics": any!("{gravity: [x, y, z]} in m/s² (default [0, -9.81, 0])."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
-            "audio": any!("{volume: 0..1 (default 1)}.")
+            "audio": any!("{volume: 0..1 (default 1)}."),
+            "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings).")
         }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.input_actions",
+        help: "The project's input actions (Project Settings > Input; Unity's Input System) with their bindings and \
+               what each reads now: {actions: [{name, kind, bindings, pressed, value: [x, y]}], dead_zone, playing, \
+               game_focus}. Values move while playing with the Game view focus: press keys with editor.ui_key \
+               (hold_frames) and read them here to check a game's controls without a screenshot.",
+        params_schema: schema!(),
         mutates: false,
     },
     MethodSpec {
