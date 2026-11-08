@@ -7,6 +7,7 @@
 //! this.apply_force(vec3(0, 20, 0))   // continuous push, call every frame
 //! this.apply_torque(v) / this.apply_angular_impulse(v)
 //! let hit = raycast(origin, dir, max_distance);          // or raycast(origin, dir, max, ignore_entity)
+//! let hit = raycast_layers(origin, dir, max, ["Default", "Enemy"]);  // only those layers
 //! if hit.hit { print(hit.entity.name + " at " + hit.distance); }
 //! this.move(dir); this.jump(); this.grounded            // CharacterController3d
 //! fn on_collision(other) { }   // a collision started
@@ -32,7 +33,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("apply_angular_impulse", "An instant change of a rigid body's spin (world space)."),
     ("apply_force", "Push a rigid body for this frame (world space; call it every frame)."),
     ("apply_torque", "Turn a rigid body for this frame (world space; call it every frame)."),
-    ("raycast", "Cast a ray: #{ hit, point, normal, distance, entity } (entity is () when nothing was hit); optionally an entity to ignore."),
+    ("raycast", "Cast a ray: #{ hit, point, normal, distance, entity } (entity is () when nothing was hit); optionally an entity to ignore. Hits every layer but Ignore Raycast (Unity's default)."),
+    ("raycast_layers", "raycast that hits only colliders on these layers (Project Settings > Physics > Layers), e.g. raycast_layers(origin, dir, 50.0, [\"Enemy\"]); optionally an entity to ignore."),
     ("move", "Character controller: walk in a direction this frame (world space)."),
     ("jump", "Character controller: jump when standing on something."),
     ("grounded", "Character controller: true while standing on something."),
@@ -47,6 +49,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("move", &["direction"]),
     ("raycast", &["origin", "direction", "max_distance"]),
     ("raycast", &["origin", "direction", "max_distance", "ignore"]),
+    ("raycast_layers", &["origin", "direction", "max_distance", "layers"]),
+    ("raycast_layers", &["origin", "direction", "max_distance", "layers", "ignore"]),
 ];
 
 #[derive(Default, Clone, Debug)]
@@ -67,8 +71,11 @@ pub(crate) struct BodyData {
 #[derive(Default)]
 pub(crate) struct PhysCtx {
     pub bodies: HashMap<u64, BodyData>,
-    /// Snapshot of all colliders for `raycast` (only filled when a script uses it).
-    pub colliders: Vec<(u64, Collider, Position, Rotation)>,
+    /// Snapshot of all colliders for `raycast` (only filled when a script
+    /// uses it), with their layer bits.
+    pub colliders: Vec<(u64, Collider, Position, Rotation, u32)>,
+    /// The project's layers (names → bits) and what `raycast` hits.
+    pub layers: editor_runtime::project::PhysicsSettings,
 }
 
 /// Collision messages not yet delivered to scripts, and the touching pairs
@@ -182,14 +189,15 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
     // Raycasts.
     let cast = {
         let c = c.clone();
-        move |origin: Vec3, dir: Vec3, max: f64, ignore: Option<u64>| -> Map {
+        move |origin: Vec3, dir: Vec3, max: f64, ignore: Option<u64>, mask: Option<u32>| -> Map {
             let g = lock(&c);
             let mut best: Option<(f32, Vec3, u64)> = None;
             let dir = dir.normalize_or_zero();
+            let mask = mask.unwrap_or_else(|| g.phys.layers.raycast_mask());
             if dir != Vec3::ZERO {
                 let max = (max as f32).max(0.0);
-                for (id, col, pos, rot) in &g.phys.colliders {
-                    if Some(*id) == ignore {
+                for (id, col, pos, rot, bits) in &g.phys.colliders {
+                    if Some(*id) == ignore || bits & mask == 0 {
                         continue;
                     }
                     if let Some((dist, normal)) = col.cast_ray(*pos, *rot, origin, dir, max, true)
@@ -219,13 +227,45 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
         }
     };
     let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64| c2(o, d, max, None));
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64| c2(o, d, max, None, None));
     let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64| c2(o, d, max as f64, None));
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64| c2(o, d, max as f64, None, None));
     let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64, ignore: ScriptEntity| c2(o, d, max, Some(ignore.id)));
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64, ignore: ScriptEntity| c2(o, d, max, Some(ignore.id), None));
+    let c2 = cast.clone();
     engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64, ignore: ScriptEntity| {
-        cast(o, d, max as f64, Some(ignore.id))
+        c2(o, d, max as f64, Some(ignore.id), None)
+    });
+    // Layers by name; an unknown one is an error naming the project's layers.
+    let mask_for = {
+        let c = c.clone();
+        move |names: &rhai::Array| -> Result<u32, Box<rhai::EvalAltResult>> {
+            let g = lock(&c);
+            let mut wanted = Vec::new();
+            for n in names {
+                let n = n.clone().into_string().map_err(|t| format!("raycast_layers: layer names are text, not {t}"))?;
+                if !g.phys.layers.is_layer(&n) {
+                    return Err(format!("no layer named '{n}'; the project's layers: {}", g.phys.layers.layers.join(", ")).into());
+                }
+                wanted.push(n);
+            }
+            Ok(g.phys.layers.mask_of(wanted.iter().map(String::as_str)))
+        }
+    };
+    let (c2, m2) = (cast.clone(), mask_for.clone());
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max, None, Some(m2(&layers)?)))
+    });
+    let (c2, m2) = (cast.clone(), mask_for.clone());
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max as f64, None, Some(m2(&layers)?)))
+    });
+    let (c2, m2) = (cast.clone(), mask_for.clone());
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array, ignore: ScriptEntity| {
+        Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max, Some(ignore.id), Some(m2(&layers)?)))
+    });
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array, ignore: ScriptEntity| {
+        Ok::<_, Box<rhai::EvalAltResult>>(cast(o, d, max as f64, Some(ignore.id), Some(mask_for(&layers)?)))
     });
 }
 
@@ -246,8 +286,16 @@ pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: 
     }
     ctx.phys.colliders.clear();
     if with_colliders {
-        let mut q = world.query::<(Entity, &Collider, &Position, &Rotation)>();
-        ctx.phys.colliders.extend(q.iter(world).map(|(e, c, p, r)| (e.to_bits(), c.clone(), *p, *r)));
+        // A collider without CollisionLayers is on the first layer (avian's default too).
+        let mut q = world.query::<(Entity, &Collider, &Position, &Rotation, Option<&CollisionLayers>)>();
+        ctx.phys
+            .colliders
+            .extend(q.iter(world).map(|(e, c, p, r, l)| (e.to_bits(), c.clone(), *p, *r, l.map_or(1, |l| l.memberships.0))));
+        if let Some(s) = world.get_resource::<editor_runtime::project::GameSettings>()
+            && ctx.phys.layers != s.physics
+        {
+            ctx.phys.layers = s.physics.clone();
+        }
     }
 }
 

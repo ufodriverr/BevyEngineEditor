@@ -44,11 +44,79 @@ pub struct PhysicsSettings {
     /// World gravity in m/s² (Unity's default too). Settings are f64 so the
     /// file and the API show 9.81, not 9.8100004196167.
     pub gravity: [f64; 3],
+    /// Collision layers (Unity's Tags & Layers ▸ Layers), at most
+    /// [`PhysicsSettings::MAX_LAYERS`]. A collider names its layer; the first
+    /// is the default, and a name not listed counts as it.
+    pub layers: Vec<String>,
+    /// Layer pairs that don't collide (Unity's Layer Collision Matrix: the
+    /// unticked boxes), by name.
+    pub ignored_pairs: Vec<[String; 2]>,
 }
 
 impl Default for PhysicsSettings {
     fn default() -> Self {
-        Self { gravity: [0.0, -9.81, 0.0] }
+        Self {
+            gravity: [0.0, -9.81, 0.0],
+            // Unity's built-in layers (TransparentFX, a rendering one, aside).
+            layers: ["Default", "Ignore Raycast", "Water", "UI"].map(String::from).to_vec(),
+            ignored_pairs: Vec::new(),
+        }
+    }
+}
+
+impl PhysicsSettings {
+    pub const MAX_LAYERS: usize = 32;
+    /// The layer raycasts skip unless asked for (Unity's default raycast layers).
+    pub const IGNORE_RAYCAST: &'static str = "Ignore Raycast";
+
+    /// A layer's index (its bit); a name not listed is the first layer.
+    pub fn layer_index(&self, name: &str) -> usize {
+        self.layers.iter().position(|l| l == name.trim()).filter(|i| *i < Self::MAX_LAYERS).unwrap_or(0)
+    }
+
+    pub fn is_layer(&self, name: &str) -> bool {
+        self.layers.iter().any(|l| l == name.trim())
+    }
+
+    /// Whether colliders on layers `a` and `b` collide.
+    pub fn collides(&self, a: &str, b: &str) -> bool {
+        !self.ignored_pairs.iter().any(|[x, y]| (x == a && y == b) || (x == b && y == a))
+    }
+
+    /// Set whether two layers collide (a box of the matrix).
+    pub fn set_collides(&mut self, a: &str, b: &str, collide: bool) {
+        self.ignored_pairs.retain(|[x, y]| !((x == a && y == b) || (x == b && y == a)));
+        if !collide {
+            self.ignored_pairs.push([a.to_string(), b.to_string()]);
+        }
+    }
+
+    /// A collider on `layer`: (the layer's bit, the bits of the layers it collides with).
+    pub fn layer_masks(&self, layer: &str) -> (u32, u32) {
+        let i = self.layer_index(layer);
+        let own = &self.layers.get(i).cloned().unwrap_or_default();
+        let filters = self
+            .layers
+            .iter()
+            .take(Self::MAX_LAYERS)
+            .enumerate()
+            .filter(|(_, other)| self.collides(own, other))
+            .fold(0u32, |m, (j, _)| m | (1 << j));
+        (1 << i, filters)
+    }
+
+    /// The bits of these layers (unknown names are left out).
+    pub fn mask_of<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> u32 {
+        names
+            .into_iter()
+            .filter_map(|n| self.layers.iter().position(|l| l == n.trim()))
+            .filter(|i| *i < Self::MAX_LAYERS)
+            .fold(0u32, |m, i| m | (1 << i))
+    }
+
+    /// What a raycast hits unless told otherwise: every layer but Ignore Raycast.
+    pub fn raycast_mask(&self) -> u32 {
+        !self.mask_of([Self::IGNORE_RAYCAST])
     }
 }
 
@@ -224,4 +292,24 @@ pub fn absolute(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layer_matrix_masks() {
+        let mut p = PhysicsSettings::default();
+        p.layers.push("Player".into());
+        p.set_collides("Player", "Water", false);
+        let (own, filters) = p.layer_masks("Player");
+        assert_eq!(own, 1 << 4);
+        assert_eq!(filters & (1 << 2), 0, "Player skips Water");
+        assert_ne!(filters & 1, 0, "Player hits Default");
+        assert_eq!(p.layer_masks("Nope").0, 1, "an unknown layer is Default");
+        assert_eq!(p.raycast_mask() & (1 << 1), 0, "raycasts skip Ignore Raycast");
+        p.set_collides("Water", "Player", true);
+        assert!(p.ignored_pairs.is_empty());
+    }
 }

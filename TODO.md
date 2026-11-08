@@ -40,9 +40,11 @@ HUD components, games' own bevy_ui code runs and is clickable.
   the other camera's clear can paint over the UI (seen while building
   ui_demo with a duplicate camera).
 - ◐ M3 Physics: Joint3d (Fixed / Hinge / Slider / Ball / Spring, limits,
-  motors, break force, on_joint_break, Scene view gizmos) done; to do:
-  collision layers and the layer matrix, physics materials as assets, a
-  physics debugger (contacts, sleeping, forces).
+  motors, break force, on_joint_break, Scene view gizmos) and collision
+  layers with the Layer Collision Matrix (Project Settings ▸ Physics,
+  raycast_layers) done; to do: physics materials as assets, a physics
+  debugger (contacts, sleeping, forces), layers for the character's own
+  casts and for script overlap queries.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
   runtime InputActions, script functions, Project Settings ▸ Input with
   Listen and live values, editor.input_actions, KeyboardController and

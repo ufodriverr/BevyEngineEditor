@@ -601,6 +601,14 @@ tests (`cargo test --workspace`) and the API smoke test
     joint at 98.1 N.
   - dist/ refreshed (release build with input actions, Dropdown, ui_demo,
     the second-Play crash fix).
+  - Collision layers like Unity's: project.ron physics.layers (Default,
+    Ignore Raycast, Water, UI) and ignored_pairs; Project Settings ▸ Physics
+    lists the layers and draws the Layer Collision Matrix triangle;
+    Collider3d / CharacterController3d `layer` (a dropdown of the layers in
+    the Inspector, AssetField::Layer); avian CollisionLayers kept in step,
+    also when the settings change while playing; raycast skips Ignore
+    Raycast, raycast_layers picks layers. Checked live (a Ghost ball falls
+    through the Default ground, rays skip / pick the Ignore Raycast cube).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

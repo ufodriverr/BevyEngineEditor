@@ -42,6 +42,7 @@ shapes are combined, like Unity compound colliders).
 | `sensor` | Trigger: reports overlaps (`on_trigger` in scripts) but doesn't collide |
 | `friction` | 0 = ice, 0.5 default, 1+ = rubber |
 | `restitution` | Bounciness, 0 – 1 |
+| `layer` | Its collision layer by name (a list of the project's layers in the Inspector); default `"Default"` |
 
 `Auto` picks the shape from the entity's `MeshPrimitive`: Cube → box, Sphere →
 sphere, Plane → 0.1-thick box whose top is the plane, Cylinder, Capsule and Cone
@@ -107,6 +108,22 @@ removes them (`runtime::play::StopCleanup`). The Scene view draws joints with
 the collider wireframes, in front of meshes: the anchor, the axis (a ring
 around a hinge's) and a line to the connected body.
 
+## Collision layers (Unity's Layers + Layer Collision Matrix)
+
+Edit ▸ Project Settings ▸ Physics lists the project's layers (`project.ron`
+`physics.layers`, at most 32; Unity's built-ins Default, Ignore Raycast,
+Water, UI to start) and the Layer Collision Matrix: untick a box and those
+two layers pass through each other (saved as `physics.ignored_pairs`, by
+name). A `Collider3d` or `CharacterController3d` names its `layer`; a name
+that isn't a layer counts as the first one (the Inspector shows it in red).
+While playing each collider gets avian `CollisionLayers` (its layer's bit;
+the bits of the layers it collides with), again for all of them when the
+settings change. Scripts' `raycast` skips the Ignore Raycast layer, as
+Unity's does; `raycast_layers(origin, dir, max, ["Enemy", "Default"])` hits
+only the layers named. Renaming a layer in the settings updates the matrix,
+not the colliders that named the old name (they fall back to the first
+layer until set again).
+
 ## Play mode
 
 - Physics only advances while playing: avian's `Time<Physics>` is paused in
@@ -145,7 +162,8 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `this.velocity`, `this.angular_velocity` | Get / set (Vec3, world space; angular in rad/s) |
 | `this.apply_impulse(v)`, `this.apply_angular_impulse(v)` | Instant change of momentum |
 | `this.apply_force(v)`, `this.apply_torque(v)` | Continuous push for this frame (call every frame) |
-| `raycast(origin, dir, max)`, `raycast(origin, dir, max, ignore)` | Map `#{hit, point, normal, distance, entity}` (`entity` is `()` when nothing was hit) |
+| `raycast(origin, dir, max)`, `raycast(origin, dir, max, ignore)` | Map `#{hit, point, normal, distance, entity}` (`entity` is `()` when nothing was hit); skips the Ignore Raycast layer |
+| `raycast_layers(origin, dir, max, ["Enemy"])`, `raycast_layers(origin, dir, max, layers, ignore)` | The same, hitting only colliders on those layers (an unknown name is an error listing the layers) |
 | `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
 | `fn on_collision(other)` | Called when this entity's collider starts touching another |
 | `fn on_trigger(other)` | Same, when one of the two is a sensor |

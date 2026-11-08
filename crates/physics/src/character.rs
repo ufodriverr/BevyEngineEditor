@@ -34,6 +34,9 @@ pub struct CharacterController3d {
     pub keyboard: bool,
     /// Turn to face the movement direction.
     pub face_movement: bool,
+    /// Its collision layer (Project Settings ▸ Physics ▸ Layers).
+    #[reflect(@editor_runtime::AssetField::Layer)]
+    pub layer: String,
 }
 
 impl Default for CharacterController3d {
@@ -47,6 +50,7 @@ impl Default for CharacterController3d {
             max_slope_degrees: 50.0,
             keyboard: true,
             face_movement: true,
+            layer: "Default".into(),
         }
     }
 }

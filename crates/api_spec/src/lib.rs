@@ -616,7 +616,8 @@ pub static METHODS: &[MethodSpec] = &[
                built game and by the editor on start), window_width / window_height (the game's window: the Game \
                view shows the game at this size), transparent_window and vsync (built game only), source_dirs \
                (more code folders indexed with the project), and Unity's Project Settings sections: physics \
-               {gravity: [x, y, z] m/s²}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
+               {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that \
+               don't collide}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
                time_scale: game speed while playing}, audio {volume: 0..1}, input {actions: [{name, kind: \
                Button|Axis|Vector2, bindings: [{\"Key\": \"Space\"}, {\"MouseButton\": \"Left\"}, \
                {\"GamepadButton\": \"South\"}, {\"GamepadAxis\": \"LeftStickX\"}, {\"Axis1d\": {negative, \
@@ -643,7 +644,7 @@ pub static METHODS: &[MethodSpec] = &[
             "transparent_window": boolean!("The built game's window is see-through where it clears to a transparent color."),
             "source_dirs": any!("Array of code folders (absolute or relative to the project folder)."),
             "vsync": boolean!("The built game waits for the display between frames."),
-            "physics": any!("{gravity: [x, y, z]} in m/s² (default [0, -9.81, 0])."),
+            "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
             "audio": any!("{volume: 0..1 (default 1)}."),
             "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings).")

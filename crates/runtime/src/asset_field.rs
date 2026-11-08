@@ -37,6 +37,8 @@ pub enum AssetField {
     Font,
     /// The `Name` of an object in the scene (not a file).
     Object,
+    /// A collision layer's name (Project Settings ▸ Physics ▸ Layers).
+    Layer,
 }
 
 /// What a file in the assets folder is, by its name.
@@ -96,6 +98,7 @@ impl AssetField {
             AssetField::Audio => "Audio Clip",
             AssetField::Font => "Font",
             AssetField::Object => "Object",
+            AssetField::Layer => "Layer",
         }
     }
 
@@ -111,6 +114,7 @@ impl AssetField {
             AssetField::Audio => "🔊",
             AssetField::Font => "🗛",
             AssetField::Object => "🧊",
+            AssetField::Layer => "🗂",
         }
     }
 
@@ -128,7 +132,7 @@ impl AssetField {
             AssetField::Image => kind == FileKind::Image,
             AssetField::Audio => kind == FileKind::Audio,
             AssetField::Font => kind == FileKind::Font,
-            AssetField::Object => false,
+            AssetField::Object | AssetField::Layer => false,
         }
     }
 
