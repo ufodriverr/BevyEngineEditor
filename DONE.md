@@ -632,6 +632,16 @@ tests (`cargo test --workspace`) and the API smoke test
     directional light's cascades and the game / editor cameras' filtering
     when the settings change, and to a light or camera when it appears.
     Defaults equal Unity's High level and Bevy's own defaults.
+  - The owner's "code knows, it doesn't guess" audit finished: the source
+    index, the Hierarchy roots and search, the scripts' entity snapshot,
+    script hot reload (AST and params) and code-error staleness all react to
+    events (OS file watches, observers, change ticks) instead of timers; the
+    Systems list keeps its 2 s capture with the reason in a comment.
+  - File ▸ Build Settings (Ctrl+Shift+B, Unity's window): Scenes In Build
+    with the startup scene as index 0 and project.ron `build_scenes` after
+    it (Up / Down / Make First / remove, Add Open Scene), Build / Build and
+    Run; scripts' load_scene(index), scene_count(), scene_index();
+    "Set as Startup Scene" keeps the old one in the build. Checked live.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

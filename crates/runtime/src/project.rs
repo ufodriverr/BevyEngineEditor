@@ -41,6 +41,10 @@ pub struct ProjectConfig {
     pub tags: Vec<String>,
     /// Shadow detail (Unity's Quality page): see `quality`.
     pub quality: QualitySettings,
+    /// File ▸ Build Settings (Unity's Scenes In Build): the scenes after the
+    /// startup scene, in order. The startup scene is build index 0, these are
+    /// 1, 2, …; scripts load them by index (`load_scene(2)`).
+    pub build_scenes: Vec<String>,
 }
 
 /// Unity's built-in tags (EditorOnly aside: here that is a component).
@@ -174,6 +178,29 @@ pub struct GameSettings {
     pub audio: AudioSettings,
     pub input: InputSettings,
     pub quality: QualitySettings,
+    /// Build index → scene path (see [`ProjectConfig::scenes_in_build`]).
+    pub scenes_in_build: Vec<String>,
+}
+
+impl ProjectConfig {
+    /// The scenes in the build by index: the startup scene, then
+    /// `build_scenes`.
+    pub fn scenes_in_build(&self) -> Vec<String> {
+        let mut out = vec![self.startup_scene.clone()];
+        out.extend(self.build_scenes.iter().filter(|s| **s != self.startup_scene).cloned());
+        out
+    }
+
+    /// Make `scene` build index 0 (the startup scene); the old startup scene
+    /// stays in the build, at index 1.
+    pub fn make_first(&mut self, scene: &str) {
+        if self.startup_scene == scene {
+            return;
+        }
+        let old = std::mem::replace(&mut self.startup_scene, scene.to_string());
+        self.build_scenes.retain(|s| s != scene && *s != old);
+        self.build_scenes.insert(0, old);
+    }
 }
 
 impl From<&ProjectConfig> for GameSettings {
@@ -184,6 +211,7 @@ impl From<&ProjectConfig> for GameSettings {
             audio: config.audio.clone(),
             input: config.input.clone(),
             quality: config.quality.clone(),
+            scenes_in_build: config.scenes_in_build(),
         }
     }
 }
@@ -204,6 +232,7 @@ impl Default for ProjectConfig {
             input: InputSettings::default(),
             tags: default_tags(),
             quality: QualitySettings::default(),
+            build_scenes: Vec::new(),
         }
     }
 }
@@ -327,5 +356,14 @@ mod tests {
         assert_eq!(p.raycast_mask() & (1 << 1), 0, "raycasts skip Ignore Raycast");
         p.set_collides("Water", "Player", true);
         assert!(p.ignored_pairs.is_empty());
+    }
+
+    #[test]
+    fn build_indices_start_with_the_startup_scene() {
+        let mut c = ProjectConfig { startup_scene: "scenes/menu.scn.ron".into(), ..Default::default() };
+        c.build_scenes = vec!["scenes/a.scn.ron".into(), "scenes/menu.scn.ron".into(), "scenes/b.scn.ron".into()];
+        assert_eq!(c.scenes_in_build(), ["scenes/menu.scn.ron", "scenes/a.scn.ron", "scenes/b.scn.ron"]);
+        c.make_first("scenes/b.scn.ron");
+        assert_eq!(c.scenes_in_build(), ["scenes/b.scn.ron", "scenes/menu.scn.ron", "scenes/a.scn.ron"]);
     }
 }

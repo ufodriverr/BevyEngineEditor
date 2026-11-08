@@ -317,6 +317,8 @@ struct Ctx {
     /// The running scene (relative to assets) and a `load_scene` request.
     current_scene: String,
     scene_request: Option<String>,
+    /// File > Build Settings: build index → scene path.
+    scenes_in_build: Vec<String>,
     /// `quit()` was called this frame.
     quit: bool,
     #[cfg(feature = "physics")]

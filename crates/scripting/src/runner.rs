@@ -198,6 +198,13 @@ pub fn run_scripts(world: &mut World) {
             ctx.play_time = play_time;
             ctx.params = script_params;
             ctx.current_scene = world.get_resource::<SceneSwitch>().map(|s| s.current.clone()).unwrap_or_default();
+            // The scenes in the build, for load_scene(index): at a Play's first
+            // run and when the project's settings change.
+            if let Some(s) = world.get_resource_ref::<editor_runtime::project::GameSettings>()
+                && (full_snapshot || s.is_changed())
+            {
+                ctx.scenes_in_build = s.scenes_in_build.clone();
+            }
             ctx.scene_request = None;
             ctx.quit = false;
             if full_snapshot {

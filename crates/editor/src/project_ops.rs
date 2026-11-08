@@ -258,7 +258,8 @@ pub fn set_startup_scene(world: &mut World) {
         return;
     };
     let Ok((_, mut cfg)) = crate::project_settings::current(world) else { return };
-    cfg.startup_scene = rel.clone();
+    // The old startup scene stays in the build (File > Build Settings).
+    cfg.make_first(&rel);
     match crate::project_settings::apply(world, cfg) {
         Ok(_) => set_status(world, format!("Startup scene: {rel}")),
         Err(e) => set_status(world, format!("Could not set the startup scene: {e}")),

@@ -94,8 +94,9 @@ scripts, 2D physics on sprites, gravity / timestep in Project Settings.
   (contacts, sleeping bodies).
 
 **M4. Project and build.** ✅ Tags & Layers, Quality (shadows; vsync on
-Player). ☐ Build Settings (scenes in the build, startup order), asset import
-settings (texture filtering, model scale / materials).
+Player), Build Settings (Scenes In Build, load_scene(index)). ☐ Asset import
+settings (texture filtering, model scale / materials), copying only the
+assets the build's scenes use.
 
 **M5. Later.** Animator (state machine for model animations), audio mixer,
 NavMesh (the owner's Unity screenshot uses AI Navigation), terrain,
