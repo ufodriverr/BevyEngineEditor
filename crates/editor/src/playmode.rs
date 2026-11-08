@@ -178,6 +178,8 @@ pub fn stop(world: &mut World) -> Result<(), String> {
     crate::ui::request(world, crate::ui::UiRequest::PlayStopped);
     world.resource_mut::<EditorState>().game_focus = false;
     if let Some(snapshot) = snapshot {
+        // Plugins first take apart what must go in order (physics).
+        editor_runtime::play::StopCleanup::run(world);
         let map = crate::history::restore(world, &snapshot.text())?;
         // Remove components that were added while playing (runtime state, physics…).
         for (old, before) in &components {

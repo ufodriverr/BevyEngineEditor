@@ -15,6 +15,29 @@ pub enum SimulationState {
     Paused,
 }
 
+/// What plugins take apart when the editor's Stop puts the scene back, before
+/// it removes the rest of what Play added component by component (in no
+/// particular order). A plugin whose components must go in a set order
+/// registers it here: physics removes its colliders before their links to
+/// the bodies (see `editor_physics`).
+#[derive(Resource, Default)]
+pub struct StopCleanup(Vec<fn(&mut World)>);
+
+impl StopCleanup {
+    /// Register a cleanup (in `Plugin::build`).
+    pub fn add(app: &mut App, cleanup: fn(&mut World)) {
+        app.world_mut().get_resource_or_init::<StopCleanup>().0.push(cleanup);
+    }
+
+    /// Run every cleanup (the editor's Stop, before restoring the scene).
+    pub fn run(world: &mut World) {
+        let all = world.get_resource::<StopCleanup>().map(|c| c.0.clone()).unwrap_or_default();
+        for cleanup in all {
+            cleanup(world);
+        }
+    }
+}
+
 /// Run condition: the simulation is running (not editing, not paused).
 pub fn is_playing(state: Res<State<SimulationState>>) -> bool {
     *state.get() == SimulationState::Playing

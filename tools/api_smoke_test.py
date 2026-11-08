@@ -939,6 +939,42 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("step", "paused" in call_err("step"), "step outside pause errors")
     step("play", play)
 
+    # Physics across Play / Stop rounds: Stop must take the colliders out so the
+    # next Play doesn't find a stale copy (a sensor reporting itself, CCD's
+    # "collider AABB cannot intersect itself" assertion in debug builds).
+    def physics_replay():
+        rel = "scripts/_smoke_sensor.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_sensor.rhai")
+        with open(path, "w", newline="\n") as f:
+            f.write("fn on_trigger(other) {\n    print(`sensor touched ${other.name}`);\n}\n")
+        body = call("spawn", {"kind": "sphere", "name": "SmokeCcdBall", "position": [40, 3, 0]})["id"]
+        sensor = call("spawn", {"kind": "cube", "name": "SmokeSensor", "position": [40, 1, 0]})["id"]
+        try:
+            call("add_component", {"entity": body, "component": "RigidBody3d", "value": {"ccd": True}})
+            call("add_component", {"entity": body, "component": "Collider3d"})
+            call("add_component", {"entity": sensor, "component": "Collider3d", "value": {"sensor": True}})
+            call("add_component", {"entity": sensor, "component": "Script", "value": {"path": rel}})
+            for round_ in range(3):
+                since = call("logs", {"limit": 1})["next_seq"]
+                call("play")
+                ok("physics_replay", wait_for(lambda: call("info")["simulation"] == "Playing"), f"round {round_ + 1} playing")
+                time.sleep(1.2)  # the ball falls through the sensor
+                touched = [e["message"] for e in call("logs", {"since": since, "filter": "sensor touched"})["entries"]]
+                ok("physics_replay", any("SmokeCcdBall" in m for m in touched) and not any("SmokeSensor" in m for m in touched),
+                   f"round {round_ + 1}: the sensor sees the ball, never itself: {touched}")
+                call("stop")
+                ok("physics_replay", wait_for(lambda: call("info")["simulation"] == "Editing"), f"round {round_ + 1} stopped")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            for e in (body, sensor):
+                try:
+                    call("delete", {"entity": e})
+                except Exception:
+                    pass
+            os.remove(path)
+    step("physics_replay", physics_replay)
+
     def scene_switch():
         target_rel = "scenes/_smoke/switch_target.scn.ron"
         target = os.path.join(assets_dir, "scenes", "_smoke", "switch_target.scn.ron")
