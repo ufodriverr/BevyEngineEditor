@@ -348,6 +348,14 @@ pub struct FbxImports {
     owners: HashMap<String, String>,
 }
 
+impl FbxImports {
+    /// Generated GLB path → the FBX it was imported from (both relative to
+    /// assets/), for showing the FBX's name where scenes store the GLB.
+    pub fn sources(&self) -> HashMap<String, String> {
+        self.owners.iter().map(|(id, source)| (generated_path(id), source.clone())).collect()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ImportStatus {
     Ready { glb: String, settings: ImportSettings, report: fbx::ImportReport },
