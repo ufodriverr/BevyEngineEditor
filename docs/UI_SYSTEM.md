@@ -90,6 +90,28 @@ gamepad; Stop clears the focus. In the editor, Esc also hands the keyboard
 back from the Game view (click the game to give it back), so the gamepad's
 Cancel is the one to test with there.
 
+## UI prefabs (a menu screen as a prefab)
+
+A UI object (a panel, a whole menu, or a Canvas with everything in it) is
+made a prefab like any object (drag it to the Assets panel, or
+`editor.create_prefab`). A prefab instance is an object whose children are
+the file's objects; for UI that object would break the layout (Bevy UI lays
+out a node only under another node), so an instance that holds UI is a
+Bevy `GhostNode` (the `ghost_nodes` feature, enabled by game_ui): UI
+layout looks through it. A menu prefab lays out in the canvas its instance
+sits under, a prefab that is a whole Canvas is a UI root, and 3D prefabs
+are unchanged (`sync::ghost_ui_prefab_instances`, when a UI node arrives
+under an instance).
+
+Screens switched by scripts (Unity's Instantiate + SetParent / SetActive):
+
+```rhai
+let pause = instantiate("prefabs/PauseMenu.scn.ron");
+pause.parent = find("Canvas");   // under the canvas, in the frame it was made
+pause.visible = false;           // hide / show it later
+destroy(pause);                  // or remove it
+```
+
 ## Editing it (editor crate)
 
 - GameObject ▸ UI ▸ Canvas, Panel, Text, Image, Button, Toggle, Slider,

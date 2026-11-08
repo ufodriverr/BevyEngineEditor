@@ -78,7 +78,9 @@ HUD components, games' own bevy_ui code runs and is clickable.
   (action, object, function picked from the target's script).
 - ☐ Styles: fonts as assets, a reusable UI style / theme asset, sprites with
   9-slice borders.
-- ☐ UI prefabs (a menu screen as a prefab), and screens switched by scripts.
+- ✅ UI prefabs (a menu screen, or a whole Canvas, as a prefab: instances
+  are GhostNodes) and screens switched by scripts (instantiate, `parent`,
+  `visible`, destroy).
 
 **M2. Input system** (Unity's Input System; status in the ◐ M2 line above).
 - ✅ Actions edited in Project Settings ▸ Input (Listen, live values),

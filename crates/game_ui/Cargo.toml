@@ -6,6 +6,7 @@ description = "Unity-like UI objects for Bevy Engine Editor scenes (Canvas, Rect
 
 [dependencies]
 # "ui" (bevy_ui, its widgets and picking) is part of Bevy's default features,
-# which the editor app and the player already enable.
-bevy = { workspace = true, features = ["ui"] }
+# which the editor app and the player already enable. "ghost_nodes": a prefab
+# instance holding UI is a GhostNode (see sync::ghost_ui_prefab_instances).
+bevy = { workspace = true, features = ["ui", "ghost_nodes"] }
 editor_runtime = { workspace = true }

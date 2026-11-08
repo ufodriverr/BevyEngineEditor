@@ -166,7 +166,7 @@ fn update(dt) {
 | `rotate_x(deg)`, `rotate_y(deg)`, `rotate_z(deg)` | Rotate |
 | `look_at(point)` | Face a world-space point |
 | `distance_to(other)` | World distance |
-| `parent`, `children` | The parent entity (or `()`), the direct children (an array) |
+| `parent`, `children` | The parent entity (or `()`), the direct children (an array). Set `e.parent = other` to move an object under another (it keeps its local position, Unity's `SetParent(p, false)`), `e.parent = ()` for the top; putting it under itself or a child is an error. A UI prefab goes under a canvas: `let m = instantiate("prefabs/Menu.scn.ron"); m.parent = find("Canvas");` |
 | `child("Eye")`, `child("Arm/Hand")` | The nearest entity below with that name, or that path of child names (Unity's `transform.Find`); `()` when missing. Every enemy can have its own "Eye" |
 | `destroy()` | Despawn at the end of the frame |
 | `this.anything = value` | Custom per-entity variables (`has("anything")` checks) |

@@ -108,7 +108,10 @@ impl Plugin for GameUiPlugin {
                 GameUiSystems::Sync.after(UiSystems::Propagate).before(UiSystems::Content),
             ),
         )
-        .add_systems(PostUpdate, canvas::sync_canvases.in_set(GameUiSystems::Canvas))
+        .add_systems(
+            PostUpdate,
+            (sync::ghost_ui_prefab_instances, canvas::sync_canvases).chain().in_set(GameUiSystems::Canvas),
+        )
         .add_systems(
             PostUpdate,
             (

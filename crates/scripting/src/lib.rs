@@ -277,6 +277,8 @@ struct SpawnRequest {
 #[derive(Default)]
 struct Ctx {
     entities: HashMap<u64, EntityData>,
+    /// `e.parent = p` / `e.parent = ()` this frame, in order (after spawns).
+    reparents: Vec<(u64, Option<u64>)>,
     vars: HashMap<u64, Map>,
     destroy: Vec<u64>,
     spawns: Vec<SpawnRequest>,

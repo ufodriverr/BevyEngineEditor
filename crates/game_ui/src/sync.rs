@@ -4,6 +4,7 @@
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
+use bevy::ui::experimental::GhostNode;
 
 use crate::canvas::{CanvasScale, UiCanvas};
 use crate::graphic::{UiText, UiTextContent, UiTextParts, apply_text};
@@ -120,5 +121,25 @@ pub(crate) fn pivot_transforms(
             scale: rect.scale,
             rotation: Rot2::degrees(-rect.rotation),
         });
+    }
+}
+
+/// A prefab instance (`Prefab`: the file's objects spawned as its children)
+/// that holds UI objects becomes a [`GhostNode`]: Bevy UI looks through it, so
+/// a menu prefab lays out in the canvas the instance sits under, and a prefab
+/// that is a whole canvas is a UI root, as if there were no instance object
+/// (Unity has none). Decided when a UI node arrives under the instance (the
+/// file's objects spawning, or a reparent); 3D prefabs stay plain.
+#[allow(clippy::type_complexity)]
+pub fn ghost_ui_prefab_instances(
+    mut commands: Commands,
+    arrived: Query<&ChildOf, (With<Node>, Or<(Added<Node>, Changed<ChildOf>)>)>,
+    instances: Query<(), (With<editor_runtime::Prefab>, Without<GhostNode>, Without<Node>)>,
+) {
+    for child_of in &arrived {
+        let instance = child_of.parent();
+        if instances.contains(instance) {
+            commands.entity(instance).insert(GhostNode);
+        }
     }
 }
