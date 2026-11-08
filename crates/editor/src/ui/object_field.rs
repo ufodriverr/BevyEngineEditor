@@ -809,7 +809,8 @@ fn open_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
         return;
     }
     match file_kind(path) {
-        FileKind::Scene => super::request_open_scene(world, abs),
+        // Queued: it may ask about unsaved changes (a dialog in the UI state).
+        FileKind::Scene => s.queue(move |w| super::request_open_scene(w, abs)),
         FileKind::Script | FileKind::Shader | FileKind::Data => super::code::request_open(world, abs, 1),
         _ => {
             ping_file(world, s, path, now);

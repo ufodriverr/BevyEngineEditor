@@ -356,6 +356,7 @@ pub fn editor_ui_system(world: &mut World) {
     let ctx = egui_context.get_mut().clone();
     let started = std::time::Instant::now();
     let mut parts: Vec<(&'static str, f32)> = Vec::new();
+    let mut actions = Vec::new();
 
     world.resource_scope::<EditorUiState, _>(|world, mut ui_state| {
         if !ui_state.themed {
@@ -478,14 +479,18 @@ pub fn editor_ui_system(world: &mut World) {
         focus.pointer_over_ui = ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer();
         focus.wants_keyboard = ctx.egui_wants_keyboard_input();
 
-        let t = std::time::Instant::now();
-        let actions = std::mem::take(&mut ui_state.actions);
-        for action in actions {
-            action(world);
-        }
-        ui_state.tab_ms.push(("Actions", ms_since(t)));
+        actions = std::mem::take(&mut ui_state.actions);
         parts = std::mem::take(&mut ui_state.tab_ms);
     });
+    // The clicks' actions run with the UI state back in the world: an action
+    // that opens a dialog (Open Scene with unsaved changes, New Scene, Save
+    // As, Exit) sets it there (owner's test 3: opening a scene from the
+    // Assets panel with unsaved edits crashed the editor).
+    let t = std::time::Instant::now();
+    for action in actions {
+        action(world);
+    }
+    parts.push(("Actions", ms_since(t)));
     if let Some(mut p) = world.get_resource_mut::<crate::profiler::FrameProfiler>() {
         let total = started.elapsed().as_secs_f32() * 1000.0;
         let panels: f32 = parts.iter().map(|(_, ms)| ms).sum();
