@@ -152,46 +152,46 @@ pub fn project_settings_tab(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
     let mut shown = st.pending.clone().unwrap_or_else(|| saved.clone());
     let mut commit = false;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.horizontal_top(|ui| {
-            // Unity's list of categories on the left.
-            let list = ui
-                .vertical(|ui| {
-                    ui.set_width(96.0);
+        if ui.available_width() < NARROW {
+            // A narrow dock: the categories in a dropdown, the page full width.
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("project_settings_category")
+                .selected_text(st.category.label())
+                .width(ui.available_width().min(220.0))
+                .show_ui(ui, |ui| {
                     for category in SettingsCategory::ALL {
                         if ui.selectable_label(st.category == category, category.label()).clicked() {
-                            st.category = category;
-                            if category == SettingsCategory::ScriptOrder {
-                                st.scripts = Some(list_scripts(world));
-                            }
+                            picked = Some(category);
                         }
                     }
-                })
-                .response;
-            ui.add_space(12.0);
-            let page = ui
-                .vertical(|ui| {
-                    ui.strong(st.category.label());
-                    ui.weak(st.category.about());
-                    ui.add_space(4.0);
-                    commit |= match st.category {
-                        SettingsCategory::Input => super::input_settings::input_ui(ui, world, &mut st.input, &mut shown.input),
-                        SettingsCategory::Resources => {
-                            super::world_panels::resources_page(ui, world, resources);
-                            false
+                });
+            if let Some(category) = picked {
+                pick_category(st, world, category);
+            }
+            ui.add_space(4.0);
+            commit |= page_ui(ui, world, st, resources, &mut shown);
+        } else {
+            ui.horizontal_top(|ui| {
+                // Unity's list of categories on the left.
+                let list = ui
+                    .vertical(|ui| {
+                        ui.set_width(96.0);
+                        for category in SettingsCategory::ALL {
+                            if ui.selectable_label(st.category == category, category.label()).clicked() {
+                                pick_category(st, world, category);
+                            }
                         }
-                        SettingsCategory::ScriptOrder => {
-                            script_order_ui(ui, world, st.scripts.as_deref().unwrap_or_default(), &mut shown.script_order)
-                        }
-                        _ => category_ui(ui, st, &mut shown),
-                    };
-                })
-                .response;
-            // The line between them (a Separator would take all the height it
-            // can, and a scroll area's is unbounded).
-            let x = list.rect.right() + 6.0;
-            let bottom = list.rect.bottom().max(page.rect.bottom());
-            ui.painter().vline(x, list.rect.top()..=bottom, ui.visuals().widgets.noninteractive.bg_stroke);
-        });
+                    })
+                    .response;
+                ui.add_space(12.0);
+                let page = ui.vertical(|ui| commit |= page_ui(ui, world, st, resources, &mut shown)).response;
+                // The line between them (a Separator would take all the height it
+                // can, and a scroll area's is unbounded).
+                let x = list.rect.right() + 6.0;
+                let bottom = list.rect.bottom().max(page.rect.bottom());
+                ui.painter().vline(x, list.rect.top()..=bottom, ui.visuals().widgets.noninteractive.bg_stroke);
+            });
+        }
         ui.separator();
         if commit {
             match crate::project_settings::apply(world, shown.clone()) {
@@ -260,6 +260,40 @@ fn collision_matrix(ui: &mut egui::Ui, p: &mut editor_runtime::project::PhysicsS
         }
     });
     done
+}
+
+/// Below this width (points) the category list is a dropdown above the page.
+const NARROW: f32 = 520.0;
+
+/// Show `category`'s page (the Script Order page lists the scripts anew).
+fn pick_category(st: &mut ProjectSettingsTab, world: &World, category: SettingsCategory) {
+    st.category = category;
+    if category == SettingsCategory::ScriptOrder {
+        st.scripts = Some(list_scripts(world));
+    }
+}
+
+/// The chosen category's page: its title, what it is, its settings (edited
+/// in `shown`). Returns whether an edit finished (then it is applied).
+fn page_ui(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    st: &mut ProjectSettingsTab,
+    resources: &mut super::world_panels::WorldPanelsState,
+    shown: &mut ProjectConfig,
+) -> bool {
+    ui.strong(st.category.label());
+    ui.weak(st.category.about());
+    ui.add_space(4.0);
+    match st.category {
+        SettingsCategory::Input => super::input_settings::input_ui(ui, world, &mut st.input, &mut shown.input),
+        SettingsCategory::Resources => {
+            super::world_panels::resources_page(ui, world, resources);
+            false
+        }
+        SettingsCategory::ScriptOrder => script_order_ui(ui, world, st.scripts.as_deref().unwrap_or_default(), &mut shown.script_order),
+        _ => category_ui(ui, st, shown),
+    }
 }
 
 /// Script Execution Order: every script of the project in run order, with
