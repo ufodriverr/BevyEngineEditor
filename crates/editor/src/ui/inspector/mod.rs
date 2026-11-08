@@ -16,6 +16,7 @@ use crate::ops;
 use crate::state::{EditorState, Selection};
 
 mod rect_card;
+mod animator_view;
 mod asset_view;
 mod add_component;
 mod fields;

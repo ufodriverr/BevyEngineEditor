@@ -1,0 +1,262 @@
+//! Script functions for the Animator (Unity's Animator.SetFloat / SetBool /
+//! SetTrigger / Play), on the script's own object or on another one:
+//!
+//! ```rhai
+//! anim_set_float("Speed", this.velocity.length());   // this object's Animator
+//! anim_set_bool("Grounded", this.grounded);
+//! if action_just_pressed("Jump") { anim_trigger("Jump"); }
+//! find("Door").anim_trigger("Open");                  // another object's
+//! if anim_state() == "Jump" { .. }
+//! ```
+//!
+//! Scripts read a copy of each Animator's live values (taken before they
+//! run; a script sees its own sets at once) and queue requests, sent as
+//! `AnimatorRequest` messages after they ran ([`apply`]).
+
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use editor_runtime::animator::{AnimatorCommand, AnimatorLive, AnimatorRequest, AnimatorValue};
+use rhai::{Dynamic, Engine, EvalAltResult};
+
+use crate::{ScriptEntity, Shared, err, lock};
+
+pub(crate) const DOCS: &[(&str, &str)] = &[
+    ("anim_set_float", "Set a Float parameter of this object's Animator (Unity's Animator.SetFloat), e.g. anim_set_float(\"Speed\", 3.0); on another object: find(\"Hero\").anim_set_float(\"Speed\", 3.0)."),
+    ("anim_set_int", "Set an Int parameter of the Animator (Unity's SetInteger)."),
+    ("anim_set_bool", "Set a Bool parameter of the Animator (Unity's SetBool), e.g. anim_set_bool(\"Grounded\", this.grounded)."),
+    ("anim_trigger", "Set a Trigger parameter of the Animator (Unity's SetTrigger); it stays set until a transition that tests it is taken, e.g. anim_trigger(\"Jump\")."),
+    ("anim_reset_trigger", "Clear a Trigger parameter that no transition has used yet (Unity's ResetTrigger)."),
+    ("anim_get", "The value of an Animator parameter: a number, or true / false (for a Trigger: whether it is set)."),
+    ("anim_state", "The name of the Animator's current state (while crossfading, the state it blends into); \"\" until its model and controller have loaded."),
+    ("anim_state_time", "How far the Animator's current state has played: 0 at the start, 1 at the end of its clip, 2.5 halfway through its third loop (Unity's normalizedTime)."),
+    ("anim_play", "Make the Animator play a state now, skipping its transitions (Unity's Animator.Play), or crossfade into it over some seconds: anim_play(\"Hit\", 0.1)."),
+];
+
+pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
+    ("anim_set_float", &["parameter", "value"]),
+    ("anim_set_int", &["parameter", "value"]),
+    ("anim_set_bool", &["parameter", "value"]),
+    ("anim_trigger", &["parameter"]),
+    ("anim_reset_trigger", &["parameter"]),
+    ("anim_get", &["parameter"]),
+    ("anim_play", &["state"]),
+    ("anim_play", &["state", "fade_seconds"]),
+];
+
+/// The Animators scripts see this frame, and what they asked for.
+#[derive(Default)]
+pub(crate) struct AnimCtx {
+    /// Every object with an Animator: its live values (a script's own sets
+    /// show here at once).
+    pub animators: HashMap<u64, AnimatorLive>,
+    /// (object id, request), in call order.
+    pub requests: Vec<(u64, AnimatorCommand)>,
+}
+
+type R<T> = Result<T, Box<EvalAltResult>>;
+
+fn object_name(g: &crate::Ctx, id: u64) -> String {
+    g.entities.get(&id).map_or_else(|| format!("entity {id}"), |d| format!("'{}'", d.name))
+}
+
+/// Set a parameter: checked against the Animator's parameters when it has
+/// loaded (before that it is kept for the start), then queued.
+fn set(c: &Shared, id: u64, parameter: &str, value: AnimatorValue) -> R<()> {
+    let mut g = lock(c);
+    let name = object_name(&g, id);
+    let Some(live) = g.anim.animators.get_mut(&id) else {
+        return Err(err(format!("{name} has no Animator (add one: Add Component > Animation > Animator)")));
+    };
+    if live.ready {
+        live.parameters.set(parameter, value).map_err(|e| err(format!("Animator on {name}: {e}")))?;
+    } else {
+        live.parameters.set_unchecked(parameter, value);
+    }
+    g.anim.requests.push((id, AnimatorCommand::Set { parameter: parameter.to_string(), value }));
+    Ok(())
+}
+
+fn get(c: &Shared, id: u64, parameter: &str) -> R<Dynamic> {
+    let g = lock(c);
+    let Some(live) = g.anim.animators.get(&id) else {
+        return Err(err(format!("{} has no Animator", object_name(&g, id))));
+    };
+    Ok(match live.parameters.get(parameter) {
+        Some(AnimatorValue::Float(v)) => Dynamic::from(v as f64),
+        Some(AnimatorValue::Int(v)) => Dynamic::from(v as i64),
+        Some(AnimatorValue::Bool(v)) | Some(AnimatorValue::Trigger(v)) => Dynamic::from(v),
+        // Not loaded yet: nothing to read.
+        None if !live.ready => Dynamic::UNIT,
+        None => {
+            return Err(err(format!("Animator on {}: no parameter '{parameter}'; it has: {}", object_name(&g, id), live.parameters.describe())));
+        }
+    })
+}
+
+/// A copy of what `f` reads from the Animator on `id`.
+fn read<T>(c: &Shared, id: u64, f: impl Fn(&AnimatorLive) -> T) -> R<T> {
+    let g = lock(c);
+    match g.anim.animators.get(&id) {
+        Some(live) => Ok(f(live)),
+        None => Err(err(format!("{} has no Animator", object_name(&g, id)))),
+    }
+}
+
+fn play(c: &Shared, id: u64, state: &str, fade: f64) -> R<()> {
+    let mut g = lock(c);
+    if !g.anim.animators.contains_key(&id) {
+        return Err(err(format!("{} has no Animator", object_name(&g, id))));
+    }
+    g.anim.requests.push((id, AnimatorCommand::Play { state: state.to_string(), fade: fade as f32 }));
+    Ok(())
+}
+
+fn me(c: &Shared) -> u64 {
+    lock(c).current_entity
+}
+
+pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
+    // Each one twice: on the script's own object, and as a method on any entity.
+    let c = ctx.clone();
+    engine.register_fn("anim_set_float", move |p: &str, v: f64| set(&c, me(&c), p, AnimatorValue::Float(v as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_float", move |p: &str, v: i64| set(&c, me(&c), p, AnimatorValue::Float(v as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_float", move |e: &mut ScriptEntity, p: &str, v: f64| set(&c, e.id, p, AnimatorValue::Float(v as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_float", move |e: &mut ScriptEntity, p: &str, v: i64| set(&c, e.id, p, AnimatorValue::Float(v as f32)));
+
+    let c = ctx.clone();
+    engine.register_fn("anim_set_int", move |p: &str, v: i64| set(&c, me(&c), p, AnimatorValue::Int(v as i32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_int", move |e: &mut ScriptEntity, p: &str, v: i64| set(&c, e.id, p, AnimatorValue::Int(v as i32)));
+
+    let c = ctx.clone();
+    engine.register_fn("anim_set_bool", move |p: &str, v: bool| set(&c, me(&c), p, AnimatorValue::Bool(v)));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_bool", move |e: &mut ScriptEntity, p: &str, v: bool| set(&c, e.id, p, AnimatorValue::Bool(v)));
+
+    let c = ctx.clone();
+    engine.register_fn("anim_trigger", move |p: &str| set(&c, me(&c), p, AnimatorValue::Trigger(true)));
+    let c = ctx.clone();
+    engine.register_fn("anim_trigger", move |e: &mut ScriptEntity, p: &str| set(&c, e.id, p, AnimatorValue::Trigger(true)));
+    let c = ctx.clone();
+    engine.register_fn("anim_reset_trigger", move |p: &str| set(&c, me(&c), p, AnimatorValue::Trigger(false)));
+    let c = ctx.clone();
+    engine.register_fn("anim_reset_trigger", move |e: &mut ScriptEntity, p: &str| set(&c, e.id, p, AnimatorValue::Trigger(false)));
+
+    let c = ctx.clone();
+    engine.register_fn("anim_get", move |p: &str| get(&c, me(&c), p));
+    let c = ctx.clone();
+    engine.register_fn("anim_get", move |e: &mut ScriptEntity, p: &str| get(&c, e.id, p));
+
+    let c = ctx.clone();
+    engine.register_fn("anim_state", move || read(&c, me(&c), |l| l.state.clone()));
+    let c = ctx.clone();
+    engine.register_fn("anim_state", move |e: &mut ScriptEntity| read(&c, e.id, |l| l.state.clone()));
+    let c = ctx.clone();
+    engine.register_fn("anim_state_time", move || read(&c, me(&c), |l| l.state_time as f64));
+    let c = ctx.clone();
+    engine.register_fn("anim_state_time", move |e: &mut ScriptEntity| read(&c, e.id, |l| l.state_time as f64));
+
+    let c = ctx.clone();
+    engine.register_fn("anim_play", move |s: &str| play(&c, me(&c), s, 0.0));
+    let c = ctx.clone();
+    engine.register_fn("anim_play", move |s: &str, fade: f64| play(&c, me(&c), s, fade));
+    let c = ctx.clone();
+    engine.register_fn("anim_play", move |e: &mut ScriptEntity, s: &str| play(&c, e.id, s, 0.0));
+    let c = ctx.clone();
+    engine.register_fn("anim_play", move |e: &mut ScriptEntity, s: &str, fade: f64| play(&c, e.id, s, fade));
+}
+
+/// Before the scripts run: every Animator's live values (a few objects).
+pub(crate) fn snapshot(world: &mut World, a: &mut AnimCtx) {
+    a.animators.clear();
+    a.requests.clear();
+    let mut q = world.query_filtered::<(Entity, &AnimatorLive), Without<editor_runtime::EditorOnly>>();
+    for (e, live) in q.iter(world) {
+        a.animators.insert(e.to_bits(), live.clone());
+    }
+}
+
+/// After the scripts ran: their requests, as messages for the Animator.
+pub(crate) fn apply(world: &mut World, requests: Vec<(u64, AnimatorCommand)>, spawned: &HashMap<u64, Entity>) {
+    if requests.is_empty() {
+        return;
+    }
+    // (Worlds without the runtime plugin, such as unit tests, have no queue.)
+    let Some(mut queue) = world.get_resource_mut::<Messages<AnimatorRequest>>() else { return };
+    for (id, command) in requests {
+        let entity = spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id));
+        if let Some(entity) = entity {
+            queue.write(AnimatorRequest { entity, command });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EntityData, ScriptHost};
+    use editor_runtime::animator::{AnimatorController, AnimatorParams};
+
+    #[test]
+    fn scripts_set_and_read_animator_parameters() {
+        let host = ScriptHost::new();
+        let c = AnimatorController::starter();
+        {
+            let mut g = lock(&host.ctx);
+            g.entities.insert(1, EntityData { name: "Hero".into(), ..default() });
+            g.entities.insert(2, EntityData { name: "Rock".into(), ..default() });
+            g.current_entity = 1;
+            let live = AnimatorLive {
+                ready: true,
+                state: "Idle".into(),
+                parameters: AnimatorParams::for_controller(&c, &AnimatorParams::default()),
+                ..default()
+            };
+            g.anim.animators.insert(1, live);
+        }
+        let mut scope = rhai::Scope::new();
+        scope.push("hero", ScriptEntity { id: 1 });
+        scope.push("rock", ScriptEntity { id: 2 });
+        let eval = |scope: &mut rhai::Scope, code: &str| host.engine.eval_with_scope::<Dynamic>(scope, code).map(|d| d.to_string());
+        assert_eq!(eval(&mut scope, "anim_set_float(\"Speed\", 3); anim_get(\"Speed\")").unwrap(), "3.0");
+        assert_eq!(eval(&mut scope, "hero.anim_trigger(\"Jump\"); hero.anim_get(\"Jump\")").unwrap(), "true");
+        assert_eq!(eval(&mut scope, "anim_state()").unwrap(), "Idle");
+        let wrong_type = eval(&mut scope, "anim_set_bool(\"Speed\", true)").unwrap_err().to_string();
+        assert!(wrong_type.contains("is a Float"), "{wrong_type}");
+        let unknown = eval(&mut scope, "anim_set_float(\"Sped\", 1.0)").unwrap_err().to_string();
+        assert!(unknown.contains("Speed (Float)"), "{unknown}");
+        let none = eval(&mut scope, "rock.anim_trigger(\"Jump\")").unwrap_err().to_string();
+        assert!(none.contains("'Rock' has no Animator"), "{none}");
+        eval(&mut scope, "anim_play(\"Run\", 0.2)").unwrap();
+        let g = lock(&host.ctx);
+        let sent: Vec<&AnimatorCommand> = g.anim.requests.iter().map(|(_, r)| r).collect();
+        assert_eq!(
+            sent,
+            vec![
+                &AnimatorCommand::Set { parameter: "Speed".into(), value: AnimatorValue::Float(3.0) },
+                &AnimatorCommand::Set { parameter: "Jump".into(), value: AnimatorValue::Trigger(true) },
+                &AnimatorCommand::Play { state: "Run".into(), fade: 0.2 },
+            ],
+            "only the calls that passed are sent"
+        );
+    }
+
+    #[test]
+    fn an_animator_still_loading_keeps_what_scripts_set() {
+        let host = ScriptHost::new();
+        {
+            let mut g = lock(&host.ctx);
+            g.current_entity = 1;
+            g.anim.animators.insert(1, AnimatorLive::default());
+        }
+        assert_eq!(host.engine.eval::<Dynamic>("anim_get(\"Speed\")").unwrap().to_string(), "");
+        host.engine.run("anim_set_float(\"Speed\", 2.5); anim_trigger(\"Jump\")").unwrap();
+        assert_eq!(host.engine.eval::<String>("anim_state()").unwrap(), "");
+        let g = lock(&host.ctx);
+        assert_eq!(g.anim.animators[&1].parameters.get("Speed"), Some(AnimatorValue::Float(2.5)));
+        assert_eq!(g.anim.requests.len(), 2);
+    }
+}

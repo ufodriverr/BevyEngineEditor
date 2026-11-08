@@ -91,6 +91,13 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   lifetimes and spawners, all scriptable. Every built-in component is listed in
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`,
   and `scenes/ui_demo.scn.ron` for the game UI (a settings menu).
+* **Animator like Unity's** – an Animator component plays a model through an
+  Animator Controller file (Assets ▸ Create ▸ Animator Controller): Float /
+  Int / Bool / Trigger parameters, states with clips, transitions from a state
+  or Any State with conditions, crossfades and exit times, edited as lists in
+  the Inspector (undoable, live while playing). Scripts set the parameters
+  (`anim_set_float("Speed", 3.0)`, `anim_trigger("Jump")`). See
+  [docs/COMPONENTS.md](docs/COMPONENTS.md#animator--editor_gameplayanimatoranimator).
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
   scene file; instances update when the prefab changes, and can be unpacked.
   Changes made inside an instance are saved as overrides (like Unity), including

@@ -27,6 +27,7 @@ use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, Script
 use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, SimulationState};
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Scope};
 
+mod animator;
 mod components;
 mod debug;
 pub mod params;
@@ -291,6 +292,8 @@ struct Ctx {
     actions: Vec<editor_runtime::input_actions::ActionState>,
     /// Player prefs and bindings (`prefs_get`, `binding_name`, `start_rebind`).
     player: player::PlayerCtx,
+    /// The Animators' live values and the scripts' requests (`anim_set_float`, `anim_trigger`).
+    anim: animator::AnimCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -479,6 +482,8 @@ impl ScriptHost {
         let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
         names.extend_from_slice(player::PARAM_NAMES);
         docs.extend_from_slice(player::DOCS);
+        names.extend_from_slice(animator::PARAM_NAMES);
+        docs.extend_from_slice(animator::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -799,9 +804,10 @@ mod api_tests {
     #[test]
     fn every_argument_has_a_name() {
         let (api, unnamed, _) = ScriptHost::new().api_and_unnamed();
-        assert!(unnamed.is_empty(), "add these to PARAM_NAMES (api.rs / physics.rs / player.rs): {unnamed:#?}");
+        assert!(unnamed.is_empty(), "add these to PARAM_NAMES (api.rs / physics.rs / player.rs / animator.rs): {unnamed:#?}");
         let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
         names.extend_from_slice(player::PARAM_NAMES);
+        names.extend_from_slice(animator::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -817,9 +823,10 @@ mod api_tests {
     #[test]
     fn every_api_entry_has_a_doc() {
         let (api, _, undocumented) = ScriptHost::new().api_and_unnamed();
-        assert!(undocumented.is_empty(), "add these to DOCS (api.rs / physics.rs / player.rs): {undocumented:#?}");
+        assert!(undocumented.is_empty(), "add these to DOCS (api.rs / physics.rs / player.rs / animator.rs): {undocumented:#?}");
         let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
         docs.extend_from_slice(player::DOCS);
+        docs.extend_from_slice(animator::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

@@ -398,11 +398,13 @@ pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
         || is_image_path(&lower)
         || material_asset::is_material_file(&lower)
         || editor_runtime::physics_material::is_physics_material_file(&lower)
+        || editor_runtime::animator::is_animator_file(&lower)
         || crate::presets::is_preset_file(&lower);
     if onto_object {
         match crate::picking::pick_under_cursor(world) {
             Some(target) => drop_asset_on(world, target, rel),
             None if lower.ends_with(".rhai") => set_status(world, "Drop the script onto an object"),
+            None if editor_runtime::animator::is_animator_file(&lower) => set_status(world, "Drop the Animator Controller onto a model object"),
             None if material_asset::is_material_file(&lower) => crate::material_ops::assign_to_selection(world, rel),
             None if is_image_path(&lower) && world.resource::<EditorState>().scene_2d => {
                 let at = cursor_ground_point(world).map(Transform::from_translation);
@@ -685,6 +687,8 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
         crate::material_ops::assign_material(world, &[target], rel);
     } else if editor_runtime::physics_material::is_physics_material_file(&lower) {
         assign_physics_material(world, target, rel);
+    } else if editor_runtime::animator::is_animator_file(&lower) {
+        crate::animator_ops::assign_controller(world, target, rel);
     } else if crate::presets::is_preset_file(&lower) {
         let status = match crate::presets::apply_preset(world, &[target], rel) {
             Ok((_, short)) => format!("Applied {rel} to {label}'s {short}"),

@@ -94,13 +94,40 @@ fn stop_and_reset(
     if let Some(mut player) = state.player.and_then(|p| players.get_mut(p).ok()) {
         player.stop_all();
     }
-    for (e, t) in &state.rest_pose {
+    restore_pose(&state.rest_pose, transforms);
+}
+
+/// Put a model's nodes back where they were before any animation ran.
+pub(crate) fn restore_pose(rest_pose: &[(Entity, Transform)], transforms: &mut Query<&mut Transform>) {
+    for (e, t) in rest_pose {
         if let Ok(mut current) = transforms.get_mut(*e)
             && *current != *t
         {
             *current = *t;
         }
     }
+}
+
+/// A model's clips in file order (name, graph node, clip) and an animation
+/// graph that holds them all.
+pub(crate) fn clip_graph(gltf: &Gltf) -> (AnimationGraph, Vec<(String, AnimationNodeIndex, Handle<AnimationClip>)>) {
+    let (graph, nodes) = AnimationGraph::from_clips(gltf.animations.iter().cloned());
+    let clip_name = |h: &Handle<AnimationClip>| {
+        gltf.named_animations.iter().find(|(_, nh)| *nh == h).map(|(n, _)| n.to_string()).unwrap_or_default()
+    };
+    let clips = gltf.animations.iter().zip(nodes).map(|(h, n)| (clip_name(h), n, h.clone())).collect();
+    (graph, clips)
+}
+
+/// Which of a model's clip `names` a clip field means: the same name, the
+/// name in any case, else its number in the file ("0", "1"…).
+pub(crate) fn find_clip(names: &[&str], clip: &str) -> Option<usize> {
+    let clip = clip.trim();
+    names
+        .iter()
+        .position(|n| *n == clip)
+        .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(clip)))
+        .or_else(|| clip.parse::<usize>().ok().filter(|i| *i < names.len()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -161,11 +188,8 @@ fn setup_model_animations(
             state.failed = true;
             continue;
         };
-        let (graph, nodes) = AnimationGraph::from_clips(gltf.animations.iter().cloned());
-        let clip_name = |h: &Handle<AnimationClip>| {
-            gltf.named_animations.iter().find(|(_, nh)| *nh == h).map(|(n, _)| n.to_string()).unwrap_or_default()
-        };
-        state.clips = gltf.animations.iter().zip(nodes).map(|(h, n)| (clip_name(h), n)).collect();
+        let (graph, clips) = clip_graph(gltf);
+        state.clips = clips.into_iter().map(|(name, node, _)| (name, node)).collect();
         state.rest_pose =
             children.iter_descendants(entity).filter_map(|d| transforms.get(d).ok().map(|t| (d, *t))).collect();
         state.player = Some(player);
@@ -179,13 +203,8 @@ fn pick_clip(state: &ModelAnimationState, clip: &str) -> Option<AnimationNodeInd
     if clip.is_empty() {
         return state.clips.first().map(|(_, n)| *n);
     }
-    if let Some((_, n)) = state.clips.iter().find(|(name, _)| name == clip) {
-        return Some(*n);
-    }
-    if let Some((_, n)) = state.clips.iter().find(|(name, _)| name.eq_ignore_ascii_case(clip)) {
-        return Some(*n);
-    }
-    clip.parse::<usize>().ok().and_then(|i| state.clips.get(i)).map(|(_, n)| *n)
+    let names: Vec<&str> = state.clips.iter().map(|(n, _)| n.as_str()).collect();
+    find_clip(&names, clip).map(|i| state.clips[i].1)
 }
 
 fn apply_model_animations(

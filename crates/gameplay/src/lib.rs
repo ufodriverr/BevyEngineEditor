@@ -5,6 +5,7 @@
 //! |-----------|--------------------|----------------------------------------------------------|
 //! | Audio     | [`AudioSource3d`]  | plays an `.ogg` sound (looped / one-shot, 2D or spatial) |
 //! | Animation | [`ModelAnimation`] | plays a clip of the entity's glTF model                  |
+//! | Animation | [`Animator`]       | runs an Animator Controller (states, transitions) on it  |
 //! | Rendering | [`CameraEffects`]  | HDR, bloom, tonemapping, exposure, MSAA, distance fog    |
 //! | Post-processing | [`ColorAdjustments`] | exposure, contrast, saturation, hue, white balance |
 //! | Post-processing | Bevy's `Vignette`, `ChromaticAberration`, `DepthOfField`, `MotionBlur`, `Fxaa`, `Smaa`, `ContrastAdaptiveSharpening` | as they are |
@@ -25,6 +26,7 @@
 //! `play_animation` (see `docs/COMPONENTS.md`).
 
 mod animation;
+mod animator;
 mod audio;
 mod camera_fx;
 mod post_fx;
@@ -41,6 +43,7 @@ use editor_runtime::scene::SceneAppExt;
 use editor_scripting::ScriptEvent;
 
 pub use animation::{ModelAnimation, ModelAnimationState};
+pub use animator::{Animator, AnimatorRuntime};
 pub use audio::{AudioSource3d, GameplayAudio, OneShotSound};
 pub use camera_fx::{CameraEffects, CameraMsaa, CameraTonemapping, FogMode};
 pub use post_fx::ColorAdjustments;
@@ -79,6 +82,7 @@ impl Plugin for GameplayPlugin {
         }
         app.register_scene_component::<AudioSource3d>("Audio")
             .register_scene_component::<ModelAnimation>("Animation")
+            .register_scene_component::<Animator>("Animation")
             .register_scene_component::<SpriteAnimation>("Animation")
             .register_scene_component::<CameraEffects>("Rendering")
             .register_scene_component::<HudText>("UI")
@@ -97,6 +101,7 @@ impl Plugin for GameplayPlugin {
 
         audio::build(app);
         animation::build(app);
+        animator::build(app);
         camera_fx::build(app);
         post_fx::build(app);
         hud::build(app);

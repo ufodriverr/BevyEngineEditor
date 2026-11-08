@@ -39,6 +39,7 @@ pub struct AssetBrowserState {
     pub new_script_name: Option<String>,
     pub new_material_name: Option<String>,
     pub new_physics_material_name: Option<String>,
+    pub new_animator_name: Option<String>,
     /// The file or folder being renamed (relative to assets/) and the name
     /// typed for it.
     pub renaming: Option<String>,
@@ -100,6 +101,8 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         "🎨"
     } else if n.ends_with(".physics.ron") {
         "◎"
+    } else if n.ends_with(".animator.ron") {
+        "▶"
     } else if n.ends_with(".preset.ron") {
         "⚙"
     } else if n.ends_with(".scn.ron") || n.ends_with(".scn") {
@@ -238,6 +241,18 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         let dir2 = dir.clone();
         s.queue(move |w| {
             if let Some(path) = crate::project_ops::new_physics_material_file(w, &dir2, &name)
+                && let Some(rel) = crate::project_ops::assets_relative(w, &path)
+            {
+                w.resource_mut::<crate::state::Selection>().clear();
+                w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel);
+            }
+        });
+        s.assets.invalidate();
+    }
+    if let Some((name, _)) = prompt_row(ui, "New Animator Controller:", &mut s.assets.new_animator_name, &[("Create", "")]) {
+        let dir2 = dir.clone();
+        s.queue(move |w| {
+            if let Some(path) = crate::animator_ops::new_controller_file(w, &dir2, &name)
                 && let Some(rel) = crate::project_ops::assets_relative(w, &path)
             {
                 w.resource_mut::<crate::state::Selection>().clear();
@@ -695,6 +710,10 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
         crate::project_ops::apply_texture_to_selection(world, rel);
     } else if editor_shaders::is_shader_file(&name) || is_script(&name) || editor_runtime::material_asset::is_material_file(&name) {
         super::code::request_open(world, path.to_path_buf(), 1);
+    } else if editor_runtime::animator::is_animator_file(&name) {
+        // Its states and transitions are edited in the Inspector (Unity's Animator window).
+        world.resource_mut::<crate::state::Selection>().clear();
+        world.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel.to_string());
     } else {
         crate::project_ops::open_in_file_manager(path);
     }
@@ -763,6 +782,14 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
     }
     if ui.button("◎ Physics Material").on_hover_text("Friction and bounciness for colliders (Unity's Physic Material): drop it on an object with a Collider3d").clicked() {
         s.assets.new_physics_material_name = Some("new_physics_material".into());
+        ui.close();
+    }
+    if ui
+        .button("▶ Animator Controller")
+        .on_hover_text("States, transitions and parameters that play a model's clips (Unity's Animator Controller): drop it on a model object")
+        .clicked()
+    {
+        s.assets.new_animator_name = Some("new_animator".into());
         ui.close();
     }
     if ui.button("✨ Shader").on_hover_text("An object shader or a full-screen effect (commented .wgsl templates)").clicked() {

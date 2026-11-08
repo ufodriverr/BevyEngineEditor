@@ -210,6 +210,7 @@ fn write_asset_file(world: &mut World, rel: &str, text: &str) -> Result<(), Stri
     let root = crate::project_ops::assets_dir(world)?;
     std::fs::write(root.join(rel), text).map_err(|e| format!("could not write {rel}: {e}"))?;
     crate::material_ops::file_restored(world, rel, text);
+    crate::animator_ops::file_restored(world, rel, text);
     Ok(())
 }
 
@@ -304,6 +305,7 @@ pub fn undo(world: &mut World) -> Result<String, String> {
         commit(world, "edit");
     }
     crate::material_ops::flush_now(world);
+    crate::animator_ops::flush_now(world);
     let Some(step) = world.resource_mut::<History>().undo.pop() else {
         return Err("nothing to undo".into());
     };
