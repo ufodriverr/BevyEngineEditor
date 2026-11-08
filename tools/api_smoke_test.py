@@ -922,6 +922,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("player_prefs", r["file"].endswith("player_prefs.ron") and isinstance(r["values"], dict), f"{r}")
         r = call("input_actions")
         ok("player_prefs", r["overrides"] == [] and r["rebinding"] is None, "no overrides while editing")
+        ok("input_actions", set(r["devices"]) == {"keyboard", "mouse", "gamepads"}, f"devices {r['devices']}")
     step("player_prefs", player_prefs)
 
     # --- play mode ----------------------------------------------------------------------

@@ -341,6 +341,7 @@ pub fn m_input_actions(world: &mut World, _params: Option<Value>) -> Result<Valu
         .get_resource::<State<editor_runtime::SimulationState>>()
         .is_some_and(|s| *s.get() != editor_runtime::SimulationState::Editing);
     let focus = world.resource::<EditorState>().game_focus;
+    let devices = crate::input_debug::to_json(&crate::input_debug::snapshot(world));
     let actions = world.get_resource::<InputActions>().ok_or("the runtime's input actions are missing")?;
     let list: Vec<Value> = actions
         .settings()
@@ -366,6 +367,7 @@ pub fn m_input_actions(world: &mut World, _params: Option<Value>) -> Result<Valu
         "dead_zone": actions.settings().dead_zone,
         "overrides": actions.overrides(),
         "rebinding": rebinding,
+        "devices": devices,
         "playing": playing,
         "game_focus": focus,
     });

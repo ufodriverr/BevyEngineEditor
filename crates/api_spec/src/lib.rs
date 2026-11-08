@@ -661,7 +661,10 @@ pub static METHODS: &[MethodSpec] = &[
         help: "The project's input actions (Project Settings > Input; Unity's Input System) with their bindings and \
                what each reads now: {actions: [{name, kind, bindings, pressed, value: [x, y]}], dead_zone, overrides \
                (the player's rebound controls while playing: [{path: {action, index, part}, binding}]), rebinding \
-               (the binding a script's start_rebind waits a press for, or null), playing, game_focus}. Values move while playing with the Game view focus: press keys with editor.ui_key \
+               (the binding a script's start_rebind waits a press for, or null), devices (what the keyboard, mouse \
+               and each gamepad report this frame, as Window > Input Debugger shows: {keyboard: [keys held], mouse: \
+               {buttons, cursor, motion, scroll}, gamepads: [{name, left_stick, right_stick, dpad, left_trigger, \
+               right_trigger, buttons}]}), playing, game_focus}. Values move while playing with the Game view focus: press keys with editor.ui_key \
                (hold_frames) and read them here to check a game's controls without a screenshot.",
         params_schema: schema!(),
         mutates: false,
@@ -795,7 +798,7 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "code", "code_map", "project_settings"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel.", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {

@@ -18,6 +18,7 @@ pub mod game_screen;
 pub mod game_state;
 pub mod history;
 pub mod import;
+pub mod input_debug;
 pub mod log_capture;
 pub mod material_ops;
 pub mod multi_edit;

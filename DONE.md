@@ -673,6 +673,11 @@ tests (`cargo test --workspace`) and the API smoke test
     message; scripts' start_rebind / binding_name / reset_bindings…
     Checked live with synthetic keys: K replaced Space without the
     rebinding press jumping, the override came back on the next Play.
+  - Input Debugger (Window ▸ Input Debugger, Unity's): game input focus,
+    keys held, mouse, each gamepad's sticks / triggers / buttons, the
+    actions' values and bindings (rebound marked); the same devices in
+    editor.input_actions. Checked live: Shift+W held showed KeyW and
+    ShiftLeft, Move (0, 1) and Sprint pressed.
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in
