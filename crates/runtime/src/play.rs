@@ -111,31 +111,17 @@ pub fn run_movers(time: Res<Time>, mut q: Query<(&Mover, &mut Transform)>) {
     }
 }
 
+/// The project's Move action (WASD, arrows, the left stick) on the XZ plane;
+/// Jump / Crouch up and down.
 pub fn run_keyboard_controllers(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Res<crate::input_actions::InputActions>,
     mut q: Query<(&KeyboardController, &mut Transform)>,
 ) {
-    let mut dir = Vec3::ZERO;
-    if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
-        dir.z -= 1.0;
-    }
-    if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
-        dir.z += 1.0;
-    }
-    if keys.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
-        dir.x -= 1.0;
-    }
-    if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
-        dir.x += 1.0;
-    }
-    let mut vertical = 0.0;
-    if keys.any_pressed([KeyCode::Space, KeyCode::KeyE]) {
-        vertical += 1.0;
-    }
-    if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::KeyQ]) {
-        vertical -= 1.0;
-    }
+    let m = actions.vector("Move");
+    // The action's y is forward: -Z.
+    let dir = Vec3::new(m.x, 0.0, -m.y);
+    let vertical = actions.value("Jump") - actions.value("Crouch");
     for (c, mut t) in &mut q {
         let mut d = dir;
         if c.allow_vertical {
@@ -144,7 +130,8 @@ pub fn run_keyboard_controllers(
         if d == Vec3::ZERO {
             continue;
         }
-        let d = d.normalize();
+        // Keys give full speed, a half-tilted stick half.
+        let d = d.clamp_length_max(1.0);
         t.translation += d * c.speed * time.delta_secs();
         let flat = Vec3::new(d.x, 0.0, d.z);
         if c.face_movement && flat.length_squared() > 1e-4 {

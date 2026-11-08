@@ -28,7 +28,9 @@ pub struct CharacterController3d {
     pub gravity: f32,
     /// Steepest slope that counts as ground.
     pub max_slope_degrees: f32,
-    /// Built-in WASD / arrow keys + Space input.
+    /// Built-in player input: the project's Move and Jump input actions
+    /// (WASD / arrows / left stick, Space / the gamepad's South button;
+    /// Project Settings ▸ Input).
     pub keyboard: bool,
     /// Turn to face the movement direction.
     pub face_movement: bool,
@@ -73,7 +75,7 @@ fn body_collider(radius: f32, length: f32) -> Collider {
 pub fn run_character_controllers(
     mut commands: Commands,
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Res<editor_runtime::input_actions::InputActions>,
     mut q: Query<
         (Entity, &CharacterController3d, &mut Transform, Option<&mut CharacterState>, Option<&ChildOf>),
         Without<EditorOnly>,
@@ -111,22 +113,13 @@ pub fn run_character_controllers(
         // Input.
         let mut input = state.move_input;
         if cc.keyboard {
-            if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
-                input.z -= 1.0;
-            }
-            if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
-                input.z += 1.0;
-            }
-            if keys.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
-                input.x -= 1.0;
-            }
-            if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
-                input.x += 1.0;
-            }
+            // The Move action's y is forward: -Z.
+            let m = actions.vector("Move");
+            input += Vec3::new(m.x, 0.0, -m.y);
         }
         input.y = 0.0;
         let input = input.clamp_length_max(1.0);
-        let jump = state.jump || (cc.keyboard && keys.just_pressed(KeyCode::Space));
+        let jump = state.jump || (cc.keyboard && actions.just_pressed("Jump"));
         state.move_input = Vec3::ZERO;
         state.jump = false;
 

@@ -65,8 +65,9 @@ collider** (the ground, walls). The entity's Transform scale scales the collider
 
 A kinematic capsule (bottom at the entity's origin) that walks, slides along
 walls, climbs slopes up to `max_slope_degrees`, falls with `gravity` and jumps
-with `jump_speed`, using avian's move-and-slide. With `keyboard` on, WASD /
-arrow keys move it and Space jumps; scripts can drive it with `this.move(dir)`
+with `jump_speed`, using avian's move-and-slide. With `keyboard` on, the
+project's Move and Jump input actions drive it (WASD / arrows / left stick,
+Space / the gamepad's South button; Project Settings ▸ Input); scripts can drive it with `this.move(dir)`
 and `this.jump()` and read `this.grounded`. It brings its own collider, so
 don't add `Collider3d` / `RigidBody3d` to the same entity. Movement is in world
 space (WASD = world -Z / +X…) also when the controller is a child, e.g. the
