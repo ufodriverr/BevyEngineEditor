@@ -108,6 +108,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   and line a message names.
 * **Profiler** – the most expensive systems (with jump-to-code), per-phase frame timings (First, PreUpdate, Update, PostUpdate,
   render wait), editor UI cost, entity/asset counts, CPU and memory.
+* **Presets** – save any component's values as a `.preset.ron` (a component's
+  menu ▸ Presets) and apply them to other objects, like Unity's Presets.
 * **Input Debugger** – keys held, mouse, each gamepad's sticks, triggers and
   buttons, and every input action's live value and bindings.
 * **Physics Debugger** – collider filters (static / dynamic / kinematic /

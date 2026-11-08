@@ -26,6 +26,7 @@ pub mod ops;
 pub mod picking;
 pub mod playmode;
 pub mod prefab_ops;
+pub mod presets;
 pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;

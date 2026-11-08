@@ -107,6 +107,7 @@ pub(super) fn component_menu(
         });
         ui.close();
     }
+    presets_menu(ui, world, s, e, &targets, t, &row.short, writable);
     ui.separator();
     if ui.add_enabled(row.removable && editable, egui::Button::new("Remove Component")).clicked() {
         *remove = Some(t);
@@ -116,6 +117,57 @@ pub(super) fn component_menu(
         ui.ctx().copy_text(row.name.clone());
         ui.close();
     }
+}
+
+/// Presets (Unity's Presets): save this component's values as an asset, or
+/// apply a saved one to every selected object that has it.
+#[allow(clippy::too_many_arguments)]
+fn presets_menu(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    s: &mut EditorUiState,
+    e: Entity,
+    targets: &[Entity],
+    t: TypeId,
+    short: &str,
+    writable: bool,
+) {
+    ui.menu_button("Presets", |ui| {
+        if ui
+            .button("Save as Preset")
+            .on_hover_text(format!("Write assets/presets/{short}.preset.ron with these values"))
+            .clicked()
+        {
+            s.queue(move |w| {
+                let status = match crate::presets::save_preset(w, e, t, None) {
+                    Ok(rel) => format!("Saved preset {rel}"),
+                    Err(err) => format!("Could not save the preset: {err}"),
+                };
+                crate::state::set_status(w, status);
+            });
+            ui.close();
+        }
+        let presets = crate::presets::presets_for(world, t);
+        if presets.is_empty() {
+            ui.weak(format!("No {short} presets in the project yet"));
+        } else {
+            ui.separator();
+        }
+        for rel in presets {
+            let name = rel.rsplit('/').next().unwrap_or(&rel).trim_end_matches(".preset.ron").to_string();
+            if ui.add_enabled(writable, egui::Button::new(format!("Apply {name}"))).on_hover_text(&rel).clicked() {
+                let targets = targets.to_vec();
+                s.queue(move |w| {
+                    let status = match crate::presets::apply_preset(w, &targets, &rel) {
+                        Ok((n, short)) => format!("Applied {rel} to {n} {short}"),
+                        Err(err) => err,
+                    };
+                    crate::state::set_status(w, status);
+                });
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Add a default component `t` to every target (one undo step).

@@ -126,6 +126,18 @@ Remove Component and Copy type path. Copy keeps a reflected clone in
 `InspectorState::clipboard` and also puts the values on the system clipboard as
 RON; pastes and resets apply to every selected object.
 
+**Presets** (Unity's Presets, `presets.rs`): the menu's Presets ▸ Save as
+Preset writes the component's values to `assets/presets/<Component>.preset.ron`
+(Bevy's untyped reflect RON, `{ "type::path": (values) }`, so the file names
+its component); Presets ▸ Apply <name> lists the project's presets for that
+component and copies one into every selected object that has it (one undo
+step; nothing links back to the file). Dropping a preset file on an object,
+the asset Inspector's Apply to selection and `editor.save_preset` /
+`editor.apply_preset` do the same. `PresetIndex` (which presets fit which
+component) is rebuilt when the project's file watch reports a preset
+changed or one is saved; the quick search's asset list is refreshed the
+same way (it used to be walked again every 3 seconds).
+
 ### Material assets
 
 `runtime::material_asset` adds a `MaterialAsset` asset with a loader for

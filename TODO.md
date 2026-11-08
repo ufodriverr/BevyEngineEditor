@@ -76,8 +76,8 @@ HUD components, games' own bevy_ui code runs and is clickable.
   function, show / hide, load a scene) and `on_click` / `on_value_changed`
   callbacks work; to do: Unity's compact one-line rows in the Inspector
   (action, object, function picked from the target's script).
-- ☐ Styles: fonts as assets, a reusable UI style / theme asset, sprites with
-  9-slice borders.
+- ✅ Styles: fonts as assets (UiText.font), 9-slice borders (UiImage
+  slice_border), Presets (Unity's) for a reusable look of any component.
 - ✅ UI prefabs (a menu screen, or a whole Canvas, as a prefab: instances
   are GhostNodes) and screens switched by scripts (instantiate, `parent`,
   `visible`, destroy).

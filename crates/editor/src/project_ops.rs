@@ -387,7 +387,8 @@ pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
         || editor_shaders::is_shader_file(&lower)
         || is_image_path(&lower)
         || material_asset::is_material_file(&lower)
-        || editor_runtime::physics_material::is_physics_material_file(&lower);
+        || editor_runtime::physics_material::is_physics_material_file(&lower)
+        || crate::presets::is_preset_file(&lower);
     if onto_object {
         match crate::picking::pick_under_cursor(world) {
             Some(target) => drop_asset_on(world, target, rel),
@@ -674,6 +675,12 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
         crate::material_ops::assign_material(world, &[target], rel);
     } else if editor_runtime::physics_material::is_physics_material_file(&lower) {
         assign_physics_material(world, target, rel);
+    } else if crate::presets::is_preset_file(&lower) {
+        let status = match crate::presets::apply_preset(world, &[target], rel) {
+            Ok((_, short)) => format!("Applied {rel} to {label}'s {short}"),
+            Err(err) => err,
+        };
+        set_status(world, status);
     } else if lower.ends_with(".rhai") {
         attach_script(world, &[target], rel);
     } else if editor_shaders::is_shader_file(&lower) && is_post_process_file(world, rel) {

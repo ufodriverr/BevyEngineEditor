@@ -1011,6 +1011,36 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             os.remove(path)
     step("physics_replay", physics_replay)
 
+    # Presets (Unity's): save a component's values as a file, apply them elsewhere.
+    def presets():
+        rel = "presets/_smoke_shiny.preset.ron"
+        path = os.path.join(assets_dir, "presets", "_smoke_shiny.preset.ron")
+        a = call("spawn", {"kind": "cube", "name": "SmokePresetA", "position": [60, 1, 0]})["id"]
+        b = call("spawn", {"kind": "cube", "name": "SmokePresetB", "position": [62, 1, 0]})["id"]
+        c = call("spawn", {"kind": "empty", "name": "SmokePresetC"})["id"]
+        try:
+            call("set_component", {"entity": a, "component": "MaterialSpec", "value": {"metallic": 0.9, "roughness": 0.15, "base_color": "#ff2020"}})
+            r = call("save_preset", {"entity": a, "component": "MaterialSpec", "path": rel})
+            ok("save_preset", r["path"] == rel and os.path.isfile(path), f"{r}")
+            with open(path, encoding="utf-8") as f:
+                ok("save_preset", "MaterialSpec" in f.read(), "the file names its component")
+            r = call("apply_preset", {"entities": [b, c], "path": rel})
+            ok("apply_preset", r["applied"] == 1, f"applied to the one with a MaterialSpec: {r}")
+            va, vb = comp(entity("SmokePresetA"), "MaterialSpec")["value"], comp(entity("SmokePresetB"), "MaterialSpec")["value"]
+            ok("apply_preset", va == vb, "B looks like A")
+            ok("apply_preset", "has no" in call_err("apply_preset", {"entity": c, "path": rel}), "an object without the component")
+            call("undo")
+            ok("apply_preset", comp(entity("SmokePresetB"), "MaterialSpec")["value"] != va, "one undo step")
+        finally:
+            for e in (a, b, c):
+                try:
+                    call("delete", {"entity": e})
+                except Exception:
+                    pass
+            if os.path.isfile(path):
+                os.remove(path)
+    step("presets", presets)
+
     # Joints: a 10 kg weight on a 1 N fixed joint to the world breaks it at
     # once, and the object's script hears about it.
     def joints():

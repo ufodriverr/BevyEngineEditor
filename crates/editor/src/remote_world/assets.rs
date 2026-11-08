@@ -9,6 +9,7 @@ pub fn asset_kind(path: &str) -> &'static str {
         FileKind::Scene => "scene",
         FileKind::Material => "material",
         FileKind::PhysicsMaterial => "physics_material",
+        FileKind::Preset => "preset",
         FileKind::Model => "model",
         FileKind::Image => "texture",
         FileKind::Audio => "audio",

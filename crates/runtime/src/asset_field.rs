@@ -49,6 +49,8 @@ pub enum FileKind {
     Scene,
     Material,
     PhysicsMaterial,
+    /// A component's saved values (the editor's Presets).
+    Preset,
     Model,
     Image,
     Audio,
@@ -73,6 +75,9 @@ pub fn file_kind(path: &str) -> FileKind {
     }
     if lower.ends_with(".physics.ron") {
         return FileKind::PhysicsMaterial;
+    }
+    if lower.ends_with(".preset.ron") {
+        return FileKind::Preset;
     }
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     match ext {
