@@ -29,9 +29,11 @@ pub enum UiActionKind {
     LoadScene,
 }
 
-/// One entry of an event list: what happens to which object.
+/// One entry of an event list: what happens to which object. The editor's
+/// Inspector draws it as Unity's compact event row.
 #[derive(Reflect, Clone, Debug, PartialEq, Default)]
 #[reflect(Default, Debug, Clone)]
+#[reflect(@editor_runtime::asset_field::InspectorLayout::EventAction)]
 #[type_path = "editor_game_ui"]
 pub struct UiAction {
     /// `Name` of the object it acts on. Empty = the control itself.
@@ -39,6 +41,7 @@ pub struct UiAction {
     pub target: String,
     pub action: UiActionKind,
     /// CallFunction: the function's name in the target's script.
+    #[reflect(@editor_runtime::AssetField::ScriptFunction)]
     pub function: String,
     /// LoadScene: the scene file.
     #[reflect(@editor_runtime::AssetField::Scene)]

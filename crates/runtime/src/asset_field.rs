@@ -41,6 +41,22 @@ pub enum AssetField {
     Layer,
     /// A physics material file (`*.physics.ron`).
     PhysicsMaterial,
+    /// The name of a function in the script of the object a sibling field
+    /// names (an event row's `target`; see [`InspectorLayout::EventAction`]).
+    ScriptFunction,
+}
+
+/// How the editor's Inspector lays out a struct (a type-level attribute:
+/// `#[reflect(@editor_runtime::asset_field::InspectorLayout::EventAction)]`).
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InspectorLayout {
+    /// One entry of an event list, drawn like Unity's UnityEvent rows: the
+    /// `action` and its `function` (or `scene`) on one line, the `target`
+    /// object under it. The struct has those four fields: `target`
+    /// (AssetField::Object), `action` (an enum; `CallFunction` shows the
+    /// function, `LoadScene` the scene), `function`
+    /// (AssetField::ScriptFunction), `scene` (AssetField::Scene).
+    EventAction,
 }
 
 /// What a file in the assets folder is, by its name.
@@ -111,6 +127,7 @@ impl AssetField {
             AssetField::Object => "Object",
             AssetField::Layer => "Layer",
             AssetField::PhysicsMaterial => "Physics Material",
+            AssetField::ScriptFunction => "Function",
         }
     }
 
@@ -128,6 +145,7 @@ impl AssetField {
             AssetField::Object => "🧊",
             AssetField::Layer => "🗂",
             AssetField::PhysicsMaterial => "◎",
+            AssetField::ScriptFunction => "ƒ",
         }
     }
 
@@ -146,7 +164,7 @@ impl AssetField {
             AssetField::Audio => kind == FileKind::Audio,
             AssetField::Font => kind == FileKind::Font,
             AssetField::PhysicsMaterial => kind == FileKind::PhysicsMaterial,
-            AssetField::Object | AssetField::Layer => false,
+            AssetField::Object | AssetField::Layer | AssetField::ScriptFunction => false,
         }
     }
 
