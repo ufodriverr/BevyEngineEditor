@@ -659,8 +659,9 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.input_actions",
         help: "The project's input actions (Project Settings > Input; Unity's Input System) with their bindings and \
-               what each reads now: {actions: [{name, kind, bindings, pressed, value: [x, y]}], dead_zone, playing, \
-               game_focus}. Values move while playing with the Game view focus: press keys with editor.ui_key \
+               what each reads now: {actions: [{name, kind, bindings, pressed, value: [x, y]}], dead_zone, overrides \
+               (the player's rebound controls while playing: [{path: {action, index, part}, binding}]), rebinding \
+               (the binding a script's start_rebind waits a press for, or null), playing, game_focus}. Values move while playing with the Game view focus: press keys with editor.ui_key \
                (hold_frames) and read them here to check a game's controls without a screenshot.",
         params_schema: schema!(),
         mutates: false,
@@ -766,6 +767,15 @@ pub static METHODS: &[MethodSpec] = &[
         help: "Frame profiler: FPS, average / worst-1% / max frame time, main-world CPU time per schedule phase (First, PreUpdate, Update, PostUpdate, Last...) and the time spent waiting between frames (render world, GPU, vsync), GPU/CPU time per render pass, the 25 most expensive systems (systems: [{system, avg_ms, peak_ms, runs}], see systems_note; the first call switches per-system timing on for 10 s, so call twice), the editor UI's own cost and its split by panel (editor_ui_parts: [{part, ms}], e.g. Hierarchy, Inspector, 'Menu bar, toolbar', 'Status bar', Dialogs, Actions), the Rhai scripts' split while playing (scripts: {snapshot_ms, run_ms, apply_ms, snapshot_entities, scripted_entities}), the shadow-casting lights and the shadow maps they render per frame (shadows: {point_lights, spot_lights, directional_lights, shadow_maps}; a point light renders 6), window_focused (an unfocused editor normally runs at ~20 FPS; while timing is on it runs at full speed, so wait ~3 s after the first call before trusting fps), world/asset counts and the undo history's size (undo_history: {steps, bytes}). Use it to find what makes a game or the editor slow.",
         params_schema: schema!(),
         mutates: false,
+    },
+    MethodSpec {
+        name: "editor.player_prefs",
+        help: "The editor's player prefs (Unity's PlayerPrefs; <project>/.editor/player_prefs.ron, apart from a built \
+               game's, which live in the user's data folder): what scripts keep with prefs_set, and the player's \
+               rebound controls under input.binding_overrides. Returns {file, values, unsaved}; clear=true empties \
+               them (Edit > Clear All PlayerPrefs).",
+        params_schema: schema!({ "clear": boolean!("Delete every value (and save).") }),
+        mutates: true,
     },
     MethodSpec {
         name: "editor.physics_debug",

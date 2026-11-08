@@ -901,6 +901,7 @@ impl ScriptHost {
             engine.register_fn("quit", move || lock(&c).quit = true);
         }
 
+        player::register(&mut engine, ctx);
         #[cfg(feature = "physics")]
         physics::register(&mut engine, ctx);
 

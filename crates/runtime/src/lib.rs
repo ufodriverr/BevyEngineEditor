@@ -23,6 +23,7 @@ pub mod named_fields;
 pub mod physics_debug;
 pub mod physics_material;
 pub mod play;
+pub mod player_prefs;
 pub mod prefab_overrides;
 pub mod project;
 pub mod quality;
@@ -133,6 +134,7 @@ impl Plugin for RuntimePlugin {
             RuntimeSystems::Behaviours.run_if(in_state(SimulationState::Playing)),
         );
         input_actions::build(app);
+        player_prefs::build(app);
         app.configure_sets(PostUpdate, RuntimeSystems::Sync.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
 
         app.add_systems(

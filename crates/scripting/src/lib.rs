@@ -30,6 +30,7 @@ use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, 
 mod components;
 mod debug;
 pub mod params;
+mod player;
 mod watch;
 #[cfg(feature = "physics")]
 mod physics;
@@ -286,6 +287,8 @@ struct Ctx {
     keys_just: Vec<String>,
     /// The project's input actions this frame (`action_pressed("Jump")`).
     actions: Vec<editor_runtime::input_actions::ActionState>,
+    /// Player prefs and bindings (`prefs_get`, `binding_name`, `start_rebind`).
+    player: player::PlayerCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -468,6 +471,8 @@ impl ScriptHost {
         let mut api = editor_runtime::script_api::ScriptApi::from_signatures(&self.engine.gen_fn_signatures(false), &["Entity", "Vec3"]);
         let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
         let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
+        names.extend_from_slice(player::PARAM_NAMES);
+        docs.extend_from_slice(player::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -788,8 +793,9 @@ mod api_tests {
     #[test]
     fn every_argument_has_a_name() {
         let (api, unnamed, _) = ScriptHost::new().api_and_unnamed();
-        assert!(unnamed.is_empty(), "add these to PARAM_NAMES (api.rs / physics.rs): {unnamed:#?}");
+        assert!(unnamed.is_empty(), "add these to PARAM_NAMES (api.rs / physics.rs / player.rs): {unnamed:#?}");
         let mut names: Vec<(&str, &[&str])> = api::PARAM_NAMES.to_vec();
+        names.extend_from_slice(player::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -805,8 +811,9 @@ mod api_tests {
     #[test]
     fn every_api_entry_has_a_doc() {
         let (api, _, undocumented) = ScriptHost::new().api_and_unnamed();
-        assert!(undocumented.is_empty(), "add these to DOCS (api.rs / physics.rs): {undocumented:#?}");
+        assert!(undocumented.is_empty(), "add these to DOCS (api.rs / physics.rs / player.rs): {undocumented:#?}");
         let mut docs: Vec<(&str, &str)> = api::DOCS.to_vec();
+        docs.extend_from_slice(player::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

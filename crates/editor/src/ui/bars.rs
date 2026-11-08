@@ -33,6 +33,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             if standalone {
                 ui.separator();
                 menu_item(ui, world, s, Cmd::ProjectSettings);
+                menu_item(ui, world, s, Cmd::ClearPlayerPrefs);
             }
         });
         if standalone {
