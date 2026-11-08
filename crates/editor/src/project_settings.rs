@@ -71,6 +71,14 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
     if !(0.0..=100.0).contains(&config.time.time_scale) {
         problems.push(format!("time.time_scale {} is outside 0..100", config.time.time_scale));
     }
+    let q = &config.quality;
+    let (lo, hi) = (editor_runtime::project::QualitySettings::MIN_SHADOW_DISTANCE, editor_runtime::project::QualitySettings::MAX_SHADOW_DISTANCE);
+    if !(lo..=hi).contains(&q.shadow_distance) {
+        problems.push(format!("quality.shadow_distance {} is outside {lo}..{hi} m", q.shadow_distance));
+    }
+    if !(1..=editor_runtime::project::QualitySettings::MAX_CASCADES).contains(&q.shadow_cascades) {
+        problems.push(format!("quality.shadow_cascades {} is outside 1..4", q.shadow_cascades));
+    }
     if !(0.0..=1.0).contains(&config.audio.volume) {
         problems.push(format!("audio.volume {} is outside 0..1", config.audio.volume));
     }
@@ -139,6 +147,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("time.fixed_timestep", a.time.fixed_timestep != b.time.fixed_timestep);
     diff("time.time_scale", a.time.time_scale != b.time.time_scale);
     diff("audio.volume", a.audio.volume != b.audio.volume);
+    diff("quality", a.quality != b.quality);
     diff("input", a.input != b.input);
     diff("tags", a.tags != b.tags);
     out
@@ -184,6 +193,16 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     }
     if changed.contains(&"time.time_scale") {
         out.push(format!("The game runs at {}x speed while playing.", config.time.time_scale));
+    }
+    if changed.contains(&"quality") {
+        let q = &config.quality;
+        out.push(format!(
+            "Shadows: {} maps, {} m, {} cascade(s), {} edges; the Scene and Game views take them at once (also while playing).",
+            q.shadow_resolution.label(),
+            q.shadow_distance,
+            q.shadow_cascades,
+            if q.soft_shadows { "soft" } else { "hard" }
+        ));
     }
     if changed.contains(&"audio.volume") {
         out.push(format!("Sounds that start from now on play at {:.0}% volume.", config.audio.volume * 100.0));

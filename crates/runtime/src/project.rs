@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub use crate::input_actions::InputSettings;
+pub use crate::quality::QualitySettings;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -38,6 +39,8 @@ pub struct ProjectConfig {
     /// The tags objects can have (Unity's Tags & Layers ▸ Tags); the first,
     /// "Untagged", is what an object without a tag has.
     pub tags: Vec<String>,
+    /// Shadow detail (Unity's Quality page): see `quality`.
+    pub quality: QualitySettings,
 }
 
 /// Unity's built-in tags (EditorOnly aside: here that is a component).
@@ -162,13 +165,15 @@ impl Default for AudioSettings {
 /// The game-wide settings of `project.ron` that systems apply (inserted by the
 /// editor and the player): gravity (physics crate), fixed timestep and time
 /// scale ([`crate::play::apply_time_settings`]), volume (gameplay crate),
-/// input actions ([`crate::input_actions`]).
+/// input actions ([`crate::input_actions`]), shadow quality
+/// ([`crate::quality::apply_quality_settings`]).
 #[derive(bevy::prelude::Resource, Clone, Debug, PartialEq, Default)]
 pub struct GameSettings {
     pub physics: PhysicsSettings,
     pub time: TimeSettings,
     pub audio: AudioSettings,
     pub input: InputSettings,
+    pub quality: QualitySettings,
 }
 
 impl From<&ProjectConfig> for GameSettings {
@@ -178,6 +183,7 @@ impl From<&ProjectConfig> for GameSettings {
             time: config.time.clone(),
             audio: config.audio.clone(),
             input: config.input.clone(),
+            quality: config.quality.clone(),
         }
     }
 }
@@ -197,6 +203,7 @@ impl Default for ProjectConfig {
             audio: AudioSettings::default(),
             input: InputSettings::default(),
             tags: default_tags(),
+            quality: QualitySettings::default(),
         }
     }
 }

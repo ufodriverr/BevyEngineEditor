@@ -10,7 +10,8 @@ it work like Unity, so Unity users can work in Bevy. In order:
 
 Done: all of session 1 (see DONE.md). Next, while waiting for session 2
 (from the owner's Unity screenshots in FeedbackSession1):
-5. Quality / Graphics settings (MSAA, shadows).
+5. ☑ Quality settings (shadow resolution, distance, cascades, soft shadows;
+   anti-aliasing stays per camera on CameraEffects).
 6. Owner's rule (global CLAUDE.md): code knows, it doesn't guess. Audit the
    editor for "remember the last value and compare" and interval re-checks:
    give each an explicit event, or a comment why none exists (another
@@ -67,29 +68,27 @@ HUD components, games' own bevy_ui code runs and is clickable.
   9-slice borders.
 - ☐ UI prefabs (a menu screen as a prefab), and screens switched by scripts.
 
-**M2. Input system** (Unity's Input System). Now: ◐ scripts read keys and
-mouse (`key_pressed`, `mouse_delta`, `mouse_ray`…), KeyboardController.
-- ☐ Input Actions asset edited in the editor (Project Settings ▸ Input):
-  actions (Jump, Move, Look, Fire) with bindings for keyboard, mouse and
-  gamepad; axes and 2D composites (WASD → Move).
-- ☐ Scripts read actions: `action_pressed("Jump")`, `action_value("Move")`.
-- ☐ Gamepads (Bevy's gilrs), rebinding at runtime, an input debugger panel.
+**M2. Input system** (Unity's Input System; status in the ◐ M2 line above).
+- ✅ Actions edited in Project Settings ▸ Input (Listen, live values),
+  bindings for keyboard, mouse and gamepad, axes and 2D composites.
+- ✅ Scripts read actions (`action_pressed("Jump")`, `action_vector("Move")`).
+- ✅ Gamepads (Bevy's gilrs), UI navigation (Navigate / Submit / Cancel).
+- ☐ Rebinding from scripts at runtime, an input debugger panel.
 
 **M3. Physics, the rest.** Now: ✅ RigidBody3d (kinds, mass, damping,
 gravity scale, axis locks, CCD), Collider3d (box, sphere, capsule, cylinder,
 convex / mesh), character controller, raycasts, trigger / collision events in
 scripts, 2D physics on sprites, gravity / timestep in Project Settings.
-- ☐ Joints (avian3d): fixed, hinge (revolute, limits, motor), slider
-  (prismatic), ball (spherical), distance / spring; picked partner object,
-  Scene view gizmos for anchors and axes.
-- ☐ Layers and the collision matrix (Project Settings ▸ Physics), Tags.
+- ✅ Joints (avian3d): fixed, hinge (limits, motor), slider, ball, spring;
+  break force; Scene view gizmos.
+- ✅ Layers and the Layer Collision Matrix (Project Settings ▸ Physics), Tags.
 - ☐ Physics materials as assets (friction, bounciness, combine modes).
 - ☐ Forces / impulses in the Inspector while playing, a physics debugger
   (contacts, sleeping bodies).
 
-**M4. Project and build.** ☐ Tags & Layers, Build Settings (scenes in the
-build, startup order), Quality / Graphics settings (MSAA, shadows, vsync),
-asset import settings (texture filtering, model scale / materials).
+**M4. Project and build.** ✅ Tags & Layers, Quality (shadows; vsync on
+Player). ☐ Build Settings (scenes in the build, startup order), asset import
+settings (texture filtering, model scale / materials).
 
 **M5. Later.** Animator (state machine for model animations), audio mixer,
 NavMesh (the owner's Unity screenshot uses AI Navigation), terrain,

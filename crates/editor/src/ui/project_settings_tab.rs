@@ -32,6 +32,7 @@ const WINDOW_PRESETS: &[(u32, u32, &str)] = &[
 pub enum SettingsCategory {
     #[default]
     Player,
+    Quality,
     Input,
     Physics,
     Tags,
@@ -41,8 +42,9 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 7] = [
+    pub const ALL: [SettingsCategory; 8] = [
         SettingsCategory::Player,
+        SettingsCategory::Quality,
         SettingsCategory::Input,
         SettingsCategory::Physics,
         SettingsCategory::Tags,
@@ -54,6 +56,7 @@ impl SettingsCategory {
     pub fn label(self) -> &'static str {
         match self {
             SettingsCategory::Player => "Player",
+            SettingsCategory::Quality => "Quality",
             SettingsCategory::Input => "Input",
             SettingsCategory::Tags => "Tags",
             SettingsCategory::Physics => "Physics",
@@ -66,6 +69,7 @@ impl SettingsCategory {
     fn about(self) -> &'static str {
         match self {
             SettingsCategory::Player => "The built game: its name, first scene and window.",
+            SettingsCategory::Quality => "How detailed shadows are, in the editor's views and the built game. (Anti-aliasing is per camera: CameraEffects > MSAA, or the Fxaa / Smaa components.)",
             SettingsCategory::Input => "Named actions (Move, Jump…) and the keys, mouse and gamepad controls that drive them.",
             SettingsCategory::Tags => "Labels objects carry (the Inspector's Tag) that scripts find them by.",
             SettingsCategory::Physics => "The physics world (avian3d) in Play and in the built game.",
@@ -307,6 +311,36 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ui.end_row();
             ui.label("Time Scale").on_hover_text("The game's speed while playing: 1 = normal, 0.5 = slow motion, 0 = frozen");
             done |= finished(&ui.add(egui::Slider::new(&mut c.time.time_scale, 0.0..=4.0).max_decimals(2)));
+            ui.end_row();
+        }
+        SettingsCategory::Quality => {
+            use editor_runtime::quality::{QualitySettings, ShadowResolution};
+            let q = &mut c.quality;
+            ui.label("Shadow Resolution").on_hover_text("Shadow map size: sharper shadow edges, more GPU memory (point and spot lights use half)");
+            egui::ComboBox::from_id_salt("quality_shadow_resolution").selected_text(q.shadow_resolution.label()).show_ui(ui, |ui| {
+                for r in ShadowResolution::ALL {
+                    done |= ui.selectable_value(&mut q.shadow_resolution, r, r.label()).clicked();
+                }
+            });
+            ui.end_row();
+            ui.label("Shadow Distance").on_hover_text("How far from the camera directional lights cast shadows (Unity's default 150 m); shorter = sharper near shadows");
+            done |= finished(&ui.add(
+                egui::DragValue::new(&mut q.shadow_distance)
+                    .speed(1.0)
+                    .range(QualitySettings::MIN_SHADOW_DISTANCE..=QualitySettings::MAX_SHADOW_DISTANCE)
+                    .max_decimals(1)
+                    .suffix(" m"),
+            ));
+            ui.end_row();
+            ui.label("Shadow Cascades").on_hover_text("Directional shadows split into this many maps by distance: more keep near shadows sharp far out, each costs a shadow pass");
+            ui.horizontal(|ui| {
+                for n in [1, 2, 4] {
+                    done |= ui.selectable_value(&mut q.shadow_cascades, n, format!("{n}")).clicked();
+                }
+            });
+            ui.end_row();
+            ui.label("Soft Shadows").on_hover_text("Filtered shadow edges; off = hard edges, a little cheaper");
+            done |= ui.checkbox(&mut q.soft_shadows, "").changed();
             ui.end_row();
         }
         SettingsCategory::Audio => {
