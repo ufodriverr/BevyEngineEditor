@@ -419,6 +419,7 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "systems" => EditorTab::Systems,
         "resources" => EditorTab::Resources,
         "profiler" => EditorTab::Profiler,
+        "physics_debugger" => EditorTab::PhysicsDebugger,
         "code" => EditorTab::Code,
         "code_map" => EditorTab::CodeMap,
         "project_settings" => EditorTab::ProjectSettings,

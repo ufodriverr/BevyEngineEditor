@@ -649,6 +649,12 @@ tests (`cargo test --workspace`) and the API smoke test
     applied on collider (re)build and on the file's asset events. Checked
     live: a 0.95 / Maximum ball rebounded 3.5 m of a 4 m drop (a plain one
     didn't), an edit while playing reached the collider in 0.37 s.
+  - Physics Debugger (Window ▸ Physics Debugger, Unity's): collider
+    filters by body kind / triggers / sleeping, contact points and normals,
+    the simulation's counts, the selected body's mass, velocities, sleep
+    and contacts; editor.physics_debug. The settings and one-shot query
+    systems moved to runtime::physics_debug (the editor no longer reaches
+    the physics crate's settings by reflection type path).
   - Assets rename / move / delete like Unity's Project window
     (`asset_ops.rs`): right-click Rename…, drag a file onto a folder (tree or
     listing), Delete… with a dialog listing what uses it (kept in

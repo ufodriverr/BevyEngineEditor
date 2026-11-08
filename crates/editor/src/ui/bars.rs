@@ -50,6 +50,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::Systems,
                 EditorTab::Resources,
                 EditorTab::Profiler,
+                EditorTab::PhysicsDebugger,
                 EditorTab::Code,
                 EditorTab::CodeMap,
             ] {
@@ -79,22 +80,13 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
     });
 }
 
-/// "Show Physics Colliders": toggles `editor_physics::PhysicsDebugSettings::show_colliders`
-/// through reflection, so the editor doesn't depend on the physics crate (hidden when absent).
+/// "Show Physics Colliders" (the Physics Debugger's main switch; hidden
+/// when the physics plugin, which adds the settings, isn't there).
 pub(super) fn physics_colliders_checkbox(ui: &mut egui::Ui, world: &mut World) {
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let Some(type_id) = registry.read().get_with_type_path("editor_physics::PhysicsDebugSettings").map(|r| r.type_id())
-    else {
-        return;
-    };
-    let Some(entity) = world.components().get_id(type_id).and_then(|id| world.resource_entities().get(id)) else {
-        return;
-    };
-    let Ok(mut value) = world.get_reflect_mut(entity, type_id) else { return };
-    if let Ok(show) = value.reflect_path_mut("show_colliders")
-        && let Some(show) = show.try_downcast_mut::<bool>()
-    {
-        ui.checkbox(show, "Show Physics Colliders");
+    use editor_runtime::physics_debug::PhysicsDebugSettings;
+    let Some(mut show) = world.get_resource::<PhysicsDebugSettings>().map(|s| s.show_colliders) else { return };
+    if ui.checkbox(&mut show, "Show Physics Colliders").changed() {
+        world.resource_mut::<PhysicsDebugSettings>().show_colliders = show;
     }
 }
 

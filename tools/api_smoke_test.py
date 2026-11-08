@@ -968,11 +968,25 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("add_component", {"entity": body, "component": "Collider3d"})
             call("add_component", {"entity": sensor, "component": "Collider3d", "value": {"sensor": True}})
             call("add_component", {"entity": sensor, "component": "Script", "value": {"path": rel}})
+            r = call("physics_debug", {"entity": body})
+            ok("physics_debug", not r["playing"] and r["stats"]["dynamic_bodies"] == 0 and r["body"] is None, "editing: nothing simulated")
+            r = call("physics_debug", {"settings": {"show_contacts": True}})
+            ok("physics_debug", r["settings"]["show_contacts"] is True, "a draw setting changed")
+            call("physics_debug", {"settings": {"show_contacts": False}})
+            ok("physics_debug", "unknown setting" in call_err("physics_debug", {"settings": {"nope": True}}), "bad setting error")
             for round_ in range(3):
                 since = call("logs", {"limit": 1})["next_seq"]
                 call("play")
                 ok("physics_replay", wait_for(lambda: call("info")["simulation"] == "Playing"), f"round {round_ + 1} playing")
                 time.sleep(1.2)  # the ball falls through the sensor
+                if round_ == 0:
+                    r = call("physics_debug", {"entity": body})
+                    b = r["body"] or {}
+                    ok("physics_debug", r["playing"] and r["stats"]["dynamic_bodies"] >= 1 and r["stats"]["triggers"] >= 1,
+                       f"stats while playing {r['stats']}")
+                    ok("physics_debug", b.get("kind") == "Dynamic" and b.get("mass", 0) > 0, f"the ball's body {b}")
+                    s = call("physics_debug", {"entity": sensor})["body"] or {}
+                    ok("physics_debug", s.get("kind") == "Static", f"a collider alone is static {s}")
                 touched = [e["message"] for e in call("logs", {"since": since, "filter": "sensor touched"})["entries"]]
                 ok("physics_replay", any("SmokeCcdBall" in m for m in touched) and not any("SmokeSensor" in m for m in touched),
                    f"round {round_ + 1}: the sensor sees the ball, never itself: {touched}")

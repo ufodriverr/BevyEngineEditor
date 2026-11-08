@@ -135,6 +135,7 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Panel(EditorTab::Systems), "Show Systems", &[], Editing),
     c(Cmd::Panel(EditorTab::Resources), "Show Resources", &[], Editing),
     c(Cmd::Panel(EditorTab::Profiler), "Show Profiler", &[], Editing),
+    c(Cmd::Panel(EditorTab::PhysicsDebugger), "Show Physics Debugger", &[], Editing),
     c(Cmd::Panel(EditorTab::Code), "Show Code", &[], Editing),
     c(Cmd::Panel(EditorTab::CodeMap), "Show Code Map", &[], Editing),
     c(Cmd::DebugContinue, "Debugger: Continue", &[k(NONE, Key::F5)], Always),
