@@ -20,6 +20,7 @@ pub mod game_code;
 pub mod input_actions;
 pub mod material_asset;
 pub mod named_fields;
+pub mod physics_material;
 pub mod play;
 pub mod prefab_overrides;
 pub mod project;
@@ -84,6 +85,10 @@ impl Plugin for RuntimePlugin {
             .init_resource::<PrimitiveMeshCache>()
             .init_asset::<material_asset::MaterialAsset>()
             .init_asset_loader::<material_asset::MaterialAssetLoader>()
+            .init_asset::<physics_material::PhysicsMaterialAsset>()
+            .init_asset_loader::<physics_material::PhysicsMaterialLoader>()
+            .register_type::<physics_material::PhysicsMaterial>()
+            .register_type::<physics_material::Combine>()
             .init_resource::<material_asset::SharedMaterialCache>()
             .init_resource::<GameCamerasActive>()
             .init_resource::<DerivedDataChanges>();

@@ -38,6 +38,7 @@ pub struct AssetBrowserState {
     pub new_shader_name: Option<String>,
     pub new_script_name: Option<String>,
     pub new_material_name: Option<String>,
+    pub new_physics_material_name: Option<String>,
     /// The file or folder being renamed (relative to assets/) and the name
     /// typed for it.
     pub renaming: Option<String>,
@@ -97,6 +98,8 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
     let n = name.to_ascii_lowercase();
     if n.ends_with(".material.ron") {
         "🎨"
+    } else if n.ends_with(".physics.ron") {
+        "◎"
     } else if n.ends_with(".scn.ron") || n.ends_with(".scn") {
         "🎬"
     } else if n.ends_with(".glb") || n.ends_with(".gltf") {
@@ -229,6 +232,18 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         queue_move(s, from, to);
     }
     let create_material = prompt_row(ui, "New material:", &mut s.assets.new_material_name, &[("Create", "")]).map(|(n, _)| n);
+    if let Some((name, _)) = prompt_row(ui, "New physics material:", &mut s.assets.new_physics_material_name, &[("Create", "")]) {
+        let dir2 = dir.clone();
+        s.queue(move |w| {
+            if let Some(path) = crate::project_ops::new_physics_material_file(w, &dir2, &name)
+                && let Some(rel) = crate::project_ops::assets_relative(w, &path)
+            {
+                w.resource_mut::<crate::state::Selection>().clear();
+                w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel);
+            }
+        });
+        s.assets.invalidate();
+    }
     if let Some(name) = create_material {
         let dir2 = dir.clone();
         s.queue(move |w| {
@@ -742,6 +757,10 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
     }
     if ui.button("🎨 Material").on_hover_text("A material file, shared by every object you drop it on").clicked() {
         s.assets.new_material_name = Some("new_material".into());
+        ui.close();
+    }
+    if ui.button("◎ Physics Material").on_hover_text("Friction and bounciness for colliders (Unity's Physic Material): drop it on an object with a Collider3d").clicked() {
+        s.assets.new_physics_material_name = Some("new_physics_material".into());
         ui.close();
     }
     if ui.button("✨ Shader").on_hover_text("An object shader or a full-screen effect (commented .wgsl templates)").clicked() {

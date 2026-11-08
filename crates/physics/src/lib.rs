@@ -158,6 +158,11 @@ pub struct Collider3d {
     /// GameObject layer): the Layer Collision Matrix decides what it hits.
     #[reflect(@editor_runtime::AssetField::Layer)]
     pub layer: String,
+    /// A physics material file (`*.physics.ron`: friction, bounciness and
+    /// how they combine, shared like Unity's Physic Material). When set it
+    /// replaces `friction` and `restitution`.
+    #[reflect(@editor_runtime::AssetField::PhysicsMaterial)]
+    pub material: String,
 }
 
 impl Default for Collider3d {
@@ -169,6 +174,7 @@ impl Default for Collider3d {
             friction: 0.5,
             restitution: 0.0,
             layer: "Default".into(),
+            material: String::new(),
         }
     }
 }
@@ -246,6 +252,7 @@ impl Plugin for PhysicsPlugin {
                     apply_colliders,
                     remove_unauthored,
                     sync_collision_layers,
+                    apply_physics_materials,
                     joints::apply_joints,
                     joints::remove_unauthored_joints,
                     joints::break_joints,
@@ -436,6 +443,77 @@ fn apply_colliders(
     }
 }
 
+/// The physics material file a collider uses, loaded (runtime only).
+#[derive(Component, Clone, Debug)]
+pub struct PhysicsMaterialHandle(pub Handle<editor_runtime::physics_material::PhysicsMaterialAsset>);
+
+fn combine_rule(c: editor_runtime::physics_material::Combine) -> CoefficientCombine {
+    use editor_runtime::physics_material::Combine;
+    match c {
+        Combine::Average => CoefficientCombine::Average,
+        Combine::Minimum => CoefficientCombine::Min,
+        Combine::Multiply => CoefficientCombine::Multiply,
+        Combine::Maximum => CoefficientCombine::Max,
+    }
+}
+
+/// avian's friction and restitution for a physics material.
+pub fn material_parts(m: &editor_runtime::physics_material::PhysicsMaterial) -> (Friction, Restitution) {
+    (
+        Friction {
+            dynamic_coefficient: m.dynamic_friction.max(0.0),
+            static_coefficient: m.static_friction.max(0.0),
+            combine_rule: combine_rule(m.friction_combine),
+        },
+        Restitution { coefficient: m.bounciness.clamp(0.0, 1.0), combine_rule: combine_rule(m.bounce_combine) },
+    )
+}
+
+/// A collider naming a physics material file takes its friction and bounce
+/// (over its own fields): when it is built or changes, and for every user
+/// when the file loads or changes (Bevy's asset events, hot reload too).
+#[allow(clippy::type_complexity)]
+fn apply_physics_materials(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    assets: Res<Assets<editor_runtime::physics_material::PhysicsMaterialAsset>>,
+    mut events: MessageReader<AssetEvent<editor_runtime::physics_material::PhysicsMaterialAsset>>,
+    rebuilt: Query<(Entity, &Collider3d, Has<PhysicsMaterialHandle>), Or<(Changed<Collider3d>, Changed<PhysicsColliderApplied>)>>,
+    users: Query<(Entity, &PhysicsMaterialHandle)>,
+) {
+    for (e, col, had) in &rebuilt {
+        let path = col.material.trim();
+        if path.is_empty() {
+            if had {
+                commands.entity(e).remove::<PhysicsMaterialHandle>();
+            }
+            continue;
+        }
+        let handle: Handle<editor_runtime::physics_material::PhysicsMaterialAsset> = server.load(path.to_string());
+        if let Some(m) = assets.get(&handle) {
+            commands.entity(e).insert(material_parts(&m.0));
+        }
+        commands.entity(e).insert(PhysicsMaterialHandle(handle));
+    }
+    let loaded: Vec<_> = events
+        .read()
+        .filter_map(|ev| match ev {
+            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } | AssetEvent::Modified { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    if loaded.is_empty() {
+        return;
+    }
+    for (e, h) in &users {
+        if loaded.contains(&h.0.id())
+            && let Some(m) = assets.get(&h.0)
+        {
+            commands.entity(e).insert(material_parts(&m.0));
+        }
+    }
+}
+
 /// Each collider's avian `CollisionLayers` from its layer and the project's
 /// Layer Collision Matrix: when the collider is built or its component
 /// changes, and for all of them when the project's settings change.
@@ -503,7 +581,16 @@ fn remove_unauthored(
     }
     for (e, applied) in &colliders {
         let mut ec = commands.entity(e);
-        ec.remove::<(Collider, ColliderDensity, Friction, Restitution, Sensor, CollisionEventsEnabled, PhysicsColliderApplied)>();
+        ec.remove::<(
+            Collider,
+            ColliderDensity,
+            Friction,
+            Restitution,
+            Sensor,
+            CollisionEventsEnabled,
+            PhysicsColliderApplied,
+            PhysicsMaterialHandle,
+        )>();
         if applied.implicit_static {
             ec.remove::<RigidBody>();
         }

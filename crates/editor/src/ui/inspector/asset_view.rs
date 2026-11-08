@@ -41,6 +41,32 @@ pub(super) fn material_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
     }
 }
 
+/// The fields of a physics material file, written to the file on each
+/// change; Bevy's asset hot reload then updates every collider using it
+/// (also while playing).
+fn physics_material_editor(ui: &mut egui::Ui, world: &mut World, path: &std::path::Path) {
+    use editor_runtime::physics_material::PhysicsMaterial;
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut m = match PhysicsMaterial::from_ron(&text) {
+        Ok(m) => m,
+        Err(e) => {
+            ui.colored_label(egui::Color32::from_rgb(230, 110, 110), format!("Can't read it: {e}"));
+            return;
+        }
+    };
+    ui.label(egui::RichText::new("◎ Physics Material").strong())
+        .on_hover_text("Shared by every Collider3d that names this file; it replaces their own friction and bounciness");
+    let registry = world.resource::<AppTypeRegistry>().0.clone();
+    let changed = {
+        let registry = registry.read();
+        ui.push_id(("physics_material", path), |ui| bevy_inspector_egui::reflect_inspector::ui_for_value(&mut m, ui, &registry)).inner
+    };
+    if changed && let Err(e) = std::fs::write(path, m.to_ron()) {
+        crate::state::set_status(world, format!("Could not save {}: {e}", path.display()));
+    }
+    ui.weak("Friction: 0 = ice, 1 = rubber. Combine: how two touching colliders' values mix (Maximum wins over Multiply, Minimum, Average).");
+}
+
 /// Inspector for an asset file clicked in the Assets panel.
 pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel: &str) {
     let Some(root) = world.resource::<EditorState>().mode.assets_dir() else { return };
@@ -70,6 +96,10 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
                 let r = rel.to_string();
                 s.queue(move |w| crate::material_ops::assign_to_selection(w, &r));
             }
+        } else if editor_runtime::physics_material::is_physics_material_file(&name) {
+            physics_material_editor(ui, world, &path);
+            ui.add_space(6.0);
+            ui.weak("Drag it onto an object with a Collider3d, or pick it in the collider's Material field.");
         } else if crate::ui::assets::is_image(&name) {
             image_preview(ui, world, s, rel);
         } else if crate::ui::assets::is_script(&name) {
