@@ -5,6 +5,32 @@ What is being worked on and what comes next. Finished items move to
 
 ## In progress
 
+**Session 5: the owner's final-test toolset** (owner, 2026-11-08: "Things i
+will need for sure for final test are: ... trigger collisions and read
+collision events, Static and Dynamic rigidbodies, raycasts, terrain, ...
+Scatter objects using mouse ... Objects that follow Curves ... NavMesh,
+system similar to Unities ProBuilder ... bolean operations ... custom IK
+system, for Foot planting ... hands or Head follow targets ... multichain
+IK"). Physics events, body types and raycasts already exist (PHYSICS.md).
+Eight parallel agents, each on one tool; Scene-view tools share one
+`SceneTool` enum (`ui/scene_tools/`):
+1. ☐ Terrain (TerrainData file, chunked mesh, splat layers, heightfield
+   collider, Raise / Set Height / Smooth / Paint brushes, noise generator).
+2. ☐ Splines (Spline, SplineAnimate, SplineInstantiate, SplineExtrude, knot
+   editing in the Scene view).
+3. ☐ Scatter brush (paint prefabs / models on surfaces, random scale /
+   rotation / normal alignment, Shift erases).
+4. ☐ ProBuilder-like modeling (ProMesh, shapes, vertex / edge / face editing,
+   extrude, inset, export GLB).
+5. ☐ Mesh booleans (CSG union / subtract / intersect on ProMesh).
+6. ☐ NavMesh (NavMeshSurface bake, NavMeshAgent, path queries, scripts).
+7. ☐ IK (two-bone, chain FABRIK, look-at / multi-aim, foot placement).
+8. ☐ Arena test game: base mechanics ported from the owner's
+   `s4league-bevy` with own level, models and name, one bot, no multiplayer
+   (never its extracted assets); its GAPS.md lists the tools still missing.
+Then: merge, compile, live tests, gate, one checkpoint in dist, and the
+next round from GAPS.md.
+
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:
 1. ☑ Multi-select in Assets (Ctrl / Shift click, group move and delete).
@@ -242,3 +268,11 @@ Found while playing and profiling the games (2026-11-07):
 - UI tests: only through the editor's API (screenshots, synthetic input), never
   the real mouse or keyboard, and without moving or focusing the window.
 - After a feature: smoke test, docs, commit, refresh `dist/`.
+- One owner checkpoint only: the release exes in `dist/BevyEngineEditor`
+  (never overwrite its `sample_project`, it holds the owner's work), with
+  TEST_CHECKLIST.txt for what changed. No extra checkpoint folders.
+- Independent features go to parallel agents in worktrees (they don't run
+  cargo); the lead prepares shared hooks first (e.g. `SceneTool`), merges,
+  compiles, tests live and keeps the agents fed.
+- Ports of the owner's games copy mechanics' code, never a commercial
+  game's extracted assets, name or look.
