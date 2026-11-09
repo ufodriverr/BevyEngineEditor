@@ -1,7 +1,7 @@
 (
   resources: {},
   entities: {
-    4294967296: (
+    4294965000: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Environment",
@@ -95,7 +95,7 @@
         ),
       },
     ),
-    4294967297: (
+    4294965001: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sun",
@@ -123,7 +123,7 @@
         ),
       },
     ),
-    4294967298: (
+    4294965002: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
@@ -144,7 +144,7 @@
         ),
       },
     ),
-    4294967299: (
+    4294965003: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ground",
@@ -179,7 +179,7 @@
         ),
       },
     ),
-    4294967300: (
+    4294965004: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Mirror Ball",
@@ -214,7 +214,7 @@
         ),
       },
     ),
-    4294967301: (
+    4294965005: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Satin Ball",
@@ -249,7 +249,7 @@
         ),
       },
     ),
-    4294967302: (
+    4294965006: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Rough Ball",
@@ -284,7 +284,7 @@
         ),
       },
     ),
-    4294967303: (
+    4294965007: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Back Wall",
@@ -319,7 +319,7 @@
         ),
       },
     ),
-    4294967304: (
+    4294965008: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Left Wall",
@@ -354,7 +354,7 @@
         ),
       },
     ),
-    4294967305: (
+    4294965009: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Right Wall",
@@ -389,7 +389,7 @@
         ),
       },
     ),
-    4294967306: (
+    4294965010: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Roof",
@@ -424,7 +424,7 @@
         ),
       },
     ),
-    4294967307: (
+    4294965011: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Ball",
@@ -459,7 +459,7 @@
         ),
       },
     ),
-    4294967308: (
+    4294965012: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Reflection Probe",

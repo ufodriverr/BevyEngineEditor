@@ -150,18 +150,26 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                     status = format!("✖ {e}");
                 }
                 ui.separator();
-                ui.label(format!("Output folder: {}", dir.display()));
+                ui.label(format!("Output folder: {}", crate::project_ops::shown_in_project(world, &dir)));
                 ui.horizontal(|ui| {
                     if ui.button("Build").clicked() {
                         status = match crate::project_ops::build_game(world, &dir) {
-                            Ok(b) => format!("✔ Built: {} ({}; the list is in build_report.txt)", b.exe.display(), b.plan.summary()),
+                            Ok(b) => format!(
+                                "✔ Built: {} ({}; the list is in build_report.txt)",
+                                crate::project_ops::shown_in_project(world, &b.exe),
+                                b.plan.summary()
+                            ),
                             Err(e) => format!("✖ {e}"),
                         };
                     }
                     if ui.button("Build and Run").clicked() {
                         status = match crate::project_ops::build_game(world, &dir) {
                             Ok(b) => match std::process::Command::new(&b.exe).current_dir(&dir).spawn() {
-                                Ok(_) => format!("✔ Running {} ({})", b.exe.display(), b.plan.summary()),
+                                Ok(_) => format!(
+                                    "✔ Running {} ({})",
+                                    crate::project_ops::shown_in_project(world, &b.exe),
+                                    b.plan.summary()
+                                ),
                                 Err(e) => format!("✖ built, but could not start: {e}"),
                             },
                             Err(e) => format!("✖ {e}"),

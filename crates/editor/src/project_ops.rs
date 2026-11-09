@@ -16,6 +16,25 @@ pub fn assets_dir(world: &World) -> Result<PathBuf, String> {
     world.resource::<EditorState>().mode.assets_dir().ok_or_else(|| "no project open (attached mode)".to_string())
 }
 
+/// A file as messages show it: relative to the assets folder when it is in
+/// it (`scenes/main.scn.ron`, as the Assets panel names it), else in full.
+pub fn shown_path(world: &World, path: &Path) -> String {
+    match assets_dir(world).ok().and_then(|a| path.strip_prefix(&a).ok().map(Path::to_path_buf)) {
+        Some(rel) => rel.to_string_lossy().replace('\\', "/"),
+        None => path.display().to_string(),
+    }
+}
+
+/// A path in the project folder as the editor shows it: relative to the
+/// project (`build/Sample_Project`), else in full.
+pub fn shown_in_project(world: &World, path: &Path) -> String {
+    let project = world.resource::<EditorState>().mode.project_dir().cloned();
+    match project.and_then(|p| path.strip_prefix(&p).ok().map(Path::to_path_buf)) {
+        Some(rel) => rel.to_string_lossy().replace('\\', "/"),
+        None => path.display().to_string(),
+    }
+}
+
 /// Resolve a user-given scene path: absolute, or relative to the assets folder.
 pub fn resolve_scene_path(world: &World, path: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path.replace('\\', "/"));
@@ -47,7 +66,7 @@ pub fn save_scene_as(world: &mut World, path: PathBuf) -> Result<PathBuf, String
     crate::scene_watch::note_written(world, &path);
     world.resource_mut::<EditorState>().scene_path = Some(path.clone());
     crate::history::mark_saved_as(world, snap);
-    set_status(world, format!("Saved {}", path.display()));
+    set_status(world, format!("Saved {}", shown_path(world, &path)));
     Ok(path)
 }
 
@@ -66,7 +85,7 @@ pub fn open_scene(world: &mut World, path: &Path) -> Result<usize, String> {
     // Components of types this editor doesn't know: kept, shown as Missing, saved back unchanged.
     let missing = editor_runtime::scene_format::missing_count(world, &entities);
     let note = if missing > 0 { format!("; {missing} missing component(s) kept, see the Console") } else { String::new() };
-    set_status(world, format!("Opened {} ({} objects{note})", path.display(), entities.len()));
+    set_status(world, format!("Opened {} ({} objects{note})", shown_path(world, path), entities.len()));
     Ok(entities.len())
 }
 
@@ -443,7 +462,7 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<BuiltGame, String
     }
     let report = out_dir.join("build_report.txt");
     std::fs::write(&report, text).map_err(|e| format!("write {}: {e}", report.display()))?;
-    set_status(world, format!("Built {}: {}", game_exe.display(), plan.summary()));
+    set_status(world, format!("Built {}: {}", shown_in_project(world, &game_exe), plan.summary()));
     Ok(BuiltGame { exe: game_exe, plan, report, removed: removed.len() })
 }
 

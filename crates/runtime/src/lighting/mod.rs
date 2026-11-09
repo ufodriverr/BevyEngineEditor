@@ -724,6 +724,7 @@ fn environment_light(
     made: &GeneratedMaps,
     images: &mut Assets<Image>,
     asset_server: &AssetServer,
+    previous: Option<&EnvironmentLight>,
 ) -> Option<EnvironmentLight> {
     let custom = (env.reflections.source == ReflectionSource::Custom)
         .then(|| env.reflections.cubemap.trim().to_string())
@@ -738,16 +739,33 @@ fn environment_light(
     if diffuse_image.is_none() && made.specular.is_none() && custom.is_none() {
         return None;
     }
-    let diffuse = images.add(diffuse_image.unwrap_or_else(cubemap::black_cube_image));
+    let diffuse = put_map(images, asset_server, previous.map(|l| &l.diffuse), diffuse_image.unwrap_or_else(cubemap::black_cube_image));
     match custom {
         Some(path) if custom_intensity > 0.0 => {
             Some(EnvironmentLight { diffuse, specular: asset_server.load(path), intensity: LUMINANCE_UNIT * custom_intensity })
         }
         _ => {
-            let specular = images.add(made.specular.clone().unwrap_or_else(cubemap::black_cube_image));
+            let made_specular = made.specular.clone().unwrap_or_else(cubemap::black_cube_image);
+            let specular = put_map(images, asset_server, previous.map(|l| &l.specular), made_specular);
             Some(EnvironmentLight { diffuse, specular, intensity: LUMINANCE_UNIT })
         }
     }
+}
+
+/// Put a made map where the cameras already look for it: into the image
+/// they use now when that one was made here too (not a file, such as a
+/// custom reflection cube map), so the GPU keeps drawing the old map until
+/// the new one is uploaded. A new image each time left the views without an
+/// environment map for a frame, and reflections flashed black while the sun
+/// moved.
+fn put_map(images: &mut Assets<Image>, asset_server: &AssetServer, old: Option<&Handle<Image>>, image: Image) -> Handle<Image> {
+    if let Some(handle) = old.filter(|h| asset_server.get_path(h.id()).is_none()) {
+        if let Some(mut slot) = images.get_mut(handle.id()) {
+            *slot = image;
+            return handle.clone();
+        }
+    }
+    images.add(image)
 }
 
 /// Multiply an Rgba16Float image's colours.
@@ -787,8 +805,10 @@ fn run_environment_generation(
         lighting.state = GenerationState::Idle;
         match (result, &env) {
             (Ok(made), Some(env)) => {
-                let light = environment_light(env, &made, &mut images, &asset_server);
-                let skybox = made.skybox.map(|s| images.add(s));
+                let previous = lighting.maps.take();
+                let light = environment_light(env, &made, &mut images, &asset_server, previous.as_ref().and_then(|m| m.light.as_ref()));
+                let old_sky = previous.as_ref().and_then(|m| m.skybox.as_ref());
+                let skybox = made.skybox.map(|s| put_map(&mut images, &asset_server, old_sky, s));
                 lighting.maps = Some(EnvironmentMaps { skybox, light, rotation });
                 lighting.generated += 1;
                 lighting.last_milliseconds = made.milliseconds;
@@ -986,5 +1006,24 @@ mod tests {
         // exposure = 2^-ev100 / 1.2 = 1 / LUMINANCE_UNIT
         let exposure = 2f32.powf(-capture_ev100()) / 1.2;
         assert!((exposure * LUMINANCE_UNIT - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn new_maps_go_into_the_images_the_cameras_already_use() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Image>();
+        let world = app.world_mut();
+        world.resource_scope(|world, mut images: Mut<Assets<Image>>| {
+            let server = world.resource::<AssetServer>();
+            // The first map gets an image; the next one replaces its pixels under the same handle.
+            let first = put_map(&mut images, server, None, cubemap::cube_image(&[CubeMap::new(2)]));
+            let again = put_map(&mut images, server, Some(&first), cubemap::cube_image(&[CubeMap::new(4)]));
+            assert_eq!(again, first, "the same image, so the GPU never draws without a map");
+            assert_eq!(images.get(&first).map(|i| i.width()), Some(4), "with the new map");
+            // A file's image (a custom reflection cube map) is never written over.
+            let file: Handle<Image> = server.load("sky/custom.ktx2");
+            let made = put_map(&mut images, server, Some(&file), cubemap::black_cube_image());
+            assert_ne!(made, file);
+        });
     }
 }

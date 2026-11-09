@@ -159,7 +159,8 @@ pub fn start(world: &mut World, settings: RecordSettings) -> Result<(), String> 
         before
     });
     let started = world.resource::<Time<Real>>().elapsed_secs_f64();
-    info!("Recorder: recording {} at {} fps", settings.path.display(), settings.fps);
+    // (Debug level: a recording of the editor shouldn't show its own file path in the Console.)
+    debug!("Recorder: recording {} at {} fps", settings.path.display(), settings.fps);
     *world.resource_mut::<Recorder>() =
         Recorder::Recording(RecordingRun { settings, started, next_slot: 0, frames: tx, stats, writer, unfocused_before });
     Ok(())
@@ -224,7 +225,7 @@ fn finish_if_written(recorder: &mut Recorder) {
     }
     if let Recorder::Finishing(done, writer) = std::mem::take(recorder) {
         let _ = writer.join();
-        info!("Recorder: finished {}", done.settings.path.display());
+        debug!("Recorder: finished {}", done.settings.path.display());
         *recorder = Recorder::Done(done);
     }
 }
