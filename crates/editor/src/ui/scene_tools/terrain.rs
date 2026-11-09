@@ -281,7 +281,7 @@ fn draw_brush(ui: &egui::Ui, world: &World, tool: &TerrainTool, view: &SceneView
         painter.circle_filled(c, 2.5, color);
         if tool.mode == TerrainMode::SetHeight {
             let text = format!("{:.2} m  (Ctrl+click: pick)", tool.target_height);
-            painter.text(c + egui::vec2(10.0, -10.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(12.0), color);
+            super::label(&painter, c + egui::vec2(10.0, -10.0), egui::Align2::LEFT_BOTTOM, text, 12.0, color);
         }
     }
 }

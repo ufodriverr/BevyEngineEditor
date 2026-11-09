@@ -50,7 +50,9 @@ six parallel agents, each also moves the arena game onto its feature):
    mouse wheel as a button, per-direction presses on 2D composites.
 Known follow-ups: ProMesh has no Rhai functions; moving a model doesn't
 rewrite "model#clip" refs in `.animator.ron`; a `.gltf` with an external
-texture that has a `.meta` reports a settings-type error.
+texture that has a `.meta` reports a settings-type error; the NavMesh
+bake splits open ground into thin strips (watershed regions like Recast
+would give fewer, larger polygons).
 
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:

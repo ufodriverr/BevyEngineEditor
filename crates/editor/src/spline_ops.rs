@@ -353,6 +353,7 @@ pub fn m_spline_sample(world: &mut World, params: Option<Value>) -> Result<Value
 #[allow(clippy::type_complexity)]
 pub fn draw_splines(
     mut gizmos: Gizmos<EditorGizmos>,
+    mut overlay: Gizmos<crate::helpers::EditorOverlayGizmos>,
     state: Res<EditorState>,
     selection: Res<Selection>,
     ui: Option<Res<EditorUiState>>,
@@ -376,6 +377,10 @@ pub fn draw_splines(
             Color::srgba(0.55, 0.75, 0.95, 0.35)
         };
         gizmos.linestrip(cache.lut.points.iter().map(|p| a.transform_point3(*p)), color);
+        // Selected or edited: its parts behind terrain and walls show faint.
+        if selected || editing == Some(e) {
+            overlay.linestrip(cache.lut.points.iter().map(|p| a.transform_point3(*p)), color.with_alpha(0.3));
+        }
         if selected && editing != Some(e) {
             for k in &spline.knots {
                 gizmos.sphere(Isometry3d::from_translation(a.transform_point3(k.position)), 0.06, color);

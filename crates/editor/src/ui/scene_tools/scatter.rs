@@ -201,16 +201,10 @@ fn draw(painter: &egui::Painter, view: &SceneView, b: &ScatterBrush, mode: Strok
             StrokeMode::Erase => "Erase",
             StrokeMode::Randomize => "Re-randomize",
         };
-        painter.text(c + egui::vec2(12.0, 12.0), egui::Align2::LEFT_TOP, label, egui::FontId::proportional(12.0), color);
+        super::label(painter, c + egui::vec2(12.0, 12.0), egui::Align2::LEFT_TOP, label, 12.0, color);
     }
 }
 
 fn hint(painter: &egui::Painter, view: &SceneView, text: &str, color: egui::Color32) {
-    painter.text(
-        view.rect.center_bottom() - egui::vec2(0.0, 24.0),
-        egui::Align2::CENTER_BOTTOM,
-        text,
-        egui::FontId::proportional(13.0),
-        color,
-    );
+    super::label(painter, view.rect.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, text, 13.0, color);
 }

@@ -210,12 +210,13 @@ pub fn scene_input(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, 
         return true;
     }
     let painter = ui.painter_at(view.rect);
-    painter.text(
-        done_rect.right_center() + egui::vec2(8.0, 0.0),
+    super::label(
+        &painter,
+        done_rect.right_center() + egui::vec2(14.0, 0.0),
         egui::Align2::LEFT_CENTER,
         HELP,
-        egui::FontId::proportional(12.0),
-        egui::Color32::from_white_alpha(170),
+        12.0,
+        egui::Color32::from_white_alpha(210),
     );
     let pointer_ok = view.pointer_in && !pointer.is_some_and(|p| done_rect.expand(4.0).contains(p));
 
@@ -419,7 +420,7 @@ pub fn scene_input(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, 
     }
     if let Some(Hover::Curve(_, at)) = hover {
         painter.circle(at, 5.0, KNOT_SELECTED, egui::Stroke::new(1.0f32, egui::Color32::BLACK));
-        painter.text(at + egui::vec2(10.0, -10.0), egui::Align2::LEFT_BOTTOM, "Click: insert a knot", egui::FontId::proportional(12.0), KNOT_SELECTED);
+        super::label(&painter, at + egui::vec2(10.0, -10.0), egui::Align2::LEFT_BOTTOM, "Click: insert a knot", 12.0, KNOT_SELECTED);
     }
     if let (Some(h), Some(p)) = (hover, pointer) {
         let what = match h {
@@ -428,7 +429,7 @@ pub fn scene_input(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, 
             Hover::Curve(..) => "",
         };
         if !what.is_empty() {
-            painter.text(p + egui::vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, what, egui::FontId::proportional(12.0), KNOT_SELECTED);
+            super::label(&painter, p + egui::vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, what, 12.0, KNOT_SELECTED);
         }
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }

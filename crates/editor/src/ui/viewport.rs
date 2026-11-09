@@ -745,16 +745,18 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         );
     }
 
-    // Camera-control hint.
-    painter.text(
-        rect.right_bottom() - egui::vec2(8.0, 6.0),
-        egui::Align2::RIGHT_BOTTOM,
-        if state.scene_2d {
-            "2D · RMB / MMB / Alt+LMB pan · wheel zoom · F frame"
-        } else {
-            "RMB look + WASD fly · Alt+LMB orbit · MMB pan · wheel zoom · F frame"
-        },
-        egui::FontId::proportional(11.0),
-        egui::Color32::from_white_alpha(90),
-    );
+    // Camera-control hint (a Scene tool shows its own keys instead).
+    if s.scene_tool == super::scene_tools::SceneTool::None {
+        painter.text(
+            rect.right_bottom() - egui::vec2(8.0, 6.0),
+            egui::Align2::RIGHT_BOTTOM,
+            if state.scene_2d {
+                "2D · RMB / MMB / Alt+LMB pan · wheel zoom · F frame"
+            } else {
+                "RMB look + WASD fly · Alt+LMB orbit · MMB pan · wheel zoom · F frame"
+            },
+            egui::FontId::proportional(11.0),
+            egui::Color32::from_white_alpha(90),
+        );
+    }
 }
