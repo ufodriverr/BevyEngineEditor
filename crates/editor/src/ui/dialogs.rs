@@ -146,19 +146,22 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 }
                 ui.separator();
                 let dir = crate::project_ops::default_build_dir(world);
+                if let Err(e) = build_options_ui(ui, world) {
+                    status = format!("✖ {e}");
+                }
+                ui.separator();
                 ui.label(format!("Output folder: {}", dir.display()));
-                ui.label("Copies the player executable, project.ron and the whole assets folder (Unity copies only what the scenes use).");
                 ui.horizontal(|ui| {
                     if ui.button("Build").clicked() {
                         status = match crate::project_ops::build_game(world, &dir) {
-                            Ok(exe) => format!("✔ Built: {}", exe.display()),
+                            Ok(b) => format!("✔ Built: {} ({}; the list is in build_report.txt)", b.exe.display(), b.plan.summary()),
                             Err(e) => format!("✖ {e}"),
                         };
                     }
                     if ui.button("Build and Run").clicked() {
                         status = match crate::project_ops::build_game(world, &dir) {
-                            Ok(exe) => match std::process::Command::new(&exe).current_dir(&dir).spawn() {
-                                Ok(_) => format!("✔ Running {}", exe.display()),
+                            Ok(b) => match std::process::Command::new(&b.exe).current_dir(&dir).spawn() {
+                                Ok(_) => format!("✔ Running {} ({})", b.exe.display(), b.plan.summary()),
                                 Err(e) => format!("✖ built, but could not start: {e}"),
                             },
                             Err(e) => format!("✖ {e}"),
@@ -317,6 +320,40 @@ pub(super) const HELP_LINES: &[(&str, &str)] = &[
 /// Unity's Scenes In Build: index 0 is the startup scene (Player settings),
 /// then the project's `build_scenes`; reordering and adding go through
 /// `project_settings::apply` like any settings edit.
+/// Strip Unused Assets and the always-included folders (project.ron's `build`).
+fn build_options_ui(ui: &mut egui::Ui, world: &mut World) -> Result<(), String> {
+    let (_, saved) = crate::project_settings::current(world)?;
+    let mut c = saved.clone();
+    ui.checkbox(&mut c.build.strip_unused_assets, "Strip unused assets").on_hover_text(
+        "Ship only what the Scenes In Build use (followed through prefabs, materials, controllers, scripts ...) plus the always-included folders, like Unity. The build writes build_report.txt: every file, its size and what uses it.",
+    );
+    ui.add_enabled_ui(c.build.strip_unused_assets, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Always include folders:");
+            // Typed text is kept until the field is left, then saved.
+            let id = egui::Id::new("build_always_include");
+            let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.build.always_include.join(", "));
+            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0).hint_text("resources"));
+            if r.changed() {
+                ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            }
+            if r.lost_focus() {
+                c.build.always_include = text.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                ui.data_mut(|d| d.remove::<String>(id));
+            }
+        })
+        .response
+        .on_hover_text("Folders under assets/ that always ship whole (Unity's Resources): files scripts load by names they compute. Comma separated.");
+    });
+    if !c.build.strip_unused_assets {
+        ui.weak("The whole assets folder ships.");
+    }
+    if c != saved {
+        crate::project_settings::apply(world, c)?;
+    }
+    Ok(())
+}
+
 fn scenes_in_build_ui(ui: &mut egui::Ui, world: &mut World) -> Result<(), String> {
     let (_, saved) = crate::project_settings::current(world)?;
     let open = world.resource::<crate::state::EditorState>().scene_asset_path();

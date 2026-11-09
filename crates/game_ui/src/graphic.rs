@@ -11,7 +11,9 @@ use editor_runtime::EditorOnly;
 use crate::controls::{UiButton, UiSlider, UiToggle};
 use crate::dropdown::UiDropdown;
 use crate::input::UiInputField;
+use crate::mask::UiMask;
 use crate::rect::{RectTransform, UiAlignment};
+use crate::scrollbar::UiScrollbar;
 
 /// A sprite or a plain coloured rectangle filling the object's rectangle
 /// (Unity's Image). A [`UiButton`] on the same object tints it by state.
@@ -100,7 +102,8 @@ pub(crate) fn build(app: &mut App) {
         .add_observer(|e: On<Add, Pressed>, mut c: Commands| repaint(&mut c, e.entity))
         .add_observer(|e: On<Remove, Pressed>, mut c: Commands| repaint(&mut c, e.entity))
         .add_observer(|e: On<Add, InteractionDisabled>, mut c: Commands| repaint(&mut c, e.entity))
-        .add_observer(|e: On<Remove, InteractionDisabled>, mut c: Commands| repaint(&mut c, e.entity));
+        .add_observer(|e: On<Remove, InteractionDisabled>, mut c: Commands| repaint(&mut c, e.entity))
+        .add_observer(|e: On<Remove, UiMask>, mut c: Commands| repaint(&mut c, e.entity));
 }
 
 fn repaint(commands: &mut Commands, e: Entity) {
@@ -172,7 +175,8 @@ fn tinted(color: Color, tint: Color) -> Color {
     Color::srgba(a.red * b.red, a.green * b.green, a.blue * b.blue, a.alpha * b.alpha)
 }
 
-/// The image's colour and sprite, tinted by its button's state.
+/// The image's colour and sprite, tinted by its button's state (not drawn
+/// under a mask that hides its graphic).
 #[allow(clippy::type_complexity)]
 pub(crate) fn paint(
     mut commands: Commands,
@@ -181,18 +185,18 @@ pub(crate) fn paint(
         (
             Entity,
             &UiImage,
-            Option<&UiButton>,
+            (Option<&UiButton>, Option<&UiMask>),
             Has<Pressed>,
             Option<&Hovered>,
             Has<InteractionDisabled>,
             &mut BackgroundColor,
             Option<&mut ImageNode>,
         ),
-        Or<(Changed<UiImage>, Changed<UiButton>, With<Repaint>)>,
+        Or<(Changed<UiImage>, Changed<UiButton>, Changed<UiMask>, With<Repaint>)>,
     >,
     marked: Query<Entity, With<Repaint>>,
 ) {
-    for (e, image, button, pressed, hovered, disabled, mut background, node_image) in &mut q {
+    for (e, image, (button, mask), pressed, hovered, disabled, mut background, node_image) in &mut q {
         let tint = match button {
             None => Color::WHITE,
             Some(b) if disabled || !b.interactable => b.disabled_color,
@@ -200,7 +204,7 @@ pub(crate) fn paint(
             Some(b) if hovered.is_some_and(|h| h.0) => b.highlighted_color,
             Some(b) => b.normal_color,
         };
-        let color = tinted(image.color, tint);
+        let color = UiMask::graphic_color(mask, tinted(image.color, tint));
         let sprite = image.sprite.trim();
         if sprite.is_empty() {
             background.set_if_neq(BackgroundColor(color));
@@ -257,7 +261,7 @@ pub(crate) fn unpaint(mut removed: RemovedComponents<UiImage>, mut q: Query<&mut
 pub(crate) fn sync_pickable(
     mut commands: Commands,
     changed: Query<
-        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, Has<UiSlider>, Has<UiInputField>, Has<UiDropdown>),
+        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, (Has<UiSlider>, Has<UiScrollbar>), Has<UiInputField>, Has<UiDropdown>),
         (
             With<RectTransform>,
             Or<(
@@ -266,6 +270,7 @@ pub(crate) fn sync_pickable(
                 Added<UiButton>,
                 Added<UiToggle>,
                 Added<UiSlider>,
+                Added<UiScrollbar>,
                 Added<UiInputField>,
                 Added<UiDropdown>,
             )>,
@@ -275,10 +280,11 @@ pub(crate) fn sync_pickable(
     mut removed_button: RemovedComponents<UiButton>,
     mut removed_toggle: RemovedComponents<UiToggle>,
     mut removed_slider: RemovedComponents<UiSlider>,
+    mut removed_scrollbar: RemovedComponents<UiScrollbar>,
     mut removed_input: RemovedComponents<UiInputField>,
     mut removed_dropdown: RemovedComponents<UiDropdown>,
     all: Query<
-        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, Has<UiSlider>, Has<UiInputField>, Has<UiDropdown>),
+        (Entity, Option<&UiImage>, Has<UiButton>, Has<UiToggle>, (Has<UiSlider>, Has<UiScrollbar>), Has<UiInputField>, Has<UiDropdown>),
         With<RectTransform>,
     >,
 ) {
@@ -287,11 +293,12 @@ pub(crate) fn sync_pickable(
         .chain(removed_button.read())
         .chain(removed_toggle.read())
         .chain(removed_slider.read())
+        .chain(removed_scrollbar.read())
         .chain(removed_input.read())
         .chain(removed_dropdown.read())
         .collect();
-    for (e, image, button, toggle, slider, input, dropdown) in changed.iter().chain(all.iter_many(removed)) {
-        let blocks = button || toggle || slider || input || dropdown || image.is_some_and(|i| i.raycast_target);
+    for (e, image, button, toggle, (slider, scrollbar), input, dropdown) in changed.iter().chain(all.iter_many(removed)) {
+        let blocks = button || toggle || slider || scrollbar || input || dropdown || image.is_some_and(|i| i.raycast_target);
         commands.entity(e).try_insert(if blocks { Pickable::default() } else { Pickable::IGNORE });
     }
 }

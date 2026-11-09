@@ -28,7 +28,19 @@ use crate::state::{EditorState, set_status};
 const MAX_UNDO: usize = 100;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<GraphDocs>().add_systems(Update, (follow_shader_events, push_pending_drafts));
+    app.init_resource::<GraphDocs>()
+        .add_message::<ShaderGraphChanged>()
+        .add_systems(Update, (follow_shader_events, push_pending_drafts))
+        // The window's node previews (camera activity: with the editor's other preview cameras).
+        .add_systems(crate::game_screen::EditorUpdate, crate::ui::shader_graph_window::update_node_previews);
+}
+
+/// An open graph changed (an edit, undo / redo, revert, or its file changed
+/// on disk): what shows it again (node previews) follows this message.
+#[derive(Message, Clone, Debug)]
+pub struct ShaderGraphChanged {
+    /// The graph, relative to assets/.
+    pub rel: String,
 }
 
 /// One open Shader Graph file.
@@ -51,6 +63,8 @@ pub struct GraphDoc {
     pending: bool,
     /// Keeps the shader asset loaded while the graph is open.
     _handle: Handle<Shader>,
+    /// And its Alpha Clipping shader (`#prepass`), so unsaved edits reach it too.
+    _prepass_handle: Handle<Shader>,
 }
 
 impl GraphDoc {
@@ -96,7 +110,7 @@ pub fn normalize(rel: &str) -> String {
 }
 
 /// A path given to the API: relative to assets/, ".shadergraph.ron" added when missing.
-fn graph_path(rel: &str) -> Result<String, String> {
+pub fn graph_path(rel: &str) -> Result<String, String> {
     let rel = normalize(rel);
     let rel = rel.strip_prefix("assets/").unwrap_or(&rel).to_string();
     if rel.is_empty() {
@@ -121,6 +135,7 @@ pub fn ensure_open(world: &mut World, rel: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("can't read assets/{rel}: {e}"))?;
     let graph = ShaderGraph::from_ron(&text).map_err(|e| format!("assets/{rel} is not a valid Shader Graph: {e}"))?;
     let handle = world.resource::<AssetServer>().load::<Shader>(rel.clone());
+    let prepass_handle = world.resource::<AssetServer>().load::<Shader>(editor_shaders::docs::graph_prepass_path(&rel));
     let mut doc = GraphDoc {
         saved: graph.clone(),
         graph,
@@ -131,6 +146,7 @@ pub fn ensure_open(world: &mut World, rel: &str) -> Result<(), String> {
         check: None,
         pending: false,
         _handle: handle,
+        _prepass_handle: prepass_handle,
     };
     doc.recompile(&rel);
     world.get_resource_or_insert_with(GraphDocs::default).docs.insert(rel, doc);
@@ -180,6 +196,7 @@ pub fn edit_with<T>(
     doc.redo.clear();
     doc.recompile(&rel);
     doc.pending = true;
+    world.write_message(ShaderGraphChanged { rel });
     Ok(out)
 }
 
@@ -217,6 +234,7 @@ fn step(world: &mut World, rel: &str, back: bool) -> Result<String, String> {
     doc.group = None;
     doc.recompile(&rel);
     doc.pending = true;
+    world.write_message(ShaderGraphChanged { rel });
     Ok(label)
 }
 
@@ -224,17 +242,21 @@ fn step(world: &mut World, rel: &str, back: bool) -> Result<String, String> {
 /// the preview using the file show it; Bevy recompiles their pipelines).
 pub fn push_draft(world: &mut World, rel: &str) {
     let rel = normalize(rel);
-    let wgsl = {
+    let drafts = {
         let Some(mut docs) = world.get_resource_mut::<GraphDocs>() else { return };
         let Some(doc) = docs.docs.get_mut(&rel) else { return };
         doc.pending = false;
-        doc.compiled.as_ref().ok().map(|g| g.wgsl.clone())
+        doc.compiled.as_ref().ok().map(|g| (g.wgsl.clone(), g.prepass_wgsl.clone()))
     };
-    let Some(wgsl) = wgsl else { return };
-    let Some(handle) = world.resource::<AssetServer>().get_handle::<Shader>(rel.clone()) else { return };
-    let mut shaders = world.resource_mut::<Assets<Shader>>();
-    if shaders.get(&handle).is_none_or(|s| !source_is(s, &wgsl)) {
-        let _ = shaders.insert(handle.id(), Shader::from_wgsl(wgsl, rel.clone()));
+    let Some((wgsl, prepass)) = drafts else { return };
+    // The graph's shader, and its Alpha Clipping shader (`<rel>#prepass`).
+    let prepass_path = editor_shaders::docs::graph_prepass_path(&rel);
+    for (path, source) in [(rel.clone(), wgsl), (prepass_path, prepass)] {
+        let Some(handle) = world.resource::<AssetServer>().get_handle::<Shader>(path.clone()) else { continue };
+        let mut shaders = world.resource_mut::<Assets<Shader>>();
+        if shaders.get(&handle).is_none_or(|s| !source_is(s, &source)) {
+            let _ = shaders.insert(handle.id(), Shader::from_wgsl(source, path));
+        }
     }
     // The preview object takes the property defaults again.
     crate::asset_preview::refresh(world);
@@ -266,20 +288,33 @@ fn follow_shader_events(
     mut shaders: ResMut<Assets<Shader>>,
     docs: Option<ResMut<GraphDocs>>,
     state: Res<EditorState>,
+    mut changed: MessageWriter<ShaderGraphChanged>,
 ) {
     let Some(mut docs) = docs else { return };
     for ev in events.read() {
         let (AssetEvent::LoadedWithDependencies { id } | AssetEvent::Modified { id }) = ev else { continue };
         let Some(path) = server.get_path(*id) else { continue };
         let rel = path.path().to_string_lossy().replace('\\', "/");
+        // The graph's own shader, or its Alpha Clipping shader (`#prepass`).
+        let prepass = match path.label() {
+            None => false,
+            Some(graph::PREPASS_LABEL) => true,
+            Some(_) => continue,
+        };
         let Some(doc) = docs.docs.get_mut(&rel) else { continue };
         if doc.dirty() {
-            if let Ok(g) = &doc.compiled
-                && shaders.get(*id).is_some_and(|s| !source_is(s, &g.wgsl))
-            {
-                let _ = shaders.insert(*id, Shader::from_wgsl(g.wgsl.clone(), rel.clone()));
+            if let Ok(g) = &doc.compiled {
+                let (draft, name) = if prepass {
+                    (&g.prepass_wgsl, editor_shaders::docs::graph_prepass_path(&rel))
+                } else {
+                    (&g.wgsl, rel.clone())
+                };
+                if shaders.get(*id).is_some_and(|s| !source_is(s, draft)) {
+                    let _ = shaders.insert(*id, Shader::from_wgsl(draft.clone(), name));
+                }
             }
-        } else if let Some(dir) = state.mode.assets_dir()
+        } else if !prepass
+            && let Some(dir) = state.mode.assets_dir()
             && let Ok(text) = std::fs::read_to_string(dir.join(&rel))
             && let Ok(g) = ShaderGraph::from_ron(&text)
             && g != doc.saved
@@ -287,6 +322,7 @@ fn follow_shader_events(
             doc.graph = g.clone();
             doc.saved = g;
             doc.recompile(&rel);
+            changed.write(ShaderGraphChanged { rel: rel.clone() });
         }
     }
 }
@@ -346,23 +382,27 @@ fn follow_properties(world: &mut World, rel: &str, old: &ShaderGraph, new: &Shad
         let mut next = sm.clone();
         for (p, slot) in new.properties.iter().zip(&new_slots) {
             let before = old.properties.iter().zip(&old_slots).find(|(q, _)| q.reference == p.reference);
+            if let graph::Slot::Texture(index) = slot.slot {
+                // The object's own texture stays (moved to the new slot); one
+                // still at the old default takes the new default.
+                let own = before.and_then(|(q, s)| match s.slot {
+                    graph::Slot::Texture(old_index) if q.kind == PropertyType::Texture2D => {
+                        Some(graph::read_texture(&sm, old_index)).filter(|t| *t != q.texture)
+                    }
+                    _ => None,
+                });
+                graph::write_texture(&mut next, index, own.as_deref().unwrap_or(&p.texture));
+                continue;
+            }
             let value = match before {
                 // Same type: keep the object's value unless it still had the old default.
                 Some((q, s)) if std::mem::discriminant(&q.kind) == std::mem::discriminant(&p.kind) => {
                     let v = graph::read_slot(&sm, q, &s.slot);
-                    let at_default = q.kind == PropertyType::Texture2D && sm.texture == q.texture
-                        || q.kind != PropertyType::Texture2D && v.iter().zip(&q.default).take(p.kind.dims().max(1) as usize).all(|(a, b)| (a - b).abs() < 1e-4);
+                    let at_default = v.iter().zip(&q.default).take(p.kind.dims().max(1) as usize).all(|(a, b)| (a - b).abs() < 1e-4);
                     if at_default { p.default } else { v }
                 }
                 _ => p.default,
             };
-            if p.kind == PropertyType::Texture2D {
-                let keep = before.is_some_and(|(q, _)| q.kind == PropertyType::Texture2D && sm.texture != q.texture);
-                if !keep {
-                    next.texture = p.texture.clone();
-                }
-                continue;
-            }
             graph::write_slot(&mut next, p, &slot.slot, value);
         }
         if next != sm
@@ -598,6 +638,7 @@ pub fn info_json(world: &World, rel: &str, with_wgsl: bool) -> Value {
     });
     if with_wgsl {
         out["wgsl"] = json!(generated.map(|x| x.wgsl.clone()));
+        out["prepass_wgsl"] = json!(generated.map(|x| x.prepass_wgsl.clone()));
     }
     if let Some(drawn) = crate::ui::shader_graph_window::drawn_json(world, &rel) {
         out["window"] = drawn;
@@ -749,6 +790,12 @@ fn parse_op(graph: &ShaderGraph, op: &Value, created: &[Vec<String>]) -> Result<
             let offset = op.get("offset").and_then(json_f32s).filter(|a| a.len() == 2).map_or([30.0, 30.0], |a| [a[0], a[1]]);
             GraphOp::DuplicateNodes { ids, offset }
         }
+        "paste" => {
+            let text = req(op, &["text", "clipboard"])?;
+            let clipboard = graph::GraphClipboard::from_text(text)?;
+            let at = op.get("at").or_else(|| op.get("position")).and_then(json_f32s).filter(|a| a.len() == 2).map_or_else(|| free_spot(graph), |a| [a[0], a[1]]);
+            GraphOp::Paste { clipboard, at }
+        }
         "add_property" => {
             let kind = json_property_type(op)?.ok_or("missing 'type' (Float, Range, Color, Vector2, Vector3, Vector4, Texture2D, Boolean)")?;
             let default = op.get("default").map(|v| json_value(v, kind == PropertyType::Color)).transpose()?;
@@ -806,7 +853,7 @@ fn parse_op(graph: &ShaderGraph, op: &Value, created: &[Vec<String>]) -> Result<
         }
         other => {
             return Err(format!(
-                "unknown op '{other}' (add_node, remove_node, connect, disconnect, set_value, set_option, move_node, duplicate, add_property, set_property, remove_property, set_settings)"
+                "unknown op '{other}' (add_node, remove_node, connect, disconnect, set_value, set_option, move_node, duplicate, copy, paste, add_property, set_property, remove_property, set_settings)"
             ));
         }
     })
@@ -866,14 +913,28 @@ pub fn m_shadergraph_edit(world: &mut World, params: Option<Value>) -> Result<Va
     ensure_open(world, &rel)?;
     let list = crate::remote::p(&params, "ops").and_then(|v| v.as_array()).cloned().ok_or("missing 'ops' (a list of {op: ...})")?;
     let label = list.first().and_then(|o| o.get("op")).and_then(|v| v.as_str()).unwrap_or("edit").to_string();
+    let mut copied: Option<String> = None;
     let created = edit_with(world, &rel, &format!("API {label}"), None, |g| {
         let mut created: Vec<Vec<String>> = Vec::new();
         for (k, op) in list.iter().enumerate() {
+            // Copy changes nothing: its result is the clipboard text.
+            if s(op, &["op"]) == Some("copy") {
+                let text = copy_text(g, op, &created).map_err(|e| format!("op {k} (copy): {e}"))?;
+                copied = Some(text.clone());
+                created.push(vec![text]);
+                continue;
+            }
             let parsed = parse_op(g, op, &created).map_err(|e| format!("op {k}: {e}"))?;
             created.push(ops::apply(g, &parsed).map_err(|e| format!("op {k} ({}): {e}", parsed.label()))?);
         }
         Ok(created)
     })?;
+    if let Some(text) = &copied
+        && crate::remote::p_bool(&params, "to_clipboard").unwrap_or(false)
+        && let Some(mut clipboard) = world.get_resource_mut::<bevy_egui::EguiClipboard>()
+    {
+        clipboard.set_text(text);
+    }
     push_draft(world, &rel);
     let saved = crate::remote::p_bool(&params, "save").unwrap_or(true);
     if saved {
@@ -881,8 +942,120 @@ pub fn m_shadergraph_edit(world: &mut World, params: Option<Value>) -> Result<Va
     }
     let mut info = info_json(world, &rel, crate::remote::p_bool(&params, "wgsl").unwrap_or(false));
     info["created"] = json!(created.iter().map(|c| c.first().cloned()).collect::<Vec<_>>());
+    // A paste creates several nodes: all of them per op.
+    info["created_all"] = json!(created);
     info["saved"] = json!(saved);
+    if let Some(text) = copied {
+        info["clipboard"] = json!(text);
+    }
     Ok(info)
+}
+
+/// `{op: copy, ids}`: the clipboard text of those nodes (ids may be "$k").
+fn copy_text(graph: &ShaderGraph, op: &Value, created: &[Vec<String>]) -> Result<String, String> {
+    let ids: Vec<String> = match op.get("ids").and_then(|v| v.as_array()) {
+        Some(a) => a
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|raw| node_ref(&json!({ "id": raw }), &["id"], created))
+            .collect::<Result<_, _>>()?,
+        None => vec![node_ref(op, &["id", "node"], created)?],
+    };
+    let clip = graph::GraphClipboard::copy(graph, &ids).ok_or("no nodes to copy (the Output node is never copied)")?;
+    Ok(clip.to_text())
+}
+
+/// The graph an object's ShaderMaterial uses, with its property slots.
+fn object_graph(world: &World, e: Entity) -> Result<(String, ShaderGraph, Vec<graph::PropertySlot>), String> {
+    let sm = world.get::<ShaderMaterial>(e).ok_or("the object has no ShaderMaterial")?;
+    let rel = normalize(&sm.shader);
+    if !graph::is_graph_file(&rel) {
+        return Err(format!("its ShaderMaterial uses '{rel}', not a Shader Graph (set params / extra_params / color by field instead)"));
+    }
+    let g = graph_now(world, &rel).ok_or_else(|| format!("can't read the Shader Graph assets/{rel}"))?;
+    let slots = codegen::allocate_slots(&g.properties).map_err(|e| e.message)?;
+    Ok((rel, g, slots))
+}
+
+/// An object's Shader Graph property values by name: {reference: {name,
+/// type, slot, value}} (a texture's value is its path; colors sRGB).
+pub fn object_properties_json(world: &World, e: Entity) -> Result<Value, String> {
+    let (rel, g, slots) = object_graph(world, e)?;
+    let sm = world.get::<ShaderMaterial>(e).ok_or("the object has no ShaderMaterial")?;
+    let mut out = serde_json::Map::new();
+    for (p, s) in g.properties.iter().zip(&slots) {
+        let value = match s.slot {
+            graph::Slot::Texture(index) => json!(graph::read_texture(sm, index)),
+            slot => {
+                let v = graph::read_slot(sm, p, &slot);
+                match p.kind.dims() {
+                    1 => json!(v[0]),
+                    n => json!(v[..n as usize]),
+                }
+            }
+        };
+        let mut row = json!({ "name": p.name, "slot": s.slot.field(), "value": value });
+        if let (Some(o), Some(kind)) = (row.as_object_mut(), property_kind_json(&p.kind).as_object()) {
+            o.extend(kind.clone());
+        }
+        out.insert(p.reference.clone(), row);
+    }
+    Ok(json!({ "shader": rel, "properties": out }))
+}
+
+/// Set Shader Graph property values on an object's ShaderMaterial by
+/// reference or name: {"_Tint": "#ff8000", "Speed": 2, "Detail": "textures/d.png"}.
+/// All or none: an unknown name or a bad value changes nothing.
+pub fn set_object_properties(world: &mut World, e: Entity, values: &serde_json::Map<String, Value>) -> Result<Vec<String>, String> {
+    let (rel, g, slots) = object_graph(world, e)?;
+    let mut sm = world.get::<ShaderMaterial>(e).cloned().ok_or("the object has no ShaderMaterial")?;
+    let mut set = Vec::new();
+    for (key, v) in values {
+        let k = g
+            .properties
+            .iter()
+            .position(|p| p.reference == *key)
+            .or_else(|| g.properties.iter().position(|p| p.name.eq_ignore_ascii_case(key)))
+            .ok_or_else(|| {
+                let names: Vec<String> = g.properties.iter().map(|p| format!("{} ({})", p.reference, p.name)).collect();
+                format!("{rel} has no property '{key}' (properties: {})", if names.is_empty() { "none".into() } else { names.join(", ") })
+            })?;
+        let (p, slot) = (&g.properties[k], slots[k].slot);
+        match slot {
+            graph::Slot::Texture(index) => {
+                let path = match v {
+                    Value::Null => String::new(),
+                    Value::String(s) => s.clone(),
+                    other => return Err(format!("'{key}' is a Texture2D: give its path (relative to assets/), got {other}")),
+                };
+                graph::write_texture(&mut sm, index, &path);
+            }
+            slot => {
+                let value = json_value(v, p.kind == PropertyType::Color).map_err(|e| format!("'{key}': {e}"))?;
+                graph::write_slot(&mut sm, p, &slot, value);
+            }
+        }
+        set.push(p.reference.clone());
+    }
+    if let Some(mut target) = world.get_mut::<ShaderMaterial>(e)
+        && *target != sm
+    {
+        *target = sm;
+    }
+    Ok(set)
+}
+
+pub fn m_shadergraph_properties(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let e = crate::remote::entity_param(world, &params)?;
+    let mut set = Vec::new();
+    if let Some(values) = crate::remote::p(&params, "values") {
+        let map = values.as_object().ok_or("'values' is an object: {reference or name: value}")?;
+        set = set_object_properties(world, e, map)?;
+    }
+    let mut out = object_properties_json(world, e)?;
+    out["entity"] = crate::remote::entity_ref_json(world, e);
+    out["set"] = json!(set);
+    Ok(out)
 }
 
 pub fn m_shadergraph_nodes(_world: &mut World, params: Option<Value>) -> Result<Value, String> {
@@ -976,5 +1149,78 @@ mod tests {
         ops::apply(&mut newer, &GraphOp::SetProperty { reference: "_Speed".into(), name: None, new_reference: None, kind: None, default: Some([5.0; 4]), texture: None }).unwrap();
         follow_properties(&mut world, "shaders/x.shadergraph.ron", &new, &newer);
         assert_eq!(world.get::<ShaderMaterial>(e).unwrap().params.x, 5.0);
+    }
+
+    /// An open graph (no file needed).
+    fn open(world: &mut World, rel: &str, g: ShaderGraph) {
+        let mut doc = GraphDoc {
+            saved: g.clone(),
+            graph: g,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            group: None,
+            compiled: Err(GraphError::new("not generated yet")),
+            check: None,
+            pending: false,
+            _handle: Handle::default(),
+            _prepass_handle: Handle::default(),
+        };
+        doc.recompile(rel);
+        world.get_resource_or_insert_with(GraphDocs::default).docs.insert(rel.to_string(), doc);
+    }
+
+    /// Properties by name on an object: numbers past params / extra_params
+    /// (the property block), colors, and a second texture; textures follow
+    /// their slot when a save moves them.
+    #[test]
+    fn object_properties_by_name() {
+        let rel = "shaders/x.shadergraph.ron";
+        let mut g = g();
+        for k in 0..9 {
+            ops::apply(&mut g, &GraphOp::AddProperty { name: format!("F{k}"), reference: None, kind: PropertyType::Float, default: Some([k as f32; 4]), texture: None }).unwrap();
+        }
+        for name in ["Main", "Detail"] {
+            ops::apply(&mut g, &GraphOp::AddProperty { name: name.into(), reference: None, kind: PropertyType::Texture2D, default: None, texture: Some(format!("{name}.png")) }).unwrap();
+        }
+        let mut world = World::new();
+        open(&mut world, rel, g.clone());
+        let mut sm = ShaderMaterial::with_shader(rel);
+        graph::apply_defaults(&g, &mut sm);
+        let e = world.spawn(sm).id();
+        let values = json!({"F8": 42, "_BaseColor": "#ff0000", "detail": "textures/d.png", "Main": null});
+        let mut set = set_object_properties(&mut world, e, values.as_object().unwrap()).unwrap();
+        set.sort();
+        assert_eq!(set, ["_BaseColor", "_Detail", "_F8", "_Main"]);
+        let sm = world.get::<ShaderMaterial>(e).unwrap();
+        assert_eq!(sm.property_block[0].x, 42.0, "F8 is the ninth number: the property block");
+        assert_eq!((sm.texture.as_str(), sm.texture_2.as_str()), ("", "textures/d.png"));
+        assert!((sm.color.to_srgba().red - 1.0).abs() < 1e-5);
+        let shown = object_properties_json(&world, e).unwrap();
+        assert_eq!(shown["properties"]["_F8"]["value"], json!(42.0));
+        assert_eq!(shown["properties"]["_F8"]["slot"], json!("property_block[0].x"));
+        assert_eq!(shown["properties"]["_Detail"]["value"], json!("textures/d.png"));
+        // All or none.
+        assert!(set_object_properties(&mut world, e, json!({"F0": 1, "Nope": 2}).as_object().unwrap()).unwrap_err().contains("no property 'Nope'"));
+        assert_eq!(world.get::<ShaderMaterial>(e).unwrap().params.x, 0.0);
+        assert!(set_object_properties(&mut world, e, json!({"Main": 3}).as_object().unwrap()).is_err());
+        // A save that moves Detail to the first texture slot keeps the object's texture.
+        let mut moved = g.clone();
+        ops::apply(&mut moved, &GraphOp::MoveProperty { reference: "_Detail".into(), index: 0 }).unwrap();
+        follow_properties(&mut world, rel, &g, &moved);
+        let sm = world.get::<ShaderMaterial>(e).unwrap();
+        assert_eq!((sm.texture.as_str(), sm.texture_2.as_str()), ("textures/d.png", ""));
+    }
+
+    #[test]
+    fn copy_and_paste_ops_parse() {
+        let mut graph = g();
+        let t = ops::apply(&mut graph, &GraphOp::add("Time", [10.0, 20.0])).unwrap().remove(0);
+        let text = copy_text(&graph, &json!({"op": "copy", "ids": [t, "n1"]}), &[]).unwrap();
+        assert!(text.starts_with("// Shader Graph nodes") && text.contains("Time"), "{text}");
+        let op = parse_op(&graph, &json!({"op": "paste", "text": text, "at": [100, 200]}), &[]).unwrap();
+        let created = ops::apply(&mut graph, &op).unwrap();
+        assert_eq!(created.len(), 2);
+        assert!(copy_text(&graph, &json!({"op": "copy", "ids": ["output"]}), &[]).is_err());
+        assert!(parse_op(&graph, &json!({"op": "paste", "text": "nope"}), &[]).is_err());
     }
 }

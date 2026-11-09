@@ -117,6 +117,10 @@ pub fn m_body_info(world: &mut World, params: Option<Value>) -> Result<Value, St
     body_info_json(world, q, e)
 }
 
+/// How long `editor.physics_apply`'s force / acceleration acts without a
+/// `duration` (the Inspector's Apply row starts at the same).
+const DEFAULT_PUSH_SECONDS: f32 = 1.0;
+
 /// The pushes an `editor.physics_apply` call asks for.
 fn pushes_param(params: &Option<Value>) -> Result<Vec<BodyPush>, String> {
     let mode = match p_str(params, "mode") {
@@ -125,12 +129,19 @@ fn pushes_param(params: &Option<Value>) -> Result<Vec<BodyPush>, String> {
     };
     let relative = p_bool(params, "relative").unwrap_or(false);
     let at_point = p(params, "at_point").map(json_vec3).transpose()?;
+    // Force / acceleration act this long (the Inspector's Duration; 0: one step).
+    let seconds = p_f32(params, "duration").unwrap_or(DEFAULT_PUSH_SECONDS).max(0.0);
     let mut out = Vec::new();
     if let Some(f) = p(params, "force") {
-        out.push(BodyPush::Force { vector: json_vec3(f)?, mode, relative, at_point });
+        let vector = json_vec3(f)?;
+        out.push(match at_point {
+            // A force at a point acts for one step (no constant force at a point).
+            Some(_) => BodyPush::Force { vector, mode, relative, at_point },
+            None => BodyPush::Held { vector, torque: false, mode, relative, seconds },
+        });
     }
     if let Some(t) = p(params, "torque") {
-        out.push(BodyPush::Torque { vector: json_vec3(t)?, mode, relative });
+        out.push(BodyPush::Held { vector: json_vec3(t)?, torque: true, mode, relative, seconds });
     }
     if let Some(x) = p(params, "explosion") {
         let x = Some(x.clone());
@@ -160,7 +171,7 @@ pub fn m_physics_apply(world: &mut World, params: Option<Value>) -> Result<Value
     Ok(json!({
         "applied": pushes.len(),
         "mode": p_str(&params, "mode").unwrap_or_else(|| "force".into()),
-        "note": "force and acceleration act over the next physics step; impulse and velocity_change at once",
+        "note": "force and acceleration act for 'duration' seconds (default 1; 0: the next physics step; at_point: one step); impulse and velocity_change at once",
         "body": body_info_json(world, q, e)?,
     }))
 }

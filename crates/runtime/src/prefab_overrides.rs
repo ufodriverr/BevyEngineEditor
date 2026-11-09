@@ -46,6 +46,26 @@
 //! Animator or ModelAnimation preview), the Transform of the parts it drives
 //! is the animation's, not an edit: it is neither recorded as an override nor
 //! taken into the baseline ([`is_driven`]).
+//!
+//! **Per property** (Unity's): a changed field of a component is stored as
+//! that field alone ([`PrefabOverride::field`], a reflect path like
+//! ".translation", see [`properties`]), so the prefab's later changes to the
+//! component's other fields still arrive and one field can be reverted
+//! ([`revert_property`]) or applied ([`rebase_property`]) by itself. Added
+//! and removed components, and components that are one value (Name), are
+//! stored whole (an empty `field`). Scenes saved before this load as whole
+//! components and are split on the next [`refresh`].
+//!
+//! **Objects added by a file to an instance nested in it** (a prefab
+//! variant's added objects: the variant file holds them with a
+//! [`PrefabAttach`] to its root, an instance of the base) are parts of the
+//! outer instance like its other objects, named "<nested>/<path>/+<name>"
+//! ([`objects`]); they go under their object once the nested instance has
+//! spawned. Objects put in a scene under a nested instance's objects are
+//! added objects of the outermost instance (the nested one is not saved in
+//! the scene), with the path through it ("Lamp Variant/Lamp/Bulb").
+
+pub mod properties;
 
 use std::collections::HashMap;
 
@@ -69,8 +89,21 @@ pub struct PrefabOverride {
     pub object: String,
     /// The component's type path.
     pub component: String,
-    /// The component as RON; empty = the component was removed.
+    /// One property of the component, as a reflect path (".translation",
+    /// ".settings.radius"); `value` is then that property's value. Empty =
+    /// the whole component (added, removed, or one value like Name).
+    /// (Scenes saved before this field existed load with it empty.)
+    pub field: String,
+    /// The component (or the property) as RON; empty with no `field` = the
+    /// component was removed.
     pub value: String,
+}
+
+impl PrefabOverride {
+    /// The same object, component and property.
+    pub fn same_key(&self, other: &PrefabOverride) -> bool {
+        self.object == other.object && self.component == other.component && self.field == other.field
+    }
 }
 
 /// The overrides of a prefab instance (saved with the scene). Maintained by
@@ -212,8 +245,8 @@ pub const RESTORED_PREFIX: &str = "!";
 pub fn overrides_delta(base: &PrefabOverrides, now: &PrefabOverrides) -> PrefabOverrides {
     let mut entries: Vec<PrefabOverride> = now.entries.iter().filter(|o| !base.entries.contains(o)).cloned().collect();
     for b in &base.entries {
-        if !now.entries.iter().any(|o| o.object == b.object && o.component == b.component) {
-            entries.push(PrefabOverride { object: b.object.clone(), component: b.component.clone(), value: NOT_OVERRIDDEN.to_string() });
+        if !now.entries.iter().any(|o| o.same_key(b)) {
+            entries.push(PrefabOverride { value: NOT_OVERRIDDEN.to_string(), ..b.clone() });
         }
     }
     let mut removed: Vec<String> = now.removed.iter().filter(|r| !base.removed.contains(r)).cloned().collect();
@@ -227,7 +260,7 @@ pub fn overrides_delta(base: &PrefabOverrides, now: &PrefabOverrides) -> PrefabO
 pub fn overrides_merge(base: &PrefabOverrides, delta: &PrefabOverrides) -> PrefabOverrides {
     let mut entries = base.entries.clone();
     for d in &delta.entries {
-        entries.retain(|e| !(e.object == d.object && e.component == d.component));
+        entries.retain(|e| !e.same_key(d));
         if d.value != NOT_OVERRIDDEN {
             entries.push(d.clone());
         }
@@ -326,6 +359,25 @@ pub struct PrefabBaseline {
     /// The change tick right after [`mark_added`] last ran: a `PrefabAttach`
     /// written later came from outside (a loaded scene, undo / redo).
     attach_at: Option<bevy::ecs::change_detection::Tick>,
+    /// Per (object, component): the changed properties last found for a
+    /// (baseline, current) pair of values, so [`refresh`] reads the two
+    /// values again only when one of them changed.
+    props: HashMap<(Entity, String), PropsFound>,
+}
+
+/// What [`refresh`] found for one overridden component of one object.
+struct PropsFound {
+    base: String,
+    now: String,
+    /// (property path, its value as RON); None = stored whole.
+    props: Option<Vec<(String, String)>>,
+}
+
+/// The changed properties of `component` between `base` and `now` (both
+/// RON), each with its value now; None when it is stored whole.
+fn find_props(world: &World, registry: &TypeRegistry, component: &str, base: &str, now: &str) -> Option<Vec<(String, String)>> {
+    let paths = properties::changed(world, registry, component, base, now)?;
+    paths.into_iter().map(|p| properties::property(world, registry, component, now, &p).map(|v| (p, v))).collect()
 }
 
 /// Instances that spawned this frame (set by the observer, handled in `Last`).
@@ -381,7 +433,12 @@ fn component_types(world: &World) -> Vec<(std::any::TypeId, bevy::ecs::component
 
 /// The objects of an instance with their paths (depth first, not into nested
 /// instances). A model's paths start below its scene root ([`content_root`]).
+/// The objects the file attached to a nested instance (a variant's added
+/// objects, see [`PrefabAttach`]) are this instance's, named
+/// "<nested>/<their parent's path in it>/+<name>".
 fn objects(world: &World, root: Entity) -> Vec<(String, Entity)> {
+    // (Read only when the instance holds a nested one.)
+    let mut attached: Option<AttachedObjects> = None;
     let mut out = Vec::new();
     let mut stack: Vec<(String, Entity)> = Vec::new();
     let push_children = |stack: &mut Vec<(String, Entity)>, prefix: &str, e: Entity| {
@@ -409,10 +466,46 @@ fn objects(world: &World, root: Entity) -> Vec<(String, Entity)> {
     while let Some((path, e)) = stack.pop() {
         if !is_instance_root(world, e) {
             push_children(&mut stack, &path, e);
+        } else {
+            let by_instance = attached.get_or_insert_with(|| attached_objects(world));
+            if let Some(list) = by_instance.get(&e) {
+                let mut seen: HashMap<String, usize> = HashMap::new();
+                let mut named: Vec<(String, Entity)> = Vec::new();
+                for (under, name, c) in list {
+                    let k = seen.entry(format!("{under}/{name}")).or_insert(0);
+                    let leaf = if *k == 0 { format!("+{name}") } else { format!("+{name}#{k}") };
+                    *k += 1;
+                    let at = if under.is_empty() { format!("{path}/{leaf}") } else { format!("{path}/{under}/{leaf}") };
+                    named.push((at, *c));
+                }
+                stack.extend(named.into_iter().rev());
+            }
         }
         out.push((path, e));
     }
     out
+}
+
+/// Objects attached to instances, by instance: (their parent's path there,
+/// their name, the object).
+type AttachedObjects = HashMap<Entity, Vec<(String, String, Entity)>>;
+
+/// Every object attached to an instance ([`PrefabAttach`]), by instance,
+/// in a stable order.
+fn attached_objects(world: &World) -> AttachedObjects {
+    let mut map: AttachedObjects = HashMap::new();
+    let Some(mut q) = world.try_query::<(Entity, &PrefabAttach, Option<&Name>)>() else { return map };
+    for (e, a, name) in q.iter(world) {
+        if world.get::<EditorOnly>(e).is_some() {
+            continue;
+        }
+        let name = name.map(|n| n.as_str().replace('/', "_")).unwrap_or_default();
+        map.entry(a.instance).or_default().push((a.path.clone(), name, e));
+    }
+    for list in map.values_mut() {
+        list.sort_by(|a, b| (&a.0, &a.1, a.2.index()).cmp(&(&b.0, &b.1, b.2.index())));
+    }
+    map
 }
 
 fn to_ron(world: &World, registry: &TypeRegistry, e: Entity, t: std::any::TypeId) -> Option<(String, String)> {
@@ -488,12 +581,30 @@ pub fn apply(world: &mut World, root: Entity) {
             continue;
         }
         let mut desired: HashMap<String, String> = base.clone();
-        for o in overrides.iter().filter(|o| o.object == path) {
+        // Whole components first, then single properties on top of them.
+        for o in overrides.iter().filter(|o| o.object == path && o.field.is_empty()) {
             // A nested instance's overrides: the file's merged with this override (a delta).
             let merged = (o.component == overrides_path() && !o.value.is_empty())
                 .then(|| base.get(&o.component).and_then(|b| nested_merged(&registry.read(), b, &o.value)))
                 .flatten();
             desired.insert(o.component.clone(), merged.unwrap_or_else(|| o.value.clone()));
+        }
+        let mut by_component: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+        for o in overrides.iter().filter(|o| o.object == path && !o.field.is_empty()) {
+            match by_component.iter_mut().find(|(c, _)| *c == o.component) {
+                Some((_, props)) => props.push((o.field.as_str(), o.value.as_str())),
+                None => by_component.push((o.component.as_str(), vec![(o.field.as_str(), o.value.as_str())])),
+            }
+        }
+        for (component, props) in by_component {
+            // (A component the object no longer has: nothing to set the properties on.)
+            let Some(start) = desired.get(component).filter(|v| !v.is_empty()) else { continue };
+            match properties::patch(world, &registry.read(), component, start, &props) {
+                Some(v) => {
+                    desired.insert(component.to_string(), v);
+                }
+                None => warn!("prefab override {path} {component}: its properties can't be applied"),
+            }
         }
         let current = values(world, &registry.read(), &types, e);
         let mut writes: Vec<(String, String)> = Vec::new();
@@ -531,6 +642,44 @@ fn object_at(world: &World, root: Entity, path: &str) -> Option<Entity> {
     world.get::<PrefabBaseline>(root)?.objects.iter().find(|(p, e, _)| p == path && world.get_entity(*e).is_ok()).map(|(_, e, _)| *e)
 }
 
+/// The instance has spawned its objects and is not about to spawn them again.
+fn has_spawned(world: &World, root: Entity) -> bool {
+    world.get_entity(root).is_ok_and(|rc| {
+        rc.get::<PrefabBaseline>().is_some() && rc.get::<PrefabSpawned>().is_none() && rc.get::<PrefabRespawning>().is_none()
+    })
+}
+
+/// Where an added object's parent path leads.
+enum AttachTarget {
+    /// The object it goes under.
+    Found(Entity),
+    /// Inside a nested instance that has not spawned (again) yet.
+    Waiting,
+    /// No such object (any more).
+    Gone,
+}
+
+/// The object at `path` in `root` (spawned), also through the instances
+/// nested in it ("Lamp Variant/Lamp/Bulb": the part "Lamp/Bulb" of the
+/// nested instance "Lamp Variant").
+fn attach_target(world: &World, root: Entity, path: &str) -> AttachTarget {
+    if let Some(e) = object_at(world, root, path) {
+        return AttachTarget::Found(e);
+    }
+    let Some(b) = world.get::<PrefabBaseline>(root) else { return AttachTarget::Waiting };
+    for (p, e, _) in &b.objects {
+        let Some(rest) = path.strip_prefix(p.as_str()).and_then(|r| r.strip_prefix('/')) else { continue };
+        if world.get_entity(*e).is_err() || !is_instance_root(world, *e) {
+            continue;
+        }
+        if !has_spawned(world, *e) {
+            return AttachTarget::Waiting;
+        }
+        return attach_target(world, *e, rest);
+    }
+    AttachTarget::Gone
+}
+
 /// The added objects of an instance.
 fn added_of(world: &mut World, root: Entity) -> Vec<Entity> {
     world.query::<(Entity, &PrefabAttach)>().iter(world).filter(|(_, a)| a.instance == root).map(|(e, _)| e).collect()
@@ -543,12 +692,34 @@ pub fn detach_added(world: &mut World, root: Entity) {
     if is_override_root(world, root) && spawns {
         world.entity_mut(root).insert(PrefabRespawning);
     }
-    for e in added_of(world, root) {
-        if world.get::<ChildOf>(e).is_some_and(|c| c.parent() != root) {
-            world.entity_mut(e).insert(ChildOf(root));
+    // Its own added objects, and an outer instance's put under its objects
+    // (a variant instance's objects added under the base's): each waits on
+    // its own instance.
+    let attached: Vec<(Entity, Entity)> = world.query::<(Entity, &PrefabAttach)>().iter(world).map(|(e, a)| (e, a.instance)).collect();
+    for (e, instance) in attached {
+        if instance != root && !is_below(world, e, root) {
+            continue;
+        }
+        if world.get_entity(instance).is_err() {
+            continue;
+        }
+        if world.get::<ChildOf>(e).is_some_and(|c| c.parent() != instance) {
+            world.entity_mut(e).insert(ChildOf(instance));
         }
         world.entity_mut(e).insert(PrefabAttachPending);
     }
+}
+
+/// Whether `e` is somewhere below `ancestor`.
+fn is_below(world: &World, e: Entity, ancestor: Entity) -> bool {
+    let mut cur = world.get::<ChildOf>(e).map(|c| c.parent());
+    while let Some(p) = cur {
+        if p == ancestor {
+            return true;
+        }
+        cur = world.get::<ChildOf>(p).map(|c| c.parent());
+    }
+    false
 }
 
 /// Spawn the instance's objects again from the prefab or model file
@@ -571,18 +742,22 @@ pub fn reattach_added(world: &mut World) {
         .map(|(e, a)| (e, a.instance, a.path.clone()))
         .collect();
     for (e, root, path) in pending {
-        let Ok(rc) = world.get_entity(root) else {
+        if world.get_entity(root).is_err() {
             // The instance is gone: the object stays where it is.
             world.entity_mut(e).remove::<(PrefabAttach, PrefabAttachPending)>();
             continue;
-        };
-        if rc.get::<PrefabBaseline>().is_none() || rc.get::<PrefabSpawned>().is_some() || rc.get::<PrefabRespawning>().is_some() {
+        }
+        if !has_spawned(world, root) {
             continue; // not spawned (again) yet
         }
-        let target = object_at(world, root, &path).unwrap_or_else(|| {
-            warn!("prefab object '{path}' is gone; the added object stays under the instance");
-            root
-        });
+        let target = match attach_target(world, root, &path) {
+            AttachTarget::Found(t) => t,
+            AttachTarget::Waiting => continue,
+            AttachTarget::Gone => {
+                warn!("prefab object '{path}' is gone; the added object stays under the instance");
+                root
+            }
+        };
         if world.get::<ChildOf>(e).map(|c| c.parent()) != Some(target) {
             world.entity_mut(e).insert(ChildOf(target));
         }
@@ -784,6 +959,17 @@ pub fn prefab_override_system(
     // 1. Just spawned: take the baseline, then apply the saved overrides.
     let spawned: Vec<Entity> = world.query_filtered::<Entity, With<PrefabSpawned>>().iter(world).collect();
     for root in &spawned {
+        // Objects the file attaches to an instance nested in it (a variant's
+        // added objects) spawned right under this one: they go under their
+        // object once that instance has spawned.
+        let content = content_root(world, *root);
+        let foreign: Vec<Entity> = world
+            .get::<Children>(content)
+            .map(|c| c.iter().filter(|c| world.get::<PrefabAttach>(*c).is_some_and(|a| a.instance != *root)).collect())
+            .unwrap_or_default();
+        for e in foreign {
+            world.entity_mut(e).insert(PrefabAttachPending);
+        }
         let objs = objects(world, *root);
         let reg = registry.read();
         let baseline = PrefabBaseline {
@@ -852,7 +1038,9 @@ pub fn refresh(world: &mut World) {
     if !editing(world) {
         return;
     }
-    let mut roots: Vec<Entity> = world.query_filtered::<Entity, With<PrefabBaseline>>().iter(world).collect();
+    // (Editor-only instances are never saved: the scene shown around a
+    // prefab in Prefab Mode In Context, previews.)
+    let mut roots: Vec<Entity> = world.query_filtered::<Entity, (With<PrefabBaseline>, Without<EditorOnly>)>().iter(world).collect();
     if roots.is_empty() {
         return;
     }
@@ -876,7 +1064,11 @@ pub fn refresh(world: &mut World) {
         if world.get::<PrefabRespawning>(root).is_some() {
             continue;
         }
-        mark_added(world, root);
+        // (Objects put under a nested instance's objects are the outermost
+        // instance's added objects: it is the one saved in the scene.)
+        if part_of(world, root).is_none() {
+            mark_added(world, root);
+        }
         // (Its own inserts run observers, which advance the tick: take it after.)
         let attach_at = world.read_change_tick();
         world.increment_change_tick();
@@ -921,18 +1113,40 @@ pub fn refresh(world: &mut World) {
                         // A nested instance's overrides: only what differs from the file's.
                         if t == overrides_path()
                             && let Some(b) = base.get(t)
-                            && let Some(delta) = nested_delta(&reg, b, v)
                         {
-                            if let Some(delta) = delta {
-                                entries.push(PrefabOverride { object: path.clone(), component: t.clone(), value: delta });
+                            if let Some(delta) = nested_delta(&reg, b, v) {
+                                if let Some(delta) = delta {
+                                    entries.push(PrefabOverride { object: path.clone(), component: t.clone(), field: String::new(), value: delta });
+                                }
+                                continue;
                             }
-                            continue;
+                        } else if let Some(b) = base.get(t) {
+                            // A component of the file: one entry per changed property.
+                            let key = (*e, t.clone());
+                            let known = baseline.props.get(&key).filter(|f| f.base == *b && f.now == *v).map(|f| f.props.clone());
+                            let props = match known {
+                                Some(props) => props,
+                                None => {
+                                    let props = find_props(world, &reg, t, b, v);
+                                    baseline.props.insert(key, PropsFound { base: b.clone(), now: v.clone(), props: props.clone() });
+                                    props
+                                }
+                            };
+                            if let Some(props) = props {
+                                entries.extend(props.into_iter().map(|(field, value)| PrefabOverride {
+                                    object: path.clone(),
+                                    component: t.clone(),
+                                    field,
+                                    value,
+                                }));
+                                continue;
+                            }
                         }
-                        entries.push(PrefabOverride { object: path.clone(), component: t.clone(), value: v.clone() });
+                        entries.push(PrefabOverride { object: path.clone(), component: t.clone(), field: String::new(), value: v.clone() });
                     }
                 }
                 for t in base.keys().filter(|t| !now.contains_key(*t)) {
-                    entries.push(PrefabOverride { object: path.clone(), component: t.clone(), value: String::new() });
+                    entries.push(PrefabOverride { object: path.clone(), component: t.clone(), field: String::new(), value: String::new() });
                 }
             }
         }
@@ -967,23 +1181,40 @@ fn depth(world: &World, e: Entity) -> usize {
 /// the file's value (an added component goes, a removed one comes back).
 /// Returns whether there was such an override.
 pub fn revert_component(world: &mut World, root: Entity, object: &str, component: &str) -> bool {
-    let matches = |x: &PrefabOverride| x.object == object && x.component == component;
-    // A nested instance (a variant's root): back to its file's override, if it has one.
-    let inherited = inherited_overrides(world, root).and_then(|i| i.entries.into_iter().find(|x| matches(x)));
-    let current = world.get::<PrefabOverrides>(root).and_then(|o| o.entries.iter().find(|x| matches(*x)).cloned());
+    revert_matching(world, root, &|x: &PrefabOverride| x.object == object && x.component == component)
+}
+
+/// Drop one property override of an instance (`field`, a reflect path like
+/// ".translation"; its parts too): the property goes back to the file's
+/// value, the component's other overrides stay. Returns whether there was
+/// such an override.
+pub fn revert_property(world: &mut World, root: Entity, object: &str, component: &str, field: &str) -> bool {
+    let field = properties::normalize_field(field);
+    revert_matching(world, root, &|x: &PrefabOverride| {
+        x.object == object && x.component == component && !x.field.is_empty() && properties::covers(&field, &x.field)
+    })
+}
+
+/// Drop the overrides `matches` picks; a nested instance (a variant's root)
+/// goes back to its file's overrides of them, if it has some.
+fn revert_matching(world: &mut World, root: Entity, matches: &dyn Fn(&PrefabOverride) -> bool) -> bool {
+    let mut inherited: Vec<PrefabOverride> =
+        inherited_overrides(world, root).map(|i| i.entries.into_iter().filter(|x| matches(x)).collect()).unwrap_or_default();
+    inherited.sort();
+    let mut current: Vec<PrefabOverride> =
+        world.get::<PrefabOverrides>(root).map(|o| o.entries.iter().filter(|x| matches(x)).cloned().collect()).unwrap_or_default();
+    current.sort();
     if current == inherited {
         return false;
     }
     if world.get::<PrefabOverrides>(root).is_some() {
         if let Some(mut o) = world.get_mut::<PrefabOverrides>(root) {
             o.entries.retain(|x| !matches(x));
-            if let Some(i) = inherited {
-                o.entries.push(i);
-                o.entries.sort();
-            }
+            o.entries.extend(inherited);
+            o.entries.sort();
         }
-    } else if let Some(i) = inherited {
-        world.entity_mut(root).insert(PrefabOverrides { entries: vec![i], removed: Vec::new() });
+    } else if !inherited.is_empty() {
+        world.entity_mut(root).insert(PrefabOverrides { entries: inherited, removed: Vec::new() });
     }
     apply(world, root);
     if let Some(mut b) = world.get_mut::<PrefabBaseline>(root) {
@@ -1041,6 +1272,110 @@ pub fn rebase_component(world: &mut World, root: Entity, object: &str, component
     }
 }
 
+/// Apply to the prefab for one property: the prefab file now has `object`'s
+/// current `field` of `component` (the caller wrote it), so the baseline
+/// takes that property and its override goes; the component's other
+/// overrides stay.
+pub fn rebase_property(world: &mut World, root: Entity, object: &str, component: &str, field: &str) {
+    let field = properties::normalize_field(field);
+    let types = component_types(world);
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let now = part_at(world, root, object).and_then(|e| values(world, &registry.read(), &types, e).remove(component));
+    let base = world
+        .get::<PrefabBaseline>(root)
+        .and_then(|b| b.objects.iter().find(|(p, _, _)| p == object).and_then(|(_, _, base)| base.get(component).cloned()));
+    let patched = match (base, now) {
+        (Some(base), Some(now)) => {
+            let reg = registry.read();
+            properties::property(world, &reg, component, &now, &field)
+                .and_then(|value| properties::patch(world, &reg, component, &base, &[(field.as_str(), value.as_str())]))
+        }
+        _ => None,
+    };
+    if let Some(mut b) = world.get_mut::<PrefabBaseline>(root) {
+        if let Some(v) = patched
+            && let Some((_, _, base)) = b.objects.iter_mut().find(|(p, _, _)| p == object)
+        {
+            base.insert(component.to_string(), v);
+        }
+        b.seen.clear();
+    }
+    if let Some(mut o) = world.get_mut::<PrefabOverrides>(root) {
+        o.entries.retain(|x| !(x.object == object && x.component == component && properties::covers(&field, &x.field) && !x.field.is_empty()));
+    }
+}
+
+/// The prefab file of a nested instance (`object`, at that path in `root`)
+/// now holds `entry` among that instance's overrides (the caller wrote it:
+/// Unity's "Apply as Override in Prefab '<outer>'"), so the baseline's value
+/// of the nested instance's overrides takes it.
+pub fn rebase_nested_override(world: &mut World, root: Entity, object: &str, entry: &PrefabOverride) {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let path = overrides_path();
+    if let Some(mut b) = world.get_mut::<PrefabBaseline>(root) {
+        if let Some((_, _, base)) = b.objects.iter_mut().find(|(p, _, _)| p == object) {
+            let reg = registry.read();
+            let mut file = base.get(path).and_then(|t| parse_overrides(&reg, t)).unwrap_or_default();
+            file.entries.retain(|x| !x.same_key(entry));
+            file.entries.push(entry.clone());
+            file.entries.sort();
+            if let Some(text) = overrides_ron(&reg, &file) {
+                base.insert(path.to_string(), text);
+            }
+        }
+        b.seen.clear();
+    }
+}
+
+/// The baseline (the file's) value of `component` on the instance's object
+/// at `object`: what an override is compared with.
+pub fn baseline_value(world: &World, root: Entity, object: &str, component: &str) -> Option<String> {
+    world.get::<PrefabBaseline>(root)?.objects.iter().find(|(p, _, _)| p == object)?.2.get(component).cloned()
+}
+
+/// Component `type_path` of `e` as RON, as the overrides store it (None when
+/// `e` doesn't have it).
+pub fn component_ron(world: &World, e: Entity, type_path: &str) -> Option<String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let reg = registry.read();
+    let t = reg.get_with_type_path(type_path)?.type_id();
+    to_ron(world, &reg, e, t).map(|(_, v)| v)
+}
+
+/// Bring back an object of the prefab deleted from this instance (`path`, as
+/// the instance's `removed` list names it). Returns whether it was deleted.
+pub fn restore_removed(world: &mut World, root: Entity, path: &str) -> bool {
+    let Some(mut o) = world.get_mut::<PrefabOverrides>(root) else { return false };
+    let before = o.removed.len();
+    o.removed.retain(|r| r != path);
+    if o.removed.len() == before {
+        return false;
+    }
+    apply(world, root);
+    true
+}
+
+/// Property `field` (a reflect path) of a `component` value written as RON.
+pub fn property_ron(world: &World, component: &str, text: &str, field: &str) -> Option<String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let reg = registry.read();
+    properties::property(world, &reg, component, text, &properties::normalize_field(field))
+}
+
+/// Set property `field` of component `type_path` on `e` from RON (as a
+/// property override is applied).
+pub fn set_property_ron(world: &mut World, e: Entity, type_path: &str, field: &str, value: &str) -> Result<(), String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let field = properties::normalize_field(field);
+    let text = {
+        let reg = registry.read();
+        let t = reg.get_with_type_path(type_path).ok_or_else(|| format!("unknown component {type_path}"))?.type_id();
+        let (_, text) = to_ron(world, &reg, e, t).ok_or_else(|| format!("the object has no {type_path}"))?;
+        properties::patch(world, &reg, type_path, &text, &[(field.as_str(), value)]).ok_or_else(|| format!("{type_path}{field} can't be set"))?
+    };
+    write_component(world, e, type_path, &text)
+}
+
 /// The objects of an instance with their paths below it ("Lamp/Bulb"), in
 /// the order the overrides name them; nested instances are objects, their
 /// own children are not. Works on any entity whose children are a prefab
@@ -1059,8 +1394,12 @@ pub fn set_component_ron(world: &mut World, e: Entity, type_path: &str, value: &
 /// the prefab file): take them as the baseline and clear the overrides.
 pub fn rebase(world: &mut World, root: Entity) {
     // Added objects were written into the prefab: they are its objects now.
+    // (Not those under a nested instance's objects: that is another file.)
     for e in added_of(world, root) {
-        world.entity_mut(e).remove::<(PrefabAttach, PrefabAttachPending)>();
+        let path = world.get::<PrefabAttach>(e).map(|a| a.path.clone()).unwrap_or_default();
+        if path.is_empty() || object_at(world, root, &path).is_some() {
+            world.entity_mut(e).remove::<(PrefabAttach, PrefabAttachPending)>();
+        }
     }
     let types = component_types(world);
     let registry = world.resource::<AppTypeRegistry>().clone();
@@ -1082,8 +1421,10 @@ pub fn rebase(world: &mut World, root: Entity) {
 /// its objects or of the instance) get [`PrefabAttach`] with their parent's path;
 /// a `PrefabAttach` on an object that left the instance is dropped.
 fn mark_added(world: &mut World, root: Entity) {
-    let Some(baseline) = world.get::<PrefabBaseline>(root) else { return };
-    let mut parents: HashMap<Entity, String> = baseline.objects.iter().map(|(p, e, _)| (*e, p.clone())).collect();
+    if world.get::<PrefabBaseline>(root).is_none() {
+        return;
+    }
+    let mut parents = attach_parents(world, root);
     let content = content_root(world, root);
     parents.insert(content, String::new());
     let mut want: Vec<(Entity, String)> = Vec::new();
@@ -1094,7 +1435,12 @@ fn mark_added(world: &mut World, root: Entity) {
         }
         let Some(children) = world.get::<Children>(parent) else { continue };
         for c in children.iter() {
-            if parents.contains_key(&c) || world.get::<EditorOnly>(c).is_some() || world.get::<Transform>(c).is_none() {
+            if parents.contains_key(&c)
+                || world.get::<EditorOnly>(c).is_some()
+                || world.get::<Transform>(c).is_none()
+                // (Waiting for its instance to spawn: it is put back by its path.)
+                || world.get::<PrefabAttachPending>(c).is_some()
+            {
                 continue;
             }
             want.push((c, path.clone()));
@@ -1125,12 +1471,21 @@ fn mark_added(world: &mut World, root: Entity) {
         }
     } else {
         // Like Unity: an object put on an instance whose prefab has one root
-        // object goes under that object (the Hierarchy shows them as one).
+        // object goes under that object (the Hierarchy shows them as one),
+        // through nested instances shown the same way (a variant's base).
         let tops: Vec<(String, Entity)> = baseline_tops(world, root);
         if let [(top_path, top)] = &tops[..] {
+            let (mut top_path, mut top) = (top_path.clone(), *top);
+            while is_instance_root(world, top)
+                && has_spawned(world, top)
+                && let [(inner_path, inner)] = &baseline_tops(world, top)[..]
+            {
+                top_path = format!("{top_path}/{inner_path}");
+                top = *inner;
+            }
             for (e, path) in want.iter_mut() {
                 if path.is_empty() {
-                    world.entity_mut(*e).insert(ChildOf(*top));
+                    world.entity_mut(*e).insert(ChildOf(top));
                     *path = top_path.clone();
                 }
             }
@@ -1164,6 +1519,40 @@ fn mark_added(world: &mut World, root: Entity) {
     }
 }
 
+/// The objects an object can be added under, with their paths: the
+/// instance's own, and those of the instances nested in it (a variant's
+/// base, a prefab placed in the prefab), through their path
+/// ("Lamp Variant/Lamp/Bulb"): a nested instance is not saved in the scene,
+/// so what is put under its objects belongs to this one.
+fn attach_parents(world: &World, root: Entity) -> HashMap<Entity, String> {
+    let mut parents: HashMap<Entity, String> = HashMap::new();
+    let Some(b) = world.get::<PrefabBaseline>(root) else { return parents };
+    let mut nested: Vec<(String, Entity)> = Vec::new();
+    for (p, e, _) in &b.objects {
+        if world.get_entity(*e).is_err() {
+            continue;
+        }
+        if is_instance_root(world, *e) {
+            nested.push((p.clone(), *e));
+        }
+        parents.insert(*e, p.clone());
+    }
+    while let Some((prefix, n)) = nested.pop() {
+        let Some(nb) = world.get::<PrefabBaseline>(n) else { continue };
+        for (p, e, _) in &nb.objects {
+            if world.get_entity(*e).is_err() || parents.contains_key(e) {
+                continue;
+            }
+            let full = format!("{prefix}/{p}");
+            if is_instance_root(world, *e) {
+                nested.push((full.clone(), *e));
+            }
+            parents.insert(*e, full);
+        }
+    }
+    parents
+}
+
 /// The prefab's top-level objects in an instance (that still exist).
 fn baseline_tops(world: &World, root: Entity) -> Vec<(String, Entity)> {
     world
@@ -1176,8 +1565,27 @@ fn baseline_tops(world: &World, root: Entity) -> Vec<(String, Entity)> {
 /// instance and the type paths.
 pub fn overrides_of(world: &World, object: Entity) -> Option<(Entity, Vec<String>)> {
     let (root, path) = part_of(world, object)?;
-    let list = own_entries(world, root).into_iter().filter(|x| x.object == path).map(|x| x.component).collect();
+    let mut list: Vec<String> = Vec::new();
+    for x in own_entries(world, root).into_iter().filter(|x| x.object == path) {
+        if !list.contains(&x.component) {
+            list.push(x.component);
+        }
+    }
     Some((root, list))
+}
+
+/// The overrides made on `object` (inside an instance), one per property
+/// (or whole component): the instance, its path there, and the entries.
+pub fn object_entries(world: &World, object: Entity) -> Option<(Entity, String, Vec<PrefabOverride>)> {
+    let (root, path) = part_of(world, object)?;
+    let list = own_entries(world, root).into_iter().filter(|x| x.object == path).collect();
+    Some((root, path, list))
+}
+
+/// An instance's own overrides (not those its file gave it, see
+/// [`inherited_overrides`]): what its Overrides list shows.
+pub fn own_overrides(world: &World, root: Entity) -> Vec<PrefabOverride> {
+    own_entries(world, root)
 }
 
 /// An instance's overrides made here: without those its file gave it (a
@@ -1191,12 +1599,15 @@ fn own_entries(world: &World, root: Entity) -> Vec<PrefabOverride> {
 
 /// The instance (prefab instance or model) whose file spawned `object`, and
 /// the object's path in it ("Armature/Hips"). None for anything else
-/// (including objects added to an instance).
+/// (including objects added to an instance). An object a file attached to
+/// an instance nested in it (a variant's added object) is a part of the
+/// outer instance, further up.
 pub fn part_of(world: &World, object: Entity) -> Option<(Entity, String)> {
     let mut cur = world.get::<ChildOf>(object).map(|c| c.parent());
     while let Some(root) = cur {
-        if let Some(b) = world.get::<PrefabBaseline>(root) {
-            let (path, _, _) = b.objects.iter().find(|(_, e, _)| *e == object)?;
+        if let Some(b) = world.get::<PrefabBaseline>(root)
+            && let Some((path, _, _)) = b.objects.iter().find(|(_, e, _)| *e == object)
+        {
             return Some((root, path.clone()));
         }
         cur = world.get::<ChildOf>(root).map(|c| c.parent());
@@ -1213,7 +1624,13 @@ pub fn part_at(world: &World, root: Entity, path: &str) -> Option<Entity> {
 /// removed): what its Inspector marks and reverts.
 pub fn object_overrides(world: &World, object: Entity) -> Vec<(String, bool)> {
     let Some((root, path)) = part_of(world, object) else { return Vec::new() };
-    own_entries(world, root).into_iter().filter(|x| x.object == path).map(|x| (x.component, x.value.is_empty())).collect()
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for x in own_entries(world, root).into_iter().filter(|x| x.object == path) {
+        if !out.iter().any(|(c, _)| *c == x.component) {
+            out.push((x.component, x.field.is_empty() && x.value.is_empty()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1446,7 +1863,7 @@ mod tests {
     // --- Nested instances (prefab variants) --------------------------------
 
     fn entry(object: &str, component: &str, value: &str) -> PrefabOverride {
-        PrefabOverride { object: object.into(), component: component.into(), value: value.into() }
+        PrefabOverride { object: object.into(), component: component.into(), field: String::new(), value: value.into() }
     }
 
     #[test]
@@ -1578,6 +1995,167 @@ mod tests {
         assert_eq!(world.get::<Transform>(bulb).map(|t| t.translation.y), Some(1.0), "the base's new value");
         assert_eq!(world.get::<Name>(bulb).map(|n| n.as_str()), Some("Red"), "the variant's override stays");
         assert_eq!(world.get::<Name>(lamp).map(|n| n.as_str()), Some("Lamp V2"));
+    }
+
+    fn fields_of(world: &World, root: Entity) -> Vec<(String, String)> {
+        world
+            .get::<PrefabOverrides>(root)
+            .map(|o| o.entries.iter().map(|x| (x.object.clone(), x.field.clone())).collect())
+            .unwrap_or_default()
+    }
+
+    /// The RON the overrides store for a Transform.
+    fn transform_ron(world: &mut World, t: Transform) -> String {
+        let tmp = world.spawn(t).id();
+        let types = component_types(world);
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let v = values(world, &registry.read(), &types, tmp).remove(transform_path()).unwrap();
+        world.entity_mut(tmp).despawn();
+        v
+    }
+
+    #[test]
+    fn a_changed_field_is_its_own_override() {
+        let mut world = model_world();
+        let model = world.spawn((Name::new("Wolf"), GltfModel { path: "wolf.glb".into(), scene: 0 })).id();
+        let (scene, _, hips) = spawn_model_scene(&mut world, model);
+        spawned(&mut world, model);
+        let base = *world.get::<Transform>(hips).unwrap();
+
+        // Move and scale the hips: two properties, not the whole Transform.
+        world.entity_mut(hips).insert(Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::splat(2.0)));
+        refresh(&mut world);
+        let hips_path = "Armature/Hips".to_string();
+        assert_eq!(fields_of(&world, model), vec![(hips_path.clone(), ".scale".to_string()), (hips_path.clone(), ".translation".to_string())]);
+        assert_eq!(object_overrides(&world, hips), vec![(transform_path().to_string(), false)], "one component in the Inspector's list");
+
+        // An older scene stored the whole component: it loads as it was saved
+        // and the next refresh splits it into its properties.
+        world.entity_mut(hips).insert(base);
+        refresh(&mut world);
+        assert!(fields_of(&world, model).is_empty());
+        let whole = transform_ron(&mut world, Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::splat(2.0)));
+        world.entity_mut(model).insert(PrefabOverrides { entries: vec![entry("Armature/Hips", transform_path(), &whole)], removed: Vec::new() });
+        // (Refresh applies stored overrides the objects don't match yet, then compares.)
+        refresh(&mut world);
+        assert_eq!(world.get::<Transform>(hips).unwrap().translation.y, 3.0, "a whole stored component applies");
+        assert_eq!(fields_of(&world, model).len(), 2, "split on refresh: {:?}", fields_of(&world, model));
+
+        // The model file changes the hips' rotation and the model spawns
+        // again: the new rotation arrives, the instance's two properties stay.
+        let turned = Quat::from_rotation_y(1.0);
+        world.entity_mut(scene).despawn();
+        let scene = world.spawn((ModelSceneRoot, Name::new("Scene0"), Transform::default(), Visibility::default(), ChildOf(model))).id();
+        let arm = world.spawn((Name::new("Armature"), Transform::default(), Visibility::default(), ChildOf(scene))).id();
+        let hips = world
+            .spawn((Name::new("Hips"), Transform::from_xyz(0.0, 1.0, 0.0).with_rotation(turned), Visibility::default(), ChildOf(arm)))
+            .id();
+        spawned(&mut world, model);
+        let t = *world.get::<Transform>(hips).unwrap();
+        assert!(t.rotation.abs_diff_eq(turned, 1e-5), "the file's new rotation");
+        assert_eq!((t.translation.y, t.scale.x), (3.0, 2.0), "the instance's properties");
+
+        // Revert one property: the other stays.
+        assert!(revert_property(&mut world, model, "Armature/Hips", transform_path(), "scale"));
+        let t = *world.get::<Transform>(hips).unwrap();
+        assert_eq!((t.translation.y, t.scale.x), (3.0, 1.0));
+        refresh(&mut world);
+        assert_eq!(fields_of(&world, model), vec![(hips_path.clone(), ".translation".to_string())]);
+        assert!(!revert_property(&mut world, model, "Armature/Hips", transform_path(), "scale"), "nothing left to revert there");
+
+        // Apply one property: it is the file's now, the override goes.
+        rebase_property(&mut world, model, "Armature/Hips", transform_path(), ".translation");
+        refresh(&mut world);
+        assert!(fields_of(&world, model).is_empty());
+        let file = baseline_value(&world, model, "Armature/Hips", transform_path()).unwrap();
+        assert_eq!(property_ron(&world, transform_path(), &file, "translation"), property_ron(&world, transform_path(), &whole, "translation"));
+    }
+
+    /// A scene instance of a variant whose file adds "Sword" under the
+    /// base's Lamp/Bulb: (outer, variant root, sword, lamp, bulb).
+    fn spawn_variant_with_sword(world: &mut World) -> (Entity, Entity, Entity, Entity, Entity) {
+        let outer = world.spawn((Name::new("Lamp Variant"), Prefab { path: "prefabs/lamp_variant.scn.ron".into() }, Transform::default())).id();
+        // What the spawner makes of the variant file: its two roots under the instance.
+        let inner = world
+            .spawn((Name::new("Lamp Variant"), Prefab { path: "prefabs/lamp.scn.ron".into() }, Transform::default(), ChildOf(outer)))
+            .id();
+        let sword = world
+            .spawn((Name::new("Sword"), Transform::default(), PrefabAttach { instance: inner, path: "Lamp/Bulb".into() }, ChildOf(outer)))
+            .id();
+        spawned(world, outer);
+        let (lamp, bulb) = spawn_lamp(world, inner);
+        spawned(world, inner);
+        (outer, inner, sword, lamp, bulb)
+    }
+
+    #[test]
+    fn a_variants_added_object_goes_under_the_base_and_is_part_of_the_instance() {
+        let mut world = variant_world();
+        let (outer, inner, sword, _, bulb) = spawn_variant_with_sword(&mut world);
+        assert_eq!(world.get::<ChildOf>(sword).map(|c| c.parent()), Some(bulb), "under the base's bulb");
+        assert!(world.get::<PrefabAttachPending>(sword).is_none());
+        let sword_path = "Lamp Variant/Lamp/Bulb/+Sword".to_string();
+        assert_eq!(part_of(&world, sword), Some((outer, sword_path.clone())), "a part of the variant instance");
+
+        // Edited in the scene: an override of the outer instance.
+        world.entity_mut(sword).insert(Transform::from_xyz(0.0, 0.5, 0.0));
+        // An object put under the base's bulb in the scene: the outer instance's added object.
+        let gem = world.spawn((Name::new("Gem"), Transform::default(), ChildOf(bulb))).id();
+        refresh(&mut world);
+        assert_eq!(fields_of(&world, outer), vec![(sword_path.clone(), ".translation".to_string())]);
+        assert_eq!(
+            world.get::<PrefabAttach>(gem),
+            Some(&PrefabAttach { instance: outer, path: "Lamp Variant/Lamp/Bulb".into() }),
+            "claimed by the instance saved in the scene, not the nested one"
+        );
+
+        // The base file changes (its bulb moves up) and the base respawns:
+        // the sword and the gem go back under the new bulb. (A real instance
+        // has a `DynamicWorldRoot`, which marks it respawning.)
+        world.entity_mut(inner).insert(PrefabRespawning);
+        detach_added(&mut world, inner);
+        assert_eq!(world.get::<ChildOf>(gem).map(|c| c.parent()), Some(outer), "the gem waits on its instance");
+        let lamp = world.get::<Children>(inner).unwrap().iter().find(|c| world.get::<Name>(*c).is_some_and(|n| n.as_str() == "Lamp")).unwrap();
+        world.entity_mut(lamp).despawn();
+        let lamp = world.spawn((Name::new("Lamp"), Transform::default(), Visibility::default(), ChildOf(inner))).id();
+        let bulb = world.spawn((Name::new("Bulb"), Transform::from_xyz(0.0, 1.0, 0.0), Visibility::default(), ChildOf(lamp))).id();
+        world.run_system_once(prefab_override_system).unwrap();
+        assert!(world.get::<ChildOf>(gem).is_some_and(|c| c.parent() == outer), "waits while the base respawns");
+        spawned(&mut world, inner);
+        assert_eq!(world.get::<ChildOf>(sword).map(|c| c.parent()), Some(bulb));
+        assert_eq!(world.get::<ChildOf>(gem).map(|c| c.parent()), Some(bulb));
+        assert_eq!(world.get::<Transform>(sword).unwrap().translation.y, 0.5, "the sword's override stays");
+
+        // The scene loads again: the gem comes from the scene file (no parent),
+        // the variant's objects from its file.
+        world.entity_mut(gem).remove::<ChildOf>();
+        let saved = world.get::<PrefabOverrides>(outer).cloned().unwrap();
+        world.entity_mut(outer).despawn();
+        let (outer, _, sword, _, bulb) = spawn_variant_with_sword(&mut world);
+        world.entity_mut(outer).insert(saved);
+        world.entity_mut(gem).insert(PrefabAttach { instance: outer, path: "Lamp Variant/Lamp/Bulb".into() });
+        world.run_system_once(prefab_override_system).unwrap();
+        world.run_system_once(prefab_override_system).unwrap();
+        assert_eq!(world.get::<ChildOf>(gem).map(|c| c.parent()), Some(bulb), "the gem is back under the bulb");
+        assert_eq!(world.get::<Transform>(sword).unwrap().translation.y, 0.5, "the sword's override is applied");
+    }
+
+    #[test]
+    fn applying_into_the_outer_prefab_moves_the_override_into_its_file() {
+        let mut world = variant_world();
+        let (outer, inner, _, _, bulb) = spawn_variant_with_sword(&mut world);
+        world.entity_mut(bulb).insert(Visibility::Hidden);
+        refresh(&mut world);
+        assert_eq!(object_overrides(&world, bulb), vec![(visibility_path().to_string(), false)]);
+        let entry = world.get::<PrefabOverrides>(inner).unwrap().entries[0].clone();
+        assert_eq!((entry.object.as_str(), entry.component.as_str()), ("Lamp/Bulb", visibility_path()));
+        // Unity's "Apply as Override in Prefab 'Lamp Variant'": the variant file's
+        // root now has it (written by the editor), so the instance has nothing left.
+        rebase_nested_override(&mut world, outer, "Lamp Variant", &entry);
+        refresh(&mut world);
+        assert!(world.get::<PrefabOverrides>(outer).is_none_or(|o| o.entries.is_empty()), "no delta left in the scene instance");
+        assert!(object_overrides(&world, bulb).is_empty(), "the variant's override now, not the instance's");
+        assert_eq!(world.get::<Visibility>(bulb), Some(&Visibility::Hidden));
     }
 
     #[test]

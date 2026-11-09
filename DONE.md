@@ -135,6 +135,38 @@ tests (`cargo test --workspace`) and the API smoke test
   the respawn; a Shader Graph given through the API or the Inspector takes
   the graph's property defaults; big graphs open readable at their Output
   node; bevel caps at vertices with five or more edges are tested.
+- What wasn't done yet, session 9 (eight parallel agents before the owner's
+  manual test; merged, gated): **Shader Graph part 2** (up to 4 textures and
+  a 16-slot property block per graph, alpha clip in shadows and the depth
+  prepass, copy / paste between graphs, per-node previews in one atlas that
+  renders only after edits); **Particles part 3** (Trails, mesh particles,
+  Birth sub-emitters over the parent's life, Inherit Velocity, Lights,
+  External Forces + Particle System Force Field, shape gizmos; Firework,
+  Torch and Debris presets); **follow-ups** (the game's screen in Startup /
+  PostUpdate / Last through a schedule build pass, pointer drags in game
+  pixels, Unity's explosion force at the closest surface point, Apply with
+  a duration, additive layers in bone-local space, a Blender-made
+  root-motion dummy with a demo scene, `.gltf` external textures keep their
+  Import Settings without errors, asset moves are undo steps);
+  **Prefabs part 3** (overrides per property with Apply / Revert and the
+  Overrides dropdown, apply targets for nested prefabs, variants add and
+  remove objects, Prefab Mode In Context with Normal / Gray / Hidden, Unpack
+  Completely, Replace Prefab Asset); **Animation window** (property clips
+  `*.anim.ron` for any field, the Animation component and Animator states
+  playing them, dopesheet, curves, Record, events, a door / lamp demo);
+  **UI** (scrollbars, Unity's elastic Scroll Rect, masks, world-space
+  canvases with clicks, rotate / pivot / canvas outline / multi-move in the
+  Game view, Visualize navigation); **Audio Mixer** (groups, snapshots,
+  exposed parameters, the mixer window, AudioSource Output) and **lean
+  builds** (only what the build's scenes use, `build_report.txt`);
+  **Lighting window** (procedural / cubemap / panoramic / six-sided sky,
+  ambient and reflections from the sky, Reflection Probes baked to KTX2 or
+  realtime). Lead: the **Recorder** (`editor.record`, Window > General >
+  Recorder: the window to an H.264 .mp4 through ffmpeg, real time kept by
+  repeating missed frames); the merge (shared files, slider / scrollbar /
+  scroll-drag pointer maths unified for game pixels); leaving Prefab Mode
+  In Context emptied and refilled a light in one frame and Bevy's shadow
+  pass panicked: lights are made again instead; test fixes.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

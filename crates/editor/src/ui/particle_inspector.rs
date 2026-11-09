@@ -14,7 +14,9 @@ use bevy::reflect::{PartialReflect, ReflectMut, ReflectRef};
 use bevy_egui::egui;
 use bevy_inspector_egui::inspector_egui_impls::InspectorEguiImpl;
 use bevy_inspector_egui::reflect_inspector::{InspectorUi, ProjectorReflect};
-use editor_runtime::particles::{CollisionMode, ParticleShape, ParticleSystem, RenderMode, SheetAnimation};
+use editor_runtime::particles::{
+    CollisionMode, InfluenceFilter, ParticleMeshKind, ParticleShape, ParticleSystem, RenderMode, SheetAnimation, TrailMode,
+};
 
 pub fn register(registry: &mut bevy::reflect::TypeRegistry) {
     registry.register::<ParticleSystem>();
@@ -62,16 +64,20 @@ const MODULES: &[(&str, &str, bool)] = &[
     ("shape", "Shape", true),
     ("velocity_over_lifetime", "Velocity over Lifetime", false),
     ("limit_velocity_over_lifetime", "Limit Velocity over Lifetime", false),
+    ("inherit_velocity", "Inherit Velocity", false),
     ("force_over_lifetime", "Force over Lifetime", false),
     ("color_over_lifetime", "Color over Lifetime", false),
     ("color_by_speed", "Color by Speed", false),
     ("size_over_lifetime", "Size over Lifetime", false),
     ("size_by_speed", "Size by Speed", false),
     ("rotation_over_lifetime", "Rotation over Lifetime", false),
+    ("external_forces", "External Forces", false),
     ("noise", "Noise", false),
     ("collision", "Collision", false),
     ("sub_emitters", "Sub Emitters", false),
     ("texture_sheet_animation", "Texture Sheet Animation", false),
+    ("lights", "Lights", false),
+    ("trails", "Trails", false),
     ("renderer", "Renderer", true),
 ];
 
@@ -96,25 +102,48 @@ fn value<T: Copy + 'static>(s: &dyn Struct, field: &str) -> Option<T> {
 /// Fields that don't apply with the module's other settings.
 fn hidden(module: &str, field: &str, s: &dyn Struct) -> bool {
     match module {
-        "Main" => matches!(field, "start_size_y" | "start_size_z") && !flag(s, "start_size_3d"),
+        "Main" => {
+            (matches!(field, "start_size_y" | "start_size_z") && !flag(s, "start_size_3d"))
+                || (matches!(field, "start_rotation_x" | "start_rotation_y") && !flag(s, "start_rotation_3d"))
+        }
         "Shape" => {
             let Some(shape) = value::<ParticleShape>(s, "shape") else { return false };
             match field {
                 "angle" | "length" | "cone_emit_from" => shape != ParticleShape::Cone,
                 "box_emit_from" => shape != ParticleShape::Box,
-                "radius" | "radius_thickness" => shape == ParticleShape::Box,
-                "arc" => matches!(shape, ParticleShape::Box | ParticleShape::Edge),
+                "radius" | "radius_thickness" => matches!(shape, ParticleShape::Box | ParticleShape::Rectangle),
+                "arc" => matches!(shape, ParticleShape::Box | ParticleShape::Edge | ParticleShape::Rectangle),
                 _ => false,
             }
         }
         "Size over Lifetime" => matches!(field, "y" | "z") && !flag(s, "separate_axes"),
+        "Rotation over Lifetime" => matches!(field, "x" | "y") && !flag(s, "separate_axes"),
+        "External Forces" => match value::<InfluenceFilter>(s, "influence_filter") {
+            Some(InfluenceFilter::LayerMask) => field == "influence_list",
+            Some(InfluenceFilter::List) => field == "influence_mask",
+            _ => false,
+        },
+        "Trails" => {
+            matches!(field, "lifetime" | "minimum_vertex_distance" | "world_space" | "die_with_particles")
+                && value::<TrailMode>(s, "mode") == Some(TrailMode::Ribbon)
+        }
         "Collision" => match value::<CollisionMode>(s, "mode") {
             Some(CollisionMode::Planes) => field == "collides_with",
             Some(CollisionMode::World) => field == "planes",
             None => false,
         },
         "Texture Sheet Animation" => matches!(field, "random_row" | "row_index") && value::<SheetAnimation>(s, "animation") != Some(SheetAnimation::SingleRow),
-        "Renderer" => matches!(field, "speed_scale" | "length_scale") && value::<RenderMode>(s, "render_mode") != Some(RenderMode::StretchedBillboard),
+        "Renderer" => {
+            let mode = value::<RenderMode>(s, "render_mode");
+            match field {
+                "speed_scale" | "length_scale" => mode != Some(RenderMode::StretchedBillboard),
+                "mesh" => mode != Some(RenderMode::Mesh),
+                "mesh_path" => mode != Some(RenderMode::Mesh) || value::<ParticleMeshKind>(s, "mesh") != Some(ParticleMeshKind::Asset),
+                // Screen-size limits apply to billboards only.
+                "min_particle_size" | "max_particle_size" => mode == Some(RenderMode::Mesh),
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
@@ -184,11 +213,21 @@ mod tests {
         let mut ps = ParticleSystem::default();
         ps.noise.enabled = true;
         let switches = module_switches(&ps);
-        assert_eq!(switches.len(), 16);
+        assert_eq!(switches.len(), 20);
+        assert_eq!(switches.iter().find(|(t, _)| *t == "Trails").map(|s| s.1), Some(Some(false)));
         assert_eq!(switches.iter().find(|(t, _)| *t == "Noise").map(|s| s.1), Some(Some(true)));
         assert_eq!(switches.iter().find(|(t, _)| *t == "Main").map(|s| s.1), Some(None), "Main has no switch");
         // Hidden fields follow the settings.
         let ReflectRef::Struct(shape) = ps.shape.reflect_ref() else { panic!() };
         assert!(!hidden("Shape", "angle", shape) && hidden("Shape", "box_emit_from", shape));
+        // The mesh fields show in Render Mode Mesh only; the path for a model's mesh only.
+        ps.renderer.render_mode = RenderMode::Mesh;
+        let ReflectRef::Struct(r) = ps.renderer.reflect_ref() else { panic!() };
+        assert!(!hidden("Renderer", "mesh", r) && hidden("Renderer", "mesh_path", r) && hidden("Renderer", "length_scale", r));
+        ps.renderer.mesh = ParticleMeshKind::Asset;
+        let ReflectRef::Struct(r) = ps.renderer.reflect_ref() else { panic!() };
+        assert!(!hidden("Renderer", "mesh_path", r));
+        let ReflectRef::Struct(main) = ps.main.reflect_ref() else { panic!() };
+        assert!(hidden("Main", "start_rotation_x", main) && !hidden("Main", "start_rotation", main));
     }
 }

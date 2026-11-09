@@ -24,6 +24,16 @@
 //! needs `save: true|false` (`editor.prefab_close`). Play leaves Prefab Mode
 //! first (saving when Auto Save is on; with unsaved changes and Auto Save
 //! off, Play is refused with a message), as do opening and making scenes.
+//!
+//! **In Context** (Unity's Prefab Mode opened from an instance,
+//! [`open_in_context`]): instead of being emptied, what was open stays drawn
+//! around the prefab ([`keep_as_context`]): its objects (and what they hold)
+//! become editor-only ([`PrefabContextObject`]: not saved, not listed in the
+//! Hierarchy, not pickable) under one holder placed so the prefab shows at
+//! the instance's place, and the instance itself is hidden. The bar's
+//! Context setting ([`ContextMode`]: Normal, Gray, Hidden) changes how it is
+//! drawn. Leaving empties those objects exactly as [`put_away`] does and
+//! [`bring_back`] restores them from the kept text, as in isolation.
 
 use std::path::PathBuf;
 
@@ -90,6 +100,51 @@ impl OpenPrefab {
     pub fn name(&self) -> String {
         crate::prefab_variants::stem(&self.rel)
     }
+
+    /// Opened In Context: what was open before stays drawn around it.
+    pub fn in_context(&self) -> bool {
+        self.outer.context.is_some()
+    }
+}
+
+/// How the scene around a prefab opened In Context is drawn (Unity's
+/// Prefab Mode bar "Context" setting).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContextMode {
+    /// As it is.
+    #[default]
+    Normal,
+    /// Its meshes in one plain gray material.
+    Gray,
+    /// Not drawn (as in isolation).
+    Hidden,
+}
+
+impl ContextMode {
+    pub const ALL: [ContextMode; 3] = [ContextMode::Normal, ContextMode::Gray, ContextMode::Hidden];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ContextMode::Normal => "normal",
+            ContextMode::Gray => "gray",
+            ContextMode::Hidden => "hidden",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ContextMode::Normal => "Normal",
+            ContextMode::Gray => "Gray",
+            ContextMode::Hidden => "Hidden",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.name().eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| format!("unknown context mode '{name}' (normal, gray, hidden)"))
+    }
 }
 
 /// Prefab Mode's state.
@@ -98,15 +153,30 @@ pub struct PrefabStage {
     pub context: EditContext,
     /// Unity's Auto Save: every committed edit writes the prefab file.
     pub auto_save: bool,
-    /// The light Prefab Mode adds (the scene's lights are put away with it).
+    /// How the scene around a prefab open In Context is drawn.
+    pub context_mode: ContextMode,
+    /// The light Prefab Mode adds (the scene's lights are put away with it;
+    /// hidden while the scene shows around the prefab, its lights with it).
     light: Option<Entity>,
+    /// The material [`ContextMode::Gray`] draws the context with (made once).
+    gray: Option<Handle<StandardMaterial>>,
 }
 
 impl Default for PrefabStage {
     fn default() -> Self {
-        Self { context: EditContext::Scene, auto_save: true, light: None }
+        Self { context: EditContext::Scene, auto_save: true, context_mode: ContextMode::Normal, light: None, gray: None }
     }
 }
+
+/// An object of what was open, kept drawn around a prefab opened In
+/// Context (with `EditorOnly`: not saved, listed or pickable). It gets its
+/// own state back from the kept text when Prefab Mode is left.
+#[derive(Component)]
+pub struct PrefabContextObject;
+
+/// A context object drawn gray: its own material, put back for Normal.
+#[derive(Component)]
+struct ContextMaterial(Handle<StandardMaterial>);
 
 /// A scene object put away while a prefab is open: an empty entity that
 /// keeps its id until the scene comes back.
@@ -132,12 +202,15 @@ struct Stash {
     scene_path: Option<PathBuf>,
     scene_2d: bool,
     watch: Option<SceneWatch>,
+    /// Kept drawn around the prefab (In Context): the holder of its objects.
+    context: Option<Entity>,
 }
 
 pub fn build(app: &mut App) {
     app.init_resource::<PrefabStage>()
         .init_resource::<crate::ui::prefab_stage::PrefabDialogs>()
-        .add_observer(drop_spawns_into_put_away);
+        .add_observer(drop_spawns_into_put_away)
+        .add_observer(mark_spawns_into_context);
 }
 
 // ---- queries -------------------------------------------------------------------
@@ -196,19 +269,43 @@ fn any_level_dirty(world: &World) -> bool {
 /// empty, hidden entity (it keeps its id). What a ported game's code built
 /// stays as it is.
 pub fn put_away(world: &mut World, text: String) -> PutAway {
+    let entities = scene_objects(world);
+    empty_objects(world, &entities, Refill::LaterFrame);
+    PutAway { text, entities }
+}
+
+/// The objects of what is open (not what a ported game's code built).
+fn scene_objects(world: &mut World) -> Vec<Entity> {
     let scene = editor_runtime::scene::collect_scene_entities(world);
-    let in_scene: EntityHashSet = scene.iter().copied().collect();
-    let entities: Vec<Entity> =
-        scene.into_iter().filter(|e| world.get::<editor_runtime::game_code::GameSpawned>(*e).is_none()).collect();
+    scene.into_iter().filter(|e| world.get::<editor_runtime::game_code::GameSpawned>(*e).is_none()).collect()
+}
+
+/// When [`bring_back`] fills emptied objects again.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Refill {
+    /// Later (isolation: when Prefab Mode is left).
+    LaterFrame,
+    /// In this same frame (leaving Prefab Mode In Context). A light emptied
+    /// and filled again in one frame keeps shadow views that point at its
+    /// old render entity, and Bevy's shadow pass panics ("Failed to get
+    /// directional light visible entities"); so lights go instead, and
+    /// [`bring_back`] makes them again (with new ids).
+    SameFrame,
+}
+
+/// Make `entities` (the objects of what is open) empty, hidden entities that
+/// keep their ids; what they hold that isn't one of them goes.
+fn empty_objects(world: &mut World, entities: &[Entity], refill: Refill) {
+    let in_scene: EntityHashSet = entities.iter().copied().collect();
     let mut generated: Vec<Entity> = Vec::new();
-    for &e in &entities {
+    for &e in entities {
         if let Some(children) = world.get::<Children>(e) {
             generated.extend(children.iter().filter(|c| !in_scene.contains(c)));
         }
     }
     // Detach the objects from each other first: despawning what they hold
     // must not take an object added under an instance's part with it.
-    for &e in &entities {
+    for &e in entities {
         if world.get::<ChildOf>(e).is_some() {
             world.entity_mut(e).remove::<ChildOf>();
         }
@@ -218,13 +315,143 @@ pub fn put_away(world: &mut World, text: String) -> PutAway {
             ec.despawn();
         }
     }
-    for &e in &entities {
+    for &e in entities {
+        let Ok(mut ec) = world.get_entity_mut(e) else { continue };
+        let light = ec.contains::<DirectionalLight>() || ec.contains::<PointLight>() || ec.contains::<SpotLight>();
+        if refill == Refill::SameFrame && light {
+            ec.despawn();
+            continue;
+        }
+        ec.clear();
+        ec.insert((EditorOnly, PutAwayForPrefabMode));
+    }
+}
+
+/// Prefab Mode In Context: keep what is open drawn around the prefab
+/// instead of emptying it. Its objects and everything they hold become
+/// editor-only [`PrefabContextObject`]s (not saved with the prefab, not in
+/// the Hierarchy, not pickable) under a holder that moves them so the
+/// prefab, at the origin, shows where `instance` is; the instance is hidden
+/// (the prefab is shown in its place). Returns what [`bring_back`] needs
+/// (after [`empty_objects`] when leaving) and the holder.
+pub fn keep_as_context(world: &mut World, text: String, instance: Entity) -> (PutAway, Entity) {
+    let entities = scene_objects(world);
+    let in_scene: EntityHashSet = entities.iter().copied().collect();
+    let at = world.get::<GlobalTransform>(instance).copied().unwrap_or_default();
+    let place = Transform::from_matrix(Mat4::from(at.affine().inverse()));
+    let holder = world.spawn((Name::new("Prefab Mode Context"), EditorOnly, PrefabContextObject, place, Visibility::Inherited)).id();
+    let mut stack = entities.clone();
+    while let Some(e) = stack.pop() {
         if let Ok(mut ec) = world.get_entity_mut(e) {
-            ec.clear();
-            ec.insert((EditorOnly, PutAwayForPrefabMode));
+            ec.insert((EditorOnly, PrefabContextObject));
+        }
+        if let Some(children) = world.get::<Children>(e) {
+            stack.extend(children.iter());
         }
     }
-    PutAway { text, entities }
+    for &e in &entities {
+        let parent = world.get::<ChildOf>(e).map(|c| c.parent());
+        if parent.is_none_or(|p| !in_scene.contains(&p)) {
+            world.entity_mut(e).insert(ChildOf(holder));
+        }
+    }
+    if let Ok(mut ec) = world.get_entity_mut(instance) {
+        ec.insert(Visibility::Hidden);
+    }
+    (PutAway { text, entities }, holder)
+}
+
+/// Spawns into a context object (one of its prefab or model instances spawns
+/// again because the prefab being edited was saved): what they make is
+/// context too, or it would be saved into the prefab.
+fn mark_spawns_into_context(
+    ev: On<bevy::world_serialization::WorldInstanceReady>,
+    context: Query<(), With<PrefabContextObject>>,
+    spawner: Res<bevy::world_serialization::WorldInstanceSpawner>,
+    mut commands: Commands,
+) {
+    if !context.contains(ev.entity) {
+        return;
+    }
+    for e in spawner.iter_instance_entities(ev.instance_id) {
+        if let Ok(mut ec) = commands.get_entity(e) {
+            ec.insert((EditorOnly, PrefabContextObject));
+        }
+    }
+}
+
+/// Show the context of the shown prefab level as its mode says (only the
+/// shown level's: deeper levels hide the ones they were opened from), and
+/// Prefab Mode's own light only where the scene's lights don't show. Called
+/// whenever a level opens or closes or the mode changes.
+fn show_context(world: &mut World) {
+    let (levels, mode, light) = {
+        let s = world.resource::<PrefabStage>();
+        (s.context.stack().iter().map(|p| p.outer.context).collect::<Vec<_>>(), s.context_mode, s.light)
+    };
+    let top = levels.len().checked_sub(1);
+    for (i, holder) in levels.iter().enumerate() {
+        let Some(h) = *holder else { continue };
+        let shown = Some(i) == top && mode != ContextMode::Hidden;
+        if let Ok(mut ec) = world.get_entity_mut(h) {
+            ec.insert(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    }
+    let top_holder = top.and_then(|t| levels[t]);
+    if let Some(h) = top_holder {
+        set_gray(world, h, mode == ContextMode::Gray);
+    }
+    let isolated = top_holder.is_none() || mode == ContextMode::Hidden;
+    if let Some(l) = light
+        && let Ok(mut ec) = world.get_entity_mut(l)
+    {
+        ec.insert(if isolated { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+/// Draw the meshes below `holder` gray (their own materials kept), or give
+/// them their own back.
+fn set_gray(world: &mut World, holder: Entity, gray: bool) {
+    let mut below: Vec<Entity> = Vec::new();
+    let mut stack: Vec<Entity> = world.get::<Children>(holder).map(|c| c.to_vec()).unwrap_or_default();
+    while let Some(e) = stack.pop() {
+        below.push(e);
+        if let Some(children) = world.get::<Children>(e) {
+            stack.extend(children.iter());
+        }
+    }
+    if gray {
+        let material = gray_material(world);
+        for e in below {
+            let Some(own) = world.get::<MeshMaterial3d<StandardMaterial>>(e).map(|m| m.0.clone()) else { continue };
+            if own != material {
+                world.entity_mut(e).insert((ContextMaterial(own), MeshMaterial3d(material.clone())));
+            }
+        }
+    } else {
+        for e in below {
+            if let Some(own) = world.get::<ContextMaterial>(e).map(|c| c.0.clone()) {
+                world.entity_mut(e).insert(MeshMaterial3d(own)).remove::<ContextMaterial>();
+            }
+        }
+    }
+}
+
+/// The plain gray of [`ContextMode::Gray`] (made the first time).
+fn gray_material(world: &mut World) -> Handle<StandardMaterial> {
+    if let Some(h) = world.resource::<PrefabStage>().gray.clone() {
+        return h;
+    }
+    let material = StandardMaterial { base_color: Color::srgb(0.55, 0.55, 0.55), perceptual_roughness: 1.0, ..default() };
+    let h = world.resource_mut::<Assets<StandardMaterial>>().add(material);
+    world.resource_mut::<PrefabStage>().gray = Some(h.clone());
+    h
+}
+
+/// Switch how the scene around a prefab open In Context is drawn.
+pub fn set_context_mode(world: &mut World, mode: ContextMode) {
+    world.resource_mut::<PrefabStage>().context_mode = mode;
+    show_context(world);
 }
 
 /// The shown objects go (as when another scene opens) and the put-away
@@ -277,11 +504,18 @@ fn drop_scene_tools(world: &mut World) {
     }
 }
 
-/// Put away everything that belongs to what is open now.
-fn stash(world: &mut World) -> Result<Stash, String> {
+/// Put away everything that belongs to what is open now; with `context_at`
+/// (an instance) its objects stay drawn around the prefab (In Context).
+fn stash(world: &mut World, context_at: Option<Entity>) -> Result<Stash, String> {
     drop_scene_tools(world);
     let snapshot = history::snapshot(world)?;
-    let away = put_away(world, snapshot.text());
+    let (away, context) = match context_at {
+        None => (put_away(world, snapshot.text()), None),
+        Some(instance) => {
+            let (away, holder) = keep_as_context(world, snapshot.text(), instance);
+            (away, Some(holder))
+        }
+    };
     let history = world.remove_resource::<History>().unwrap_or_default();
     world.insert_resource(History::default());
     let selection = std::mem::take(&mut *world.resource_mut::<Selection>());
@@ -291,12 +525,20 @@ fn stash(world: &mut World) -> Result<Stash, String> {
         (st.scene_path.clone(), st.scene_2d)
     };
     let watch = world.remove_resource::<SceneWatch>();
-    Ok(Stash { away, history, selection, camera, scene_path, scene_2d, watch })
+    Ok(Stash { away, history, selection, camera, scene_path, scene_2d, watch, context })
 }
 
 /// Bring back what [`stash`] put away.
 fn unstash(world: &mut World, stash: Stash) -> Result<(), String> {
     drop_scene_tools(world);
+    if let Some(holder) = stash.context {
+        // Kept drawn around the prefab: emptied now as put_away would have
+        // (what spawned into it meanwhile goes too), then written back below.
+        empty_objects(world, &stash.away.entities, Refill::SameFrame);
+        if let Ok(ec) = world.get_entity_mut(holder) {
+            ec.despawn();
+        }
+    }
     let result = bring_back(world, stash.away);
     world.insert_resource(stash.history);
     let mut selection = stash.selection;
@@ -338,9 +580,31 @@ fn drop_spawns_into_put_away(
 
 // ---- entering and leaving -----------------------------------------------------
 
-/// Open `rel` (a prefab file relative to assets/) in Prefab Mode; from
-/// inside Prefab Mode it opens one level deeper (a nested prefab).
+/// Open `rel` (a prefab file relative to assets/) in Prefab Mode, in
+/// isolation (Unity's Open from the Project window); from inside Prefab
+/// Mode it opens one level deeper (a nested prefab).
 pub fn open(world: &mut World, rel: &str) -> Result<(), String> {
+    open_with(world, rel, None)
+}
+
+/// Open the prefab of `instance` (or `rel`) In Context (Unity's Open from an
+/// instance): what is open now stays drawn around it, the prefab shown at
+/// the instance's place, not editable (see [`keep_as_context`]).
+pub fn open_in_context(world: &mut World, instance: Entity, rel: Option<&str>) -> Result<(), String> {
+    if world.get_entity(instance).is_err() {
+        return Err(format!("entity {instance} does not exist"));
+    }
+    let rel = match rel {
+        Some(r) => r.to_string(),
+        None => world
+            .get::<editor_runtime::Prefab>(instance)
+            .map(|p| p.path.clone())
+            .ok_or_else(|| format!("{} is not a prefab instance", crate::ops::entity_label(world, instance)))?,
+    };
+    open_with(world, &rel, Some(instance))
+}
+
+fn open_with(world: &mut World, rel: &str, context_at: Option<Entity>) -> Result<(), String> {
     if !world.resource::<EditorState>().mode.is_standalone() {
         return Err("Prefab Mode needs a project (the standalone editor)".into());
     }
@@ -363,7 +627,7 @@ pub fn open(world: &mut World, rel: &str) -> Result<(), String> {
     }
     // An edit in progress becomes an undo step of what is open now.
     history::commit(world, "edit");
-    let outer = stash(world)?;
+    let outer = stash(world, context_at)?;
     if let Err(e) = editor_runtime::scene::load_scene_file(world, &path) {
         unstash(world, outer)?;
         return Err(e);
@@ -389,8 +653,10 @@ pub fn open(world: &mut World, rel: &str) -> Result<(), String> {
             .id();
         world.resource_mut::<PrefabStage>().light = Some(light);
     }
+    show_context(world);
     let nested = if depth > 1 { " (nested)" } else { "" };
-    set_status(world, format!("Prefab Mode: {name}{nested}. Leave with the Hierarchy's back arrow"));
+    let how = if context_at.is_some() { " in context" } else { "" };
+    set_status(world, format!("Prefab Mode: {name}{nested}{how}. Leave with the Hierarchy's back arrow"));
     Ok(())
 }
 
@@ -425,6 +691,7 @@ pub fn close(world: &mut World, unsaved: Unsaved) -> Result<String, String> {
             ec.despawn();
         }
     }
+    show_context(world);
     result?;
     let now = current(world)
         .map(|r| crate::prefab_variants::stem(&r))
@@ -495,7 +762,8 @@ pub fn set_auto_save(world: &mut World, on: bool) -> Result<(), String> {
 /// What `editor.prefab_stage` reports.
 pub fn stage_json(world: &World) -> Value {
     let Some(stage) = world.get_resource::<PrefabStage>() else { return json!({ "context": "scene" }) };
-    let stack: Vec<Value> = stage.context.stack().iter().map(|p| json!({ "path": p.rel, "name": p.name() })).collect();
+    let stack: Vec<Value> =
+        stage.context.stack().iter().map(|p| json!({ "path": p.rel, "name": p.name(), "in_context": p.in_context() })).collect();
     let context = if stack.is_empty() { "scene" } else { "prefab" };
     json!({
         "context": context,
@@ -504,14 +772,30 @@ pub fn stage_json(world: &World) -> Value {
         "breadcrumb": breadcrumb(world),
         "dirty": is_dirty(world),
         "auto_save": stage.auto_save,
+        "in_context": in_context(world),
+        "context_mode": stage.context_mode.name(),
         "scene": scene_path(world).and_then(|p| crate::project_ops::assets_relative(world, &p)),
     })
 }
 
-/// `editor.prefab_open {path}`
+/// The shown prefab was opened In Context.
+pub fn in_context(world: &World) -> bool {
+    world.get_resource::<PrefabStage>().and_then(|s| s.context.stack().last().map(OpenPrefab::in_context)).unwrap_or(false)
+}
+
+/// `editor.prefab_open {path?, instance?}`
 pub fn m_prefab_open(world: &mut World, params: Option<Value>) -> Result<Value, String> {
-    let rel = p_str(&params, "path").ok_or("missing 'path' (a prefab file relative to assets/, e.g. prefabs/Lamp.scn.ron)")?;
-    open(world, &rel)?;
+    let path = p_str(&params, "path");
+    match params.as_ref().and_then(|p| p.get("instance")).cloned() {
+        Some(v) => {
+            let instance = crate::remote::resolve_entity(world, &v)?;
+            open_in_context(world, instance, path.as_deref())?;
+        }
+        None => {
+            let rel = path.ok_or("missing 'path' (a prefab file relative to assets/, e.g. prefabs/Lamp.scn.ron) or 'instance'")?;
+            open(world, &rel)?;
+        }
+    }
     Ok(stage_json(world))
 }
 
@@ -539,6 +823,9 @@ pub fn m_prefab_close(world: &mut World, params: Option<Value>) -> Result<Value,
 pub fn m_prefab_stage(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     if let Some(on) = p_bool(&params, "auto_save") {
         set_auto_save(world, on)?;
+    }
+    if let Some(mode) = p_str(&params, "context_mode") {
+        set_context_mode(world, ContextMode::from_name(&mode)?);
     }
     Ok(stage_json(world))
 }
@@ -636,6 +923,53 @@ mod tests {
         bring_back(&mut world, away).unwrap();
         assert_eq!(world.get::<Name>(built).map(|n| n.as_str()), Some("Player"));
         assert_eq!(names(&mut world).len(), 2);
+    }
+
+    #[test]
+    fn a_prefab_in_context_keeps_the_scene_drawn_and_gives_it_back() {
+        let mut world = scene_world();
+        let cube = world.spawn((Name::new("Cube"), Transform::from_xyz(1.0, 0.0, 0.0))).id();
+        let child = world.spawn((Name::new("Child"), Transform::default(), ChildOf(cube))).id();
+        let at = Transform::from_xyz(5.0, 0.0, 0.0);
+        let instance = world.spawn((Name::new("Lamp"), at, GlobalTransform::from(at))).id();
+        // An unsaved change.
+        world.entity_mut(cube).insert(Transform::from_xyz(2.0, 0.0, 0.0));
+        let text = editor_runtime::scene::save_scene_to_string(&mut world).unwrap();
+
+        let (away, holder) = keep_as_context(&mut world, text, instance);
+        // Still there (drawn), but not objects of what is open now.
+        assert!(names(&mut world).is_empty(), "not listed, not saved with the prefab");
+        assert_eq!(world.get::<Name>(cube).map(|n| n.as_str()), Some("Cube"), "kept as it is");
+        assert_eq!(world.get::<ChildOf>(cube).map(|c| c.parent()), Some(holder));
+        assert_eq!(world.get::<ChildOf>(child).map(|c| c.parent()), Some(cube), "the hierarchy stays");
+        assert!(world.get::<PrefabContextObject>(child).is_some() && world.get::<EditorOnly>(child).is_some());
+        assert_eq!(world.get::<Visibility>(instance), Some(&Visibility::Hidden), "the prefab shows in its place");
+        assert!(world.get::<Transform>(holder).unwrap().translation.abs_diff_eq(Vec3::new(-5.0, 0.0, 0.0), 1e-5), "the instance's place is the origin");
+
+        // The prefab's objects, then leaving (as `unstash` does).
+        let part = world.spawn((Name::new("Bulb"), Transform::default())).id();
+        assert_eq!(names(&mut world), vec!["Bulb".to_string()]);
+        empty_objects(&mut world, &away.entities, Refill::SameFrame);
+        world.entity_mut(holder).despawn();
+        let map = bring_back(&mut world, away).unwrap();
+        assert!(map.iter().all(|(a, b)| a == b), "same ids");
+        let mut shown = names(&mut world);
+        shown.sort();
+        assert_eq!(shown, vec!["Child".to_string(), "Cube".to_string(), "Lamp".to_string()]);
+        assert_eq!(world.get::<Transform>(cube).unwrap().translation, Vec3::new(2.0, 0.0, 0.0), "the unsaved change is kept");
+        assert!(world.get::<ChildOf>(cube).is_none(), "a root again");
+        assert_eq!(world.get::<ChildOf>(child).map(|c| c.parent()), Some(cube));
+        assert!(world.get::<PrefabContextObject>(cube).is_none() && world.get::<EditorOnly>(child).is_none());
+        assert!(world.get_entity(part).is_err() && world.get_entity(holder).is_err());
+    }
+
+    #[test]
+    fn context_modes_have_names() {
+        for m in ContextMode::ALL {
+            assert_eq!(ContextMode::from_name(m.name()), Ok(m));
+        }
+        assert_eq!(ContextMode::from_name(" Gray "), Ok(ContextMode::Gray));
+        assert!(ContextMode::from_name("sepia").is_err());
     }
 
     fn open_prefab(rel: &str) -> OpenPrefab {

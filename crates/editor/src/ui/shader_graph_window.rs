@@ -16,15 +16,21 @@
 //!   material preview machinery, sphere / cube).
 //! * Save (Ctrl+S, the button; `*` after the name = unsaved), Undo / Redo
 //!   (Ctrl+Z / Ctrl+Y) for this graph's edits, Generated Code.
+//! * Copy / Cut / Paste (Ctrl+C / Ctrl+X / Ctrl+V; Ctrl+D duplicates): the
+//!   selected nodes as RON text on the system clipboard, so they paste into
+//!   another graph (missing properties are added) or a text editor; a paste
+//!   lands at the pointer and is one undo step.
+//! * Node previews (`previews.rs`): a node's context menu shows a small
+//!   preview of its output under it.
 //!
 //! Every edit goes through `shadergraph_ops::edit` (the same `graph::ops`
 //! the API uses); edits collected while drawing are applied after.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use editor_shaders::graph::{GraphEdge, GraphOp, ShaderGraph, codegen::NodeTypes};
+use editor_shaders::graph::{GraphClipboard, GraphEdge, GraphOp, ShaderGraph, codegen::NodeTypes};
 use serde_json::{Value, json};
 
 use super::{EditorTab, EditorUiState};
@@ -32,6 +38,9 @@ use crate::shadergraph_ops as sg;
 
 mod canvas;
 mod panels;
+mod previews;
+
+pub use previews::update_node_previews;
 
 /// Pan and zoom of one graph.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,6 +125,8 @@ pub struct Drawn {
     pub wires: Vec<(GraphEdge, egui::Pos2)>,
     pub blackboard: Vec<(String, egui::Rect)>,
     pub create_menu: Option<egui::Rect>,
+    /// Each node preview drawn on the canvas (screen rect).
+    pub previews: Vec<(String, egui::Rect)>,
 }
 
 impl Default for Drawn {
@@ -129,6 +140,7 @@ impl Default for Drawn {
             wires: Vec::new(),
             blackboard: Vec::new(),
             create_menu: None,
+            previews: Vec::new(),
         }
     }
 }
@@ -169,6 +181,12 @@ enum Edit {
     Select(Vec<Selected>),
     /// Add `Selected` to the selection, or take it out (Ctrl / Shift + click).
     Toggle(Selected),
+    /// Put these nodes on the system clipboard (`cut`: and delete them).
+    Copy { ids: Vec<String>, cut: bool },
+    /// Paste the clipboard's nodes with their top-left at this graph point.
+    Paste([f32; 2]),
+    /// Show or hide a node's preview.
+    Preview(String, bool),
 }
 
 /// Show `rel` in the Shader Graph window (bring it to front).
@@ -178,14 +196,32 @@ pub fn open(world: &mut World, rel: &str) {
         crate::state::set_status(world, e);
     }
     let mut win = world.get_resource_or_insert_with(ShaderGraphWindow::default);
-    if win.path.as_deref() != Some(rel.as_str()) {
+    let switched = win.path.as_deref() != Some(rel.as_str());
+    if switched {
         win.selection.clear();
         win.gesture = Gesture::Idle;
         win.create = None;
         win.renaming = None;
     }
     win.path = Some(rel);
+    if switched {
+        // Node previews belong to the graph shown.
+        previews::clear(world);
+    }
     super::request(world, super::UiRequest::ShowTab(EditorTab::ShaderGraph));
+}
+
+/// The graph point under a screen point of the canvas (the canvas middle
+/// when the point is off it, or nothing was drawn yet).
+fn graph_point(win: &ShaderGraphWindow, rel: &str, screen: Option<egui::Pos2>) -> Vec2 {
+    match (win.views.get(rel), win.drawn.as_ref()) {
+        (Some(v), Some(d)) => match screen.filter(|p| d.canvas.contains(*p)) {
+            Some(p) => v.pan + Vec2::new(p.x - d.canvas.center().x, p.y - d.canvas.center().y) / v.zoom,
+            None => v.pan,
+        },
+        (Some(v), None) => v.pan,
+        _ => Vec2::ZERO,
+    }
 }
 
 /// The graph's data the window draws from (copied once per frame).
@@ -264,6 +300,10 @@ pub fn shader_graph_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiS
         }
         keys(ui, &mut win, &shown, &mut edits);
     });
+    // The previews drawn this frame (on screen): they render while drawn.
+    let visible: HashSet<String> =
+        world.resource::<ShaderGraphWindow>().drawn.as_ref().map(|d| d.previews.iter().map(|(n, _)| n.clone()).collect()).unwrap_or_default();
+    previews::request(world, &rel, &visible);
     apply(world, &rel, edits);
 }
 
@@ -346,6 +386,18 @@ fn keys(ui: &mut egui::Ui, win: &mut ShaderGraphWindow, shown: &Shown, edits: &m
     if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace)) {
         delete_selection(win, edits);
     }
+    // (egui also turns Ctrl+C / X into copy / cut events for text fields;
+    // none has the keyboard here: `typing` returned above.)
+    if !nodes.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::C)) {
+        edits.push(Edit::Copy { ids: nodes.clone(), cut: false });
+    }
+    if !nodes.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::X)) {
+        edits.push(Edit::Copy { ids: nodes.clone(), cut: true });
+    }
+    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::V)) {
+        let at = graph_point(win, &shown.rel, ui.ctx().pointer_hover_pos());
+        edits.push(Edit::Paste(at.round().to_array()));
+    }
     if !nodes.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::D)) {
         edits.push(Edit::Ops(vec![GraphOp::DuplicateNodes { ids: nodes, offset: [30.0, 30.0] }]));
     }
@@ -422,11 +474,57 @@ fn apply(world: &mut World, rel: &str, edits: Vec<Edit>) {
                 }
                 Ok(())
             }
+            Edit::Copy { ids, cut } => copy(world, rel, &ids, cut),
+            Edit::Paste(at) => paste(world, rel, at),
+            Edit::Preview(node, on) => previews::set(world, rel, &node, on),
         };
         if let Err(e) = result {
             crate::state::set_status(world, format!("Shader Graph: {e}"));
         }
     }
+}
+
+/// Ctrl+C / Ctrl+X: the nodes as text on the system clipboard (cut: then
+/// deleted, one undo step).
+fn copy(world: &mut World, rel: &str, ids: &[String], cut: bool) -> Result<(), String> {
+    let graph = sg::graph_now(world, rel).ok_or("the graph is not open")?;
+    let clip = GraphClipboard::copy(&graph, ids).ok_or("nothing to copy (the Output node is never copied)")?;
+    let count = clip.nodes.len();
+    let mut clipboard = world.get_resource_mut::<bevy_egui::EguiClipboard>().ok_or("no clipboard")?;
+    clipboard.set_text(&clip.to_text());
+    if cut {
+        let ids: Vec<String> = clip.nodes.iter().map(|n| n.id.clone()).collect();
+        sg::end_group(world, rel);
+        sg::edit_with(world, rel, "Cut", None, |g| editor_shaders::graph::ops::apply(g, &GraphOp::RemoveNodes { ids }))?;
+        world.resource_mut::<ShaderGraphWindow>().selection.clear();
+    }
+    crate::state::set_status(world, format!("{} {count} node{}", if cut { "Cut" } else { "Copied" }, if count == 1 { "" } else { "s" }));
+    Ok(())
+}
+
+/// Ctrl+V: the clipboard's nodes at `at` (graph units), selected; one undo step.
+fn paste(world: &mut World, rel: &str, at: [f32; 2]) -> Result<(), String> {
+    let text = world.get_resource_mut::<bevy_egui::EguiClipboard>().and_then(|mut c| c.get_text()).unwrap_or_default();
+    let clipboard = GraphClipboard::from_text(&text)?;
+    sg::end_group(world, rel);
+    let created = sg::edit(world, rel, &[GraphOp::Paste { clipboard, at }], None)?;
+    let ids = created.into_iter().next().unwrap_or_default();
+    world.resource_mut::<ShaderGraphWindow>().selection = ids.into_iter().map(Selected::Node).collect();
+    Ok(())
+}
+
+/// `editor.shadergraph_preview`: a node's preview on or off in the window.
+pub fn m_shadergraph_preview(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let rel = sg::graph_path(&crate::remote::p_str(&params, "path").unwrap_or_default())?;
+    if world.get_resource::<ShaderGraphWindow>().and_then(|w| w.path.clone()).as_deref() != Some(rel.as_str()) {
+        return Err(format!("the Shader Graph window doesn't show {rel}: open it first (editor.shadergraph_info with open: true)"));
+    }
+    if let Some(node) = crate::remote::p_str(&params, "node")
+        && let Some(on) = crate::remote::p_bool(&params, "on")
+    {
+        previews::set(world, &rel, &node, on)?;
+    }
+    Ok(json!({ "path": rel, "previews": previews::status_json(world, &rel) }))
 }
 
 fn rect_json(r: egui::Rect, ppp: f32) -> Value {
@@ -457,7 +555,14 @@ pub fn drawn_json(world: &World, rel: &str) -> Option<Value> {
         "zoom": d.zoom,
         "gesture": win.gesture.name(),
         "selection": selection,
-        "nodes": d.nodes.iter().map(|(id, r)| json!({ "id": id, "rect": rect_json(*r, ppp), "header": point_json(egui::pos2(r.center().x, r.top() + 10.0 * d.zoom), ppp) })).collect::<Vec<_>>(),
+        "nodes": d.nodes.iter().map(|(id, r)| {
+            let mut v = json!({ "id": id, "rect": rect_json(*r, ppp), "header": point_json(egui::pos2(r.center().x, r.top() + 10.0 * d.zoom), ppp) });
+            if let Some((_, p)) = d.previews.iter().find(|(n, _)| n == id) {
+                v["preview"] = rect_json(*p, ppp);
+            }
+            v
+        }).collect::<Vec<_>>(),
+        "previews": previews::status_json(world, rel),
         "ports": d.ports.iter().map(|p| json!({ "node": p.node, "port": p.port, "output": p.output, "center": point_json(p.center, ppp) })).collect::<Vec<_>>(),
         "wires": d.wires.iter().map(|(e, p)| json!({ "from": e.from, "from_port": e.from_port, "to": e.to, "to_port": e.to_port, "point": point_json(*p, ppp) })).collect::<Vec<_>>(),
         "blackboard": d.blackboard.iter().map(|(r, rect)| json!({ "reference": r, "rect": rect_json(*rect, ppp) })).collect::<Vec<_>>(),

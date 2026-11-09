@@ -13,8 +13,10 @@
 //! loaded or is editing follow in memory (`animator_ops::paths_moved` /
 //! `file_rewritten`). The open scene's own file is rewritten only when it has
 //! no unsaved edits (else saving writes the new paths). Scripts that name the
-//! old path in their code are listed, not rewritten. A move is not an undo
-//! step (the files on disk moved); move it back to undo it.
+//! old path in their code are listed, not rewritten. A move, with every
+//! rewrite it made, is one undo step (a drag of several selected assets
+//! too): undo moves it back, which rewrites the references back the same
+//! way ([`AssetMoves`]); redo moves it again.
 //!
 //! Delete moves the file (or folder) into `<project>/.editor/deleted/<time>/`
 //! so it can be put back; the UI first lists what still uses it.
@@ -97,6 +99,26 @@ pub fn rewrite_refs(text: &str, from: &str, to: &str, is_dir: bool) -> Option<St
     Some(out)
 }
 
+/// The strings in `text` that may name asset paths: the reading side of
+/// [`rewrite_refs`], with the same idea of where a stored path ends
+/// ([`PATH_ENDS`]: a quote, an escaped quote, or `#` before a clip name).
+/// Every piece between quotes (escaped ones too: RON inside a string; Rhai's
+/// backtick strings), cut at `#`, trimmed. Pieces of code between the quotes
+/// come along; callers keep the pieces that are files (`build_deps`).
+pub fn stored_paths(text: &str) -> Vec<String> {
+    let unescaped = text.replace("\\\"", "\"");
+    let mut out: Vec<String> = unescaped
+        .split(['"', '`'])
+        .filter_map(|piece| piece.split('#').next())
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && p.len() < 400 && !p.contains('\n'))
+        .map(|p| p.replace('\\', "/"))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// A field's value (no quotes around it) naming `from` or something in it
 /// (a clip of the model `from`, a file in the folder `from`), with `to` in
 /// its place; None when it doesn't.
@@ -130,7 +152,7 @@ fn is_code_file(name: &str) -> bool {
 }
 
 /// Every file under `dir` (not hidden ones), relative to `root`.
-fn walk(root: &Path) -> Vec<(PathBuf, String)> {
+pub(crate) fn walk(root: &Path) -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -234,8 +256,56 @@ fn update_open_scene(world: &mut World, from: &str, to: &str, is_dir: bool) -> u
 }
 
 /// Move (or rename) `from` to `to`, both relative to assets/, and rewrite
-/// what refers to it.
+/// what refers to it: one undo step.
 pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, String> {
+    move_assets(world, &[(from.to_string(), to.to_string())]).pop().unwrap_or_else(|| Err("nothing to move".into()))
+}
+
+/// Move several files or folders (one drag in the Assets panel): one undo
+/// step for the moves that worked. A result per move, in order.
+pub fn move_assets(world: &mut World, moves: &[(String, String)]) -> Vec<Result<Moved, String>> {
+    let mut done: Vec<(String, String)> = Vec::new();
+    let results: Vec<Result<Moved, String>> = moves
+        .iter()
+        .map(|(from, to)| {
+            let moved = move_asset_unrecorded(world, from, to)?;
+            done.push((clean(from)?, clean(to)?));
+            Ok(moved)
+        })
+        .collect();
+    if !done.is_empty() {
+        let label = match done.as_slice() {
+            [(from, to)] => format!("Move {from} to {to}"),
+            many => format!("Move {} assets", many.len()),
+        };
+        crate::history::push_action(world, &label, Box::new(AssetMoves(done)));
+    }
+    results
+}
+
+/// Moves made as one undo step (see the module docs). Moving back rewrites
+/// exactly what the move rewrote: nothing named the new paths before (they
+/// didn't exist), so every reference to them is one the move made.
+struct AssetMoves(Vec<(String, String)>);
+
+impl crate::history::UndoAction for AssetMoves {
+    fn undo(&self, world: &mut World) -> Result<(), String> {
+        for (from, to) in self.0.iter().rev() {
+            move_asset_unrecorded(world, to, from)?;
+        }
+        Ok(())
+    }
+
+    fn redo(&self, world: &mut World) -> Result<(), String> {
+        for (from, to) in &self.0 {
+            move_asset_unrecorded(world, from, to)?;
+        }
+        Ok(())
+    }
+}
+
+/// [`move_asset`] without its undo step (the step's own undo and redo).
+fn move_asset_unrecorded(world: &mut World, from: &str, to: &str) -> Result<Moved, String> {
     let root = root(world)?;
     let (from, to) = (clean(from)?, clean(to)?);
     let (src, dst) = (root.join(&from), root.join(&to));
@@ -290,12 +360,14 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
     }
 
     let mut moved = Moved::default();
-    // The open scene's objects (not an undo step: the files moved too).
+    // The open scene's objects (in the move's undo step, not a scene edit of their own).
     moved.objects = update_open_scene(world, &from, &to, is_dir);
     // What the editor holds of Animator Controllers and Avatar Masks: drafts
     // being edited (their references, a moved file's own draft), the
     // Animator window's controller.
     crate::animator_ops::paths_moved(world, &from, &to, is_dir);
+    // An Audio Mixer being edited, and the Audio Mixer window's file.
+    crate::mixer_ops::paths_moved(world, &from, &to, is_dir);
     crate::history::rebase(world);
     // Where the open scene's file is now, if it moved.
     let moved_path = |rel: &str| -> Option<String> {

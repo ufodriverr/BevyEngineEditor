@@ -65,6 +65,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::Code,
                 EditorTab::CodeMap,
                 EditorTab::Animator,
+                EditorTab::Animation,
                 EditorTab::ScatterBrush,
                 EditorTab::ShaderGraph,
             ] {
@@ -73,6 +74,37 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                     commands::run(world, s, Cmd::Panel(tab));
                 }
             }
+            // Unity's Window > Audio > Audio Mixer.
+            ui.menu_button("Audio", |ui| {
+                if ui.button(EditorTab::AudioMixer.title()).clicked() {
+                    commands::run(world, s, Cmd::Panel(EditorTab::AudioMixer));
+                    ui.close();
+                }
+            });
+            // Unity's Window > Rendering > Lighting.
+            ui.menu_button("Rendering", |ui| {
+                if ui.button(EditorTab::Lighting.title()).clicked() {
+                    commands::run(world, s, Cmd::Panel(EditorTab::Lighting));
+                    ui.close();
+                }
+            });
+            // Unity's Window > General > Recorder: the editor window to a video.
+            ui.menu_button("General", |ui| {
+                let recording = crate::recorder::is_recording(world);
+                let label = if recording { "Stop Recording" } else { "Start Recording" };
+                if ui.button(label).on_hover_text("Record the editor window to an .mp4 in <project>/recordings (needs ffmpeg)").clicked() {
+                    let result = if recording {
+                        crate::recorder::stop(world)
+                    } else {
+                        let settings = crate::recorder::default_settings(world);
+                        crate::recorder::start(world, settings)
+                    };
+                    if let Err(e) = result {
+                        error!("Recorder: {e}");
+                    }
+                    ui.close();
+                }
+            });
             // ProBuilder's UV window (a floating window, like Mesh Boolean).
             if ui.button("UV Editor").on_hover_text("UVs of the faces selected with Edit Mesh, over their texture").clicked() {
                 super::uv_editor::open(world);
@@ -109,6 +141,9 @@ pub(super) fn physics_colliders_checkbox(ui: &mut egui::Ui, world: &mut World) {
     }
 }
 
+/// The Create menu's Light submenu (registered entries with this menu join it).
+const LIGHT_MENU: &str = "Light";
+
 /// "Create" menu entries (used by GameObject menu and hierarchy context menus).
 pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Entity>) {
     let item = |ui: &mut egui::Ui, s: &mut EditorUiState, label: &str, kind: SpawnKind| {
@@ -140,7 +175,8 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
     let registered = s.create_items.clone();
     let mut menus: Vec<&'static str> = Vec::new();
     for i in &registered {
-        if !menus.contains(&i.menu) {
+        // ("Light" entries join the Light submenu below.)
+        if !menus.contains(&i.menu) && i.menu != LIGHT_MENU {
             menus.push(i.menu);
         }
     }
@@ -180,10 +216,14 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
             }
         });
     }
-    ui.menu_button("Light", |ui| {
+    ui.menu_button(LIGHT_MENU, |ui| {
         item(ui, s, "Directional Light", SpawnKind::DirectionalLight);
         item(ui, s, "Point Light", SpawnKind::PointLight);
         item(ui, s, "Spot Light", SpawnKind::SpotLight);
+        // Reflection Probe (editor_runtime::lighting) and other plugins' lights.
+        for i in registered.iter().filter(|i| i.menu == LIGHT_MENU).copied() {
+            entry(ui, s, i, i.label);
+        }
     });
     item(ui, s, "Camera", SpawnKind::Camera);
     item(ui, s, "Environment", SpawnKind::Environment);

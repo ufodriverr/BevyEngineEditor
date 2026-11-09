@@ -50,6 +50,9 @@ pub struct GameResources {
     pub components: Vec<String>,
     /// Per-frame systems that only run while playing.
     pub gated_systems: usize,
+    /// The systems the game's plugins added, per main-loop and start-up
+    /// schedule (the editor gives them the game's screen, `editor::game_screen`).
+    pub systems: HashMap<InternedScheduleLabel, Vec<SystemKey>>,
 }
 
 /// Where a game's Rust code lives, so the editor can rebuild it: Recompile
@@ -191,6 +194,16 @@ pub fn remeasure_window_sized_cameras(
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct UiPreviewCamera(pub Option<Entity>);
 
+/// Where the game's window starts in the window that shows it, physical
+/// pixels: the editor's Game view corner (the editor keeps it while the
+/// game runs in the Game view). Pointer events (`Pointer<Press>`,
+/// `Pointer<Drag>`…) carry positions in the game's window, as in a built
+/// game, while the cameras' viewports stay in the real window during
+/// picking: UI code that measures a pointer against a camera's viewport
+/// subtracts this first (zero, or absent, in a built game).
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+pub struct GameWindowOrigin(pub Vec2);
+
 /// The editor's camera for [`UiPreviewCamera`].
 #[derive(Component, Default)]
 pub struct UiPreviewView;
@@ -234,6 +247,16 @@ fn frame_schedules(app: &App) -> Vec<InternedScheduleLabel> {
     let transitions = bevy::ecs::schedule::ScheduleLabel::intern(&bevy::state::state::StateTransition);
     labels.retain(|l| *l != transitions);
     labels
+}
+
+/// The start-up schedules (`PreStartup`, `Startup`, `PostStartup`; not
+/// `StateTransition`, see [`frame_schedules`]). Not gated: they run once.
+fn startup_schedules(app: &App) -> Vec<InternedScheduleLabel> {
+    let transitions = bevy::ecs::schedule::ScheduleLabel::intern(&bevy::state::state::StateTransition);
+    app.world()
+        .get_resource::<MainScheduleOrder>()
+        .map(|order| order.startup_labels.iter().copied().filter(|l| *l != transitions).collect())
+        .unwrap_or_default()
 }
 
 fn system_keys(app: &App, label: InternedScheduleLabel) -> HashSet<SystemKey> {
@@ -322,32 +345,42 @@ impl GameAppExt for App {
             init_scene_gizmos(self);
         }
         let labels = frame_schedules(self);
+        let startup = startup_schedules(self);
         let before: HashMap<InternedScheduleLabel, HashSet<SystemKey>> =
-            labels.iter().map(|l| (*l, system_keys(self, *l))).collect();
+            labels.iter().chain(&startup).map(|l| (*l, system_keys(self, *l))).collect();
         let resources_before = resource_ids(self);
 
         self.insert_non_send(PendingSceneGizmos::default());
         self.add_plugins(plugins);
 
-        // Per-frame systems: run only while playing.
+        // The game's systems per schedule; the per-frame ones run only while playing.
         let mut gated = 0;
+        let mut added: HashMap<InternedScheduleLabel, Vec<SystemKey>> = HashMap::new();
         let mut schedules = self.world_mut().resource_mut::<Schedules>();
-        for label in &labels {
+        for label in labels.iter().chain(&startup) {
             let Some(schedule) = schedules.get_mut(*label) else { continue };
             let old = before.get(label);
             let new: Vec<SystemKey> =
                 schedule.graph().systems.iter().map(|(k, _, _)| k).filter(|k| old.is_none_or(|o| !o.contains(k))).collect();
-            for key in new {
-                if let Some(conditions) = schedule.graph_mut().systems.get_conditions_mut(key) {
-                    conditions.push(ConditionWithAccess::new(Box::new(IntoSystem::into_system(game_is_running))));
-                    gated += 1;
+            if labels.contains(label) {
+                for key in &new {
+                    if let Some(conditions) = schedule.graph_mut().systems.get_conditions_mut(*key) {
+                        conditions.push(ConditionWithAccess::new(Box::new(IntoSystem::into_system(game_is_running))));
+                        gated += 1;
+                    }
                 }
+            }
+            if !new.is_empty() {
+                added.insert(*label, new);
             }
         }
 
         // The game's resources.
         let mut game = self.world().get_resource::<GameResources>().cloned().unwrap_or_default();
         game.gated_systems += gated;
+        for (label, keys) in added {
+            game.systems.entry(label).or_default().extend(keys);
+        }
         let new_resources: Vec<(ComponentId, Option<TypeId>, String)> = self
             .world_mut()
             .iter_resources()

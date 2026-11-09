@@ -342,12 +342,13 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 if ui.small_button("Select instance").clicked() {
                     world.resource_mut::<Selection>().set(owner);
                 }
-                if is_prefab && ui.small_button("Open prefab").on_hover_text("Edit the prefab by itself in Prefab Mode; every instance updates").clicked() {
-                    s.queue(move |w| {
-                        if let Some(rel) = w.get::<editor_runtime::Prefab>(owner).map(|p| p.path.clone()) {
-                            super::prefab_stage::open_from_ui(w, &rel);
-                        }
-                    });
+                if is_prefab
+                    && ui
+                        .small_button("Open prefab")
+                        .on_hover_text("Edit the prefab in Prefab Mode, in context (the scene stays visible around it); every instance updates")
+                        .clicked()
+                {
+                    s.queue(move |w| super::prefab_stage::open_in_context_from_ui(w, owner));
                 }
             });
             // This part's overrides, each with its own Revert (also those
@@ -412,6 +413,10 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     uses_button(ui, world, type_path);
                 })
                 .body(|ui| {
+                    // A prefab part's overridden properties (Apply / Revert each).
+                    if overridden.is_some() {
+                        super::prefab_overrides_ui::property_rows(ui, world, s, e, type_path);
+                    }
                     let before = (!others.is_empty())
                         .then(|| crate::multi_edit::clone_component(world, e, TypeId::of::<Transform>()))
                         .flatten();
@@ -429,51 +434,8 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             && others.is_empty()
             && let Some(path) = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone())
         {
-            ui.horizontal(|ui| {
-                ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 Prefab: {path}"));
-                if ui.small_button("Open").on_hover_text("Edit the prefab by itself in Prefab Mode; every instance updates").clicked() {
-                    let rel = path.clone();
-                    s.queue(move |w| super::prefab_stage::open_from_ui(w, &rel));
-                }
-                if ui.small_button("Unpack").on_hover_text("Make its children ordinary objects of this scene").clicked() {
-                    s.queue(move |w| {
-                        if let Err(err) = crate::prefab_ops::unpack(w, e) {
-                            crate::state::set_status(w, err);
-                        }
-                    });
-                }
-            });
-            let entries = world
-                .get::<editor_runtime::prefab_overrides::PrefabOverrides>(e)
-                .map(|o| o.entries.clone())
-                .unwrap_or_default();
-            if !entries.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    let list: Vec<String> = entries
-                        .iter()
-                        .map(|o| {
-                            let c = o.component.rsplit("::").next().unwrap_or(&o.component);
-                            if o.value.is_empty() { format!("{} − {c}", o.object) } else { format!("{} · {c}", o.object) }
-                        })
-                        .collect();
-                    ui.label(egui::RichText::new(format!("{} override{}", entries.len(), if entries.len() == 1 { "" } else { "s" })).strong())
-                        .on_hover_text(format!("Changed in this instance (saved with the scene):\n{}", list.join("\n")));
-                    if ui.small_button("Revert").on_hover_text("Back to the prefab's values").clicked() {
-                        s.queue(move |w| {
-                            if let Err(err) = crate::prefab_ops::revert_overrides(w, e) {
-                                crate::state::set_status(w, err);
-                            }
-                        });
-                    }
-                    if ui.small_button("Apply").on_hover_text("Write these changes into the prefab file: every instance gets them").clicked() {
-                        s.queue(move |w| {
-                            if let Err(err) = crate::prefab_ops::apply_overrides(w, e) {
-                                crate::state::set_status(w, err);
-                            }
-                        });
-                    }
-                });
-            }
+            // Unity's instance header: Open (in context), Select (the asset), Overrides.
+            super::prefab_stage::instance_header(ui, world, s, e, &path);
             ui.separator();
         }
 
@@ -638,7 +600,13 @@ fn component_card(
         let title = ui
             .add(egui::Label::new(title).sense(egui::Sense::click()))
             .on_hover_text(format!("{}\nRight-click: copy / paste / reset", row.name));
-        title.context_menu(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
+        title.context_menu(|ui| {
+            component_menu(ui, world, s, e, others, row, editable, remove);
+            // An overridden component of a prefab part: Apply to Prefab / Revert.
+            if let Some(path) = &overridden {
+                super::prefab_overrides_ui::component_menu_items(ui, world, s, e, path);
+            }
+        });
         if let Some(path) = overridden.clone() {
             super::prefab_stage::apply_override_button(ui, world, s, e, &path);
             revert_override_button(ui, s, e, path);
@@ -672,6 +640,10 @@ fn component_card(
             return;
         }
         let Some(t) = row.type_id else { return };
+        // A prefab part's overridden properties of it (Apply / Revert each).
+        if let Some(path) = &overridden {
+            super::prefab_overrides_ui::property_rows(ui, world, s, e, path);
+        }
         if row.live {
             // A running Animator: tables, like Unity's Animator window while playing.
             if t == TypeId::of::<editor_runtime::animator::AnimatorLive>() {
@@ -712,6 +684,13 @@ fn component_card(
         // A NavMeshSurface: Bake / Clear and what the bake made.
         if t == TypeId::of::<editor_runtime::navmesh::NavMeshSurface>() {
             crate::navmesh_ops::surface_card(ui, world, e);
+        }
+        // Lighting: a Reflection Probe's Bake / Render; the Environment opens the Lighting window.
+        if t == TypeId::of::<editor_runtime::lighting::probe::ReflectionProbe>() && others.is_empty() {
+            super::lighting_window::probe_card(ui, world, e);
+        }
+        if t == TypeId::of::<editor_runtime::Environment>() {
+            super::lighting_window::environment_card(ui, s);
         }
         // Animation Rigging: status and Auto buttons (they commit their own undo step).
         if editable {

@@ -3,6 +3,7 @@
 //! so they check the same things (ports exist, wires go output → input with
 //! matching kinds, no loops, properties fit the ShaderMaterial).
 
+use super::clipboard::{GraphClipboard, property_plan};
 use super::codegen::{allocate_slots, would_loop};
 use super::nodes::{self, PortType};
 use super::{GraphEdge, GraphNode, GraphProperty, Lighting, OUTPUT_ID, PropertyType, ShaderGraph, SurfaceType, reference_from, valid_node_id};
@@ -27,6 +28,10 @@ pub enum GraphOp {
     MoveNodes { moves: Vec<(String, [f32; 2])> },
     /// Copies of nodes (and the wires between them), `offset` away. Returns the new ids.
     DuplicateNodes { ids: Vec<String>, offset: [f32; 2] },
+    /// Copied nodes (from this graph or another): new ids, their wires, the
+    /// top-left one at `at`; properties the graph lacks are added. Returns
+    /// the new node ids.
+    Paste { clipboard: GraphClipboard, at: [f32; 2] },
     /// An exposed property. Returns its reference name.
     AddProperty { name: String, reference: Option<String>, kind: PropertyType, default: Option<[f32; 4]>, texture: Option<String> },
     /// Change a property (rename, new reference, type, default).
@@ -63,6 +68,7 @@ impl GraphOp {
             GraphOp::SetOption { .. } => "Change Setting",
             GraphOp::MoveNodes { .. } => "Move Nodes",
             GraphOp::DuplicateNodes { .. } => "Duplicate Nodes",
+            GraphOp::Paste { .. } => "Paste",
             GraphOp::AddProperty { .. } => "Add Property",
             GraphOp::SetProperty { .. } => "Change Property",
             GraphOp::RemoveProperty { .. } => "Delete Property",
@@ -296,6 +302,40 @@ fn apply_in_place(graph: &mut ShaderGraph, op: &GraphOp) -> Result<Vec<String>, 
             graph.edges.extend(copies);
             Ok(map.into_iter().map(|(_, new)| new).collect())
         }
+        GraphOp::Paste { clipboard, at } => {
+            let copied: Vec<&GraphNode> = clipboard.nodes.iter().filter(|n| n.id != OUTPUT_ID).collect();
+            if copied.is_empty() {
+                return Err("nothing to paste".into());
+            }
+            if let Some(n) = copied.iter().find(|n| nodes::find(&n.kind).is_none()) {
+                return Err(format!("unknown node kind '{}' on the clipboard", n.kind));
+            }
+            // Properties first (Property nodes name them), then the nodes, then their wires.
+            let (added, references) = property_plan(graph, clipboard);
+            graph.properties.extend(added);
+            allocate_slots(&graph.properties).map_err(|e| format!("the pasted properties don't fit: {}", e.message))?;
+            let origin = clipboard.origin();
+            let mut ids: Vec<(String, String)> = Vec::new();
+            for n in copied {
+                let mut copy = n.clone();
+                copy.id = graph.next_node_id();
+                copy.position = [at[0] + n.position[0] - origin[0], at[1] + n.position[1] - origin[1]];
+                if copy.kind == "Property"
+                    && let Some(r) = references.get(&n.option("property"))
+                {
+                    copy.options.insert("property".into(), r.clone());
+                }
+                ids.push((n.id.clone(), copy.id.clone()));
+                graph.nodes.push(copy);
+            }
+            let renamed = |id: &str| ids.iter().find(|(old, _)| old == id).map(|(_, new)| new.clone());
+            for e in &clipboard.edges {
+                let (Some(from), Some(to)) = (renamed(&e.from), renamed(&e.to)) else { continue };
+                // (Checked like a wire drawn by hand: ports, types, loops.)
+                apply_in_place(graph, &GraphOp::Connect { from, from_port: e.from_port.clone(), to, to_port: e.to_port.clone() })?;
+            }
+            Ok(ids.into_iter().map(|(_, new)| new).collect())
+        }
         GraphOp::AddProperty { name, reference, kind, default, texture } => {
             let name = if name.trim().is_empty() { kind.name().to_string() } else { name.trim().to_string() };
             let reference = match reference {
@@ -462,9 +502,15 @@ mod tests {
         apply(&mut graph, &GraphOp::SetProperty { reference: "_Rim".into(), name: None, new_reference: None, kind: Some(PropertyType::Texture2D), default: None, texture: Some("t.png".into()) }).unwrap();
         assert!(graph.edges.is_empty());
         assert!(apply(&mut graph, &GraphOp::Connect { from: n.clone(), from_port: "Out".into(), to: OUTPUT_ID.into(), to_port: "BaseColor".into() }).is_err());
-        // A second texture doesn't fit the ShaderMaterial.
-        assert!(apply(&mut graph, &GraphOp::AddProperty { name: "B".into(), reference: None, kind: PropertyType::Texture2D, default: None, texture: None }).is_err());
-        assert_eq!(graph.properties.len(), 1, "a failed edit changes nothing");
+        // A ShaderMaterial has 4 textures: a fifth doesn't fit.
+        for name in ["B", "C", "D"] {
+            apply(&mut graph, &GraphOp::AddProperty { name: name.into(), reference: None, kind: PropertyType::Texture2D, default: None, texture: None }).unwrap();
+        }
+        assert!(apply(&mut graph, &GraphOp::AddProperty { name: "E".into(), reference: None, kind: PropertyType::Texture2D, default: None, texture: None }).is_err());
+        assert_eq!(graph.properties.len(), 4, "a failed edit changes nothing");
+        for r in ["_B", "_C", "_D"] {
+            apply(&mut graph, &GraphOp::RemoveProperty { reference: r.into() }).unwrap();
+        }
         // Removing the property removes its nodes.
         apply(&mut graph, &GraphOp::RemoveProperty { reference: "_Rim".into() }).unwrap();
         assert!(graph.node(&n).is_none() && graph.properties.is_empty());
@@ -485,6 +531,53 @@ mod tests {
         apply(&mut graph, &GraphOp::SetSettings { surface: Some(SurfaceType::Transparent), lighting: None, two_sided: Some(true), alpha_clip: None }).unwrap();
         assert_eq!(graph.settings.surface, SurfaceType::Transparent);
         assert!(graph.settings.two_sided && graph.settings.lighting == Lighting::Lit);
+    }
+
+    /// Copy in one graph, paste in another: new ids, the inner wire kept, the
+    /// wire from outside dropped, at the given point; a missing property is
+    /// added, one of the same reference and type reused, a clash renamed.
+    #[test]
+    fn copy_and_paste_between_graphs() {
+        let mut a = g();
+        apply(&mut a, &GraphOp::AddProperty { name: "Rim".into(), reference: None, kind: PropertyType::Color, default: Some([0.1, 0.2, 0.3, 1.0]), texture: None }).unwrap();
+        apply(&mut a, &GraphOp::AddProperty { name: "Speed".into(), reference: None, kind: PropertyType::Float, default: Some([2.0; 4]), texture: None }).unwrap();
+        let t = apply(&mut a, &GraphOp::add("Time", [0.0, 0.0])).unwrap().remove(0);
+        let rim = apply(&mut a, &GraphOp::AddNode { kind: "Property".into(), id: None, position: [100.0, 50.0], values: vec![], options: vec![("property".into(), "_Rim".into())] }).unwrap().remove(0);
+        let speed = apply(&mut a, &GraphOp::AddNode { kind: "Property".into(), id: None, position: [100.0, 150.0], values: vec![], options: vec![("property".into(), "_Speed".into())] }).unwrap().remove(0);
+        let mul = apply(&mut a, &GraphOp::add("Multiply", [300.0, 80.0])).unwrap().remove(0);
+        apply(&mut a, &GraphOp::Connect { from: rim.clone(), from_port: "Out".into(), to: mul.clone(), to_port: "A".into() }).unwrap();
+        apply(&mut a, &GraphOp::Connect { from: t.clone(), from_port: "Time".into(), to: mul.clone(), to_port: "B".into() }).unwrap();
+        let clip = GraphClipboard::copy(&a, &[rim.clone(), speed.clone(), mul.clone(), OUTPUT_ID.into()]).unwrap();
+        assert_eq!(clip.nodes.len(), 3, "the Output node is never copied");
+        assert_eq!(clip.edges.len(), 1, "only the wire between copied nodes");
+        assert_eq!(clip.properties.len(), 2);
+        let text = clip.to_text();
+        let back = GraphClipboard::from_text(&text).unwrap();
+        assert_eq!(back, clip, "{text}");
+        assert!(GraphClipboard::from_text("hello").is_err() && GraphClipboard::from_text("()").is_err());
+
+        // The target has _Speed as a Float already and _Rim as a Vector2 (a clash).
+        let mut b = g();
+        apply(&mut b, &GraphOp::AddProperty { name: "Speed".into(), reference: None, kind: PropertyType::Float, default: None, texture: None }).unwrap();
+        apply(&mut b, &GraphOp::AddProperty { name: "Rim".into(), reference: None, kind: PropertyType::Vector2, default: None, texture: None }).unwrap();
+        let before = b.nodes.len();
+        let created = apply(&mut b, &GraphOp::Paste { clipboard: back.clone(), at: [-500.0, -500.0] }).unwrap();
+        assert_eq!(created.len(), 3);
+        assert_eq!(b.nodes.len(), before + 3);
+        let pasted_rim = b.node(&created[0]).unwrap();
+        assert_eq!(pasted_rim.position, [-500.0, -500.0], "the top-left of the copied nodes lands at the point");
+        assert_eq!(b.node(&created[2]).unwrap().position, [-300.0, -470.0], "and the others keep their places around it");
+        assert_eq!(pasted_rim.options["property"], "_Rim1", "a clash gets a new reference");
+        assert_eq!(b.property("_Rim1").map(|p| p.kind), Some(PropertyType::Color));
+        assert_eq!(b.node(&created[1]).unwrap().options["property"], "_Speed", "same reference and type: reused");
+        assert_eq!(b.properties.len(), 3);
+        assert_eq!(b.edges, vec![GraphEdge { from: created[0].clone(), from_port: "Out".into(), to: created[2].clone(), to_port: "A".into() }]);
+        // Pasting again: new ids again; the first paste's _Rim1 (same name and type) is reused.
+        let again = apply(&mut b, &GraphOp::Paste { clipboard: back, at: [0.0, 0.0] }).unwrap();
+        assert!(again.iter().all(|id| !created.contains(id)));
+        assert_eq!(b.properties.len(), 3);
+        assert_eq!(b.node(&again[0]).unwrap().options["property"], "_Rim1");
+        assert!(apply(&mut b, &GraphOp::Paste { clipboard: GraphClipboard::default(), at: [0.0; 2] }).is_err());
     }
 
     #[test]

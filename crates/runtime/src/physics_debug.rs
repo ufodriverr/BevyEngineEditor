@@ -231,14 +231,23 @@ pub enum BodyPush {
     Torque { vector: Vec3, mode: ForceMode, relative: bool },
     /// Unity's `AddExplosionForce` (see [`explosion_force`]).
     Explosion { force: f32, center: Vec3, radius: f32, upwards_modifier: f32, mode: ForceMode },
+    /// A Force or Acceleration mode force (`torque`: a torque) held on the
+    /// body for `seconds` of physics time instead of one step: the
+    /// Inspector's Apply row and `editor.physics_apply`'s `duration`
+    /// (avian's constant-force components, taken off when the time is up).
+    /// An instant mode, or `seconds` 0, acts as the plain push.
+    Held { vector: Vec3, torque: bool, mode: ForceMode, relative: bool, seconds: f32 },
 }
 
-/// Unity's `AddExplosionForce` for a body whose center of mass is at
-/// `body_point`: pushes it away from `center` with `force`, falling off
-/// linearly to nothing at `radius` (outside it: no push; `radius` 0: the
-/// full force at any distance). For the direction only, the explosion seems
+/// Unity's `AddExplosionForce`: the force for the point `body_point` where
+/// it acts (Unity's docs: the point of the body's colliders closest to the
+/// explosion, so an off-centre body also turns; the center of mass when
+/// the explosion is inside the body or it has no collider): away from
+/// `center` with `force`, falling off linearly with that point's distance
+/// to nothing at `radius` (outside it: no push; `radius` 0: the full force
+/// at any distance). For the direction only, the explosion seems
 /// `upwards_modifier` below its center, which lifts things (the distance
-/// and the radius use the real center, as in Unity). A body right at the
+/// and the radius use the real center, as in Unity). A point right at the
 /// center is pushed straight up.
 pub fn explosion_force(body_point: Vec3, center: Vec3, force: f32, radius: f32, upwards_modifier: f32) -> Vec3 {
     let distance = body_point.distance(center);

@@ -112,6 +112,9 @@ and Space press a focused control by themselves, so Submit doesn't list
 them or they would press twice) and Cancel (Esc, the gamepad's East
 button). A project.ron written before these existed lists its own actions:
 add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
+The Game view bar's **Visualize** toggle draws where Navigate moves the
+focus from each control (Unity's Navigation ▸ Visualize; the same function
+the navigation uses, see UI_SYSTEM.md).
 
 ## Runtime (editor_runtime, so the built game behaves the same)
 

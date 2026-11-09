@@ -5,6 +5,11 @@
 
 use bevy::prelude::*;
 
+/// On an editor-only mesh that stands for its parent in the Scene view: a
+/// click on it selects the parent (a world-space UI canvas's rectangle).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct PickSelectsParent;
+
 /// The nearest object of one kind that `ray` hits, with the distance along it.
 pub type VolumePicker = fn(&mut World, Ray3d) -> Option<(Entity, f32)>;
 

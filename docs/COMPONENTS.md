@@ -369,13 +369,31 @@ Bevy's own light components, edited directly: `DirectionalLight`
 ## Scene
 
 ### Environment — `editor_runtime::components::Environment`
-One per scene.
+One per scene: Unity's Lighting settings (Window ▸ Rendering ▸ Lighting edits
+it; the full guide is [LIGHTING.md](LIGHTING.md)).
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `clear_color` | dark blue-grey | Background colour. |
-| `ambient_color` | white | Ambient light colour. |
-| `ambient_brightness` | 300 | Ambient light in cd/m². |
+| `clear_color` | dark blue-grey | Background colour when there is no sky. |
+| `ambient_color` | white | Ambient light colour (source Color). |
+| `ambient_brightness` | 300 | Ambient light in cd/m² (sources Color and Gradient). |
+| `sky` | Procedural | `kind` None / Procedural / Cubemap / Panoramic / SixSided, `procedural` (Unity's Skybox/Procedural settings), `texture`, `faces`, `tint`, `exposure`, `rotation`. |
+| `sun` | "" | The directional light that is the sun (empty: the brightest). |
+| `ambient_source` | Skybox | Skybox / Gradient / Color. |
+| `ambient_gradient` | Unity's | Sky, equator and ground colours (source Gradient). |
+| `ambient_intensity` | 1 | Source Skybox: Intensity Multiplier. |
+| `reflections` | Skybox, 128, 1 | `source` Skybox / Custom, `cubemap`, `resolution`, `intensity`. |
+
+Scenes saved before the sky fields load with no sky and the flat ambient
+colour (they look as they did).
+
+### ReflectionProbe — `editor_runtime::lighting::probe::ReflectionProbe`
+GameObject ▸ Light ▸ Reflection Probe. `mode` (Baked / Realtime), `refresh`
+(OnAwake / EveryFrame / ViaScripting), `time_slicing`, `size` (10 m),
+`offset`, `blend_distance` (1 m), `intensity` (1), `box_projection`,
+`resolution` (R128), `near` / `far`, and `baked` / `baked_diffuse` (the
+files the bake writes into `assets/lighting/<scene>/`). See
+[LIGHTING.md](LIGHTING.md#reflection-probes).
 
 ## Spline
 
@@ -426,7 +444,8 @@ Bevy's default features decode (`.wav`/`.mp3` need extra Bevy features).
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `path` | "" | e.g. `audio/ambient_loop.ogg`. |
-| `volume` | 1 | Linear volume. |
+| `output` | "" | The Audio Mixer group it plays through (Unity's Output): `audio/main.mixer.ron#SFX`; the Inspector lists every mixer's groups. Empty: no mixer. See [AUDIO.md](AUDIO.md). |
+| `volume` | 1 | Linear volume (times the mixer group's gain). |
 | `speed` | 1 | Playback speed (also pitch). |
 | `looped` | false | Repeat forever. |
 | `play_on_start` | true | Start when Play starts (or when spawned during play). |
@@ -454,6 +473,23 @@ It moves only the drawn frame: after Stop the sprite shows its own `frame`
 again and the scene is unchanged. Changing the clip (a script's
 `this.set("SpriteAnimation", #{ first: 4, count: 4 })`) starts it from its
 first frame.
+
+### Animation — `editor_runtime::property_clip::player::Animation`
+Unity's (legacy) Animation component: plays **property clips** (`*.anim.ron`,
+made in the Animation window, Window ▸ Animation) on the object and its
+children: any field of their components, by curves of keys.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `clip` | "" | The default clip (`animations/door_open.anim.ron`); drop a clip file on it or pick one. |
+| `clips` | [] | More clips a script can play by name (`anim_clip_play("door_close")`). |
+| `play_automatically` | true | Play the default clip when the game starts (or the object is spawned). |
+| `wrap_mode` | Default | `Default` = each clip's own (Once, Loop, PingPong, ClampForever), or one for every clip. |
+| `speed` | 1 | Playback speed. |
+
+`AnimationLive` (read-only) shows the clip playing and its time. The file
+format, the blending rule with the Animator and the window are in
+[ANIMATION_RIGGING.md](ANIMATION_RIGGING.md#property-clips-and-the-animation-window).
 
 ### ModelAnimation — `editor_gameplay::animation::ModelAnimation`
 Plays an animation clip of the entity's `GltfModel`.
@@ -650,13 +686,16 @@ parameters. A layer has a **weight** (0..1; scripts: `anim_set_layer_weight`),
 weight) or *Additive* (like Unity's: each clip's *change* from its first
 frame, its reference pose, is added on top of the layers below by the
 layer's weight: a lean clip leans whatever the Base Layer plays; translation
-`value - first`, rotation the turn from the first frame, scale `value -
-first`) – and an **Avatar Mask**: the bones it drives. The typical use: legs
-run on the Base Layer, the upper body aims or shoots on a masked layer.
-(An Additive layer plays copies of its clips keyed as those differences,
-made once per clip; Bevy's Add node applies the turn in the bone's parent
-space, which is Unity's result when the pose below is near the clip's first
-frame. Bones the layers below don't animate take the difference alone.)
+`value - first`, rotation the turn from the first frame in the bone's own
+space (`below x first^-1 x value`, Unity's), scale `value - first`) – and an
+**Avatar Mask**: the bones it drives. The typical use: legs run on the Base
+Layer, the upper body aims or shoots on a masked layer. (An Additive layer
+plays copies of its clips keyed with the translation and scale differences,
+made once per clip; the turns are made after Bevy posed the bones, each
+about the bone's own axes, so they are right however far the pose below is
+from the clip's first frame. An Override layer above covers an Additive
+one's turn by its weight. Bones the layers below don't turn start from
+their rest pose.)
 
 Scripts and the API reach any layer: `anim_play("Wave", "Upper Body")`,
 `anim_crossfade("Wave", 0.2, 1)`, `anim_state(1)`, `editor.anim_play {entity,
@@ -758,6 +797,17 @@ show the root bone and the motion's velocity and turn rate.
 one loop, and Unity's loop match lights for rotation, height and position:
 green when the clip ends where it starts) and in `editor.root_motion
 {model}`.
+
+**Demo**: `scenes/RootMotionDemo.scn.ron` in the sample project: a small
+rigged dummy (`models/RootMotionDummy.glb`, made in Blender by
+`tools/blender/root_motion_dummy.py`, which regenerates it) whose clips move
+its `Root` bone: *Idle* in place, *Walk* 1.4 m/s forward (a clean loop),
+*TurnLeft* 90°. Its Animator (`animators/root_motion_dummy.animator.ron`:
+Idle ↔ Walk on `Speed`, a `TurnLeft` trigger from any state, back to Idle
+when played) has Root Motion *Apply* with `root_bone: "Root"`, and
+`scripts/root_motion_walker.rhai` sets the parameters: on Play it walks
+three seconds, turns left, walks on, round a square. The object moves only
+by the clips' root motion (the Fox's clips walk in place).
 
 #### The live card
 While an Animator runs, its **AnimatorLive** card is a table like Unity's
@@ -891,25 +941,36 @@ objects with a **RectTransform** plus what they show or do. They are
 ordinary scene objects (Hierarchy, undo, prefabs, the API) and show in the
 Game view while editing too; controls react only while playing.
 GameObject ▸ UI ▸ Canvas / Panel / Image / Text / Button / Toggle / Slider /
-Input Field / Scroll View / Dropdown (`editor.spawn` kinds `ui_canvas` …
-`ui_dropdown`) makes ready-made ones, a
+Input Field / Scrollbar / Scroll View / Dropdown (`editor.spawn` kinds
+`ui_canvas` … `ui_dropdown`) makes ready-made ones, a
 Canvas first when there is none. `editor.ui_layout` lists every UI object's
 rectangle on screen. `scenes/ui_demo.scn.ron` in the sample project is a
 settings menu using every control, wired with event lists only (its one
 script, `scripts/ui_demo.rhai`, holds the functions they call).
+`scenes/UiWorldSpaceDemo.scn.ron` has a world-space canvas (a sign with a
+button, a slider and a scrolling list) in front of a game camera.
 
 Editing in the Game view (while not playing), like Unity's Rect tool: a
 click selects the topmost UI object under the pointer (Ctrl adds to the
 selection, a click on nothing clears it), dragging moves it (a selected
 object under the pointer is dragged even when a child such as a button's
-text lies on top), and the eight handles of the selected one resize it.
-Moving edges and centres snap to the parent's and siblings' edges and
-centres within 6 points (a pink guide line shows the line; hold Alt to
-place freely). Values are whole canvas pixels; one undo step per drag.
+text lies on top; every selected UI object moves with it), the eight
+handles of the selected one resize it (along its own sides when it is
+turned), dragging just outside a corner turns it around its pivot (Shift:
+15 degree steps) and dragging the pivot's blue circle moves the pivot (the
+rectangle stays; with the Scene bar's handle position on Pivot, Unity's
+default). Moving edges and centres snap to the parent's and
+siblings' edges and centres within 6 points (a pink guide line shows the
+line; hold Alt to place freely). Values are whole canvas pixels; one undo
+step per drag. Canvases show their outline. The Game view bar's
+**Visualize** toggle draws arrows from each control to where Up / Down /
+Left / Right move the keyboard / gamepad focus (`editor.ui_layout
+{visualize_navigation: true}` turns it on; its nodes list the same
+targets as `navigation`).
 
 | Component | Unity | What it does |
 |---|---|---|
-| `UiCanvas` | Canvas + Canvas Scaler | Fills a game camera's view: `camera` by name (Screen Space - Camera), or empty for on top of the game (Screen Space - Overlay: the primary camera with the highest order, which Bevy renders last; two primary cameras sharing that order get a warning). `scale_mode`: ScaleWithScreenSize (`reference_resolution`, `match_width_or_height` 0 = width … 1 = height, blended like Unity) or ConstantPixelSize (`scale_factor`). `sort_order`: higher draws on top. Must be a root object. |
+| `UiCanvas` | Canvas + Canvas Scaler | `render_mode` ScreenSpace: fills a game camera's view: `camera` by name (Screen Space - Camera), or empty for on top of the game (Screen Space - Overlay: the primary camera with the highest order, which Bevy renders last; two primary cameras sharing that order get a warning). `scale_mode`: ScaleWithScreenSize (`reference_resolution`, `match_width_or_height` 0 = width … 1 = height, blended like Unity) or ConstantPixelSize (`scale_factor`). `sort_order`: higher draws on top. Must be a root object. `render_mode` WorldSpace (Unity's World Space): a rectangle in 3D placed by the object's Transform (it may be a child of any object, e.g. a health bar over a character), `world_size` canvas pixels big with `pixels_per_unit` of them per world unit, facing +Z; its UI is drawn into a texture and clicks reach it through the mouse's ray while playing. The Scene view's gizmo moves it; a click on it selects it. |
 | `RectTransform` | RectTransform | `anchor_min` / `anchor_max` (fractions of the parent, y up), `pivot`, `anchored_position`, `size_delta` (the size when the anchors are together; added to their distance when apart), `rotation` (degrees), `scale`; pixels are canvas pixels. The Inspector shows it as Unity's Rect Transform card (instead of Transform): Pos X / Y and Width / Height, or Left / Right / Top / Bottom on a stretched axis, and the anchor presets grid (Shift: also the pivot, Alt: also the position); anchor and pivot edits keep the rectangle in place. UI objects have no 3D gizmo. |
 | `UiImage` | Image | `sprite` (image asset; empty = a rectangle of `color`), `color`, `slice_border` (9-slice pixels), `raycast_target` (clicks stop here). |
 | `UiText` | Text | `text`, `font` (asset; empty = default), `font_size`, `color`, `alignment` (9 ways), `wrap`. |
@@ -917,10 +978,12 @@ place freely). Values are whole canvas pixels; one undo step per drag.
 | `UiToggle` | Toggle | `is_on`, `interactable`, `checkmark` (name of the child shown while on). A click flips it, calls `on_value_changed(is_on)` and runs the `on_value_changed` list. |
 | `UiSlider` | Slider | `min`, `max`, `value`, `whole_numbers`, `interactable`, `fill` / `handle` (names of the children that follow the value). Dragging calls `on_value_changed(value)` and runs the `on_value_changed` list. |
 | `UiInputField` | Input Field | `text`, `placeholder` (grey while empty), `character_limit` (0 = none), `content_type` (Standard, IntegerNumber, DecimalNumber, Alphanumeric), `font_size`, `text_color`, `placeholder_color`, `interactable`; on Bevy's `EditableText` (selection, clipboard, IME). Typing while playing sets `text`, calls `on_value_changed(text)` and runs the `on_value_changed` list; leaving the field (a click anywhere else, as in Unity) calls `on_end_edit(text)` and runs `on_end_edit`. |
-| `UiScrollView` | Scroll View (Scroll Rect + Viewport) | `horizontal`, `vertical`, `drag_to_scroll`. Clips and scrolls its child ("Content"), which sits at the top, as wide as the view (vertical scrolling) and grows with what it holds, at least its own RectTransform size (Unity's Content Size Fitter). The mouse wheel and dragging scroll it while playing. |
+| `UiScrollView` | Scroll View (Scroll Rect + Viewport) | `horizontal`, `vertical`, `drag_to_scroll`, `movement_type` (Unrestricted, Elastic: past the ends with a rubber band and back in `elasticity` seconds, Clamped), `inertia` with `deceleration_rate` (the speed kept per second, 0.135), `scroll_sensitivity` (the wheel), `horizontal_scrollbar` / `vertical_scrollbar` (names of UiScrollbars, kept in step both ways) with `*_visibility` (Permanent, AutoHide, AutoHideAndExpandViewport: hidden while there is nothing to scroll, the content taking its room) and `*_spacing`. Clips and scrolls its child ("Content"), which sits at the top, as wide as the view (vertical scrolling) and grows with what it holds, at least its own RectTransform size (Unity's Content Size Fitter). The mouse wheel and dragging scroll it while playing. GameObject ▸ UI ▸ Scroll View makes it with both scrollbars. |
+| `UiScrollbar` | Scrollbar | `direction` (LeftToRight, RightToLeft, BottomToTop, TopToBottom), `value` (0..1), `size` (the handle's share of the bar), `number_of_steps` (0 = any value), `interactable`, `handle` (name of the child that slides; its parent is the sliding area). While playing dragging the handle moves it, a press on the track pages one handle length toward the pointer, keys / a gamepad along it step it; a change calls `on_value_changed(value)` and runs the `on_value_changed` list. |
+| `UiMask` | Mask / RectMask2D | What is under the object shows only inside its rectangle (clicks too). `show_mask_graphic` off: the object's own image isn't drawn (it still clips). |
 | `UiDropdown` | Dropdown | `options` (texts), `value` (the chosen index), `interactable`, `font_size`, `text_color`, `list_color`, `item_highlight_color`, `item_height`. The caption shows the chosen option; while playing a click opens the list over all UI, a click on an option picks it (runs `on_value_changed`, scripts get `on_value_changed(index)`), a click anywhere else closes it (Unity's Blocker). Stop closes an open list. |
 | `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | `kind`, `padding`, `spacing`, `child_alignment`, `child_force_expand`, `cell_size` and `columns` (grid). The children's anchors are then unused; `size_delta` is their size. |
-| `UiNavigation` | Selectable ▸ Navigation | `mode`: Automatic (to the nearest control that way), Horizontal / Vertical (only those ways), None (keys and gamepads neither leave nor reach it), Explicit (`select_on_up`, `select_on_down`, `select_on_left`, `select_on_right` name the controls). On a Button, Toggle, Slider, Dropdown or Input Field; without it a control is Automatic. A disabled control is never a target. |
+| `UiNavigation` | Selectable ▸ Navigation | `mode`: Automatic (to the nearest control that way), Horizontal / Vertical (only those ways), None (keys and gamepads neither leave nor reach it), Explicit (`select_on_up`, `select_on_down`, `select_on_left`, `select_on_right` name the controls). On a Button, Toggle, Slider, Scrollbar, Dropdown or Input Field; without it a control is Automatic. A disabled control is never a target. The Game view's Visualize toggle shows the result as arrows. |
 
 Event lists (Unity's On Click () / On Value Changed, no code needed): each
 entry is a `target` object (by name; empty = the control itself) and an
@@ -930,8 +993,10 @@ sliders pass their value), `SetActive` / `SetInactive` / `ToggleActive`
 order while playing.
 
 Runtime parts (not saved): the canvas's `CanvasScale`, a text's content
-node (`UiTextParts` → an editor-only child), Bevy's `Node`, `ImageNode` and
-widget components. Plain containers and text let clicks through; images
+node (`UiTextParts` → an editor-only child), a scroll view's
+`UiScrollState`, a world-space canvas's `WorldSpaceCanvas` with its texture
+camera and rectangle (editor-only children), Bevy's `Node`, `ImageNode`
+and widget components. Plain containers and text let clicks through; images
 marked `raycast_target` and controls stop them, as in Unity.
 
 ## HUD
@@ -1026,11 +1091,22 @@ despawned when it ends (and on Stop).
 Unity's Particle System: CPU particles drawn as quads in **one mesh with one
 material per system** (one draw call, no entity per particle), with Unity's
 modules (Main, Emission, Shape, Velocity / Limit Velocity / Force / Color /
-Size / Rotation over Lifetime, Color / Size by Speed, Noise, Collision, Sub
-Emitters, Texture Sheet Animation, Renderer). The selected system plays in
-the Scene view while editing. GameObject ▸ Effects ▸ Particle System and
-Effects ▸ Particle Presets (Fire, Smoke, Sparks, Explosion, Muzzle Flash,
-Dust Impact, Magic Swirl). Everything about it: [EFFECTS.md](EFFECTS.md#particle-system).
+Size / Rotation over Lifetime, Inherit Velocity, Color / Size by Speed,
+External Forces, Noise, Collision, Sub Emitters, Texture Sheet Animation,
+Lights, Trails, Renderer with mesh particles). The selected system plays in
+the Scene view while editing (its emitter shape outlined). GameObject ▸
+Effects ▸ Particle System and Effects ▸ Particle Presets (Fire, Smoke,
+Sparks, Explosion, Muzzle Flash, Dust Impact, Magic Swirl, Firework, Torch,
+Debris). Everything about it: [EFFECTS.md](EFFECTS.md#particle-system).
+
+### ParticleSystemForceField — `editor_runtime::particles::ParticleSystemForceField`
+Unity's Particle System Force Field: a sphere, hemisphere, cylinder or box
+(Start / End Range) that pushes (`direction`), pulls (`gravity`, `gravity_focus`),
+swirls (`rotation_speed`, `rotation_attraction`) and slows (`drag`) the
+particles of systems whose External Forces module is on; `layer` for that
+module's Layer Mask filter. GameObject ▸ Effects ▸ Particle System Force
+Field; its volume shows in the Scene view while selected. See
+[EFFECTS.md](EFFECTS.md#external-forces-and-force-fields).
 
 **The older `ParticleEmitter`** (`editor_gameplay::particles::ParticleEmitter`:
 `rate`, `lifetime`, `start_size`…) still loads from older scenes and

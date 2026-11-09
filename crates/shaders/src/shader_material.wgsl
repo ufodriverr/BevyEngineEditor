@@ -50,6 +50,10 @@ struct ShaderMaterial {
     metallic: f32,
     // Bit set, see the FLAG_* constants below.
     flags: u32,
+    // `property_block`: 16 more groups of four numbers (zeros past the ones
+    // the component has). Shader Graphs put the properties that don't fit
+    // params / extra_params here.
+    property_block: array<vec4<f32>, 16>,
 };
 
 const FLAG_UNLIT: u32 = 1u;
@@ -63,6 +67,13 @@ const FLAG_TRANSPARENT: u32 = 8u;
 // The component's `texture` (a plain white 1x1 image when none is set).
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var material_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var material_sampler: sampler;
+// `texture_2`, `texture_3`, `texture_4` (plain white when not set).
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var material_texture_2: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var material_sampler_2: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var material_texture_3: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var material_sampler_3: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var material_texture_4: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var material_sampler_4: sampler;
 
 // -----------------------------------------------------------------------------
 // Vertex stage (optional): move the vertices
@@ -239,6 +250,19 @@ fn fresnel(in: VertexOutput, is_front: bool, power: f32) -> f32 {
 
 fn sample_texture(uv: vec2<f32>) -> vec4<f32> {
     return textureSample(material_texture, material_sampler, uv);
+}
+
+// The component's `texture_2` / `texture_3` / `texture_4` (white when not set).
+fn sample_texture_2(uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(material_texture_2, material_sampler_2, uv);
+}
+
+fn sample_texture_3(uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(material_texture_3, material_sampler_3, uv);
+}
+
+fn sample_texture_4(uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(material_texture_4, material_sampler_4, uv);
 }
 
 // `color` x texture (x vertex colors, if the mesh has them).

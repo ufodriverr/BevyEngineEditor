@@ -22,11 +22,18 @@
 //! component, a longer vector is cut (`.xy`), a shorter one gets zeros.
 //! Dynamic ports take the widest wire into the node.
 //!
-//! Properties go into the ShaderMaterial's existing slots ([`allocate_slots`]):
+//! Properties go into the ShaderMaterial's slots ([`allocate_slots`]):
 //! Colors into `color` / `secondary_color`, numbers and vectors into
-//! `params` / `extra_params` (8 numbers), one Texture2D into `texture`.
+//! `params` / `extra_params` (8 numbers), then whatever doesn't fit there
+//! (colors too) into `property_block` (16 vec4s); Texture2Ds into `texture`,
+//! `texture_2`, `texture_3`, `texture_4`.
+//!
+//! With Alpha Clipping the graph code also gets `graph_clip` (only the nodes
+//! Alpha and Alpha Clip Threshold read), and [`Generated::prepass_wgsl`] is
+//! a second shader for the depth prepass and shadow maps that discards with
+//! it (loaded as the graph file's `#prepass` shader).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use super::nodes::{self, Emit, NodeDef, PortDef, PortDefault, PortType};
@@ -73,38 +80,58 @@ pub enum Slot {
     /// `params`, components `start .. start + len` (0 = x).
     Params { start: u8, len: u8 },
     ExtraParams { start: u8, len: u8 },
-    Texture,
+    /// `property_block[index]`, components `start .. start + len`.
+    Block { index: u8, start: u8, len: u8 },
+    /// Texture slot 0..=3: `texture`, `texture_2`, `texture_3`, `texture_4`.
+    Texture(u8),
 }
 
 const LETTERS: [&str; 4] = ["x", "y", "z", "w"];
+
+/// What a texture slot is called on the ShaderMaterial ("texture", "texture_2", ...).
+pub fn texture_field(index: u8) -> String {
+    if index == 0 { "texture".into() } else { format!("texture_{}", index + 1) }
+}
+
+/// The WGSL names of a texture slot's texture and sampler (the preludes' bindings).
+pub fn texture_bindings(index: u8) -> (String, String) {
+    if index == 0 {
+        ("material_texture".into(), "material_sampler".into())
+    } else {
+        (format!("material_texture_{}", index + 1), format!("material_sampler_{}", index + 1))
+    }
+}
 
 impl Slot {
     fn components(start: u8, len: u8) -> String {
         LETTERS[start as usize..(start + len) as usize].concat()
     }
 
-    /// The WGSL that reads it ("material.params.xy").
+    /// The WGSL that reads it ("material.params.xy"); empty for a texture.
     pub fn wgsl(&self) -> String {
         match self {
             Slot::Color => "material.color".into(),
             Slot::SecondaryColor => "material.secondary_color".into(),
             Slot::Params { len: 4, .. } => "material.params".into(),
             Slot::ExtraParams { len: 4, .. } => "material.extra_params".into(),
+            Slot::Block { index, len: 4, .. } => format!("material.property_block[{index}]"),
             Slot::Params { start, len } => format!("material.params.{}", Self::components(*start, *len)),
             Slot::ExtraParams { start, len } => format!("material.extra_params.{}", Self::components(*start, *len)),
-            Slot::Texture => String::new(),
+            Slot::Block { index, start, len } => format!("material.property_block[{index}].{}", Self::components(*start, *len)),
+            Slot::Texture(_) => String::new(),
         }
     }
 
     /// The ShaderMaterial field(s) as the Inspector's named rows write them
-    /// ("color", "params.xy"); "texture" for the texture.
+    /// ("color", "params.xy", "property_block[2].xyz", "texture_2").
     pub fn field(&self) -> String {
         match self {
             Slot::Color => "color".into(),
             Slot::SecondaryColor => "secondary_color".into(),
             Slot::Params { start, len } => format!("params.{}", Self::components(*start, *len)),
             Slot::ExtraParams { start, len } => format!("extra_params.{}", Self::components(*start, *len)),
-            Slot::Texture => "texture".into(),
+            Slot::Block { index, start, len } => format!("property_block[{index}].{}", Self::components(*start, *len)),
+            Slot::Texture(index) => texture_field(*index),
         }
     }
 }
@@ -115,19 +142,30 @@ pub struct PropertySlot {
     pub slot: Slot,
 }
 
-/// Give every property a slot of the ShaderMaterial, in Blackboard order.
+/// Number banks in slot order: `params`, `extra_params`, then the property block.
+const NUMBER_BANKS: usize = 2 + crate::PROPERTY_BLOCK_LEN;
+
+/// Give every property a slot of the ShaderMaterial, in Blackboard order:
+/// colors take `color` / `secondary_color` first, numbers and vectors the
+/// first free run of `params` / `extra_params`; what doesn't fit goes into
+/// `property_block` (a color there takes a whole vec4). Graphs that fitted
+/// before the property block existed keep their slots.
 pub fn allocate_slots(properties: &[GraphProperty]) -> Result<Vec<PropertySlot>, GraphError> {
     let mut colors = [false; 2];
-    let mut numbers = [[false; 4]; 2];
-    let mut texture = false;
+    let mut numbers = [[false; 4]; NUMBER_BANKS];
+    let mut textures: u8 = 0;
     let mut out = Vec::new();
-    let take = |numbers: &mut [[bool; 4]; 2], len: u8| -> Option<Slot> {
+    let take = |numbers: &mut [[bool; 4]; NUMBER_BANKS], len: u8| -> Option<Slot> {
         for (bank, used) in numbers.iter_mut().enumerate() {
             for start in 0..=(4 - len) {
                 let range = start as usize..(start + len) as usize;
                 if used[range.clone()].iter().all(|u| !u) {
                     used[range].iter_mut().for_each(|u| *u = true);
-                    return Some(if bank == 0 { Slot::Params { start, len } } else { Slot::ExtraParams { start, len } });
+                    return Some(match bank {
+                        0 => Slot::Params { start, len },
+                        1 => Slot::ExtraParams { start, len },
+                        b => Slot::Block { index: (b - 2) as u8, start, len },
+                    });
                 }
             }
         }
@@ -135,16 +173,16 @@ pub fn allocate_slots(properties: &[GraphProperty]) -> Result<Vec<PropertySlot>,
     };
     for p in properties {
         let slot = match p.kind {
-            PropertyType::Texture2D if texture => {
+            PropertyType::Texture2D if textures as usize >= crate::TEXTURE_SLOTS => {
                 return Err(GraphError::new(format!(
-                    "'{}': a ShaderMaterial has one texture, and '{}' already uses it",
+                    "'{}': a ShaderMaterial has {} textures, and the graph's other Texture2D properties use them",
                     p.name,
-                    properties.iter().find(|q| q.kind == PropertyType::Texture2D).map_or("", |q| q.name.as_str())
+                    crate::TEXTURE_SLOTS
                 )));
             }
             PropertyType::Texture2D => {
-                texture = true;
-                Some(Slot::Texture)
+                textures += 1;
+                Some(Slot::Texture(textures - 1))
             }
             PropertyType::Color if !colors[0] => {
                 colors[0] = true;
@@ -158,13 +196,25 @@ pub fn allocate_slots(properties: &[GraphProperty]) -> Result<Vec<PropertySlot>,
         };
         let Some(slot) = slot else {
             return Err(GraphError::new(format!(
-                "Too many properties: '{}' doesn't fit. A ShaderMaterial holds 2 colors, 8 numbers (params and extra_params; a Vector3 takes 3) and 1 texture",
+                "Too many properties: '{}' doesn't fit. A ShaderMaterial holds 2 colors, 8 numbers (params, extra_params) and 16 groups of 4 more (property_block; a Vector3 or a Color takes one group's 3 or 4)",
                 p.name
             )));
         };
         out.push(PropertySlot { reference: p.reference.clone(), slot });
     }
     Ok(out)
+}
+
+/// How many `property_block` entries the slots use (0 = none).
+pub fn block_len(slots: &[PropertySlot]) -> usize {
+    slots
+        .iter()
+        .filter_map(|s| match s.slot {
+            Slot::Block { index, .. } => Some(index as usize + 1),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +457,7 @@ pub struct EmitCtx<'a> {
     pub graph: &'a ShaderGraph,
     inputs: HashMap<&'static str, String>,
     slots: &'a [PropertySlot],
+    stage: Stage,
 }
 
 impl EmitCtx<'_> {
@@ -418,6 +469,63 @@ impl EmitCtx<'_> {
     /// The WGSL that reads a property (None if there is no such property).
     pub fn property_wgsl(&self, reference: &str) -> Option<String> {
         self.slots.iter().find(|s| s.reference == reference).map(|s| s.slot.wgsl())
+    }
+
+    /// The code is for the vertex stage (no derivatives there).
+    pub fn vertex_stage(&self) -> bool {
+        self.stage == Stage::Vertex
+    }
+
+    /// The texture slot this node's Texture input reads (see [`texture_index_of`]).
+    pub fn texture_index(&self) -> u8 {
+        texture_index_of(self.graph, self.slots, &self.node.id)
+    }
+}
+
+/// The texture slot a Sample Texture 2D node reads: the slot of the Texture2D
+/// property wired into its Texture input, else 0 (the object's `texture`).
+pub fn texture_index_of(graph: &ShaderGraph, slots: &[PropertySlot], node: &str) -> u8 {
+    let Some(e) = graph.edge_into(node, "Texture") else { return 0 };
+    let Some(from) = graph.node(&e.from) else { return 0 };
+    let reference = from.option("property");
+    match slots.iter().find(|s| s.reference == reference).map(|s| s.slot) {
+        Some(Slot::Texture(index)) => index,
+        _ => 0,
+    }
+}
+
+/// The helper that samples texture slot `index` (`lod`: the vertex stage's,
+/// full size), e.g. `sg_sample_texture_2`.
+pub fn texture_helper_name(index: u8, lod: bool) -> String {
+    let mut name = String::from("sg_sample_texture");
+    if index > 0 {
+        name.push_str(&format!("_{}", index + 1));
+    }
+    if lod {
+        name.push_str("_lod");
+    }
+    name
+}
+
+/// The code of [`texture_helper_name`]'s function.
+fn texture_helper_code(index: u8, lod: bool) -> String {
+    let name = texture_helper_name(index, lod);
+    let (texture, sampler) = texture_bindings(index);
+    let field = texture_field(index);
+    if lod {
+        format!(
+            "// The ShaderMaterial's {field} in the vertex stage (no mipmap choice there: the full-size one).
+fn {name}(uv: vec2<f32>) -> vec4<f32> {{
+    return textureSampleLevel({texture}, {sampler}, uv, 0.0);
+}}"
+        )
+    } else {
+        format!(
+            "// The ShaderMaterial's {field} (white when none).
+fn {name}(uv: vec2<f32>) -> vec4<f32> {{
+    return textureSample({texture}, {sampler}, uv);
+}}"
+        )
     }
 }
 
@@ -469,22 +577,18 @@ impl Emitter<'_> {
         let types = self.types.get(&node.id).cloned().unwrap_or_default();
         let inputs: HashMap<&'static str, String> =
             def.inputs.iter().map(|p| (p.id, self.input(node, p, types.inputs.get(p.id).copied().unwrap_or(1)))).collect();
-        let ctx = EmitCtx { node, graph: self.graph, inputs, slots: self.slots };
+        let ctx = EmitCtx { node, graph: self.graph, inputs, slots: self.slots, stage };
         let mut lines = vec![format!("    // {} ({})", def.name, node.id)];
         for o in def.outputs {
             let dims = types.outputs.get(o.id).copied().unwrap_or(1);
             if dims == 0 {
-                // A texture is not a value: Sample Texture 2D reads the object's texture.
+                // A texture is not a value: Sample Texture 2D reads the property's texture slot.
                 continue;
             }
-            let mut expr = match o.emit {
+            let expr = match o.emit {
                 Emit::Template(t) => fill(t, node, &ctx).map_err(|e| GraphError::at(&node.id, e))?,
                 Emit::Code(f) => f(&ctx).map_err(|e| GraphError::at(&node.id, e))?,
             };
-            if stage == Stage::Vertex {
-                // No derivatives in the vertex stage: sample the top mip.
-                expr = expr.replace("sg_sample_texture(", "sg_sample_texture_lod(");
-            }
             lines.push(format!("    let {} = {expr};", var_name(&node.id, o.id)));
         }
         Ok(lines)
@@ -668,20 +772,8 @@ fn sg_checkerboard(uv: vec2<f32>, color_a: vec3<f32>, color_b: vec3<f32>, freque
     return mix(color_a, color_b, odd);
 }",
     ),
-    (
-        "sg_sample_texture",
-        "// The object's texture (ShaderMaterial texture; white when none).
-fn sg_sample_texture(uv: vec2<f32>) -> vec4<f32> {
-    return textureSample(material_texture, material_sampler, uv);
-}",
-    ),
-    (
-        "sg_sample_texture_lod",
-        "// The texture in the vertex stage (no mipmap choice there: the full-size one).
-fn sg_sample_texture_lod(uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(material_texture, material_sampler, uv, 0.0);
-}",
-    ),
+    // (The texture samplers, one per texture slot and stage, are written by
+    // `texture_helper_code`.)
 ];
 
 /// The graph as WGSL.
@@ -701,6 +793,10 @@ pub struct Generated {
     pub has_vertex: bool,
     /// Each node's port sizes (for wire colors and the API).
     pub types: HashMap<String, NodeTypes>,
+    /// The shader of the depth prepass and shadow maps: with Alpha Clipping
+    /// its `fragment` entry point discards what the main pass discards
+    /// (`graph_clip`); without, a stub nothing uses.
+    pub prepass_wgsl: String,
 }
 
 impl Generated {
@@ -739,16 +835,26 @@ pub fn generate(graph: &ShaderGraph, source: &str) -> Result<Generated, GraphErr
     let vertex_nodes = if has_vertex { needed(graph, &["PositionOffset"]) } else { HashSet::new() };
     let lit = graph.settings.lighting == Lighting::Lit;
     let uses_normal = lit && output_used(graph, "NormalTS");
+    let clips = graph.settings.alpha_clip;
+    let clip_nodes = if clips { needed(graph, &["Alpha", "AlphaClipThreshold"]) } else { HashSet::new() };
 
-    // Helpers the used nodes call.
+    // Helpers the used nodes call; the texture samplers per slot and stage.
     let mut helper_names: HashSet<&str> = HashSet::new();
-    for n in graph.nodes.iter().filter(|n| fragment_nodes.contains(&n.id) || vertex_nodes.contains(&n.id)) {
+    let mut texture_helpers: BTreeSet<(u8, bool)> = BTreeSet::new();
+    for n in graph.nodes.iter() {
+        let (fragment, vertex) = (fragment_nodes.contains(&n.id) || clip_nodes.contains(&n.id), vertex_nodes.contains(&n.id));
+        if !fragment && !vertex {
+            continue;
+        }
         helper_names.extend(def_of(n)?.helpers.iter().copied());
-    }
-    if graph.nodes.iter().any(|n| vertex_nodes.contains(&n.id) && n.kind == "SampleTexture2D") {
-        helper_names.insert("sg_sample_texture_lod");
-        if !graph.nodes.iter().any(|n| fragment_nodes.contains(&n.id) && n.kind == "SampleTexture2D") {
-            helper_names.remove("sg_sample_texture");
+        if n.kind == "SampleTexture2D" {
+            let index = texture_index_of(graph, &slots, &n.id);
+            if fragment {
+                texture_helpers.insert((index, false));
+            }
+            if vertex {
+                texture_helpers.insert((index, true));
+            }
         }
     }
 
@@ -767,27 +873,24 @@ pub fn generate(graph: &ShaderGraph, source: &str) -> Result<Generated, GraphErr
                 PropertyType::Range { min, max } => format!("Range {min}..{max}"),
                 k => k.name().to_string(),
             };
-            match s.slot {
-                Slot::Texture => {
-                    lines.push(format!("//   {}: the object's texture ({what} property {})", p.name, p.reference));
-                }
-                slot => lines.push(format!("//   {}  {} ({what} property {})", slot.field(), clean_label(&p.name), p.reference)),
-            }
+            lines.push(format!("//   {}  {} ({what} property {})", s.slot.field(), clean_label(&p.name), p.reference));
         }
     }
     let s = &graph.settings;
     lines.push(format!(
-        "// shader_graph: {} {} {}",
+        "// shader_graph: {} {} {}{}",
         if s.surface == SurfaceType::Transparent { "transparent" } else { "opaque" },
         if lit { "lit" } else { "unlit" },
         if s.two_sided { "two_sided" } else { "one_sided" },
+        if clips { " alpha_clip" } else { "" },
     ));
     lines.push(String::new());
     lines.push("#import bevy_pbr::forward_io::{Vertex, VertexOutput}".into());
-    let mut imports = vec![
-        "material", "material_texture", "material_sampler", "time", "delta_time", "mesh_uv", "world_position", "local_position",
-        "world_normal", "view_dir", "vertex_color", "screen_position",
-    ];
+    let mut imports: Vec<&str> = vec!["material"];
+    imports.extend(MATERIAL_TEXTURE_NAMES);
+    imports.extend([
+        "time", "delta_time", "mesh_uv", "world_position", "local_position", "world_normal", "view_dir", "vertex_color", "screen_position",
+    ]);
     if lit {
         imports.extend(["shade_graph", "perturb_normal"]);
     } else {
@@ -818,6 +921,10 @@ pub fn generate(graph: &ShaderGraph, source: &str) -> Result<Generated, GraphErr
             lines.push(String::new());
             lines.extend(code.lines().map(str::to_string));
         }
+    }
+    for (index, lod) in &texture_helpers {
+        lines.push(String::new());
+        lines.extend(texture_helper_code(*index, *lod).lines().map(str::to_string));
     }
     lines.push(String::new());
     lines.push("// The Fragment stage: one `let` per node output, in the order they are needed.".into());
@@ -853,6 +960,26 @@ pub fn generate(graph: &ShaderGraph, source: &str) -> Result<Generated, GraphErr
         let def = nodes::OUTPUT.input("PositionOffset").ok_or_else(|| GraphError::new("Output has no Position Offset"))?;
         node_lines.push((lines.len() as u32 + 1, OUTPUT_ID.to_string()));
         lines.push(format!("    return {};", emitter.input(output, def, 3)));
+        lines.push("}".into());
+    }
+    if clips {
+        lines.push(String::new());
+        lines.push("// Alpha Clipping alone (alpha, threshold): the depth prepass and shadows discard with it.".into());
+        lines.push("fn graph_clip(i: GraphInputs) -> vec2<f32> {".into());
+        for &k in &order {
+            let n = &graph.nodes[k];
+            if clip_nodes.contains(&n.id) {
+                node_lines.push((lines.len() as u32 + 1, n.id.clone()));
+                lines.extend(emitter.node_lines(n, Stage::Fragment)?);
+            }
+        }
+        let port = |id: &str| nodes::OUTPUT.input(id).ok_or_else(|| GraphError::new(format!("Output has no {id}")));
+        node_lines.push((lines.len() as u32 + 1, OUTPUT_ID.to_string()));
+        lines.push(format!(
+            "    return vec2<f32>({}, {});",
+            emitter.input(output, port("Alpha")?, 1),
+            emitter.input(output, port("AlphaClipThreshold")?, 1)
+        ));
         lines.push("}".into());
     }
     let graph_end = lines.len();
@@ -923,8 +1050,148 @@ fn fragment(@builtin(front_facing) is_front: bool, in: VertexOutput) -> @locatio
     let graph_code = lines[graph_start..graph_end].join("\n") + "\n";
     let mut wgsl = lines.join("\n");
     wgsl.push('\n');
-    Ok(Generated { wgsl, graph_code, graph_line: graph_start as u32 + 1, node_lines, slots, has_vertex, types })
+    let prepass_wgsl = if clips { prepass_shader(file, &graph_code) } else { prepass_stub(file) };
+    Ok(Generated { wgsl, graph_code, graph_line: graph_start as u32 + 1, node_lines, slots, has_vertex, types, prepass_wgsl })
 }
+
+/// The texture and sampler names both preludes export.
+const MATERIAL_TEXTURE_NAMES: [&str; 8] = [
+    "material_texture",
+    "material_sampler",
+    "material_texture_2",
+    "material_sampler_2",
+    "material_texture_3",
+    "material_sampler_3",
+    "material_texture_4",
+    "material_sampler_4",
+];
+
+/// What the prepass shader imports from `editor::shader_material_prepass`
+/// (none equals a field of Bevy's prepass VertexOutput: naga_oil renames
+/// imported names in the whole text).
+const PREPASS_IMPORTS: [&str; 9] = [
+    "clip_time",
+    "clip_delta_time",
+    "clip_uv",
+    "clip_world_position",
+    "clip_local_position",
+    "clip_world_normal",
+    "clip_view_dir",
+    "clip_vertex_color",
+    "clip_screen_position",
+];
+
+/// The prepass shader of a graph with Alpha Clipping: the graph code, its
+/// inputs filled from Bevy's prepass vertex data, and a `fragment` entry
+/// point that discards like the main pass and writes what the prepass
+/// writes (normals, motion vectors; nothing in a shadow map).
+fn prepass_shader(file: &str, graph_code: &str) -> String {
+    let mut imports: Vec<&str> = vec!["material"];
+    imports.extend(MATERIAL_TEXTURE_NAMES);
+    imports.extend(PREPASS_IMPORTS);
+    let mut out = format!(
+        "// Generated by the Shader Graph from {file}: its Alpha Clipping in the depth
+// prepass and the shadow maps (the graph's #prepass shader). Don't edit.
+
+#import bevy_pbr::prepass_io::VertexOutput
+#import bevy_pbr::prepass_bindings::previous_view_uniforms
+#import bevy_pbr::mesh_view_bindings::view
+#import editor::shader_material_prepass::{{{}}}
+
+",
+        imports.join(", ")
+    );
+    out.push_str(graph_code);
+    out.push_str(PREPASS_ENTRY);
+    out
+}
+
+/// The `#prepass` shader of a graph without Alpha Clipping (nothing uses it;
+/// the label exists so loading it never fails).
+fn prepass_stub(file: &str) -> String {
+    format!(
+        "// Generated by the Shader Graph from {file}: no Alpha Clipping, so the
+// depth prepass and shadows use Bevy's own shader and this is not used.
+
+@fragment
+fn fragment() {{
+}}
+"
+    )
+}
+
+/// The prepass shader's inputs and entry points (see `prepass_shader`).
+const PREPASS_ENTRY: &str = "
+// ---- Entry points (depth prepass, shadow maps) ----------------------------
+
+fn clip_inputs(in: VertexOutput, is_front: bool) -> GraphInputs {
+    var i: GraphInputs;
+    i.uv = clip_uv(in);
+    i.object_position = clip_local_position(in);
+    i.position_world = clip_world_position(in);
+    i.normal_world = clip_world_normal(in, is_front);
+    i.view_direction = clip_view_dir(in);
+    i.vertex_rgba = clip_vertex_color(in);
+    i.position_screen = clip_screen_position(in);
+    i.seconds = clip_time();
+    i.delta_seconds = clip_delta_time();
+    return i;
+}
+
+#ifdef PREPASS_FRAGMENT
+// What the prepass writes (Bevy's prepass_io::FragmentOutput).
+struct ClipOutput {
+#ifdef NORMAL_PREPASS
+    @location(0) normal: vec4<f32>,
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    @location(1) motion_vector: vec2<f32>,
+#endif
+#ifdef DEFERRED_PREPASS
+    @location(2) deferred: vec4<u32>,
+    @location(3) deferred_lighting_pass_id: u32,
+#endif
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    @builtin(frag_depth) frag_depth: f32,
+#endif
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> ClipOutput {
+    let clip = graph_clip(clip_inputs(in, is_front));
+    if clip.x < clip.y {
+        discard;
+    }
+    var out: ClipOutput;
+#ifdef NORMAL_PREPASS
+    out.normal = vec4<f32>(in.world_normal * 0.5 + vec3<f32>(0.5), 1.0);
+#endif
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.frag_depth = in.unclipped_depth;
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    let clip_position_t = view.unjittered_clip_from_world * in.world_position;
+    let clip_position = clip_position_t.xy / clip_position_t.w;
+    let previous_clip_position_t = previous_view_uniforms.clip_from_world * in.previous_world_position;
+    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+    out.motion_vector = (clip_position - previous_clip_position) * vec2<f32>(0.5, -0.5);
+#endif
+#ifdef DEFERRED_PREPASS
+    // (A ShaderMaterial is drawn forward: never deferred.)
+    out.deferred_lighting_pass_id = 1u;
+#endif
+    return out;
+}
+#else
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) {
+    let clip = graph_clip(clip_inputs(in, is_front));
+    if clip.x < clip.y {
+        discard;
+    }
+}
+#endif
+";
 
 /// A property name as a header label: the Inspector cuts labels at `(`, `,` and `;`.
 fn clean_label(name: &str) -> String {
@@ -948,10 +1215,17 @@ struct ShaderMaterial {
     roughness: f32,
     metallic: f32,
     flags: u32,
+    property_block: array<vec4<f32>, 16>,
 };
 @group(2) @binding(100) var<uniform> material: ShaderMaterial;
 @group(2) @binding(101) var material_texture: texture_2d<f32>;
 @group(2) @binding(102) var material_sampler: sampler;
+@group(2) @binding(103) var material_texture_2: texture_2d<f32>;
+@group(2) @binding(104) var material_sampler_2: sampler;
+@group(2) @binding(105) var material_texture_3: texture_2d<f32>;
+@group(2) @binding(106) var material_sampler_3: sampler;
+@group(2) @binding(107) var material_texture_4: texture_2d<f32>;
+@group(2) @binding(108) var material_sampler_4: sampler;
 ";
 
 /// Parse and validate WGSL with naga: Ok, or the message and its line.
@@ -988,6 +1262,20 @@ fn sg_check_fragment(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> 
 fn sg_check_vertex() -> @builtin(position) vec4<f32> {
     var i: GraphInputs;
     return vec4<f32>(graph_vertex(i), 1.0);
+}
+",
+        );
+    }
+    if generated.graph_code.contains("fn graph_clip(") {
+        src.push_str(
+            "
+@fragment
+fn sg_check_clip(@builtin(position) p: vec4<f32>) {
+    var i: GraphInputs;
+    let clip = graph_clip(i);
+    if clip.x < clip.y {
+        discard;
+    }
 }
 ",
         );
@@ -1054,19 +1342,16 @@ fn displaced(v: Vertex, offset: vec3<f32>) -> VertexOutput {
 }
 ";
 
-    /// The whole generated file (imports dropped) with stubs: must validate.
-    fn check_whole(g: &Generated) {
-        let body: String = g.wgsl.lines().filter(|l| !l.starts_with("#import")).collect::<Vec<_>>().join("\n");
-        let src = format!("{MATERIAL_STUBS}{PRELUDE_STUBS}{body}\n");
-        if let Err((msg, line)) = naga_check(&src) {
-            panic!("generated shader doesn't validate: {msg} (line {line:?})\n{src}");
-        }
-        // Bevy's shader imports (naga_oil) rename every imported name in the
-        // text, field accesses too: `i.world_normal` broke once a function
-        // `world_normal` was imported. No field may share an imported name.
-        for line in g.wgsl.lines().filter(|l| l.starts_with("#import")) {
-            let (Some(a), Some(b)) = (line.find('{'), line.rfind('}')) else { continue };
-            for name in line[a + 1..b].split(',').map(str::trim).filter(|n| !n.is_empty()) {
+    /// Bevy's shader imports (naga_oil) rename every imported name in the
+    /// text, field accesses too: `i.world_normal` broke once a function
+    /// `world_normal` was imported. No field may share an imported name.
+    fn check_imported_names(wgsl: &str, body: &str) {
+        for line in wgsl.lines().filter(|l| l.starts_with("#import")) {
+            let names: Vec<&str> = match (line.find('{'), line.rfind('}')) {
+                (Some(a), Some(b)) => line[a + 1..b].split(',').map(str::trim).filter(|n| !n.is_empty()).collect(),
+                _ => line.rsplit("::").next().map(str::trim).into_iter().collect(),
+            };
+            for name in names {
                 let needle = format!(".{name}");
                 for (k, _) in body.match_indices(&needle) {
                     let next = body[k + needle.len()..].chars().next();
@@ -1074,6 +1359,82 @@ fn displaced(v: Vertex, offset: vec3<f32>) -> VertexOutput {
                     assert!(!whole, "`{needle}` reads a field named like the imported `{name}` (naga_oil renames it)\n{body}");
                 }
             }
+        }
+    }
+
+    /// The whole generated file (imports dropped) with stubs: must validate.
+    fn check_whole(g: &Generated) {
+        let body: String = g.wgsl.lines().filter(|l| !l.starts_with("#import")).collect::<Vec<_>>().join("\n");
+        let src = format!("{MATERIAL_STUBS}{PRELUDE_STUBS}{body}\n");
+        if let Err((msg, line)) = naga_check(&src) {
+            panic!("generated shader doesn't validate: {msg} (line {line:?})\n{src}");
+        }
+        check_imported_names(&g.wgsl, &body);
+        check_prepass(g);
+    }
+
+    /// Bevy's prepass I/O and the `editor::shader_material_prepass` functions, as stubs.
+    const PREPASS_STUBS: &str = "
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(2) world_normal: vec3<f32>,
+    @location(4) world_position: vec4<f32>,
+    @location(5) previous_world_position: vec4<f32>,
+    @location(6) unclipped_depth: f32,
+    @location(7) @interpolate(flat) instance_index: u32,
+};
+struct View {
+    unjittered_clip_from_world: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> view: View;
+struct PreviousViewUniforms {
+    clip_from_world: mat4x4<f32>,
+};
+@group(0) @binding(2) var<uniform> previous_view_uniforms: PreviousViewUniforms;
+fn clip_time() -> f32 { return 0.0; }
+fn clip_delta_time() -> f32 { return 0.0; }
+fn clip_uv(in: VertexOutput) -> vec2<f32> { return in.uv; }
+fn clip_world_position(in: VertexOutput) -> vec3<f32> { return in.world_position.xyz; }
+fn clip_local_position(in: VertexOutput) -> vec3<f32> { return in.world_position.xyz; }
+fn clip_world_normal(in: VertexOutput, is_front: bool) -> vec3<f32> { return normalize(in.world_normal); }
+fn clip_view_dir(in: VertexOutput) -> vec3<f32> { return vec3<f32>(0.0, 0.0, 1.0); }
+fn clip_vertex_color(in: VertexOutput) -> vec4<f32> { return vec4<f32>(1.0); }
+fn clip_screen_position(in: VertexOutput) -> vec4<f32> { return in.position; }
+";
+
+    /// `#ifdef` / `#else` / `#endif` with these shader defs (naga_oil's, for the test).
+    fn preprocess(src: &str, defs: &[&str]) -> String {
+        let mut stack: Vec<(bool, bool)> = Vec::new(); // (this branch on, the parent on)
+        let mut out = Vec::new();
+        for line in src.lines() {
+            let t = line.trim();
+            let on = stack.last().is_none_or(|(a, _)| *a);
+            if let Some(def) = t.strip_prefix("#ifdef ") {
+                stack.push((on && defs.contains(&def.trim()), on));
+            } else if t == "#else" {
+                let (a, parent) = stack.pop().expect("#else without #ifdef");
+                stack.push((parent && !a, parent));
+            } else if t.starts_with("#endif") {
+                stack.pop().expect("#endif without #ifdef");
+            } else if on && !t.starts_with("#import") {
+                out.push(line);
+            }
+        }
+        assert!(stack.is_empty(), "an #ifdef is not closed");
+        out.join("\n")
+    }
+
+    /// The `#prepass` shader validates in a shadow pass (no defs), a normal +
+    /// motion vector prepass and with emulated unclipped depth.
+    fn check_prepass(g: &Generated) {
+        for defs in [&[][..], &["PREPASS_FRAGMENT", "NORMAL_PREPASS", "MOTION_VECTOR_PREPASS"][..], &["PREPASS_FRAGMENT", "UNCLIPPED_DEPTH_ORTHO_EMULATION"][..]] {
+            let body = preprocess(&g.prepass_wgsl, defs);
+            let src = format!("{MATERIAL_STUBS}{PREPASS_STUBS}{body}\n");
+            if let Err((msg, line)) = naga_check(&src) {
+                panic!("the prepass shader doesn't validate with {defs:?}: {msg} (line {line:?})\n{src}");
+            }
+            check_imported_names(&g.prepass_wgsl, &body);
         }
     }
 
@@ -1237,7 +1598,11 @@ fn displaced(v: Vertex, offset: vec3<f32>) -> VertexOutput {
         // The Inspector reads the header like a hand-written shader's.
         let rows = crate::docs::parse(&out.wgsl);
         assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Rim Color", "Speed"]);
-        assert_eq!(crate::docs::surface(&out.wgsl), Some(crate::docs::SurfaceOptions { transparent: true, unlit: true, double_sided: true }));
+        assert_eq!(
+            crate::docs::surface(&out.wgsl),
+            Some(crate::docs::SurfaceOptions { transparent: true, unlit: true, double_sided: true, alpha_clip: false })
+        );
+        assert!(!out.graph_code.contains("graph_clip") && out.prepass_wgsl.contains("not used"));
     }
 
     #[test]
@@ -1268,7 +1633,80 @@ fn displaced(v: Vertex, offset: vec3<f32>) -> VertexOutput {
         assert!(out.has_vertex && out.wgsl.contains("@vertex") && out.wgsl.contains("displaced(v, graph_vertex(i))"));
         assert!(out.wgsl.contains("sg_sample_texture_lod(") && out.wgsl.contains("textureSampleLevel"));
         assert!(out.wgsl.contains("perturb_normal(") && out.wgsl.contains("discard;"));
-        assert!(out.wgsl.contains("//   Main Tex: the object's texture"));
+        assert!(out.wgsl.contains("//   texture  Main Tex (Texture2D property _MainTex)"), "{}", out.wgsl);
+        // Alpha Clipping: the clip test alone, and a prepass shader using it.
+        assert!(out.wgsl.contains("// shader_graph: opaque lit one_sided alpha_clip"));
+        let clip = &out.graph_code[out.graph_code.find("fn graph_clip(").expect("graph_clip")..];
+        assert!(clip.contains("sg_sample_texture(") && !clip.contains("v_n4_out"), "only the alpha path:\n{clip}");
+        assert!(out.prepass_wgsl.contains("editor::shader_material_prepass") && out.prepass_wgsl.contains("graph_clip(clip_inputs(in, is_front))"));
+        let info = crate::docs::surface(&out.wgsl).unwrap();
+        assert!(info.alpha_clip && info.alpha_mode() == bevy::prelude::AlphaMode::Mask(0.5));
+    }
+
+    /// Up to 4 textures, and numbers past params / extra_params go into the
+    /// property block: 3 textures and 12 floats generate and validate.
+    #[test]
+    fn three_textures_and_twelve_floats() {
+        let mut g = graph();
+        let mut floats = Vec::new();
+        for k in 0..12 {
+            let r = ops::apply(&mut g, &GraphOp::AddProperty { name: format!("F{k}"), reference: None, kind: PropertyType::Float, default: Some([k as f32; 4]), texture: None }).unwrap();
+            floats.push(r[0].clone());
+        }
+        let mut textures = Vec::new();
+        for k in 0..3 {
+            let r = ops::apply(&mut g, &GraphOp::AddProperty { name: format!("Tex{k}"), reference: None, kind: PropertyType::Texture2D, default: None, texture: Some(format!("t{k}.png")) }).unwrap();
+            textures.push(r[0].clone());
+        }
+        let out_sum = add(&mut g, "Add");
+        let mut last = out_sum.clone();
+        // Every float summed (the last ones live in the property block).
+        for (k, f) in floats.iter().enumerate() {
+            let p = add(&mut g, "Property");
+            ops::apply(&mut g, &GraphOp::SetOption { node: p.clone(), option: "property".into(), value: f.clone() }).unwrap();
+            if k == 0 {
+                wire(&mut g, &p, "Out", &last, "A");
+            } else {
+                let a = add(&mut g, "Add");
+                wire(&mut g, &last, "Out", &a, "A");
+                wire(&mut g, &p, "Out", &a, "B");
+                last = a;
+            }
+        }
+        // Each texture sampled; the third one also in the vertex stage.
+        let mut color = last.clone();
+        for (k, t) in textures.iter().enumerate() {
+            let p = add(&mut g, "Property");
+            ops::apply(&mut g, &GraphOp::SetOption { node: p.clone(), option: "property".into(), value: t.clone() }).unwrap();
+            let s = add(&mut g, "SampleTexture2D");
+            wire(&mut g, &p, "Out", &s, "Texture");
+            let m = add(&mut g, "Multiply");
+            wire(&mut g, &color, "Out", &m, "A");
+            wire(&mut g, &s, "RGBA", &m, "B");
+            color = m;
+            if k == 2 {
+                wire(&mut g, &s, "R", OUTPUT_ID, "PositionOffset");
+            }
+        }
+        wire(&mut g, &color, "Out", OUTPUT_ID, "BaseColor");
+        let out = generate_ok(&g);
+        let fields: Vec<String> = out.slots.iter().map(|s| s.slot.field()).collect();
+        assert_eq!(&fields[..9], ["params.x", "params.y", "params.z", "params.w", "extra_params.x", "extra_params.y", "extra_params.z", "extra_params.w", "property_block[0].x"]);
+        assert_eq!(&fields[11..], ["property_block[0].w", "texture", "texture_2", "texture_3"]);
+        assert_eq!(block_len(&out.slots), 1);
+        assert!(out.wgsl.contains("material.property_block[0].w"), "{}", out.wgsl);
+        for name in ["sg_sample_texture(", "sg_sample_texture_2(", "sg_sample_texture_3(", "sg_sample_texture_3_lod(", "material_texture_3, material_sampler_3"] {
+            assert!(out.wgsl.contains(name), "{name}\n{}", out.wgsl);
+        }
+        assert!(!out.wgsl.contains("sg_sample_texture_2_lod"), "only the vertex stage's texture gets a lod sampler");
+        // The Inspector reads every row, textures too.
+        let rows = crate::docs::parse(&out.wgsl);
+        assert_eq!(rows.len(), 15);
+        assert_eq!(rows[14].paths, ["texture_3"]);
+        assert_eq!(rows[11].paths, ["property_block[0].w"]);
+        // A fifth texture doesn't fit.
+        ops::apply(&mut g, &GraphOp::AddProperty { name: "Tex3".into(), reference: None, kind: PropertyType::Texture2D, default: None, texture: None }).unwrap();
+        assert!(ops::apply(&mut g, &GraphOp::AddProperty { name: "Tex4".into(), reference: None, kind: PropertyType::Texture2D, default: None, texture: None }).is_err());
     }
 
     #[test]
@@ -1309,8 +1747,28 @@ fn displaced(v: Vertex, offset: vec3<f32>) -> VertexOutput {
         let slots = allocate_slots(&[p(PropertyType::Vector2), p(PropertyType::Float), p(PropertyType::Vector2)]).unwrap();
         let s: Vec<String> = slots.iter().map(|s| s.slot.field()).collect();
         assert_eq!(s, ["params.xy", "params.z", "extra_params.xy"]);
-        assert!(allocate_slots(&[p(PropertyType::Texture2D), p(PropertyType::Texture2D)]).is_err());
-        assert!(allocate_slots(&[p(PropertyType::Vector3), p(PropertyType::Vector3), p(PropertyType::Vector3)]).is_err());
+        // Past params / extra_params: the property block (colors too, a whole vec4).
+        let slots = allocate_slots(&[
+            p(PropertyType::Vector3),
+            p(PropertyType::Vector3),
+            p(PropertyType::Vector3),
+            p(PropertyType::Color),
+            p(PropertyType::Color),
+            p(PropertyType::Color),
+            p(PropertyType::Float),
+        ])
+        .unwrap();
+        let s: Vec<String> = slots.iter().map(|s| s.slot.field()).collect();
+        assert_eq!(s, ["params.xyz", "extra_params.xyz", "property_block[0].xyz", "color", "secondary_color", "property_block[1].xyzw", "params.w"]);
+        assert_eq!(slots[5].slot.wgsl(), "material.property_block[1]");
+        assert_eq!(slots[2].slot.wgsl(), "material.property_block[0].xyz");
+        assert_eq!(block_len(&slots), 2);
+        // Four textures, not five; 2 + 16 vec4s of numbers, not more.
+        let four = allocate_slots(&[p(PropertyType::Texture2D), p(PropertyType::Texture2D), p(PropertyType::Texture2D), p(PropertyType::Texture2D)]).unwrap();
+        assert_eq!(four.iter().map(|s| s.slot.field()).collect::<Vec<_>>(), ["texture", "texture_2", "texture_3", "texture_4"]);
+        assert!(allocate_slots(&vec![p(PropertyType::Texture2D); 5]).is_err());
+        assert!(allocate_slots(&vec![p(PropertyType::Vector4); 18]).is_ok());
+        assert!(allocate_slots(&vec![p(PropertyType::Vector4); 19]).is_err());
     }
 
     /// The sample project's demo graph reads, generates and validates.

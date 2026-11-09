@@ -2981,6 +2981,7 @@ dependencies = [
  "egui_dock",
  "ignore",
  "image",
+ "indexmap",
  "notify-debouncer-full",
  "raw-window-handle",
  "rfd",

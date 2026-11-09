@@ -151,14 +151,34 @@ this binary, the game's player binary, this build's profile). Then:
   works; other changes to the `Window` (resolution, fullscreen, title,
   decorations, minimize) do nothing in the editor, with a warning naming
   them, as Unity ignores `Screen.fullScreen` there; the player applies
-  them. Systems in `Startup`, `PostUpdate` and `Last` still see the editor
-  window.
+  them. The game's own systems in `PostUpdate` and `Last` see that window
+  too, and so do its `PreStartup` / `Startup` / `PostStartup` systems (they
+  run once when the editor opens, before the Game view is laid out: the
+  window is the project's window size at scale 1, with no cursor; a
+  fullscreen switch there is ignored). Bevy's and the editor's systems in
+  those schedules still see the real window: a schedule build pass puts the
+  game's systems between an enter and a leave system and every other
+  system before or after them, keeping the order the game and Bevy asked
+  for. When the game orders systems of one schedule on both sides of one of
+  Bevy's (`a.before(TransformSystems::Propagate)`, `b.after(..)`), they
+  can't be kept together: that schedule stays as it was, with a warning,
+  and its game systems see the editor window. `First` and `PreUpdate` are
+  not covered.
+- **Pointer events are in the game's pixels.** While the game runs in the
+  Game view, Bevy's `Pointer<..>` events (their `pointer_location`, a
+  drag's `distance` and `delta`, a move's `delta`) are measured in the
+  game's window, as in the player, so Bevy's slider widget and a game's own
+  drag code follow the pointer at any Game view size. (Bevy hit-tests the
+  pointers in the real window first; the positions are mapped just before
+  it turns them into events, and put back after.) UI code that measures a
+  pointer against a camera's viewport subtracts
+  `editor_runtime::game_code::GameWindowOrigin` first (zero in the player).
 - **The editor's cameras are not the game's**, as a Unity game never sees
   the Scene view camera. While the game's code runs, the editor's cameras,
   grid and preview are hidden from its queries, so `Single<(&Camera,
   &GlobalTransform)>`, `Query<&mut Transform, With<Camera3d>>` and a
-  despawn of `With<Camera>` work on the game's own cameras only (from
-  `Startup`, `PostUpdate` or `Last` they would still see the editor's).
+  despawn of `With<Camera>` work on the game's own cameras only (also in
+  its `Startup`, `PostUpdate` and `Last` systems, see above).
 - **Window settings** that only apply when the window is created
   (`transparent`) are the project's: `project.ron`'s `transparent_window`
   makes the player's window transparent. The editor's window never is (a

@@ -22,7 +22,7 @@ pub enum LayoutNode {
 
 /// (A layout saved with the Resources tab, now a Project Settings page,
 /// loses that tab: unknown names are skipped.)
-const TABS: [(EditorTab, &str); 15] = [
+const TABS: [(EditorTab, &str); 18] = [
     (EditorTab::Scene, "Scene"),
     (EditorTab::Hierarchy, "Hierarchy"),
     (EditorTab::Inspector, "Inspector"),
@@ -36,8 +36,11 @@ const TABS: [(EditorTab, &str); 15] = [
     (EditorTab::CodeMap, "CodeMap"),
     (EditorTab::ProjectSettings, "ProjectSettings"),
     (EditorTab::Animator, "Animator"),
+    (EditorTab::Animation, "Animation"),
     (EditorTab::ScatterBrush, "ScatterBrush"),
     (EditorTab::ShaderGraph, "ShaderGraph"),
+    (EditorTab::AudioMixer, "AudioMixer"),
+    (EditorTab::Lighting, "Lighting"),
 ];
 
 fn key(tab: EditorTab) -> &'static str {

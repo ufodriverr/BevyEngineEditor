@@ -10,11 +10,12 @@ use crate::graphic::{UiImage, UiText};
 use crate::dropdown::UiDropdown;
 use crate::input::UiInputField;
 use crate::layout::{LayoutKind, UiLayoutGroup, UiPadding};
-use crate::scroll::UiScrollView;
 use crate::rect::{RectTransform, UiAlignment};
+use crate::scroll::UiScrollView;
+use crate::scrollbar::{UiScrollbar, UiScrollbarDirection};
 
 pub(crate) fn build(app: &mut App) {
-    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 10] = [
+    let items: [(&str, &str, fn(&mut World, Option<Entity>) -> Entity); 11] = [
         ("Canvas", "ui_canvas", |w, _| spawn_canvas(w)),
         ("Panel", "ui_panel", panel),
         ("Image", "ui_image", image),
@@ -23,6 +24,7 @@ pub(crate) fn build(app: &mut App) {
         ("Toggle", "ui_toggle", toggle),
         ("Slider", "ui_slider", slider),
         ("Input Field", "ui_input_field", input_field),
+        ("Scrollbar", "ui_scrollbar", scrollbar),
         ("Scroll View", "ui_scroll_view", scroll_view),
         ("Dropdown", "ui_dropdown", dropdown),
     ];
@@ -200,6 +202,28 @@ fn dropdown(world: &mut World, context: Option<Entity>) -> Entity {
     )
 }
 
+/// Unity's Scrollbar (twice Unity's pixel sizes, like the other
+/// templates): a bar, its Sliding Area inset half a bar's thickness, and a
+/// Handle reaching half a thickness past the area's ends.
+fn scrollbar_object(world: &mut World, name: &str, parent: Entity, rect: RectTransform, bar: UiScrollbar) -> Entity {
+    const THICK: f32 = 40.0;
+    let root = object(world, name, Some(parent), (rect, UiImage { color: Color::srgb(0.85, 0.85, 0.85), ..default() }, bar));
+    let half = THICK / 2.0;
+    let area = object(world, "Sliding Area", Some(root), inset(half, half, half, half));
+    object(
+        world,
+        "Handle",
+        Some(area),
+        (RectTransform { size_delta: Vec2::splat(THICK), ..RectTransform::stretch() }, UiImage { color: Color::srgb(0.55, 0.55, 0.55), ..default() }),
+    );
+    root
+}
+
+fn scrollbar(world: &mut World, context: Option<Entity>) -> Entity {
+    let parent = ui_parent(world, context);
+    scrollbar_object(world, "Scrollbar", parent, RectTransform::at(Vec2::splat(0.5), Vec2::new(320.0, 40.0)), UiScrollbar::default())
+}
+
 fn scroll_view(world: &mut World, context: Option<Entity>) -> Entity {
     let parent = ui_parent(world, context);
     let root = object(
@@ -209,7 +233,11 @@ fn scroll_view(world: &mut World, context: Option<Entity>) -> Entity {
         (
             RectTransform::at(Vec2::splat(0.5), Vec2::new(600.0, 400.0)),
             UiImage { color: Color::srgba(1.0, 1.0, 1.0, 0.39), ..default() },
-            UiScrollView::default(),
+            UiScrollView {
+                horizontal_scrollbar: "Scrollbar Horizontal".into(),
+                vertical_scrollbar: "Scrollbar Vertical".into(),
+                ..default()
+            },
         ),
     );
     // What scrolls: a column that grows with its children (add yours here).
@@ -228,12 +256,58 @@ fn scroll_view(world: &mut World, context: Option<Entity>) -> Entity {
             },
         ),
     );
+    // Unity's two scrollbars: shown only while there is something to
+    // scroll that way (the view's Visibility), the vertical one taking the
+    // right edge, the horizontal one the bottom (short of the corner).
+    scrollbar_object(
+        world,
+        "Scrollbar Horizontal",
+        root,
+        RectTransform {
+            anchor_min: Vec2::ZERO,
+            anchor_max: Vec2::new(1.0, 0.0),
+            pivot: Vec2::ZERO,
+            size_delta: Vec2::new(-40.0, 40.0),
+            ..default()
+        },
+        UiScrollbar { direction: UiScrollbarDirection::LeftToRight, size: 1.0, ..default() },
+    );
+    scrollbar_object(
+        world,
+        "Scrollbar Vertical",
+        root,
+        RectTransform {
+            anchor_min: Vec2::new(1.0, 0.0),
+            anchor_max: Vec2::ONE,
+            pivot: Vec2::ONE,
+            size_delta: Vec2::new(40.0, 0.0),
+            ..default()
+        },
+        UiScrollbar { direction: UiScrollbarDirection::BottomToTop, value: 1.0, size: 1.0, ..default() },
+    );
     root
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scroll_view_names_its_two_scrollbars() {
+        let mut world = World::new();
+        let view = scroll_view(&mut world, None);
+        let names: Vec<(String, Option<UiScrollbarDirection>)> = world
+            .query::<(&Name, &ChildOf, Option<&UiScrollbar>)>()
+            .iter(&world)
+            .filter(|(_, c, _)| c.parent() == view)
+            .map(|(n, _, b)| (n.as_str().to_string(), b.map(|b| b.direction)))
+            .collect();
+        assert!(names.contains(&("Content".to_string(), None)), "{names:?}");
+        assert!(names.contains(&("Scrollbar Vertical".to_string(), Some(UiScrollbarDirection::BottomToTop))), "{names:?}");
+        assert!(names.contains(&("Scrollbar Horizontal".to_string(), Some(UiScrollbarDirection::LeftToRight))), "{names:?}");
+        let v = world.get::<UiScrollView>(view).expect("a scroll view");
+        assert_eq!((v.vertical_scrollbar.as_str(), v.horizontal_scrollbar.as_str()), ("Scrollbar Vertical", "Scrollbar Horizontal"));
+    }
 
     #[test]
     fn inset_gives_unity_offsets() {

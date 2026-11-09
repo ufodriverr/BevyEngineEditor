@@ -35,10 +35,10 @@ use std::path::{Path, PathBuf};
 use bevy::asset::{LoadState, embedded_asset, load_embedded_asset};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
+use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin, MeshPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    AsBindGroup, Face, FragmentState, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use editor_runtime::scene::SceneAppExt;
@@ -81,9 +81,22 @@ pub struct ShaderMaterial {
     pub params: Vec4,
     /// Four more free numbers (`material.extra_params.x/y/z/w`).
     pub extra_params: Vec4,
+    /// Up to 16 more groups of four numbers (`material.property_block[i]`):
+    /// where a Shader Graph puts the properties that don't fit `params` /
+    /// `extra_params`. Empty by default (the shader reads zeros).
+    pub property_block: Vec<Vec4>,
     /// Optional texture, e.g. "textures/brick.png" (`base_color()` / `sample_texture()`). Empty = none.
     #[reflect(@editor_runtime::AssetField::Image)]
     pub texture: String,
+    /// A second texture (`sample_texture_2()`; a Shader Graph's second Texture2D property). Empty = plain white.
+    #[reflect(@editor_runtime::AssetField::Image)]
+    pub texture_2: String,
+    /// A third texture (`sample_texture_3()`). Empty = plain white.
+    #[reflect(@editor_runtime::AssetField::Image)]
+    pub texture_3: String,
+    /// A fourth texture (`sample_texture_4()`). Empty = plain white.
+    #[reflect(@editor_runtime::AssetField::Image)]
+    pub texture_4: String,
     /// 0 = mirror, 1 = fully rough. Used by `shade()`.
     pub roughness: f32,
     /// 0 = dielectric, 1 = metal. Used by `shade()`.
@@ -106,7 +119,11 @@ impl Default for ShaderMaterial {
             secondary_color: Color::srgb(0.1, 0.4, 1.0),
             params: Vec4::ONE,
             extra_params: Vec4::ZERO,
+            property_block: Vec::new(),
             texture: String::new(),
+            texture_2: String::new(),
+            texture_3: String::new(),
+            texture_4: String::new(),
             roughness: 0.5,
             metallic: 0.0,
             unlit: false,
@@ -121,7 +138,46 @@ impl ShaderMaterial {
     pub fn with_shader(path: impl Into<String>) -> Self {
         Self { shader: path.into(), ..default() }
     }
+
+    /// The path of texture slot `index` (0 = `texture`, 1..=3 = `texture_2` ..
+    /// `texture_4`); None past the last one.
+    pub fn texture_slot(&self, index: usize) -> Option<&String> {
+        match index {
+            0 => Some(&self.texture),
+            1 => Some(&self.texture_2),
+            2 => Some(&self.texture_3),
+            3 => Some(&self.texture_4),
+            _ => None,
+        }
+    }
+
+    pub fn texture_slot_mut(&mut self, index: usize) -> Option<&mut String> {
+        match index {
+            0 => Some(&mut self.texture),
+            1 => Some(&mut self.texture_2),
+            2 => Some(&mut self.texture_3),
+            3 => Some(&mut self.texture_4),
+            _ => None,
+        }
+    }
+
+    /// `property_block[index]`, the block grown to hold it (new entries are
+    /// zeros). None past [`PROPERTY_BLOCK_LEN`].
+    pub fn block_entry_mut(&mut self, index: usize) -> Option<&mut Vec4> {
+        if index >= PROPERTY_BLOCK_LEN {
+            return None;
+        }
+        if self.property_block.len() <= index {
+            self.property_block.resize(index + 1, Vec4::ZERO);
+        }
+        self.property_block.get_mut(index)
+    }
 }
+
+/// How many textures a ShaderMaterial has (`texture`, `texture_2` .. `texture_4`).
+pub const TEXTURE_SLOTS: usize = 4;
+/// How many vec4s `property_block` holds on the GPU (`array<vec4<f32>, 16>`).
+pub const PROPERTY_BLOCK_LEN: usize = 16;
 
 // ---------------------------------------------------------------------------
 // The Bevy material
@@ -137,6 +193,8 @@ pub struct ShaderMaterialUniform {
     pub roughness: f32,
     pub metallic: f32,
     pub flags: u32,
+    /// `ShaderMaterial::property_block`, padded with zeros.
+    pub property_block: [Vec4; PROPERTY_BLOCK_LEN],
 }
 
 pub const FLAG_UNLIT: u32 = 1;
@@ -153,10 +211,24 @@ pub struct CustomShaderMaterial {
     #[texture(101)]
     #[sampler(102)]
     pub texture: Option<Handle<Image>>,
+    // (New bindings get new numbers: hand-written shaders keep 100..102.)
+    #[texture(103)]
+    #[sampler(104)]
+    pub texture_2: Option<Handle<Image>>,
+    #[texture(105)]
+    #[sampler(106)]
+    pub texture_3: Option<Handle<Image>>,
+    #[texture(107)]
+    #[sampler(108)]
+    pub texture_4: Option<Handle<Image>>,
     /// The fragment shader. Part of the pipeline key, so each file gets its own pipeline.
     pub shader: Handle<Shader>,
     /// The file's `@vertex` entry point, if it moves vertices (main pass only).
     pub vertex_entry: Option<String>,
+    /// Alpha clipping: the fragment shader of the depth prepass and the
+    /// shadow pass (its `fragment` entry point discards the clipped pixels).
+    /// Used with an alpha mode that may discard (Mask, Blend).
+    pub prepass_shader: Option<Handle<Shader>>,
     pub alpha_mode: AlphaMode,
     pub double_sided: bool,
 }
@@ -166,12 +238,41 @@ pub struct CustomShaderMaterial {
 pub struct ShaderMaterialKey {
     pub shader: Handle<Shader>,
     pub vertex_entry: Option<String>,
+    pub prepass_shader: Option<Handle<Shader>>,
     pub double_sided: bool,
 }
 
 impl From<&CustomShaderMaterial> for ShaderMaterialKey {
     fn from(m: &CustomShaderMaterial) -> Self {
-        Self { shader: m.shader.clone(), vertex_entry: m.vertex_entry.clone(), double_sided: m.double_sided }
+        Self {
+            shader: m.shader.clone(),
+            vertex_entry: m.vertex_entry.clone(),
+            prepass_shader: m.prepass_shader.clone(),
+            double_sided: m.double_sided,
+        }
+    }
+}
+
+impl CustomShaderMaterial {
+    /// The texture of slot `index` (0..[`TEXTURE_SLOTS`]).
+    pub fn texture_slot_mut(&mut self, index: usize) -> Option<&mut Option<Handle<Image>>> {
+        match index {
+            0 => Some(&mut self.texture),
+            1 => Some(&mut self.texture_2),
+            2 => Some(&mut self.texture_3),
+            3 => Some(&mut self.texture_4),
+            _ => None,
+        }
+    }
+
+    pub fn texture_slot(&self, index: usize) -> Option<&Option<Handle<Image>>> {
+        match index {
+            0 => Some(&self.texture),
+            1 => Some(&self.texture_2),
+            2 => Some(&self.texture_3),
+            3 => Some(&self.texture_4),
+            _ => None,
+        }
     }
 }
 
@@ -194,11 +295,35 @@ impl Material for CustomShaderMaterial {
         descriptor.primitive.cull_mode = if key.bind_group_data.double_sided { None } else { Some(Face::Back) };
         // `specialize` is also called for the depth prepass / shadow pipelines;
         // those keep Bevy's default prepass shader (the custom shader is
-        // written for the main forward pass and its VertexOutput).
+        // written for the main forward pass and its VertexOutput), except for
+        // alpha clipping: its prepass shader cuts the shadow and the depth too.
         let prepass = ShaderDefVal::from("PREPASS_PIPELINE");
         let is_prepass = descriptor.vertex.shader_defs.contains(&prepass);
         if !is_prepass && let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.bind_group_data.shader.clone();
+        }
+        // (MAY_DISCARD: Bevy binds the material's bind group in this pass; a
+        // depth-only opaque prepass has an empty one.)
+        if is_prepass
+            && key.mesh_key.contains(MeshPipelineKey::MAY_DISCARD)
+            && let Some(clip) = &key.bind_group_data.prepass_shader
+        {
+            match descriptor.fragment.as_mut() {
+                // Normals / motion vectors are written: keep the targets and defs.
+                Some(fragment) => {
+                    fragment.shader = clip.clone();
+                    fragment.entry_point = Some("fragment".into());
+                }
+                // A depth-only pass (shadows): a fragment stage only to discard.
+                None => {
+                    descriptor.fragment = Some(FragmentState {
+                        shader: clip.clone(),
+                        shader_defs: descriptor.vertex.shader_defs.clone(),
+                        entry_point: Some("fragment".into()),
+                        targets: Vec::new(),
+                    });
+                }
+            }
         }
         // A file with a `@vertex` entry point moves its vertices in the main
         // pass; shadows keep the mesh's own shape (the prepass has its own I/O).
@@ -219,6 +344,8 @@ impl Material for CustomShaderMaterial {
 pub struct BuiltinShaders {
     /// `editor::shader_material` prelude.
     pub prelude: Handle<Shader>,
+    /// `editor::shader_material_prepass`: the material for alpha-clip prepass shaders.
+    pub prepass_prelude: Handle<Shader>,
     /// Used when `ShaderMaterial::shader` is empty.
     pub default: Handle<Shader>,
     /// Shown when a shader file can't be loaded.
@@ -247,10 +374,12 @@ pub struct ShadersPlugin;
 impl Plugin for ShadersPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shader_material.wgsl");
+        embedded_asset!(app, "shader_material_prepass.wgsl");
         embedded_asset!(app, "default.wgsl");
         embedded_asset!(app, "missing.wgsl");
         let builtin = BuiltinShaders {
             prelude: load_embedded_asset!(app, "shader_material.wgsl"),
+            prepass_prelude: load_embedded_asset!(app, "shader_material_prepass.wgsl"),
             default: load_embedded_asset!(app, "default.wgsl"),
             missing: load_embedded_asset!(app, "missing.wgsl"),
         };
@@ -290,13 +419,42 @@ fn shader_handle(path: &str, asset_server: &AssetServer, builtin: &BuiltinShader
 /// has a vertex stage (not known yet while the file loads; see
 /// `refresh_vertex_stages`).
 pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: &BuiltinShaders, docs: &docs::ShaderDocs) -> CustomShaderMaterial {
-    let texture_path = sm.texture.trim().replace('\\', "/");
-    let texture = (!texture_path.is_empty()).then(|| asset_server.load(texture_path));
-    let surface = surface_switches(sm, docs.get(&sm.shader));
+    let info = docs.get(&sm.shader);
+    let surface = surface_switches(sm, info);
+    // A loaded file without a fragment stage can't be drawn with (see refresh_vertex_stages).
+    let shader = match info {
+        Some(info) if !info.has_fragment => builtin.missing.clone(),
+        _ => shader_handle(&sm.shader, asset_server, builtin),
+    };
+    let mut material = material_with_shader(sm, shader, surface, asset_server);
+    material.vertex_entry = info.filter(|i| i.has_fragment).and_then(|i| i.vertex_entry.clone());
+    material.prepass_shader = prepass_handle(info, surface, asset_server);
+    material
+}
+
+/// The runtime material for a component's values, drawn with `shader` (no
+/// vertex stage, no prepass shader) and the given surface switches. The
+/// Shader Graph window's node previews use it with shaders that have no file.
+pub fn material_with_shader(
+    sm: &ShaderMaterial,
+    shader: Handle<Shader>,
+    surface: docs::SurfaceOptions,
+    asset_server: &AssetServer,
+) -> CustomShaderMaterial {
+    let mut textures: [Option<Handle<Image>>; TEXTURE_SLOTS] = Default::default();
+    for (k, slot) in textures.iter_mut().enumerate() {
+        let path = sm.texture_slot(k).map(|p| p.trim().replace('\\', "/")).unwrap_or_default();
+        *slot = (!path.is_empty()).then(|| asset_server.load(path));
+    }
     let mut flags = surface.flags();
-    if texture.is_some() {
+    if textures[0].is_some() {
         flags |= FLAG_HAS_TEXTURE;
     }
+    let mut block = [Vec4::ZERO; PROPERTY_BLOCK_LEN];
+    for (slot, v) in block.iter_mut().zip(&sm.property_block) {
+        *slot = *v;
+    }
+    let [texture, texture_2, texture_3, texture_4] = textures;
     CustomShaderMaterial {
         uniform: ShaderMaterialUniform {
             color: sm.color.to_linear().to_vec4(),
@@ -306,26 +464,36 @@ pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: 
             roughness: sm.roughness.clamp(0.0, 1.0),
             metallic: sm.metallic.clamp(0.0, 1.0),
             flags,
+            property_block: block,
         },
         texture,
-        // A loaded file without a fragment stage can't be drawn with (see refresh_vertex_stages).
-        shader: match docs.get(&sm.shader) {
-            Some(info) if !info.has_fragment => builtin.missing.clone(),
-            _ => shader_handle(&sm.shader, asset_server, builtin),
-        },
-        vertex_entry: docs.get(&sm.shader).filter(|i| i.has_fragment).and_then(|i| i.vertex_entry.clone()),
+        texture_2,
+        texture_3,
+        texture_4,
+        shader,
+        vertex_entry: None,
+        prepass_shader: None,
         alpha_mode: surface.alpha_mode(),
         double_sided: surface.double_sided,
     }
 }
 
+/// The alpha-clip prepass shader of a shader (a Shader Graph with Alpha
+/// Clipping, or a `.wgsl` naming one in its header), when the material clips.
+fn prepass_handle(info: Option<&docs::ShaderInfo>, surface: docs::SurfaceOptions, asset_server: &AssetServer) -> Option<Handle<Shader>> {
+    let path = info.filter(|i| i.has_fragment && surface.alpha_clip)?.prepass.as_ref()?;
+    Some(asset_server.load(path.clone()))
+}
+
 /// The switches a material follows: a Shader Graph's own (from its
-/// generated header, Unity: the graph decides), else the component's.
+/// generated header, Unity: the graph decides), else the component's (and
+/// alpha clipping when the file names an alpha-clip prepass shader).
 fn surface_switches(sm: &ShaderMaterial, info: Option<&docs::ShaderInfo>) -> docs::SurfaceOptions {
     info.and_then(|i| i.surface).unwrap_or(docs::SurfaceOptions {
         transparent: sm.transparent,
         unlit: sm.unlit,
         double_sided: sm.double_sided,
+        alpha_clip: info.is_some_and(|i| i.prepass.is_some()),
     })
 }
 
@@ -345,8 +513,17 @@ impl docs::SurfaceOptions {
         flags
     }
 
+    /// Blend when transparent; Mask when it clips (Bevy then runs a fragment
+    /// stage in the prepass and shadows: `CustomShaderMaterial::specialize`).
+    /// (Mask's cutoff is not read: the shaders compare their own threshold.)
     pub fn alpha_mode(&self) -> AlphaMode {
-        if self.transparent { AlphaMode::Blend } else { AlphaMode::Opaque }
+        if self.transparent {
+            AlphaMode::Blend
+        } else if self.alpha_clip {
+            AlphaMode::Mask(0.5)
+        } else {
+            AlphaMode::Opaque
+        }
     }
 }
 
@@ -396,8 +573,9 @@ fn sync_shader_materials(
 /// A vertex stage added, renamed or removed is used or dropped; a file without
 /// a `@fragment` entry point can't be drawn with, so its objects show the
 /// missing-shader checkerboard until it has one again. A Shader Graph's
-/// surface settings (transparent, unlit, two-sided) are followed too. Runs
-/// only when the parsed shader info changed.
+/// surface settings (transparent, unlit, two-sided, alpha clipping with its
+/// prepass shader) are followed too. Runs only when the parsed shader info
+/// changed.
 fn refresh_vertex_stages(
     docs: Res<docs::ShaderDocs>,
     asset_server: Res<AssetServer>,
@@ -413,10 +591,12 @@ fn refresh_vertex_stages(
             (builtin.missing.clone(), None)
         };
         let surface = surface_switches(sm, Some(info));
+        let prepass = prepass_handle(Some(info), surface, &asset_server);
         let surface_flags = FLAG_UNLIT | FLAG_DOUBLE_SIDED | FLAG_TRANSPARENT;
         let Some(current) = materials.get(&handle.0) else { continue };
         if current.shader == shader
             && current.vertex_entry == vertex
+            && current.prepass_shader == prepass
             && current.alpha_mode == surface.alpha_mode()
             && current.double_sided == surface.double_sided
             && current.uniform.flags & surface_flags == surface.flags()
@@ -430,6 +610,7 @@ fn refresh_vertex_stages(
         if let Some(mut m) = materials.get_mut(&handle.0) {
             m.shader = shader;
             m.vertex_entry = vertex;
+            m.prepass_shader = prepass;
             m.alpha_mode = surface.alpha_mode();
             m.double_sided = surface.double_sided;
             m.uniform.flags = (m.uniform.flags & !surface_flags) | surface.flags();
@@ -528,10 +709,9 @@ fn check_pending_assets(
         let Some(material) = materials.get(&handle.0) else { continue };
         let who = name.map(|n| n.as_str().to_string()).unwrap_or_else(|| format!("{entity}"));
         let shader_state = asset_server.load_state(&material.shader);
-        let texture_state = material.texture.as_ref().map(|t| asset_server.load_state(t));
         let mut done = true;
         let mut fix_shader = false;
-        let mut fix_texture = false;
+        let mut fix_textures: Vec<usize> = Vec::new();
         match &shader_state {
             LoadState::Failed(err) => {
                 warn!("Shader '{}' on '{who}' could not be loaded ({err}); showing the missing-shader material", sm.shader);
@@ -540,22 +720,30 @@ fn check_pending_assets(
             LoadState::Loaded => {}
             _ => done = false,
         }
-        match &texture_state {
-            Some(LoadState::Failed(err)) => {
-                warn!("Texture '{}' on '{who}' could not be loaded ({err})", sm.texture);
-                fix_texture = true;
-            }
-            Some(LoadState::Loaded) | None => {}
-            _ => done = false,
-        }
-        if fix_shader || fix_texture {
-            if let Some(mut m) = materials.get_mut(&handle.0) {
-                if fix_shader {
-                    m.shader = builtin.missing.clone();
-                    m.vertex_entry = None;
+        for k in 0..TEXTURE_SLOTS {
+            let Some(Some(texture)) = material.texture_slot(k) else { continue };
+            match asset_server.load_state(texture) {
+                LoadState::Failed(err) => {
+                    warn!("Texture '{}' on '{who}' could not be loaded ({err})", sm.texture_slot(k).map_or("", |p| p.as_str()));
+                    fix_textures.push(k);
                 }
-                if fix_texture {
-                    m.texture = None;
+                LoadState::Loaded => {}
+                _ => done = false,
+            }
+        }
+        if (fix_shader || !fix_textures.is_empty())
+            && let Some(mut m) = materials.get_mut(&handle.0)
+        {
+            if fix_shader {
+                m.shader = builtin.missing.clone();
+                m.vertex_entry = None;
+                m.prepass_shader = None;
+            }
+            for k in fix_textures {
+                if let Some(slot) = m.texture_slot_mut(k) {
+                    *slot = None;
+                }
+                if k == 0 {
                     m.uniform.flags &= !FLAG_HAS_TEXTURE;
                 }
             }
@@ -645,4 +833,67 @@ pub fn create_shader_file(dir: &Path, name: &str, effect: bool) -> Result<PathBu
     let template = if effect { POST_PROCESS_TEMPLATE } else { SHADER_TEMPLATE };
     std::fs::write(&path, template).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::any::TypeId;
+
+    use bevy::asset::{AssetPath, LoadFromPath, UntypedHandle};
+    use bevy::reflect::TypeRegistry;
+    use bevy::reflect::serde::TypedReflectSerializer;
+
+    use super::*;
+
+    /// The test values name no assets.
+    struct NoLoads;
+    impl LoadFromPath for NoLoads {
+        fn load_from_path_erased(&mut self, _: TypeId, path: AssetPath<'static>) -> UntypedHandle {
+            panic!("no asset loads in these tests ({path})")
+        }
+    }
+
+    /// A scene saved before the property block and the extra textures
+    /// existed still loads: the new fields take their defaults.
+    #[test]
+    fn old_scenes_load_with_the_new_fields_defaulted() {
+        let mut registry = TypeRegistry::default();
+        registry.register::<ShaderMaterial>();
+        let sm = ShaderMaterial {
+            shader: "shaders/hologram.shadergraph.ron".into(),
+            params: Vec4::new(1.0, 2.0, 3.0, 4.0),
+            texture: "textures/a.png".into(),
+            cast_shadows: false,
+            ..default()
+        };
+        let text = ron::ser::to_string(&TypedReflectSerializer::new(&sm, &registry)).unwrap();
+        // The same text as a session-8 scene has it (no new fields).
+        let mut old = text.clone();
+        for field in ["property_block:[],", "texture_2:\"\",", "texture_3:\"\",", "texture_4:\"\","] {
+            assert!(old.contains(field), "{field} in {text}");
+            old = old.replace(field, "");
+        }
+        let registration = registry.get(TypeId::of::<ShaderMaterial>()).unwrap();
+        let read = editor_runtime::scene_format::read_value(&old, registration, &registry, &mut NoLoads).unwrap();
+        let back = read.value.try_downcast_ref::<ShaderMaterial>().expect("a real ShaderMaterial");
+        assert_eq!(*back, sm);
+        // And a new scene round-trips with a property block and textures.
+        let mut new = sm.clone();
+        new.texture_3 = "textures/c.png".into();
+        *new.block_entry_mut(2).unwrap() = Vec4::splat(7.0);
+        let text = ron::ser::to_string(&TypedReflectSerializer::new(&new, &registry)).unwrap();
+        let read = editor_runtime::scene_format::read_value(&text, registration, &registry, &mut NoLoads).unwrap();
+        assert_eq!(read.value.try_downcast_ref::<ShaderMaterial>(), Some(&new));
+        assert_eq!(new.property_block.len(), 3);
+        assert!(new.block_entry_mut(PROPERTY_BLOCK_LEN).is_none());
+    }
+
+    #[test]
+    fn texture_slots() {
+        let mut sm = ShaderMaterial::default();
+        *sm.texture_slot_mut(3).unwrap() = "d.png".into();
+        assert_eq!(sm.texture_4, "d.png");
+        assert_eq!(sm.texture_slot(0), Some(&String::new()));
+        assert!(sm.texture_slot(TEXTURE_SLOTS).is_none());
+    }
 }

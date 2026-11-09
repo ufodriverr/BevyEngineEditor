@@ -14,6 +14,7 @@
 
 pub mod animator;
 pub mod asset_field;
+pub mod audio_mixer;
 pub mod camera_rig;
 pub mod create_menu;
 pub mod csg;
@@ -27,6 +28,7 @@ pub mod hitbox;
 pub mod ik;
 pub mod input_actions;
 pub mod instantiate;
+pub mod lighting;
 pub mod material_asset;
 pub mod model_materials;
 pub mod named_fields;
@@ -40,6 +42,7 @@ pub mod player_prefs;
 pub mod prefab_overrides;
 pub mod pro_mesh;
 pub mod project;
+pub mod property_clip;
 pub mod quality;
 pub mod reflect_json;
 pub mod retarget;
@@ -191,6 +194,8 @@ impl Plugin for RuntimePlugin {
         // Terrain: data files, chunked meshes, edits (terrain.rs).
         terrain::build(app);
         player_prefs::build(app);
+        // Audio Mixers (`*.mixer.ron`, Unity's AudioMixer): groups, snapshots, exposed parameters.
+        audio_mixer::build(app);
         // ProBuilder meshes: ProShape -> ProMesh -> Mesh3d.
         pro_mesh::build(app);
         // NavMesh surfaces, modifiers, agents and the loaded meshes (navmesh/).
@@ -201,6 +206,20 @@ impl Plugin for RuntimePlugin {
         effects::build(app);
         // Particle systems (Unity's Particle System): particles/.
         particles::build(app);
+        // Sky, ambient and reflections from the Environment; reflection probes (lighting/).
+        lighting::build(app);
+        app.register_scene_component::<lighting::probe::ReflectionProbe>("Rendering");
+        {
+            use create_menu::{CreateMenuAppExt, CreateMenuItem};
+            app.add_create_menu_item(CreateMenuItem {
+                menu: "Light",
+                label: "Reflection Probe",
+                kind: "reflection_probe",
+                spawn: lighting::probe::spawn_reflection_probe,
+            });
+        }
+        // Property clips (`*.anim.ron`, the Animation window's) and the Animation component.
+        property_clip::build(app);
         instantiate::build(app);
         app.configure_sets(PostUpdate, RuntimeSystems::Sync.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
 

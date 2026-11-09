@@ -61,10 +61,17 @@ impl RibbonBuffers {
 /// on the other.
 pub fn build_ribbon(points: &[RibbonPoint], looped: bool, facing: RibbonFacing, texture: LineTextureMode, out: &mut RibbonBuffers) {
     out.clear();
+    append_ribbon(points, looped, facing, texture, out);
+}
+
+/// Like [`build_ribbon`], adding the ribbon after what `out` already holds
+/// (many ribbons in one mesh: a particle system's trails).
+pub fn append_ribbon(points: &[RibbonPoint], looped: bool, facing: RibbonFacing, texture: LineTextureMode, out: &mut RibbonBuffers) {
     let n = points.len();
     if n < 2 {
         return;
     }
+    let first = out.positions.len() as u32;
     let closing = looped && n >= 3;
     // A loop repeats the first point at the end, with its own U.
     let columns = if closing { n + 1 } else { n };
@@ -126,7 +133,7 @@ pub fn build_ribbon(points: &[RibbonPoint], looped: bool, facing: RibbonFacing, 
         out.colors.push(c);
     }
     for k in 0..(columns - 1) as u32 {
-        let b = k * 2;
+        let b = first + k * 2;
         out.indices.extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
     }
 }
@@ -209,6 +216,18 @@ mod tests {
         // Two points never loop (there is nothing to close).
         build_ribbon(&pts[..2], true, RibbonFacing::Normal(Vec3::Y), LineTextureMode::Stretch, &mut out);
         assert_eq!(out.positions.len(), 4);
+    }
+
+    #[test]
+    fn appended_ribbons_index_their_own_vertices() {
+        let mut out = RibbonBuffers::default();
+        let pts = [point(0.0, 1.0), point(1.0, 1.0)];
+        append_ribbon(&pts, false, RibbonFacing::Normal(Vec3::Z), LineTextureMode::Stretch, &mut out);
+        append_ribbon(&pts, false, RibbonFacing::Normal(Vec3::Z), LineTextureMode::Stretch, &mut out);
+        assert_eq!(out.positions.len(), 8);
+        assert_eq!(&out.indices[6..], &[4, 5, 6, 5, 7, 6], "the second ribbon starts at vertex 4");
+        append_ribbon(&pts[..1], false, RibbonFacing::Normal(Vec3::Z), LineTextureMode::Stretch, &mut out);
+        assert_eq!(out.positions.len(), 8, "one point adds nothing");
     }
 
     #[test]

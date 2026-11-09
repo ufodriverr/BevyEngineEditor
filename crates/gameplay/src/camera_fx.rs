@@ -8,6 +8,7 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::Msaa;
 use editor_runtime::camera_rig::{CameraRigAction, CameraRigRequest};
+use editor_runtime::lighting::probe::ProbeCaptureView;
 use editor_runtime::{EditorOnly, GameCamera, SimulationState};
 use editor_scripting::ScriptEvent;
 
@@ -461,12 +462,28 @@ fn sync_editor_camera_look(
     mut applied: ResMut<EditorLook>,
     fx: Query<(&CameraEffects, &GameCamera)>,
     // The editor's cameras are hidden from game code during Update (see
-    // `editor_runtime::HiddenFromGame`); this is editor code.
+    // `editor_runtime::HiddenFromGame`); this is editor code. Reflection
+    // probe captures keep their own linear look.
     editor_cams: Query<
         (Entity, Has<Hdr>),
-        (With<Camera3d>, With<EditorOnly>, Without<GameCamera>, bevy::ecs::query::Allow<editor_runtime::HiddenFromGame>),
+        (
+            With<Camera3d>,
+            With<EditorOnly>,
+            Without<GameCamera>,
+            Without<ProbeCaptureView>,
+            bevy::ecs::query::Allow<editor_runtime::HiddenFromGame>,
+        ),
     >,
-    new_cams: Query<(), (Added<Camera3d>, With<EditorOnly>, Without<GameCamera>, bevy::ecs::query::Allow<editor_runtime::HiddenFromGame>)>,
+    new_cams: Query<
+        (),
+        (
+            Added<Camera3d>,
+            With<EditorOnly>,
+            Without<GameCamera>,
+            Without<ProbeCaptureView>,
+            bevy::ecs::query::Allow<editor_runtime::HiddenFromGame>,
+        ),
+    >,
 ) {
     let want = fx
         .iter()

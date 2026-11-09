@@ -10,10 +10,16 @@ use editor_runtime::pro_mesh::ProMeshPart;
 use editor_runtime::{EditorOnly, GltfModel, Prefab};
 
 /// Editor-only entities a click passes through, and whether each is a
-/// ProBuilder mesh's material part (those are clicked like their object). A
-/// terrain's chunks are hit as themselves: their terrain is an instance root.
-pub type EditorOnlyParts<'w, 's> =
-    Query<'w, 's, Has<ProMeshPart>, (With<EditorOnly>, Without<editor_runtime::terrain::TerrainChunk>)>;
+/// ProBuilder mesh's material part or another part that stands for its
+/// object (a world-space UI canvas's rectangle): those are clicked like their
+/// object. A terrain's chunks are hit as themselves: their terrain is an
+/// instance root.
+pub type EditorOnlyParts<'w, 's> = Query<
+    'w,
+    's,
+    (Has<ProMeshPart>, Has<editor_runtime::scene_pick::PickSelectsParent>),
+    (With<EditorOnly>, Without<editor_runtime::terrain::TerrainChunk>),
+>;
 
 /// Entities whose parts select the whole thing (imported models, prefab instances,
 /// glTF scenes a game spawns, terrains: their chunks).
@@ -114,8 +120,9 @@ pub fn pick_at(
         let (hit_entity, hit) = pick_by_bounds(ray.origin.truncate(), bounded)?;
         return Some((selectable_owner(hit_entity, parents, models, state), hit));
     }
-    // Not editor-only (Err), or a ProBuilder material part (Ok(true)).
-    let filter = |e: Entity| editor_only.get(e).unwrap_or(true);
+    // Not editor-only (Err), or a part clicked like its object (a ProBuilder
+    // material part, a world-space canvas's rectangle).
+    let filter = |e: Entity| editor_only.get(e).map_or(true, |(part, stands_for_parent)| part || stands_for_parent);
     let settings = MeshRayCastSettings::default()
         .with_visibility(RayCastVisibility::VisibleInView)
         .with_filter(&filter);

@@ -404,6 +404,13 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 if pinged == Some(e) {
                     ui.painter().rect_stroke(resp.rect.expand(1.0), 3.0, egui::Stroke::new(2.0f32, PING), egui::StrokeKind::Outside);
                 }
+                // Unity's "+": an object added to a prefab instance (an override).
+                if world.get::<editor_runtime::prefab_overrides::PrefabAttach>(e).is_some()
+                    && editor_runtime::prefab_overrides::part_of(world, e).is_none()
+                {
+                    ui.colored_label(super::prefab_overrides_ui::ADDED_GREEN, "+")
+                        .on_hover_text("Added to the prefab instance: saved with the scene as an override (Overrides: Apply or Revert)");
+                }
                 if !dim {
                     ui.weak(format!("{}v{}", e.index(), e.generation()));
                 }
@@ -686,7 +693,15 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
     }
     if standalone {
         if world.get::<editor_runtime::Prefab>(e).is_some() {
-            if ui.button("🔷 Open Prefab").on_hover_text("Edit the prefab by itself in Prefab Mode; all instances update").clicked() {
+            if ui
+                .button("🔷 Open Prefab")
+                .on_hover_text("Edit the prefab in Prefab Mode, in context (the scene stays visible around it); all instances update")
+                .clicked()
+            {
+                s.queue(move |w| super::prefab_stage::open_in_context_from_ui(w, e));
+                ui.close();
+            }
+            if ui.button("Open Prefab in Isolation").on_hover_text("Prefab Mode with only the prefab shown").clicked() {
                 s.queue(move |w| {
                     if let Some(rel) = w.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()) {
                         super::prefab_stage::open_from_ui(w, &rel);
@@ -694,14 +709,15 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 });
                 ui.close();
             }
-            if ui.button("Unpack Prefab").on_hover_text("Make the children part of this scene").clicked() {
-                s.queue(move |w| {
-                    if let Err(err) = crate::prefab_ops::unpack(w, e) {
-                        crate::state::set_status(w, err);
-                    }
-                });
+            if ui.button("Select Prefab Asset").on_hover_text("Show the prefab file in the Assets panel").clicked() {
+                if let Some(rel) = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()) {
+                    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+                    super::object_field::ping_file(world, s, &rel, now);
+                }
                 ui.close();
             }
+            super::prefab_stage::unpack_items(ui, s, e);
+            super::prefab_stage::replace_menu(ui, world, s, e);
         } else if ui.button("🔷 Save as Prefab").on_hover_text("Save to assets/prefabs and replace with an instance").clicked() {
             s.queue(move |w| {
                 if let Err(err) = crate::prefab_ops::create_prefab(w, e, None) {

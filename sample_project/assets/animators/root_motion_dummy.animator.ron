@@ -1,0 +1,46 @@
+(
+    parameters: [
+        (name: "Speed", default: Float(0.0)),
+        (name: "TurnLeft", default: Trigger(false)),
+    ],
+    states: [
+        (name: "Idle", clip: "models/RootMotionDummy.glb#Idle", speed: 1.0, looped: true),
+        (name: "Walk", clip: "models/RootMotionDummy.glb#Walk", speed: 1.0, looped: true),
+        (name: "TurnLeft", clip: "models/RootMotionDummy.glb#TurnLeft", speed: 1.0, looped: false),
+    ],
+    default_state: "Idle",
+    transitions: [
+        (
+            from: State("Idle"),
+            to: "Walk",
+            conditions: [(parameter: "Speed", test: Greater(0.1))],
+            duration: 0.2,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: State("Walk"),
+            to: "Idle",
+            conditions: [(parameter: "Speed", test: Less(0.1))],
+            duration: 0.2,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: AnyState,
+            to: "TurnLeft",
+            conditions: [(parameter: "TurnLeft", test: IsTrue)],
+            duration: 0.15,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: State("TurnLeft"),
+            to: "Idle",
+            conditions: [],
+            duration: 0.15,
+            exit_time: Some(1.0),
+            can_transition_to_self: false,
+        ),
+    ],
+)

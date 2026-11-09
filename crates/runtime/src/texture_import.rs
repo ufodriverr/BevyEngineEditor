@@ -648,10 +648,101 @@ fn renormalize(data: &mut [u8]) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// A glTF's external textures with Import Settings
+// ---------------------------------------------------------------------------
+
+/// Whether the meta file `text` names [`TextureImportLoader`] (an image
+/// with Import Settings).
+pub fn names_import_loader(text: &[u8]) -> bool {
+    ron::de::from_bytes::<AssetMetaMinimal>(text)
+        .is_ok_and(|m| matches!(m.asset, AssetActionMinimal::Load { ref loader } if loader == TextureImportLoader::type_path()))
+}
+
+/// A glTF image URI with its `%XX` escapes decoded (as the glTF loader
+/// reads it); `None` when an escape is broken.
+pub fn decode_uri(uri: &str) -> Option<String> {
+    let bytes = uri.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = uri.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A `.gltf`'s external textures that have Import Settings, loaded as they
+/// are. Bevy's glTF loader asks for every external texture with Bevy's
+/// `ImageLoaderSettings` (sRGB, the glTF's sampler), but an image whose
+/// `.meta` names [`TextureImportLoader`] has settings of another type, so
+/// Bevy logged a settings-type error on every load. As in Unity, the
+/// texture's own Import Settings win: when a glTF starts loading
+/// (`on_root`, before its textures), this handler loads those textures
+/// itself without settings, so the glTF loader's request finds them loading
+/// and asks for nothing. Textures without Import Settings are left to the
+/// glTF loader (its sRGB and sampler apply, as before).
+#[derive(Clone)]
+pub struct ImportedGltfTextures {
+    /// The project's assets folder (where the `.meta` files are).
+    assets_dir: PathBuf,
+    /// The textures loaded for the glTF being loaded, held while it loads
+    /// (only kept, never read).
+    #[allow(dead_code)]
+    held: Vec<Handle<Image>>,
+}
+
+impl bevy::gltf::extensions::GltfExtensionHandler for ImportedGltfTextures {
+    fn dyn_clone(&self) -> Box<dyn bevy::gltf::extensions::ErasedGltfExtensionHandler> {
+        Box::new(Self { assets_dir: self.assets_dir.clone(), held: Vec::new() })
+    }
+
+    fn on_root(&mut self, load_context: &mut LoadContext<'_>, gltf: &bevy::gltf::gltf::Gltf, _settings: &bevy::gltf::GltfLoaderSettings) {
+        let gltf_path = load_context.path().clone();
+        for image in &gltf.document.as_json().images {
+            let Some(uri) = image.uri.as_deref().filter(|u| !u.starts_with("data:")).and_then(decode_uri) else { continue };
+            let Ok(path) = gltf_path.resolve_embed_str(&uri) else { continue };
+            let file = self.assets_dir.join(path.path());
+            if std::fs::read(meta_path(&file)).is_ok_and(|text| names_import_loader(&text)) {
+                self.held.push(load_context.load::<Image>(path));
+            }
+        }
+    }
+}
+
+/// Add [`ImportedGltfTextures`] to Bevy's glTF loader (after `GltfPlugin`;
+/// nothing without it).
+pub fn load_gltf_textures_with_import_settings(app: &mut App, assets_dir: PathBuf) {
+    let Some(handlers) = app.world().get_resource::<bevy::gltf::extensions::GltfExtensionHandlers>() else { return };
+    // Building the app: nothing else holds the lock.
+    match handlers.0.try_write() {
+        Some(mut list) => list.push(Box::new(ImportedGltfTextures { assets_dir, held: Vec::new() })),
+        None => warn!("the glTF loader's extension list is busy: a .gltf's textures with Import Settings load with its settings"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::render::render_resource::TextureDimension;
+
+    #[test]
+    fn gltf_textures_with_import_settings_are_told_apart() {
+        let ours = meta_text(&TextureImportSettings::default());
+        assert!(names_import_loader(ours.as_bytes()));
+        let bevy = r#"(meta_format_version: "1.0", asset: Load(loader: "bevy_image::image_loader::ImageLoader", settings: ()))"#;
+        assert!(!names_import_loader(bevy.as_bytes()), "Bevy's own image meta: the glTF's settings fit it");
+        assert!(!names_import_loader(b"not a meta"));
+        assert_eq!(decode_uri("Grass%20Tile.png").as_deref(), Some("Grass Tile.png"));
+        assert_eq!(decode_uri("plain/a.png").as_deref(), Some("plain/a.png"));
+        assert_eq!(decode_uri("broken%2"), None);
+    }
 
     #[test]
     fn meta_round_trip_and_loader_name() {

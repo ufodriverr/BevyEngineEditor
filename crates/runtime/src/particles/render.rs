@@ -1,6 +1,7 @@
 //! Building a system's mesh: one quad per particle (Billboard, Stretched,
 //! Horizontal or Vertical), coloured, sized, turned and given its texture
 //! sheet frame, into reused buffers (`RibbonBuffers`, swapped into the mesh).
+//! Render Mode Mesh copies a mesh per particle instead (`mesh_particles.rs`).
 //! Only Sort Mode ▸ By Distance sorts (and not with Additive blending, where
 //! order doesn't matter); the particle list is already in birth order.
 
@@ -22,7 +23,7 @@ pub struct ParticleCamera {
 
 /// One quad's texture rectangle (u0, v0, u1, v1).
 #[inline]
-fn sheet_uv(ps: &ParticleSystem, seed: u32, t: f32) -> [f32; 4] {
+pub(crate) fn sheet_uv(ps: &ParticleSystem, seed: u32, t: f32) -> [f32; 4] {
     let tsa = &ps.texture_sheet_animation;
     if !tsa.enabled {
         return [0.0, 0.0, 1.0, 1.0];
@@ -61,18 +62,8 @@ pub fn build_particle_mesh(
     let particles = sim.particles();
     let s2w = sim.sim_to_world();
     let r = &ps.renderer;
-    order.clear();
     let n = particles.len();
-    let by_distance = r.sort_mode == SortMode::ByDistance && r.blend != ParticleBlend::Additive;
-    if by_distance {
-        order.extend(particles.iter().enumerate().map(|(i, p)| ((s2w.transform_point3(p.position) - camera.position).length_squared(), i as u32)));
-        order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-    } else if r.sort_mode == SortMode::OldestInFront {
-        // The oldest (first born) drawn last.
-        order.extend((0..n as u32).rev().map(|i| (0.0, i)));
-    } else {
-        order.extend((0..n as u32).map(|i| (0.0, i)));
-    }
+    draw_order(sim, ps, camera.position, order);
 
     let cam_right = camera.rotation * Vec3::X;
     let cam_up = camera.rotation * Vec3::Y;
@@ -114,6 +105,9 @@ pub fn build_particle_mesh(
             RenderMode::Billboard => (cam_right, cam_up),
             RenderMode::HorizontalBillboard => (Vec3::X, Vec3::NEG_Z),
             RenderMode::VerticalBillboard => (flat_right, Vec3::Y),
+            // (Mesh particles are built by `build_mesh_particles`; a mesh not
+            // loaded yet shows as billboards.)
+            RenderMode::Mesh => (cam_right, cam_up),
             RenderMode::StretchedBillboard => {
                 let v = s2w.transform_vector3(p.total_velocity);
                 let speed = v.length();
@@ -129,8 +123,8 @@ pub fn build_particle_mesh(
             }
         };
         // Spin (not for stretched quads, which point along their motion).
-        let (right, up) = if p.rotation != 0.0 && r.render_mode != RenderMode::StretchedBillboard {
-            let (s, c) = p.rotation.sin_cos();
+        let (right, up) = if p.rotation.z != 0.0 && r.render_mode != RenderMode::StretchedBillboard {
+            let (s, c) = p.rotation.z.sin_cos();
             (right * c + up * s, up * c - right * s)
         } else {
             (right, up)
@@ -152,6 +146,27 @@ pub fn build_particle_mesh(
         quads += 1;
     }
     quads as usize
+}
+
+/// The order particles are drawn in (`order`: (key, index)): By Distance
+/// back to front (not with Additive blending, where order doesn't matter),
+/// Oldest in Front, or birth order (the youngest on top).
+pub(crate) fn draw_order(sim: &ParticleSim, ps: &ParticleSystem, camera: Vec3, order: &mut Vec<(f32, u32)>) {
+    let particles = sim.particles();
+    let s2w = sim.sim_to_world();
+    let r = &ps.renderer;
+    order.clear();
+    let n = particles.len();
+    let by_distance = r.sort_mode == SortMode::ByDistance && r.blend != ParticleBlend::Additive;
+    if by_distance {
+        order.extend(particles.iter().enumerate().map(|(i, p)| ((s2w.transform_point3(p.position) - camera).length_squared(), i as u32)));
+        order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    } else if r.sort_mode == SortMode::OldestInFront {
+        // The oldest (first born) drawn last.
+        order.extend((0..n as u32).rev().map(|i| (0.0, i)));
+    } else {
+        order.extend((0..n as u32).map(|i| (0.0, i)));
+    }
 }
 
 #[cfg(test)]

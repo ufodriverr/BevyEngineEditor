@@ -1,0 +1,85 @@
+// An Audio Mixer (Window > Audio > Audio Mixer): groups, snapshots and exposed parameters.
+// A sound plays through a group when its AudioSource3d's output is "<this file>#<group>".
+(
+    master: (
+        name: "Master",
+        mute: false,
+        solo: false,
+        bypass: false,
+        children: [
+            (
+                name: "Music",
+                mute: false,
+                solo: false,
+                bypass: false,
+                children: [],
+            ),
+            (
+                name: "SFX",
+                mute: false,
+                solo: false,
+                bypass: false,
+                children: [],
+            ),
+            (
+                name: "UI",
+                mute: false,
+                solo: false,
+                bypass: false,
+                children: [],
+            ),
+            (
+                name: "Voice",
+                mute: false,
+                solo: false,
+                bypass: false,
+                children: [],
+            ),
+        ],
+    ),
+    snapshots: [
+        (
+            name: "Normal",
+            volumes: {
+                "Master": 0.0,
+                "Music": 0.0,
+                "SFX": 0.0,
+                "UI": 0.0,
+                "Voice": 0.0,
+            },
+        ),
+        (
+            name: "Quiet",
+            volumes: {
+                "Master": 0.0,
+                "Music": -18.0,
+                "SFX": -6.0,
+                "UI": 0.0,
+                "Voice": 0.0,
+            },
+        ),
+    ],
+    start_snapshot: "Normal",
+    exposed: [
+        (
+            name: "MasterVolume",
+            group: "Master",
+        ),
+        (
+            name: "MusicVolume",
+            group: "Music",
+        ),
+        (
+            name: "SFXVolume",
+            group: "SFX",
+        ),
+        (
+            name: "UIVolume",
+            group: "UI",
+        ),
+        (
+            name: "VoiceVolume",
+            group: "Voice",
+        ),
+    ],
+)

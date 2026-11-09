@@ -9,8 +9,10 @@
 //! ```
 //!
 //! Each such line becomes a named property in the Inspector ("speed" edits
-//! `params.x`). Recognised slots: `color`, `secondary_color`, `params.<xyzw>`
-//! and `extra_params.<xyzw>` (several letters = several numbers in one row).
+//! `params.x`). Recognised slots: `color`, `secondary_color`, `params.<xyzw>`,
+//! `extra_params.<xyzw>` and `property_block[0..15].<xyzw>` (several letters =
+//! several numbers in one row), and the textures `texture`, `texture_2`,
+//! `texture_3`, `texture_4`.
 
 use std::collections::HashMap;
 
@@ -40,11 +42,16 @@ pub fn parse(source: &str) -> Vec<NamedField> {
 }
 
 fn slot_paths(slot: &str) -> Option<Vec<String>> {
-    if slot == "color" || slot == "secondary_color" {
+    if matches!(slot, "color" | "secondary_color" | "texture" | "texture_2" | "texture_3" | "texture_4") {
         return Some(vec![slot.to_string()]);
     }
     let (field, comps) = slot.split_once('.')?;
-    if (field != "params" && field != "extra_params") || comps.is_empty() || comps.len() > 4 {
+    let block_entry = field
+        .strip_prefix("property_block[")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|n| n.parse::<usize>().ok())
+        .is_some_and(|n| n < crate::PROPERTY_BLOCK_LEN);
+    if (field != "params" && field != "extra_params" && !block_entry) || comps.is_empty() || comps.len() > 4 {
         return None;
     }
     if !comps.chars().all(|c| matches!(c, 'x' | 'y' | 'z' | 'w')) {
@@ -84,6 +91,11 @@ pub struct ShaderInfo {
     /// A Shader Graph's surface settings: they replace the component's
     /// `transparent` / `unlit` / `double_sided` (Unity: the graph decides).
     pub surface: Option<SurfaceOptions>,
+    /// Alpha clipping in the depth prepass and shadows: the asset path of the
+    /// shader whose `fragment` entry point discards there. A Shader Graph
+    /// with Alpha Clipping has its own (`<graph>#prepass`); a `.wgsl` file
+    /// names one in a `// alpha_clip_prepass: shaders/x_clip.wgsl` line.
+    pub prepass: Option<String>,
 }
 
 /// Surface settings a generated Shader Graph declares in its header.
@@ -92,10 +104,12 @@ pub struct SurfaceOptions {
     pub transparent: bool,
     pub unlit: bool,
     pub double_sided: bool,
+    /// Pixels are cut by an alpha threshold (shadows and depth too).
+    pub alpha_clip: bool,
 }
 
-/// The `// shader_graph: transparent unlit two_sided` line of a generated
-/// Shader Graph (None for other shaders).
+/// The `// shader_graph: transparent unlit two_sided alpha_clip` line of a
+/// generated Shader Graph (None for other shaders).
 pub fn surface(source: &str) -> Option<SurfaceOptions> {
     let line = source.lines().find_map(|l| l.trim_start().strip_prefix("// shader_graph:"))?;
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -103,7 +117,22 @@ pub fn surface(source: &str) -> Option<SurfaceOptions> {
         transparent: words.contains(&"transparent"),
         unlit: words.contains(&"unlit"),
         double_sided: words.contains(&"two_sided"),
+        alpha_clip: words.contains(&"alpha_clip"),
     })
+}
+
+/// The `// alpha_clip_prepass: shaders/x_clip.wgsl` line of a hand-written
+/// shader: the file its alpha clipping uses in the prepass and shadows.
+pub fn prepass_line(source: &str) -> Option<String> {
+    let path = source.lines().find_map(|l| l.trim_start().strip_prefix("// alpha_clip_prepass:"))?;
+    let path = path.trim().replace('\\', "/");
+    (!path.is_empty()).then_some(path)
+}
+
+/// The asset path of a Shader Graph's alpha-clip prepass shader (a labeled
+/// shader of the graph file, see `graph::ShaderGraphLoader`).
+pub fn graph_prepass_path(graph_path: &str) -> String {
+    format!("{}#{}", graph_path.trim().replace('\\', "/"), crate::graph::PREPASS_LABEL)
 }
 
 /// Per shader asset path (kept up to date on load / hot reload).
@@ -151,15 +180,26 @@ pub fn update_shader_docs(
         };
         let Some(shader) = shaders.get(*id) else { continue };
         let Some(path) = asset_server.get_path(*id) else { continue };
+        // (A labeled shader, a graph's alpha-clip prepass, is not what objects name.)
+        if path.label().is_some() {
+            continue;
+        }
         let key = path.path().to_string_lossy().replace('\\', "/");
         let info = match &shader.source {
-            bevy::shader::Source::Wgsl(src) => ShaderInfo {
-                fields: parse(src),
-                vertex_entry: vertex_entry(src),
-                // An importable module (the prelude) is not drawn with.
-                has_fragment: fragment_entry(src).is_some() || src.contains("#define_import_path"),
-                surface: surface(src),
-            },
+            bevy::shader::Source::Wgsl(src) => {
+                let surface = surface(src);
+                ShaderInfo {
+                    fields: parse(src),
+                    vertex_entry: vertex_entry(src),
+                    // An importable module (the prelude) is not drawn with.
+                    has_fragment: fragment_entry(src).is_some() || src.contains("#define_import_path"),
+                    surface,
+                    prepass: match surface {
+                        Some(s) => s.alpha_clip.then(|| graph_prepass_path(&key)),
+                        None => prepass_line(src),
+                    },
+                }
+            }
             _ => ShaderInfo { has_fragment: true, ..default() },
         };
         // Only a real change marks the resource changed (materials follow it).
@@ -230,9 +270,25 @@ let params.x = 3; // not a comment line
         assert_eq!(surface("// x\n// shader_graph: opaque lit one_sided\n"), Some(SurfaceOptions::default()));
         assert_eq!(
             surface("// shader_graph: transparent unlit two_sided"),
-            Some(SurfaceOptions { transparent: true, unlit: true, double_sided: true })
+            Some(SurfaceOptions { transparent: true, unlit: true, double_sided: true, alpha_clip: false })
         );
+        assert_eq!(surface("// shader_graph: opaque lit one_sided alpha_clip").map(|s| s.alpha_clip), Some(true));
         assert_eq!(surface("@fragment fn fragment() {}"), None);
+    }
+
+    #[test]
+    fn reads_the_alpha_clip_prepass_line() {
+        assert_eq!(prepass_line("// leaves\n// alpha_clip_prepass: shaders\\leaves_clip.wgsl \n@fragment fn f() {}"), Some("shaders/leaves_clip.wgsl".into()));
+        assert_eq!(prepass_line("// alpha_clip_prepass:   \n"), None);
+        assert_eq!(prepass_line("@fragment fn f() {}"), None);
+        assert_eq!(graph_prepass_path("shaders\\a.shadergraph.ron"), "shaders/a.shadergraph.ron#prepass");
+    }
+
+    #[test]
+    fn textures_and_the_property_block_are_slots_too() {
+        let f = parse("//   texture_2  Detail Map (Texture2D property _Detail)\n//   property_block[3].xy  Tiling (Vector2)\n//   property_block[16].x  too far\n//   texture_9  nope");
+        let rows: Vec<(&str, Vec<&str>)> = f.iter().map(|f| (f.label.as_str(), f.paths.iter().map(String::as_str).collect())).collect();
+        assert_eq!(rows, vec![("Detail Map", vec!["texture_2"]), ("Tiling", vec!["property_block[3].x", "property_block[3].y"])]);
     }
 
     #[test]

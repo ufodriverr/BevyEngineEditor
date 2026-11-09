@@ -34,7 +34,7 @@ use crate::play::SimulationState;
 use crate::scene::SceneAppExt;
 
 pub use line::{LineRenderMesh, LineRenderer, LineRendererState, line_ribbon_points, set_line_points};
-pub use ribbon::{RibbonBuffers, RibbonFacing, RibbonPoint, build_ribbon};
+pub use ribbon::{RibbonBuffers, RibbonFacing, RibbonPoint, append_ribbon, build_ribbon};
 pub use trail::{TrailPoint, TrailRenderMesh, TrailRenderer, TrailRendererState, clear_trail, step_trail, trail_ribbon_points};
 
 /// One key of a width curve: `value` at `time` (0 = the start, 1 = the end).

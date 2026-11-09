@@ -1,0 +1,29 @@
+(
+    name: "door_open",
+    length: 1.5,
+    frame_rate: 60.0,
+    wrap_mode: ClampForever,
+    tracks: [
+        (
+            component: "Transform",
+            field: "rotation.y",
+            keys: [
+                (time: 0.0, value: 0.0),
+                (time: 1.5, value: 95.0),
+            ],
+        ),
+        (
+            path: "Door Panel",
+            component: "MaterialSpec",
+            field: "emissive_strength",
+            keys: [
+                (time: 0.0, value: 0.0),
+                (time: 0.75, value: 4.0),
+                (time: 1.5, value: 0.0),
+            ],
+        ),
+    ],
+    events: [
+        (time: 1.5, function: "DoorOpened"),
+    ],
+)

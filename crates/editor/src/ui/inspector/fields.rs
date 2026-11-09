@@ -5,6 +5,9 @@ use super::*;
 pub(super) enum FieldValue {
     Number(f32),
     Color(Color),
+    /// A path (a shader's texture): an object field when the field is marked
+    /// with an `AssetField`.
+    Text(String),
 }
 
 /// Friendly rows for components with `ReflectNamedFields` (e.g. a shader's
@@ -12,19 +15,20 @@ pub(super) enum FieldValue {
 pub(super) fn named_fields_ui(world: &mut World, e: Entity, component_type: TypeId, ui: &mut egui::Ui) -> bool {
     use bevy::reflect::GetPath;
     let registry = world.resource::<AppTypeRegistry>().clone();
-    let (fields, reflect) = {
+    let (fields, reflect, asset_fields) = {
         let registry = registry.read();
         let Some(reg) = registry.get(component_type) else { return false };
         let (Some(named), Some(reflect)) = (reg.data::<editor_runtime::ReflectNamedFields>(), reg.data::<ReflectComponent>())
         else {
             return false;
         };
-        ((named.get)(world, e), reflect.clone())
+        ((named.get)(world, e), reflect.clone(), editor_runtime::AssetField::fields_of(reg.type_info()))
     };
     if fields.is_empty() {
         return false;
     }
-    // Current values.
+    // Current values. (A path into a list the component doesn't have yet,
+    // e.g. a ShaderMaterial's `property_block[3].x`, shows nothing.)
     let values: Vec<Vec<(String, FieldValue)>> = {
         let Some(value) = reflect.reflect(world.entity(e)) else { return false };
         fields
@@ -36,6 +40,8 @@ pub(super) fn named_fields_ui(world: &mut World, e: Entity, component_type: Type
                         let v = value.reflect_path(p.as_str()).ok()?;
                         if let Some(x) = v.try_downcast_ref::<f32>() {
                             Some((p.clone(), FieldValue::Number(*x)))
+                        } else if let Some(s) = v.try_downcast_ref::<String>() {
+                            Some((p.clone(), FieldValue::Text(s.clone())))
                         } else {
                             v.try_downcast_ref::<Color>().map(|c| (p.clone(), FieldValue::Color(*c)))
                         }
@@ -64,6 +70,17 @@ pub(super) fn named_fields_ui(world: &mut World, e: Entity, component_type: Type
                                 writes.push((path, FieldValue::Color(Color::srgba(rgba[0], rgba[1], rgba[2], rgba[3]))));
                             }
                         }
+                        FieldValue::Text(mut text) => {
+                            let id = egui::Id::new(("named_field", e, component_type, path.as_str()));
+                            let kind = asset_fields.iter().find(|(_, name, _)| *name == path.as_str()).map(|(_, _, k)| *k);
+                            let changed = match kind {
+                                Some(kind) => crate::ui::object_field::path_field(ui, &mut text, kind, id),
+                                None => ui.text_edit_singleline(&mut text).changed(),
+                            };
+                            if changed {
+                                writes.push((path, FieldValue::Text(text)));
+                            }
+                        }
                     }
                 }
             });
@@ -87,6 +104,11 @@ pub(super) fn named_fields_ui(world: &mut World, e: Entity, component_type: Type
             FieldValue::Color(c) => {
                 if let Some(s) = slot.try_downcast_mut::<Color>() {
                     *s = c;
+                }
+            }
+            FieldValue::Text(t) => {
+                if let Some(s) = slot.try_downcast_mut::<String>() {
+                    *s = t;
                 }
             }
         }

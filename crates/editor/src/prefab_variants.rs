@@ -16,8 +16,16 @@
 //!
 //! Open a variant in Prefab Mode to edit it: its root is the base's instance,
 //! so the Inspector marks the variant's overrides (blue bar, Revert) and
-//! Apply writes one component into the base file
-//! ([`apply_override_to_base`]).
+//! Apply writes one component or property into the base file
+//! ([`apply_override`]). Objects added there under the base's objects are
+//! saved in the variant file with a `PrefabAttach` to its root (not roots of
+//! the file for [`outline`]); instances of the variant put them under the
+//! base's objects (see `editor_runtime::prefab_overrides`).
+//!
+//! Apply targets: a part of an instance nested in another (a variant's base
+//! in an instance of the variant) can be applied to its own prefab or, as
+//! Unity's "Apply as Override in Prefab '<outer>'", into the outer file as an
+//! override of the nested instance ([`ApplyTarget`], [`apply_targets`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -65,6 +73,9 @@ struct OverridesRon {
 struct OverrideRon {
     object: String,
     component: String,
+    /// (Files written before per-property overrides have none.)
+    #[serde(default)]
+    field: String,
     value: String,
 }
 
@@ -79,6 +90,8 @@ pub struct PrefabOutline {
     pub overrides: PrefabOverrides,
     /// The root's name.
     pub name: Option<String>,
+    /// Objects the variant adds under its base's objects.
+    pub added: usize,
 }
 
 fn type_path_of<T: bevy::reflect::TypePath>() -> &'static str {
@@ -89,8 +102,13 @@ fn type_path_of<T: bevy::reflect::TypePath>() -> &'static str {
 pub fn outline(text: &str) -> Result<PrefabOutline, String> {
     let file: FileOutline = ron::from_str(text).map_err(|e| format!("not a scene file: {e}"))?;
     let child_of = type_path_of::<ChildOf>();
-    let roots: Vec<&EntityOutline> = file.entities.values().filter(|e| !e.components.contains_key(child_of)).collect();
+    // (Objects a variant adds under its base's objects are saved without a
+    // parent, with a PrefabAttach: they are not roots of the file.)
+    let attach = type_path_of::<PrefabAttach>();
+    let roots: Vec<&EntityOutline> =
+        file.entities.values().filter(|e| !e.components.contains_key(child_of) && !e.components.contains_key(attach)).collect();
     let mut out = PrefabOutline { roots: roots.len(), ..Default::default() };
+    out.added = file.entities.values().filter(|e| e.components.contains_key(attach)).count();
     let [root] = roots[..] else { return Ok(out) };
     out.name = root.components.get(type_path_of::<Name>()).and_then(|v| v.into_rust::<String>().ok());
     if let Some(prefab) = root.components.get(type_path_of::<Prefab>()) {
@@ -101,7 +119,11 @@ pub fn outline(text: &str) -> Result<PrefabOutline, String> {
     if let Some(o) = root.components.get(type_path_of::<PrefabOverrides>()) {
         let o: OverridesRon = o.into_rust().map_err(|e| format!("its PrefabOverrides can't be read: {e}"))?;
         out.overrides = PrefabOverrides {
-            entries: o.entries.into_iter().map(|x| PrefabOverride { object: x.object, component: x.component, value: x.value }).collect(),
+            entries: o
+                .entries
+                .into_iter()
+                .map(|x| PrefabOverride { object: x.object, component: x.component, field: x.field, value: x.value })
+                .collect(),
             removed: o.removed,
         };
     }
@@ -201,9 +223,11 @@ pub fn variant_info(world: &World, rel: &str) -> Result<Value, String> {
             "object": x.object,
             "component": x.component.rsplit("::").next().unwrap_or(&x.component),
             "type_path": x.component,
-            "removed": x.value.is_empty(),
+            "field": x.field.trim_start_matches('.'),
+            "removed": x.field.is_empty() && x.value.is_empty(),
         })).collect::<Vec<_>>(),
         "removed_objects": o.overrides.removed,
+        "added_objects": o.added,
     }))
 }
 
@@ -342,36 +366,180 @@ pub fn original_from_instance(world: &mut World, instance: Entity, path: Option<
 /// Prefab Mode of a variant: "Apply to base"). Every instance of that file
 /// gets it; the file edit is an undo step. Returns the file (relative to assets/).
 pub fn apply_override_to_base(world: &mut World, object: Entity, component: &str) -> Result<String, String> {
+    apply_override(world, object, component, None, ApplyTarget::Prefab)
+}
+
+/// Where Apply writes an override of a part of a nested instance (Unity's
+/// two choices for a part of a prefab inside a prefab or of a variant's base).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyTarget {
+    /// The file the part comes from ("Apply to Prefab 'Lamp'"): every
+    /// instance of that prefab (and of its variants) gets it.
+    Prefab,
+    /// The file of the instance holding the part's instance, as an override
+    /// of the nested instance there ("Apply as Override in Prefab 'Lamp
+    /// Variant'"): only that prefab (the variant) gets it.
+    Outer,
+}
+
+impl ApplyTarget {
+    pub fn from_name(name: &str) -> Result<Self, String> {
+        match name {
+            "prefab" | "inner" | "base" => Ok(ApplyTarget::Prefab),
+            "outer" | "variant" => Ok(ApplyTarget::Outer),
+            other => Err(format!("unknown target '{other}' (prefab, outer)")),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ApplyTarget::Prefab => "prefab",
+            ApplyTarget::Outer => "outer",
+        }
+    }
+}
+
+/// The files an override of `object` (a part of an instance) can be applied
+/// to, with Unity's menu labels: the part's own prefab, and (for a part of
+/// an instance nested in another, like a variant's base) the outer prefab.
+/// Empty for a model's parts (the model file is the importer's).
+pub fn apply_targets(world: &World, object: Entity) -> Vec<(ApplyTarget, String, String)> {
+    let Some((root, _)) = overrides::part_of(world, object) else { return Vec::new() };
+    let Some(rel) = world.get::<Prefab>(root).map(|p| p.path.clone()) else { return Vec::new() };
+    let mut out = Vec::new();
+    let outer = overrides::part_of(world, root).and_then(|(outer, _)| world.get::<Prefab>(outer).map(|p| p.path.clone()));
+    // The variant open in Prefab Mode: its root is the base's instance.
+    let base_of_open = crate::prefab_mode::current(world).is_some() && outer.is_none() && world.get::<ChildOf>(root).is_none();
+    let label = if base_of_open { format!("Apply to Base Prefab '{}'", stem(&rel)) } else { format!("Apply to Prefab '{}'", stem(&rel)) };
+    out.push((ApplyTarget::Prefab, rel, label));
+    if let Some(outer) = outer {
+        let label = format!("Apply as Override in Prefab '{}'", stem(&outer));
+        out.push((ApplyTarget::Outer, outer, label));
+    }
+    out
+}
+
+/// Write an override of a part of an instance into a prefab file (one
+/// undo step with the file edit): `component` (type path) of `object`,
+/// one property of it (`field`, a reflect path like "translation") or all
+/// of its overrides, into the file `target` names. Returns that file
+/// (relative to assets/).
+pub fn apply_override(world: &mut World, object: Entity, component: &str, field: Option<&str>, target: ApplyTarget) -> Result<String, String> {
     let (root, path) = overrides::part_of(world, object)
         .ok_or_else(|| format!("{} is not part of a prefab instance", crate::ops::entity_label(world, object)))?;
-    let rel = world.get::<Prefab>(root).map(|p| p.path.clone()).ok_or("a model's parts can't be applied (the model file is the importer's)")?;
+    world.get::<Prefab>(root).ok_or("a model's parts can't be applied (the model file is the importer's)")?;
     overrides::refresh(world);
-    let entry = world
-        .get::<PrefabOverrides>(root)
-        .and_then(|o| o.entries.iter().find(|x| x.object == path && x.component == component).cloned())
-        .ok_or_else(|| format!("{path} has no override of {component}"))?;
-    let before = read_rel(world, &rel)?;
-    let after = set_in_file(world, &before, &path, component, &entry.value)?;
-    let file = assets_dir(world)?.join(&rel);
-    std::fs::write(&file, &after).map_err(|e| format!("{}: {e}", file.display()))?;
-    crate::history::push_file_step(world, "Apply Override", &rel, before, after);
-    overrides::rebase_component(world, root, &path, component);
+    let field = field.map(overrides::properties::normalize_field).filter(|f| !f.is_empty());
+    let picked: Vec<PrefabOverride> = overrides::own_overrides(world, root)
+        .into_iter()
+        .filter(|x| x.object == path && x.component == component)
+        .filter(|x| field.as_deref().is_none_or(|f| !x.field.is_empty() && overrides::properties::covers(f, &x.field)))
+        .collect();
+    let short = component.rsplit("::").next().unwrap_or(component).to_string();
+    let what = match &field {
+        Some(f) => format!("{short}{f}"),
+        None => short.clone(),
+    };
+    if picked.is_empty() {
+        return Err(format!("{path} has no override of {what}"));
+    }
+    let rel = match target {
+        ApplyTarget::Prefab => {
+            let rel = world.get::<Prefab>(root).map(|p| p.path.clone()).unwrap_or_default();
+            let before = read_rel(world, &rel)?;
+            // The part's value now: the whole component, or the one property.
+            let after = match &field {
+                None => {
+                    let value = part_ron(world, object, component);
+                    set_in_file(world, &before, &path, component, &value)?
+                }
+                Some(f) => {
+                    let value = overrides::component_ron(world, object, component)
+                        .and_then(|text| overrides::property_ron(world, component, &text, f))
+                        .ok_or_else(|| format!("{path} has no {what} to apply"))?;
+                    set_property_in_file(world, &before, &path, component, f, &value)?
+                }
+            };
+            write_rel(world, &rel, &after)?;
+            crate::history::push_file_step(world, "Apply Override", &rel, before, after);
+            match &field {
+                None => overrides::rebase_component(world, root, &path, component),
+                Some(f) => overrides::rebase_property(world, root, &path, component, f),
+            }
+            rel
+        }
+        ApplyTarget::Outer => {
+            let (outer, nested_path) =
+                overrides::part_of(world, root).ok_or_else(|| format!("{path} is not inside a nested prefab: apply it to its prefab"))?;
+            let rel = world.get::<Prefab>(outer).map(|p| p.path.clone()).ok_or("the outer instance is a model, not a prefab")?;
+            let before = read_rel(world, &rel)?;
+            let after = edit_in_file(world, &before, &nested_path, |scratch, e| {
+                let mut file = scratch.get::<PrefabOverrides>(e).cloned().unwrap_or_default();
+                for entry in &picked {
+                    file.entries.retain(|x| !x.same_key(entry));
+                    file.entries.push(entry.clone());
+                }
+                file.entries.sort();
+                scratch.entity_mut(e).insert(file);
+                Ok(())
+            })?;
+            write_rel(world, &rel, &after)?;
+            crate::history::push_file_step(world, "Apply Override", &rel, before, after);
+            for entry in &picked {
+                overrides::rebase_nested_override(world, outer, &nested_path, entry);
+            }
+            rel
+        }
+    };
     crate::history::commit(world, "Apply Override");
-    let short = component.rsplit("::").next().unwrap_or(component);
-    set_status(world, format!("Applied {short} of {path} to {rel}"));
+    set_status(world, format!("Applied {what} of {path} to {rel}"));
     Ok(rel)
+}
+
+/// `component` of `object` as RON now ("" when the object doesn't have it:
+/// applying removes it from the file).
+fn part_ron(world: &World, object: Entity, component: &str) -> String {
+    overrides::component_ron(world, object, component).unwrap_or_default()
+}
+
+fn write_rel(world: &World, rel: &str, text: &str) -> Result<(), String> {
+    let file = assets_dir(world)?.join(rel);
+    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// A prefab file's text with the object at `object` (a path as overrides
 /// name it, "Lamp/Bulb") given `component` = `value` (RON; empty removes it).
 pub fn set_in_file(world: &World, text: &str, object: &str, component: &str, value: &str) -> Result<String, String> {
+    edit_in_file(world, text, object, |scratch, e| overrides::set_component_ron(scratch, e, component, value))
+}
+
+/// A prefab file's text with property `field` of `component` on the object
+/// at `object` set to `value` (RON).
+pub fn set_property_in_file(world: &World, text: &str, object: &str, component: &str, field: &str, value: &str) -> Result<String, String> {
+    edit_in_file(world, text, object, |scratch, e| overrides::set_property_ron(scratch, e, component, field, value))
+}
+
+/// A prefab file's text after `edit` changed the object at `object` (a path
+/// as overrides name it), in a scratch world.
+fn edit_in_file(
+    world: &World,
+    text: &str,
+    object: &str,
+    edit: impl FnOnce(&mut World, Entity) -> Result<(), String>,
+) -> Result<String, String> {
     let scene = editor_runtime::scene::parse_scene(world, text)?;
     let mut scratch = scratch_world(world);
     let pairs = editor_runtime::scene::spawn_dynamic_world(&mut scratch, &scene, &EntityHashMap::default())?;
     let ordered: Vec<Entity> = pairs.iter().map(|(_, e)| *e).collect();
-    // The file's objects under one holder, as under an instance: paths as overrides name them.
+    // The file's objects under one holder, as under an instance: paths as
+    // overrides name them. (A variant's added objects stay where they are:
+    // they are named through the nested instance they are attached to.)
     let holder = scratch.spawn(Transform::default()).id();
-    let roots: Vec<Entity> = ordered.iter().copied().filter(|e| scratch.get::<ChildOf>(*e).is_none()).collect();
+    let roots: Vec<Entity> = ordered
+        .iter()
+        .copied()
+        .filter(|e| scratch.get::<ChildOf>(*e).is_none() && scratch.get::<PrefabAttach>(*e).is_none())
+        .collect();
     for &r in &roots {
         scratch.entity_mut(r).insert(ChildOf(holder));
     }
@@ -380,11 +548,69 @@ pub fn set_in_file(world: &World, text: &str, object: &str, component: &str, val
         .find(|(p, _)| p == object)
         .map(|(_, e)| e)
         .ok_or_else(|| format!("the prefab file has no object {object}"))?;
-    overrides::set_component_ron(&mut scratch, target, component, value)?;
+    edit(&mut scratch, target)?;
     for &r in &roots {
         scratch.entity_mut(r).remove::<ChildOf>();
     }
     editor_runtime::scene::serialize_entities(&scratch, &ordered)
+}
+
+/// Unity's Apply All on an instance of a variant: the instance's changes to
+/// the variant's own overrides (of its root, the base's instance) go into
+/// the variant file; objects added in the scene stay overrides of the
+/// instance. One undo step with the file edit. Returns the file.
+pub fn apply_all_to_variant(world: &mut World, instance: Entity, root: Entity) -> Result<String, String> {
+    let rel = world.get::<Prefab>(instance).map(|p| p.path.clone()).ok_or("not a prefab instance")?;
+    overrides::refresh(world);
+    let root_path = overrides::part_of(world, root).map(|(_, p)| p).ok_or("the variant's root is not spawned yet")?;
+    let entries = overrides::own_overrides(world, instance);
+    let before = read_rel(world, &rel)?;
+    let mut after = before.clone();
+    // The base's instance: its overrides now are the variant's.
+    let now = world.get::<PrefabOverrides>(root).cloned().unwrap_or_default();
+    after = edit_in_file(world, &after, &root_path, |scratch, e| {
+        if now.is_empty() {
+            scratch.entity_mut(e).remove::<PrefabOverrides>();
+        } else {
+            scratch.entity_mut(e).insert(now.clone());
+        }
+        Ok(())
+    })?;
+    // The variant's own objects (added under the base's): their overrides.
+    let mut applied: Vec<PrefabOverride> = Vec::new();
+    for entry in entries.iter().filter(|x| x.object != root_path && x.component != <PrefabOverrides as bevy::reflect::TypePath>::type_path()) {
+        let Some(part) = overrides::part_at(world, instance, &entry.object) else { continue };
+        let result = if entry.field.is_empty() {
+            set_in_file(world, &after, &entry.object, &entry.component, &part_ron(world, part, &entry.component))
+        } else {
+            set_property_in_file(world, &after, &entry.object, &entry.component, &entry.field, &entry.value)
+        };
+        match result {
+            Ok(text) => {
+                after = text;
+                applied.push(entry.clone());
+            }
+            Err(e) => warn!("apply {} {}: {e}", entry.object, entry.component),
+        }
+    }
+    if after == before {
+        return Err("nothing to apply".into());
+    }
+    write_rel(world, &rel, &after)?;
+    crate::history::push_file_step(world, "Apply Prefab Overrides", &rel, before, after);
+    overrides::rebase_component(world, instance, &root_path, <PrefabOverrides as bevy::reflect::TypePath>::type_path());
+    for entry in &applied {
+        if entry.field.is_empty() {
+            overrides::rebase_component(world, instance, &entry.object, &entry.component);
+        } else {
+            overrides::rebase_property(world, instance, &entry.object, &entry.component, &entry.field);
+        }
+    }
+    crate::history::commit(world, "Apply Prefab Overrides");
+    let added = world.query::<&PrefabAttach>().iter(world).filter(|a| a.instance == instance).count();
+    let note = if added > 0 { format!(" ({added} added object(s) stay overrides of the instance)") } else { String::new() };
+    set_status(world, format!("Applied the instance to the variant {rel}{note}"));
+    Ok(rel)
 }
 
 // ---- API ---------------------------------------------------------------------------
@@ -431,8 +657,19 @@ pub fn m_prefab_apply_override(world: &mut World, params: Option<Value>) -> Resu
         Some(path) => overrides::part_at(world, picked, &path).ok_or_else(|| format!("the instance has no part '{path}'"))?,
         None => picked,
     };
-    let rel = apply_override_to_base(world, object, &type_path)?;
-    Ok(json!({ "applied_to": rel, "object": entity_ref_json(world, object), "component": type_path }))
+    let field = p_str(&params, "field").filter(|f| !f.trim().is_empty());
+    let target = match p_str(&params, "target") {
+        Some(t) => ApplyTarget::from_name(&t)?,
+        None => ApplyTarget::Prefab,
+    };
+    let rel = apply_override(world, object, &type_path, field.as_deref(), target)?;
+    Ok(json!({
+        "applied_to": rel,
+        "target": target.name(),
+        "object": entity_ref_json(world, object),
+        "component": type_path,
+        "field": field.map(|f| f.trim_start_matches('.').to_string()),
+    }))
 }
 
 #[cfg(test)]
@@ -500,6 +737,62 @@ mod tests {
         let plain = outline(PLAIN).unwrap();
         assert_eq!((plain.roots, plain.base), (1, None), "a plain prefab is no variant");
         assert!(outline("not ron at all (").is_err());
+    }
+
+    /// A variant that overrides one property and adds an object under the base's bulb.
+    const VARIANT_ADDED: &str = r#"(
+  resources: {},
+  entities: {
+    4294967296: (
+      components: {
+        "bevy_ecs::name::Name": "Lamp Variant",
+        "editor_runtime::components::Prefab": (
+          path: "prefabs/Lamp.scn.ron",
+        ),
+        "editor_runtime::prefab_overrides::PrefabOverrides": (
+          entries: [
+            (
+              object: "Lamp",
+              component: "bevy_transform::components::transform::Transform",
+              field: ".translation",
+              value: "(0.0,1.0,0.0)",
+            ),
+          ],
+          removed: ["Lamp/Shade"],
+        ),
+      },
+    ),
+    4294967297: (
+      components: {
+        "bevy_ecs::name::Name": "Sword",
+        "editor_runtime::prefab_overrides::PrefabAttach": (
+          instance: 4294967296,
+          path: "Lamp/Bulb",
+        ),
+      },
+    ),
+  },
+)"#;
+
+    #[test]
+    fn a_variant_with_added_objects_is_still_a_variant() {
+        let o = outline(VARIANT_ADDED).unwrap();
+        assert_eq!(o.roots, 1, "the added object is not a root of the file");
+        assert_eq!(o.base.as_deref(), Some("prefabs/Lamp.scn.ron"));
+        assert_eq!(o.added, 1);
+        assert_eq!(o.overrides.entries[0].field, ".translation", "a property override");
+        assert_eq!(o.overrides.removed, vec!["Lamp/Shade".to_string()]);
+        // Files from before per-property overrides: no field, the whole component.
+        assert_eq!(outline(VARIANT).unwrap().overrides.entries[0].field, "");
+        assert_eq!(type_path_of::<PrefabAttach>(), "editor_runtime::prefab_overrides::PrefabAttach");
+    }
+
+    #[test]
+    fn apply_targets_have_names() {
+        for t in [ApplyTarget::Prefab, ApplyTarget::Outer] {
+            assert_eq!(ApplyTarget::from_name(t.name()), Ok(t));
+        }
+        assert!(ApplyTarget::from_name("sideways").is_err());
     }
 
     #[test]

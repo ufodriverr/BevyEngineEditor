@@ -374,6 +374,7 @@
         ),
         "editor_gameplay::audio::AudioSource3d": (
           path: "audio/ambient_loop.ogg",
+          output: "audio/main.mixer.ron#Music",
           volume: 0.5,
           speed: 1.0,
           looped: true,

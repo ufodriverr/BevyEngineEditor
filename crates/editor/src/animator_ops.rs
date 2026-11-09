@@ -412,10 +412,11 @@ pub fn files_changed(world: &mut World) {
     }
     mask::files_changed(world);
     root_motion::files_changed(world);
+    crate::anim_clip_ops::files_changed(world);
 }
 
 /// The glTF JSON of a `.glb` (its first chunk) or a `.gltf` file.
-fn gltf_json(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn gltf_json(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut f = std::fs::File::open(path).ok()?;
     let mut magic = [0u8; 4];
@@ -541,6 +542,12 @@ pub fn split_clip_ref(clip: &str) -> Option<(&str, &str)> {
     clip.match_indices('#').map(|(i, _)| (&clip[..i], &clip[i + 1..])).find(|(model, _)| crate::model_import::is_model_file(model))
 }
 
+/// "door_open" for "animations/door_open.anim.ron".
+pub fn property_clip_name(path: &str) -> &str {
+    let file = file_name(path.trim());
+    file.get(..file.len().saturating_sub(".anim.ron".len())).filter(|s| !s.is_empty() && file.to_ascii_lowercase().ends_with(".anim.ron")).unwrap_or(file)
+}
+
 /// `"<model path>#<clip>"`: how a picked clip is stored (also one of the
 /// object's own model).
 pub fn clip_ref(model: &str, clip: &str) -> String {
@@ -561,6 +568,9 @@ pub fn short_clip_name(name: &str) -> &str {
 /// How a state's clip reads in the graph: its name, and for a reference
 /// `"run (creature_wolf_corrupted.fbx)"`.
 pub fn clip_label(clip: &str) -> String {
+    if editor_runtime::property_clip::is_property_clip(clip) {
+        return property_clip_name(clip).to_string();
+    }
     match split_clip_ref(clip) {
         Some((model, name)) => format!("{} ({})", short_clip_name(name), file_name(model)),
         None => clip.to_string(),
@@ -575,6 +585,9 @@ pub fn clip_text(value: &str, own: &[ModelClips]) -> String {
     if value.is_empty() {
         return "None (Animation Clip)".to_string();
     }
+    if editor_runtime::property_clip::is_property_clip(value) {
+        return format!("{}  (property clip)", property_clip_name(value));
+    }
     match retarget::parse_clip_ref(value) {
         ClipRef::Other { model, clip } => format!("{}  ({})", short_clip_name(clip), file_name(model)),
         ClipRef::Own(name) => match own.first() {
@@ -587,6 +600,10 @@ pub fn clip_text(value: &str, own: &[ModelClips]) -> String {
 /// The model a clip field's value comes from: a reference's model, else the
 /// first of `own` (for "show in Assets").
 pub fn clip_model<'a>(value: &'a str, own: &'a [ModelClips]) -> Option<&'a str> {
+    // A property clip is a file of its own: "show in Assets" shows it.
+    if editor_runtime::property_clip::is_property_clip(value) {
+        return Some(value.trim());
+    }
     match retarget::parse_clip_ref(value) {
         ClipRef::Other { model, .. } => Some(model),
         ClipRef::Own(_) => own.first().map(|m| m.path.as_str()),
@@ -626,6 +643,10 @@ pub fn check_clip(value: &str, own: &[ModelClips], all: &[ModelClips]) -> Option
     if value.is_empty() {
         return None;
     }
+    // A property clip (`*.anim.ron`) plays on any object; the field shows it as it is.
+    if editor_runtime::property_clip::is_property_clip(value) {
+        return None;
+    }
     match retarget::parse_clip_ref(value) {
         ClipRef::Other { model, clip } => {
             let Some(m) = all.iter().chain(own).find(|m| m.is_file(model)) else {
@@ -658,6 +679,9 @@ pub fn first_clip_ref(model: &str, all: &[ModelClips]) -> Option<String> {
 /// A state's name for a clip: its short name ("idle" for
 /// "models/wolf.fbx#Wolf_Rig|idle").
 pub fn state_name_for_clip(clip: &str) -> String {
+    if editor_runtime::property_clip::is_property_clip(clip) {
+        return property_clip_name(clip).to_string();
+    }
     let name = match retarget::parse_clip_ref(clip) {
         ClipRef::Other { clip, .. } => clip,
         ClipRef::Own(name) => name,

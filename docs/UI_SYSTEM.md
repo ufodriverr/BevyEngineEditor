@@ -7,11 +7,15 @@ reason: "making UI via code is a huge pain".
 
 Status: phases 1 and 2 done (the runtime components, GameObject ▸ UI and
 the Inspector's Rect Transform card, see COMPONENTS.md "UI objects") and
-phase 3's editing in the Game view (select, move, resize; snapping to the
-parent's and siblings' edges and centres), event lists (phase 4), Input
-Field, Scroll View and Dropdown; next: scrollbars, a world-space canvas, UI
-keyboard / gamepad navigation. `RectTransform` and `CanvasScale` are plain data in
-`editor_runtime::ui_rect` (the editor's card and Game view tools use them);
+phase 3's editing in the Game view (select, move with every selected
+object, resize, rotate, move the pivot; snapping to the parent's and
+siblings' edges and centres; canvas outlines; Visualize navigation
+arrows), event lists (phase 4), Input Field, Scroll View (Unity's Scroll
+Rect: movement types, inertia, scrollbars), Scrollbar, Mask, Dropdown,
+keyboard / gamepad navigation and world-space canvases. `RectTransform`,
+`CanvasScale`, `WorldSpaceCanvas` and the navigation arrows (`UiNavArrows`)
+are plain data in `editor_runtime::ui_rect` (the editor's card and Game
+view tools use them);
 everything that builds Bevy UI is in `crates/game_ui`. The
 HUD components (`HudText`, `HudBar`, `HudImage`, `HudHitMarker`, and
 `FloatingText` damage numbers, see COMPONENTS.md) stay as the quick way to
@@ -26,7 +30,7 @@ ordinary scene objects (Hierarchy, prefabs, undo, the API) carrying:
 
 | Component | Unity | Fields |
 |---|---|---|
-| `UiCanvas` | Canvas + Canvas Scaler | reference resolution, scale mode (constant pixels / scale with screen, match width-height), game camera (by name; empty = the primary), sort order |
+| `UiCanvas` | Canvas + Canvas Scaler | render mode (ScreenSpace / WorldSpace), reference resolution, scale mode (constant pixels / scale with screen, match width-height), game camera (by name; empty = the primary), sort order; World Space: size (canvas pixels) and pixels per unit |
 | `RectTransform` | RectTransform | anchor min / max (0..1 of the parent, y up), pivot, anchored position, size delta |
 | `UiImage` | Image | sprite (an image asset, object field), color, 9-slice border, raycast target |
 | `UiText` | Text (TMP) | text, font (asset), size, color, alignment (9 ways), wrapping |
@@ -34,7 +38,9 @@ ordinary scene objects (Hierarchy, prefabs, undo, the API) carrying:
 | `UiToggle` | Toggle | is on, On Value Changed |
 | `UiSlider` | Slider | min, max, value, whole numbers, direction, On Value Changed |
 | `UiInputField` | Input Field | text, placeholder, character limit, content type, On End Edit |
-| `UiScrollView` | Scroll Rect | horizontal, vertical |
+| `UiScrollView` | Scroll Rect | horizontal, vertical, movement type (Unrestricted / Elastic / Clamped), elasticity, inertia, deceleration rate, scroll sensitivity, horizontal / vertical scrollbar (by name) with visibility (Permanent / AutoHide / AutoHideAndExpandViewport) and spacing |
+| `UiScrollbar` | Scrollbar | direction, value, size, number of steps, handle (by name), On Value Changed |
+| `UiMask` | Mask / RectMask2D | show mask graphic |
 | `UiDropdown` | Dropdown | options, value, On Value Changed |
 | `UiLayoutGroup` | Horizontal / Vertical / Grid Layout Group | kind, spacing, padding, child alignment, cell size (grid) |
 | `UiNavigation` | Selectable ▸ Navigation | mode (Automatic, Horizontal, Vertical, None, Explicit), select on up / down / left / right |
@@ -75,9 +81,71 @@ the Hierarchy is the UI hierarchy:
   with its size as the preferred size.
 - `UiImage` → `ImageNode` (sprite, 9-slice) or `BackgroundColor`.
 - `UiText` → `Text`, `TextFont`, `TextColor`, `TextLayout`.
-- `UiButton` / `UiToggle` / `UiSlider` / `UiInputField` / `UiScrollView` /
-  `UiDropdown` → the matching `bevy_ui_widgets` widget plus its look, and
-  `Interaction` for the colour states.
+- `UiButton` / `UiToggle` / `UiSlider` / `UiInputField` / `UiDropdown` →
+  the matching `bevy_ui_widgets` widget plus its look, and `Interaction`
+  for the colour states.
+- `UiScrollView` → a clipping column whose content children are moved by
+  the runtime `UiScrollState` (their `left` / `top`, as Unity moves the
+  Content's RectTransform); `UiScrollbar` → its handle's anchors along the
+  bar; `UiMask` → `Overflow::clip` (clicks respect the clip too).
+
+## Scroll views and scrollbars (game_ui/src/scroll.rs, scrollbar.rs)
+
+Unity's Scroll Rect. While playing the mouse wheel (times Scroll
+Sensitivity) and dragging the content scroll it. Movement Type: Clamped
+stops at the ends; Elastic lets a drag pull past them with Unity's rubber
+band (`rubber`) and springs back when let go (Unity's SmoothDamp, about
+Elasticity seconds); Unrestricted leaves the content where it is. With
+Inertia a let-go drag coasts on, its speed times Deceleration Rate each
+second. The state is one explicit enum (`ScrollMotion`: Resting, Dragging,
+Moving); input events change it, and only a Moving or Dragging view is
+stepped each frame (until it settles).
+
+A view names its scrollbars (`horizontal_scrollbar`, `vertical_scrollbar`;
+GameObject ▸ UI ▸ Scroll View makes both, under the view). The view sets a
+bar's `size` (how much of the content shows) and `value` (Unity's
+normalized position: vertical 1 = top) when it scrolls, resizes or its
+content changes; a bar the user moves (dragging the handle, a press on the
+track pages one handle length, keys along it) scrolls the view (the bar's
+own `UiEvent::ValueChanged`, which also runs its `on_value_changed` list
+and scripts' `on_value_changed(value)`). Visibility: Permanent always
+shows it; Auto Hide shows it only while there is something to scroll;
+Auto Hide And Expand Viewport also gives its room (thickness + spacing) to
+the content while hidden. Scrollbars under a view keep their own anchors
+and don't scroll with the content (`IgnoreScroll`).
+
+GameObject ▸ UI ▸ Scrollbar makes a bar on its own (a Sliding Area with a
+Handle, Unity's layout).
+
+## World-space canvases (game_ui/src/world_canvas.rs)
+
+`UiCanvas.render_mode = WorldSpace` puts the canvas in the 3D world
+(Unity's World Space): a health bar over a character, a screen on a wall.
+The canvas object's Transform places it (it can be a child of any
+object); `world_size` is its size in canvas pixels and `pixels_per_unit`
+how many make one world unit (800 x 600 at 100 = 8 x 6 units, facing the
+object's +Z). Bevy's way (its `render_ui_to_texture` example): the
+canvas's UI is drawn by its own camera (an editor-only child, `Camera2d`
+on render layer 27, before the game cameras) into a texture shown on an
+unlit rectangle (another editor-only child). The Canvas Scaler doesn't
+apply (canvas pixels are texture pixels).
+
+Clicks: while playing, the mouse's ray from the game camera (Bevy's
+`RayMap`) is tested against each world-space canvas from the front (the
+nearest hit wins; Unity's Graphic Raycaster ignores reversed graphics),
+and a virtual pointer (`WORLD_POINTER`) moves to the texture pixel under
+it; mouse buttons and the wheel go to it, so buttons, toggles, sliders,
+scrollbars and scroll views on the canvas work as on screen, in the Game
+view and through `editor.ui_click` (synthetic input reaches the same
+messages). When the ray leaves the canvases the pointer is parked just off
+the texture so hovered controls see it leave (`WorldPointer`, one enum).
+What the ray passes through first (a wall in front) doesn't block it.
+
+In the editor the canvas is a rectangle in the Scene view: a click on it
+selects the canvas, and the transform gizmo moves, turns and scales it.
+Its UI objects aren't on the Game view's picture, so Game view UI editing
+leaves them out (edit them in the Inspector); `editor.ui_layout` reports
+them with `world_canvas` and the box where the game camera shows them.
 
 Runtime pieces are not saved (the scene allow-list keeps only the data
 components), so files stay small and readable, and the same file runs in the
@@ -97,7 +165,12 @@ Holding a direction repeats the step after 0.5 s, then every 0.1 s
 A `UiNavigation` component on a control sets Unity's Navigation mode:
 Automatic (the default), Horizontal or Vertical (only those ways), None
 (the focus neither leaves nor reaches it; a click still selects it) and
-Explicit (Select On Up / Down / Left / Right name the controls to move to). **Submit** (gamepad South) and Enter / Space press
+Explicit (Select On Up / Down / Left / Right name the controls to move to). Where a direction goes is one function
+(`navigation::nav_target`: the mode, Bevy's manual edges, then Bevy's
+best-scored control that way on the same camera); the navigation and the
+Visualize arrows (`UiNavArrows`, recomputed when a control moves or
+changes) both use it, so the arrows show what the keys do. A Scrollbar is
+a control too: the keys along it step its value (a step, or a tenth). **Submit** (gamepad South) and Enter / Space press
 the focused control; a focused slider takes left / right as a step (1 for
 whole numbers, else a tenth of the range); Enter on an input field starts
 typing and **Cancel** (Esc, gamepad East) ends it. Opening a dropdown from
@@ -135,18 +208,29 @@ destroy(pause);                  // or remove it
 ## Editing it (editor crate)
 
 - GameObject ▸ UI ▸ Canvas, Panel, Text, Image, Button, Toggle, Slider,
-  Input Field, Scroll View, Dropdown (a Canvas is created first when there
-  is none, as in Unity).
+  Input Field, Scrollbar, Scroll View, Dropdown (a Canvas is created first
+  when there is none, as in Unity).
 - Inspector: a Rect Transform card instead of Transform for UI objects, with
   Unity's anchor presets (the 4×4 grid; Shift sets the pivot, Alt the
   position too).
 - Editing in the Game view, where the UI renders at the game's resolution:
-  click selects the topmost UI object under the pointer, drag moves it,
-  eight handles resize it (the Rect tool, T), snapping to the parent's edges
-  and centre and to siblings. While editing, widgets don't react; in Play
-  they do.
+  click selects the topmost UI object under the pointer, drag moves it
+  (and every other selected UI object; one under another selected one
+  moves with it), eight handles resize it along its own sides (the Rect
+  tool, T), just outside a corner turns it around its pivot (Shift: 15
+  degree steps), the pivot's blue circle moves the pivot (the rectangle
+  stays; it snaps to the edges and the middle; with the Scene bar's handle
+  position on Pivot, as Unity's), snapping to the parent's
+  edges and centre and to siblings. Each canvas shows its outline. While
+  editing, widgets don't react; in Play they do.
+- The Game view bar's **Visualize** toggle (Unity's Navigation ▸
+  Visualize) draws yellow arrows from each control to where Up / Down /
+  Left / Right move the focus, editing or playing (and over the Scene
+  view's UI frame).
 - `editor.ui_layout` for an LLM: every UI object's rectangle in Game view
-  pixels, so a layout can be checked without a screenshot.
+  pixels, so a layout can be checked without a screenshot, each control's
+  `navigation` (the arrows' targets), `world_canvas` for UI on a
+  world-space canvas; `visualize_navigation` turns the arrows on or off.
 
 ## Phases
 
@@ -158,6 +242,13 @@ destroy(pause);                  // or remove it
 3. Editor: selecting, moving and resizing UI in the Game view, snapping.
 4. Events: On Click lists in the Inspector, script callbacks, UI prefabs,
    fonts as assets, a style asset.
-5. Keyboard / gamepad navigation (done); to do: holding a direction
-   repeats (Unity's move repeat delay / rate), skipping non-interactable
-   controls, explicit per-control neighbours (Unity's Navigation: Explicit).
+5. Keyboard / gamepad navigation (done: move repeat, skipping
+   non-interactable controls, Unity's Navigation modes, Visualize arrows).
+6. Scrollbars, Scroll Rect movement (Elastic / Clamped / Unrestricted,
+   inertia), masks, world-space canvases, rotating and pivot editing in
+   the Game view (done). Not yet: Unity's Content Size Fitter / Aspect
+   Ratio Fitter components, text overflow modes, Toggle Groups, Screen
+   Space - Camera's plane distance (a named camera draws on top, as
+   Overlay), scrolling a focused control into view, a wall in front of a
+   world-space canvas blocking its clicks, editing a world-space canvas's
+   objects with the Game view's handles.

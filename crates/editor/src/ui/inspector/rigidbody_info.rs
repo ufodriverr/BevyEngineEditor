@@ -23,6 +23,8 @@ struct ApplyForm {
     point: Vec3,
     torque: Vec3,
     torque_mode: ForceMode,
+    /// How long a Force / Acceleration acts (seconds of physics time; 0: one step).
+    duration: f32,
 }
 
 impl Default for ApplyForm {
@@ -35,6 +37,7 @@ impl Default for ApplyForm {
             point: Vec3::ZERO,
             torque: Vec3::new(0.0, 1.0, 0.0),
             torque_mode: ForceMode::Impulse,
+            duration: 1.0,
         }
     }
 }
@@ -118,14 +121,19 @@ fn apply_ui(ui: &mut egui::Ui, world: &mut World, q: PhysicsDebugQueries, e: Ent
             ui.checkbox(&mut form.at_point, "At point").on_hover_text("At a world point, so it also turns the body (AddForceAtPosition)");
             if ui
                 .button("Apply")
-                .on_hover_text("Force and Acceleration act for one physics step; Impulse and VelocityChange at once")
+                .on_hover_text("Force and Acceleration act for the Duration (at a point: one physics step); Impulse and VelocityChange at once")
                 .clicked()
             {
-                pushes.push(BodyPush::Force {
-                    vector: form.force,
-                    mode: form.force_mode,
-                    relative: form.relative,
-                    at_point: form.at_point.then_some(form.point),
+                pushes.push(if form.at_point {
+                    BodyPush::Force { vector: form.force, mode: form.force_mode, relative: form.relative, at_point: Some(form.point) }
+                } else {
+                    BodyPush::Held {
+                        vector: form.force,
+                        torque: false,
+                        mode: form.force_mode,
+                        relative: form.relative,
+                        seconds: form.duration,
+                    }
                 });
             }
         });
@@ -141,10 +149,19 @@ fn apply_ui(ui: &mut egui::Ui, world: &mut World, q: PhysicsDebugQueries, e: Ent
         ui.label("");
         ui.horizontal_wrapped(|ui| {
             mode_combo(ui, ("rigidbody_torque_mode", e), &mut form.torque_mode);
-            if ui.button("Apply Torque").clicked() {
-                pushes.push(BodyPush::Torque { vector: form.torque, mode: form.torque_mode, relative: form.relative });
+            if ui.button("Apply Torque").on_hover_text("Force and Acceleration act for the Duration").clicked() {
+                pushes.push(BodyPush::Held {
+                    vector: form.torque,
+                    torque: true,
+                    mode: form.torque_mode,
+                    relative: form.relative,
+                    seconds: form.duration,
+                });
             }
         });
+        ui.end_row();
+        ui.label("Duration").on_hover_text("How long Force and Acceleration act, in seconds (0: one physics step, like one AddForce call)");
+        ui.add(egui::DragValue::new(&mut form.duration).speed(0.05).range(0.0..=60.0).suffix(" s"));
         ui.end_row();
     });
     ui.data_mut(|d| d.insert_temp(id, form));

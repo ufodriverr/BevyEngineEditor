@@ -9,12 +9,14 @@ use bevy::ui::experimental::GhostNode;
 use crate::canvas::{CanvasScale, UiCanvas};
 use crate::graphic::{UiText, UiTextContent, UiTextParts, apply_text};
 use crate::layout::UiLayoutGroup;
+use crate::mask::UiMask;
 use crate::rect::{Content, Placement, RectTransform, node_for, pivot_translation};
-use crate::scroll::UiScrollView;
+use crate::scroll::{UiScrollState, UiScrollView};
+use crate::scrollbar::UiScrollbar;
 
 /// Logical pixels per canvas pixel for `e`: its nearest canvas's scale (1
 /// outside a canvas).
-fn scale_of(e: Entity, parents: &Query<&ChildOf>, canvases: &Query<&CanvasScale, With<UiCanvas>>) -> f32 {
+pub(crate) fn scale_of(e: Entity, parents: &Query<&ChildOf>, canvases: &Query<&CanvasScale, With<UiCanvas>>) -> f32 {
     let mut at = Some(e);
     while let Some(x) = at {
         if let Ok(s) = canvases.get(x) {
@@ -35,8 +37,9 @@ fn descendants(root: Entity, children: &Query<&Children>, out: &mut EntityHashSe
 }
 
 /// The node (and text look) of every UI object whose placement inputs
-/// changed: its RectTransform, layout group or text, its parent or the
-/// parent's layout group, or its canvas's scale.
+/// changed: its RectTransform, layout group, scroll view, mask or text, its
+/// parent or the parent's layout group, or its canvas's scale. A scrollbar
+/// under a scroll view is placed by its own anchors.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn sync_nodes(
     changed: Query<
@@ -47,6 +50,7 @@ pub(crate) fn sync_nodes(
                 Changed<RectTransform>,
                 Changed<UiLayoutGroup>,
                 Changed<UiScrollView>,
+                Changed<UiMask>,
                 Changed<UiText>,
                 Added<UiTextParts>,
                 Changed<ChildOf>,
@@ -57,20 +61,28 @@ pub(crate) fn sync_nodes(
     regrouped: Query<Entity, Or<(Changed<UiLayoutGroup>, Changed<UiScrollView>)>>,
     mut ungrouped: RemovedComponents<UiLayoutGroup>,
     mut unscrolled: RemovedComponents<UiScrollView>,
+    mut unmasked: RemovedComponents<UiMask>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     canvases: Query<&CanvasScale, With<UiCanvas>>,
     objects: Query<
-        (&RectTransform, Option<&UiLayoutGroup>, Option<&UiScrollView>, Option<&UiText>, Option<&UiTextParts>),
+        (
+            &RectTransform,
+            Option<&UiLayoutGroup>,
+            (Option<&UiScrollView>, Option<&UiScrollState>),
+            Option<&UiText>,
+            Option<&UiTextParts>,
+            (Has<UiMask>, Has<UiScrollbar>),
+        ),
         Without<UiCanvas>,
     >,
     groups: Query<&UiLayoutGroup>,
-    scrolls: Query<&UiScrollView>,
+    scrolls: Query<(&UiScrollView, Option<&UiScrollState>)>,
     mut nodes: Query<&mut Node>,
     mut text_nodes: Query<(&mut Text, &mut TextFont, &mut TextColor, &mut TextLayout), With<UiTextContent>>,
     assets: Res<AssetServer>,
 ) {
-    let mut dirty: EntityHashSet = changed.iter().collect();
+    let mut dirty: EntityHashSet = changed.iter().chain(unmasked.read()).collect();
     for canvas in &rescaled {
         descendants(canvas, &children, &mut dirty);
     }
@@ -80,22 +92,28 @@ pub(crate) fn sync_nodes(
         dirty.extend(children.get(group).into_iter().flatten().copied());
     }
     for e in dirty {
-        let Ok((rect, group, scroll, text, parts)) = objects.get(e) else { continue };
+        let Ok((rect, group, (scroll, scroll_state), text, parts, (masked, scrollbar))) = objects.get(e) else { continue };
         let scale = scale_of(e, &parents, &canvases);
         let parent = parents.get(e).ok().map(|p| p.parent());
-        let placement = match parent {
-            Some(p) if groups.contains(p) => Placement::Group(groups.get(p).expect("checked")),
-            Some(p) if scrolls.contains(p) => Placement::Scroll(scrolls.get(p).expect("checked")),
+        let scroll_parent = parent.filter(|_| !scrollbar).and_then(|p| scrolls.get(p).ok());
+        let placement = match (parent, scroll_parent) {
+            (Some(p), _) if groups.contains(p) => Placement::Group(groups.get(p).expect("checked")),
+            (_, Some((view, state))) => Placement::Scroll(view, state.map_or(Vec2::ZERO, |s| s.offset)),
             _ => Placement::Anchors,
         };
         let content = match (group, scroll, text) {
             (Some(g), ..) => Content::Group(g),
-            (None, Some(v), _) => Content::Scroll(v),
+            (None, Some(v), _) => Content::Scroll(v, scroll_state.map_or(Vec2::ZERO, |s| s.reserve)),
             (None, None, Some(t)) => Content::Text(t.alignment),
             (None, None, None) => Content::Free,
         };
+        let mut want = node_for(rect, placement, content, scale);
+        if masked {
+            // Unity's Mask / RectMask2D: what is under it shows only inside it.
+            want.overflow = Overflow::clip();
+        }
         if let Ok(mut node) = nodes.get_mut(e) {
-            node.set_if_neq(node_for(rect, placement, content, scale));
+            node.set_if_neq(want);
         }
         if let (Some(text), Some(parts)) = (text, parts)
             && let Ok((mut t, mut font, mut color, mut layout)) = text_nodes.get_mut(parts.content)

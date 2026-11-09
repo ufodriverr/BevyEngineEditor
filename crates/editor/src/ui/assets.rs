@@ -63,6 +63,7 @@ pub struct AssetBrowserState {
     pub new_physics_material_name: Option<String>,
     pub new_animator_name: Option<String>,
     pub new_mask_name: Option<String>,
+    pub new_mixer_name: Option<String>,
     /// The file or folder being renamed (relative to assets/) and the name
     /// typed for it.
     pub renaming: Option<String>,
@@ -311,6 +312,8 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         "◎"
     } else if n.ends_with(".animator.ron") {
         "▶"
+    } else if n.ends_with(".anim.ron") {
+        "⏵"
     } else if n.ends_with(".mask.ron") {
         "☰"
     } else if n.ends_with(".preset.ron") {
@@ -510,6 +513,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 s.assets.invalidate();
             }
         }
+    }
+    if let Some((name, _)) = prompt_row(ui, "New Audio Mixer:", &mut s.assets.new_mixer_name, &[("Create", "")]) {
+        let dir2 = dir.clone();
+        s.queue(move |w| crate::mixer_ops::new_mixer_file(w, &dir2, &name));
+        s.assets.invalidate();
     }
     if let Some((name, _)) = prompt_row(ui, "New Avatar Mask:", &mut s.assets.new_mask_name, &[("Create", "")]) {
         let dir2 = dir.clone();
@@ -867,8 +875,9 @@ fn queue_moves(s: &mut EditorUiState, moves: Vec<(String, String)>) {
     s.queue(move |w| {
         let mut done = Vec::new();
         let mut errors = Vec::new();
-        for (from, to) in &moves {
-            match crate::asset_ops::move_asset(w, from, to) {
+        // One undo step for the whole drag.
+        for ((from, to), result) in moves.iter().zip(crate::asset_ops::move_assets(w, &moves)) {
+            match result {
                 Ok(m) => done.push(crate::asset_ops::summary(from, to, &m)),
                 Err(e) => errors.push(e),
             }
@@ -1472,12 +1481,18 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
         crate::project_ops::apply_texture_to_selection(world, rel);
     } else if editor_shaders::graph::is_graph_file(&name) {
         super::shader_graph_window::open(world, rel);
+    } else if editor_runtime::audio_mixer::is_mixer_file(&name) {
+        super::audio_mixer_window::open(world, rel);
     } else if editor_shaders::is_shader_file(&name)
         || is_script(&name)
         || editor_runtime::material_asset::is_material_file(&name)
         || editor_runtime::data_asset::is_data_asset_file(&name)
     {
         super::code::request_open(world, path.to_path_buf(), 1);
+    } else if editor_runtime::property_clip::is_property_clip(&name) {
+        // Unity: an animation clip opens in the Animation window (on the selected object).
+        let root = world.resource::<crate::state::Selection>().primary();
+        super::animation_window::open(world, root, Some(rel));
     } else if editor_runtime::animator::is_animator_file(&name) {
         // Unity: it opens in the Animator window (the Inspector shows its lists).
         world.resource_mut::<crate::state::Selection>().clear();
@@ -1585,6 +1600,14 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         s.assets.new_mask_name = Some("new_mask".into());
         ui.close();
     }
+    if ui
+        .button("🔊 Audio Mixer")
+        .on_hover_text("Groups (Music, SFX ...) with volumes, mute and solo, snapshots and exposed parameters (Unity's Audio Mixer): an AudioSource3d's Output picks a group")
+        .clicked()
+    {
+        s.assets.new_mixer_name = Some("new_mixer".into());
+        ui.close();
+    }
     if ui.button("✨ Shader").on_hover_text("An object shader or a full-screen effect (commented .wgsl templates)").clicked() {
         s.assets.new_shader_name = Some("new_shader".into());
         ui.close();
@@ -1613,7 +1636,7 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
 
 /// The project's file types whose extension has two parts.
 const COMPOUND_EXTENSIONS: &[&str] =
-    &[".shadergraph.ron", ".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".mask.ron", ".asset.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
+    &[".shadergraph.ron", ".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".mask.ron", ".asset.ron", ".anim.glb", ".anim.ron", ".rig.ron", ".materials.ron", ".import.ron", ".mixer.ron"];
 
 /// Characters of a file name before its extension (all of it when it has
 /// none): "wolf.animator.ron" -> 4, "idle 1.anim.glb" -> 6, "v1.2.png" -> 4.

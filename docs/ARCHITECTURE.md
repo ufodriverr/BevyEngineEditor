@@ -78,7 +78,8 @@ allow-list in `SceneComponentRegistry`): `Name`, `Transform`, `Visibility`,
 | `GltfModel { path, scene }` | `WorldAssetRoot` (glTF scene instance as children) |
 | `Prefab { path }` | `DynamicWorldRoot` (another scene file instanced as children) |
 | `GameCamera`, `CameraEffects` | `Camera3d` + `Projection` (+ HDR, bloom, fog…), active only while playing |
-| `Environment` | `ClearColor` + `GlobalAmbientLight` resources |
+| `Environment` | `ClearColor` + `GlobalAmbientLight` resources; its sky becomes every game camera's `Skybox` + `EnvironmentMapLight` (made on a worker thread, [LIGHTING.md](LIGHTING.md)) |
+| `ReflectionProbe` | a `LightProbe` child with the baked KTX2 files (or a realtime capture) |
 | `Rotator`, `Oscillator`, `Mover`, `KeyboardController`, `FollowTarget`, `Script`, audio, particles, … | Behaviours that run in Play mode |
 
 The full list with every field is in [COMPONENTS.md](COMPONENTS.md).
@@ -221,8 +222,10 @@ are picked in `AnimatorController::pick_transition`, triggers used up in
   parameter edits while running go out as `AnimatorRequest`s like a script's.
 * **Clip copies** (`gameplay::animator::ClipVariant`, made once per clip and
   kept in the `AnimatorRuntime` while the model is): an Additive layer plays
-  each clip as its differences from its first frame
-  (`runtime::animator::additive`), and with root motion on the Base Layer
+  each clip as its translation / scale differences from its first frame
+  (`runtime::animator::additive`; its rotations are turned in each bone's
+  own space by `apply_additive_rotations` in `PostUpdate`, after Bevy posed
+  the bones and before the IK), and with root motion on the Base Layer
   plays each clip with the root bone's motion taken out
   (`root_motion::in_place_clip`, per state's Bake Into Pose). The graph's
   clip nodes play the copies; lengths and root motion are read from the
@@ -278,6 +281,54 @@ follow). An `AssetEvent<Shader>` for an open graph puts its unsaved WGSL
 back after a reload of the file, or reads a file changed outside the
 window. Save writes the file and moves the per-object property values of
 objects using it to the new slots (one scene undo step).
+
+### Audio Mixers
+
+`runtime::audio_mixer` holds the file (`AudioMixer`, serde RON,
+`*.mixer.ron`: a group tree under Master with mute / solo / bypass,
+snapshots of every group's dB, exposed parameters), its edits (`MixerOp`,
+also the API's JSON ops) and the running game's state: `AudioMixers` keeps
+each loaded mixer's `MixerLive` (one `SnapshotState` enum: `At` a snapshot or
+`Blending` towards one, the parameters scripts set, and the dB and gain per
+group it gives). It changes only on explicit events: an
+`AssetEvent<AudioMixerAsset>` (loaded, reloaded, edited in memory), a
+`MixerRequest` message (scripts' `mixer_set` / `mixer_clear` /
+`mixer_transition`, the editor's live ops), a transition ticking (a run
+condition: only while one runs, while playing), Stop (back to the start
+snapshot). Each change sends `MixerGainsChanged { mixer }`; the gameplay
+crate then sets the sink volume of the sounds whose `AudioSource3d.output`
+names that mixer, and an observer on `Add<AudioSink>` gives a sound that just
+started its group's volume. No sink is touched per frame. The gameplay
+plugin loads the project's mixers at startup (scripts find their
+parameters before any sound used them). Effects are not there: bevy_audio
+0.19 has no per-group signal path to put a filter on.
+
+In the editor, `mixer_ops` edits a mixer like `animator_ops` edits a
+controller: a fader drag is a draft that the loaded asset takes at once (the
+running game hears it, Unity's Edit in Play Mode), letting go writes the
+file as one undo step (`history::push_file_step`, `written_files`). The
+window is `ui/audio_mixer_window.rs`; the Inspector's Output field
+(`AssetField::MixerGroup`) lists the groups of the project's mixers, read
+again only after a mixer file changed.
+
+### Lean builds
+
+`build_deps::plan` decides what a build ships (File > Build Settings >
+Strip unused assets, `project.ron`'s `build`, on by default; Unity ships
+what the build's scenes use plus `Resources/`). It starts from the Scenes
+In Build, the files under the always-included folders (`resources/`) and
+the project's own `.rs` code, and follows references breadth-first, file by
+file: every piece of text between quotes (escaped quotes too, cut at `#`:
+`asset_ops::stored_paths`, the reading side of the `rewrite_refs` that moves
+use) that is a file's path, as written or relative to the file's folder,
+case-insensitively; a WGSL `#import` to the shader that defines that
+import path; a glTF's URIs (its JSON chunk). Side files ride along (`.meta`,
+`.rig.ron`, `.materials.ron`); a named FBX ships its imported GLB and the
+FBX index, never the FBX or its import settings. Images, sounds and fonts
+are not read. The build copies the plan, removes files an earlier build left
+in `<project>/build/<name>/assets/` that this one doesn't ship, and writes
+`build_report.txt`; `editor.build_dependencies` returns the plan without
+building.
 
 ### Rigs and retargeting
 
@@ -439,8 +490,18 @@ filter_mode, aniso_level, max_size). This was chosen over a sidecar applied
 with `load_with_settings` because every load goes through the meta file
 without the loading code knowing: materials, sprites, UI images, glTF
 references and a game's own `asset_server.load("x.png")`, in the editor and
-in a built game. Build copies the `.meta` files with the assets (only FBX
-sources and their sidecars are left out). The loader claims no file
+in a built game. (A `.gltf`'s external texture is the one load that asks for
+settings: Bevy's glTF loader requests it with `ImageLoaderSettings`, which
+don't fit a meta file naming `TextureImportLoader`, and Bevy logged a
+settings-type error. `texture_import::ImportedGltfTextures`, a glTF
+extension handler the gameplay plugin adds, loads such textures plainly as
+the glTF starts loading, before the glTF loader asks; that request then
+finds them loading and changes nothing, so the texture keeps its Import
+Settings, as in Unity. Textures without Import Settings still get the
+glTF's sRGB and sampler.) Build copies the `.meta` files with the assets they belong
+to (only FBX sources and their sidecars never ship; with Strip Unused
+Assets, see [Lean builds](#lean-builds), only the files the Scenes In
+Build use). The loader claims no file
 extensions, so an image without a meta file keeps Bevy's `ImageLoader`;
 `TextureImportSettings::default()` describes exactly that (sRGB, Bevy's
 default linear clamped sampler = Trilinear / Clamp, no mip maps, Read/Write
@@ -595,6 +656,44 @@ change; the file edit is an undo step); `editor.prefab_overrides` does the
 same for the LLM. Measured with 200 Lamp instances (debug build): `refresh`
 1 ms per undo step, the per-frame system 0.04 ms.
 
+*Per property* (`prefab_overrides/properties.rs`, Unity's per-property
+overrides). An entry has a `field`: the reflect path of one property
+(`.translation`, `.settings.radius`) whose `value` is that property's RON. A
+property is a value serialized as one piece (vectors, quaternions, colors,
+names, handles: their parts never mix between prefab and instance) or
+anything that isn't a struct or tuple (enums, lists, numbers); structs and
+tuples are split into their fields (the component itself always, even
+Transform, which serializes as one piece). Components that are one value
+(Name), switch enum variant, are added or are removed are stored whole (an
+empty `field`). `refresh` reads the baseline's and the current value of each
+changed component and stores one entry per differing property (cached per
+object and component until either value changes); `apply` starts from the
+baseline (or a whole entry) and patches the property entries in. So a
+prefab's later change to another field of the same component arrives (moved
+in the instance, rotated in the prefab: both show). Scenes saved before load
+their whole entries as before and are split on the next `refresh`. Revert and
+Apply work on one property (`revert_property`, `rebase_property`) or the
+whole component. The instance header's **Overrides** dropdown
+(`ui/prefab_overrides_ui.rs`) lists each changed property / component (with
+the prefab's value next to the instance's, Unity's diff), deleted and added
+objects, each with Revert and Apply, plus Revert All / Apply All; a
+component's card lists its overridden properties in bold blue above its
+fields (right-click: Apply / Revert); the reflection UI that draws the fields
+has no per-field hook, so the labels themselves are not bold as in Unity.
+
+*Apply targets.* A part of an instance nested in another (a prefab placed in
+a prefab, a variant's base inside a variant instance) can be applied to its
+own prefab (`ApplyTarget::Prefab`, "Apply to Prefab 'Lamp'": `set_in_file` /
+`set_property_in_file` on that file, then `rebase_component` /
+`rebase_property`) or, as Unity's "Apply as Override in Prefab 'Lamp
+Variant'" (`ApplyTarget::Outer`), into the outer instance's file as an entry
+of the nested instance's `PrefabOverrides` there (`rebase_nested_override`
+makes the outer baseline agree). Deeper chains offer these two (the part's
+file and the one directly around it). Apply All on an instance of a variant
+writes the base instance's overrides (and the variant's own objects'
+overrides) into the variant file instead of rewriting it from the instance
+(`prefab_variants::apply_all_to_variant`), so the variant stays a variant.
+
 *Added and deleted objects.* An object put under an instance's object is
 marked by `refresh` with `PrefabAttach` (the instance and its parent's path);
 an object put on the instance itself goes under the prefab's root object, as in
@@ -607,7 +706,15 @@ parent, so `detach_added` parks them on the instance first
 exist). Deleted prefab objects are listed in `PrefabOverrides::removed` and
 despawned on every spawn. A marker written after the last refresh (loaded
 scene, undo) means "waiting to go back"; an older marker on an object outside
-the instance means it was dragged out, and it is dropped.
+the instance means it was dragged out, and it is dropped. An object put under
+the objects of an instance *nested* in this one (a variant's base, a prefab
+placed in the prefab) is an added object of the outermost instance, the one
+saved in the scene, with the path through the nested one ("Lamp
+Variant/Lamp/Bulb"; `attach_parents`); going back it waits until that nested
+instance has spawned (`attach_target`: found / waiting / gone), and a
+respawn of the nested instance parks it too (`detach_added` takes every
+attached object below the respawning one). The Hierarchy marks added objects
+with a green "+".
 
 *Restoring lists.* Writing a snapshot onto existing components uses
 reflection's `apply`, which leaves the extra elements of a list that was
@@ -663,7 +770,29 @@ saves and goes back to the scene, with unsaved changes and Auto Save off Play
 is refused with a message (Unity 2018's behaviour, the simple one). Opening
 or making a scene and exiting go through the same exit (the UI asks; the API
 refuses with unsaved changes). The session stores the scene, not the prefab.
-In Context mode (the scene greyed behind the prefab) is not implemented.
+
+*In Context* (Unity's Prefab Mode opened from an instance: the Inspector's
+instance header Open, the part banner's Open prefab, the Hierarchy's Open
+Prefab; `prefab_mode::open_in_context`, `editor.prefab_open {instance}`;
+Assets and "Open in Isolation" stay in isolation). Instead of `put_away`,
+`keep_as_context` keeps what is open drawn: its objects and everything they
+hold get `EditorOnly` + `PrefabContextObject` (so they are not saved with the
+prefab, not in the Hierarchy, not pickable) and its roots go under one
+holder whose transform is the inverse of the instance's, so the prefab (at
+the origin) shows exactly where the instance is; the instance itself is
+hidden. Prefab or model instances in the context that spawn again meanwhile
+(the edited prefab was saved) are marked the same way when they land
+(`mark_spawns_into_context`), and `refresh` skips editor-only instances.
+Leaving empties those objects exactly as `put_away` would have
+(`empty_objects`) and `bring_back` restores them from the kept text, so ids,
+unsaved edits and undo are as in isolation. The bar's Context dropdown
+(`ContextMode`: Normal, Gray: the context's meshes in one gray material,
+their own kept in `ContextMaterial`; Hidden) is applied by `show_context`
+on every open, close and mode change; only the shown level's context is
+drawn, and Prefab Mode's own light shows only when no context does. Not
+done: Gray doesn't reach meshes that spawn into the context after the mode
+was set (a respawned instance), and a nested level shows only its own
+context (the outer level's is hidden).
 
 **Prefab Variants** (`editor/src/prefab_variants.rs`). A variant file is a
 prefab file whose only root object is an instance of its base, carrying the
@@ -717,9 +846,32 @@ the component and serializes it back), records the file edit as an undo step
 and drops the override (`rebase_component`). The Assets list shows prefab
 files with 🔷 and variants with "(variant of …)" (read once per file change,
 `VariantBadges`); the asset Inspector shows "Prefab Variant of <base>" (a
-link), the chain, a cycle warning and the overrides. Not supported yet:
-objects *added* in a variant (new children under the base's objects; add
-them to the base instead), per-field (rather than per-component) overrides.
+link), the chain, a cycle warning and the overrides.
+
+*Objects added in a variant.* In a variant's Prefab Mode its root is a
+scene-level instance of the base, so an object put under a base object is an
+ordinary added object: the variant file holds it as a second root entity
+with `PrefabAttach` (its instance = the variant's root, the base object's
+path), which `outline` does not count as a root. In an instance of the
+variant the spawner puts it directly under the instance;
+`prefab_override_system` marks it waiting (its `PrefabAttach` names the nested base instance)
+and it goes under the base object once the base has spawned, and again
+after every base change (by path, so it follows the right parent). It is a
+part of the outer (variant) instance like its other objects, named
+"<variant root>/<parent path>/+<name>" (`objects` takes the objects attached
+to a nested instance by its file), so its edits are overrides of the
+instance and Apply writes them into the variant file. Deleting a base object
+in the variant is its `removed` list, as before; Unpack Completely also
+unpacks the base instance.
+
+*Instance menu* (Unity's): the Inspector's instance header has Open (in
+context), Select (the prefab file in the Assets panel), Overrides and a ☰
+menu (Open in Isolation, Unpack Prefab, Unpack Prefab Completely); the
+Hierarchy's right-click adds Open Prefab in Isolation, Select Prefab Asset,
+Unpack Prefab Completely and Replace Prefab Asset (a list of the project's
+prefab files; `prefab_ops::replace_prefab_asset`, `editor.prefab_replace`:
+the path changes, added objects wait for the new objects, overrides whose
+paths exist apply).
 
 ## Undo, Play mode
 
@@ -904,7 +1056,11 @@ are paths relative to assets/ (Unity uses GUIDs), so a move rewrites the
 quoted path (or a folder's quoted prefix) in `.scn.ron` / `.material.ron`
 files, project.ron's startup scene, and the open scene's marked fields
 (through reflection, then `history::rebase`, so a clean scene stays clean);
-code naming the path is only listed. Delete moves into
+code naming the path is only listed. A move (or one drag of several
+assets, `move_assets`) with all its rewrites is one undo step, a
+`history::UndoAction` (`AssetMoves`): undo moves it back through the same
+code, which rewrites the references back (nothing named the new path before
+the move), redo moves it again. Delete moves into
 `.editor/deleted/<time>/`.
 
 `asset_import.rs` brings files from outside into assets/ (Unity's import):

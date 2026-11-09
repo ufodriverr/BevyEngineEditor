@@ -9,6 +9,7 @@ pub fn m_set_component(world: &mut World, params: Option<Value>) -> Result<Value
     let value = params.as_ref().and_then(|v| v.get("value")).cloned().ok_or("missing 'value'")?;
     let merge = p_bool(&params, "merge").unwrap_or(true);
     let (type_id, path) = resolve_component(world, &name)?;
+    let (value, graph_values) = split_graph_properties(type_id, value);
     let present = has_component(world, e, type_id);
     let info = type_info_of(world, type_id);
     let base = if merge && present {
@@ -27,6 +28,9 @@ pub fn m_set_component(world: &mut World, params: Option<Value>) -> Result<Value
     let shader_before = world.get::<editor_shaders::ShaderMaterial>(e).map(|m| m.shader.clone());
     insert_component_json(world, e, type_id, &path, &merged)?;
     shader_graph_defaults(world, e, type_id, shader_before.as_deref(), &value);
+    if let Some(values) = graph_values {
+        crate::shadergraph_ops::set_object_properties(world, e, &values).map_err(|err| format!("properties: {err}"))?;
+    }
     Ok(json!({
         "entity": entity_ref_json(world, e),
         "component": path,
@@ -46,8 +50,14 @@ pub fn m_add_component(world: &mut World, params: Option<Value>) -> Result<Value
         ));
     }
     let info = type_info_of(world, type_id);
-    let value = p(&params, "value").cloned();
-    let full = match (default_json(world, type_id), value) {
+    let (value, graph_values) = match p(&params, "value").cloned() {
+        Some(v) => {
+            let (v, g) = split_graph_properties(type_id, v);
+            (Some(v), g)
+        }
+        None => (None, None),
+    };
+    let full = match (default_json(world, type_id), value.clone()) {
         (Some(mut d), Some(v)) => {
             merge_typed(&mut d, &v, info);
             d
@@ -59,7 +69,10 @@ pub fn m_add_component(world: &mut World, params: Option<Value>) -> Result<Value
         }
     };
     insert_component_json(world, e, type_id, &path, &full)?;
-    shader_graph_defaults(world, e, type_id, None, p(&params, "value").unwrap_or(&Value::Null));
+    shader_graph_defaults(world, e, type_id, None, value.as_ref().unwrap_or(&Value::Null));
+    if let Some(values) = graph_values {
+        crate::shadergraph_ops::set_object_properties(world, e, &values).map_err(|err| format!("properties: {err}"))?;
+    }
     Ok(json!({
         "entity": entity_ref_json(world, e),
         "component": path,
@@ -74,11 +87,31 @@ fn shader_graph_defaults(world: &mut World, e: Entity, type_id: std::any::TypeId
     if type_id != std::any::TypeId::of::<editor_shaders::ShaderMaterial>() {
         return;
     }
-    const SLOTS: [&str; 5] = ["color", "secondary_color", "params", "extra_params", "texture"];
+    const SLOTS: [&str; 9] =
+        ["color", "secondary_color", "params", "extra_params", "property_block", "texture", "texture_2", "texture_3", "texture_4"];
     if SLOTS.iter().any(|k| value.get(k).is_some()) {
         return;
     }
     crate::shadergraph_ops::shader_switched(world, e, before);
+}
+
+/// A ShaderMaterial value may set its Shader Graph's properties by name:
+/// `properties: {"Rim Color": "#00ffff", "_Speed": 2}` (not a field: it is
+/// taken out of the value and applied after the component is set).
+fn split_graph_properties(type_id: std::any::TypeId, mut value: Value) -> (Value, Option<serde_json::Map<String, Value>>) {
+    if type_id != std::any::TypeId::of::<editor_shaders::ShaderMaterial>() {
+        return (value, None);
+    }
+    let named = value.as_object_mut().and_then(|o| match o.remove("properties") {
+        Some(Value::Object(map)) => Some(map),
+        Some(other) => {
+            // (Not a by-name map: leave it for the reflected merge to report.)
+            o.insert("properties".into(), other);
+            None
+        }
+        None => None,
+    });
+    (value, named)
 }
 
 pub fn m_remove_component(world: &mut World, params: Option<Value>) -> Result<Value, String> {

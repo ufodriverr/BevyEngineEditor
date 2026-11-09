@@ -1,0 +1,239 @@
+(
+  resources: {},
+  entities: {
+    4294967100: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Environment",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::Environment": (
+          clear_color: Srgba((
+            red: 0.12,
+            green: 0.13,
+            blue: 0.17,
+            alpha: 1.0,
+          )),
+          ambient_color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          ambient_brightness: 150.0,
+        ),
+      },
+    ),
+    4294967099: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          illuminance: 3000.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 8.0, 4.0),
+          rotation: (-0.4247082, 0.33985114, 0.1759199, 0.82047325),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294967098: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Main Camera",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 3.0, 8.0),
+          rotation: (-0.16754349, -0.0, -0.0, 0.98586476),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::GameCamera": (
+          primary: true,
+          fov_degrees: 60.0,
+          near: 0.1,
+          far: 1000.0,
+          orthographic: false,
+          ortho_height: 10.0,
+          order: 0,
+        ),
+      },
+    ),
+    4294967097: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ground",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.32,
+            green: 0.34,
+            blue: 0.38,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.6,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          emissive_strength: 1.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Plane(
+          size: (20.0, 20.0),
+        ),
+      },
+    ),
+    4294967096: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Door Hinge",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::property_clip::player::Animation": (
+          clip: "animations/door_open.anim.ron",
+          clips: [],
+          play_automatically: true,
+          wrap_mode: Default,
+          speed: 1.0,
+        ),
+        "editor_scripting::Script": (
+          path: "scripts/door_demo.rhai",
+        ),
+      },
+    ),
+    4294967095: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294967096),
+        "bevy_ecs::name::Name": "Door Panel",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.75, 1.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.5, 2.0, 0.1),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 0.55,
+            green: 0.35,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.7,
+          emissive: LinearRgba((
+            red: 1.0,
+            green: 0.5,
+            blue: 0.15,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.0,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Cube(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294967094: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.75,
+            blue: 0.45,
+            alpha: 1.0,
+          )),
+          intensity: 5000.0,
+          range: 12.0,
+          radius: 0.1,
+          shadow_maps_enabled: false,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (2.0, 2.5, 1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::property_clip::player::Animation": (
+          clip: "animations/lamp_pulse.anim.ron",
+          clips: [],
+          play_automatically: true,
+          wrap_mode: Default,
+          speed: 1.0,
+        ),
+      },
+    ),
+    4294967093: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294967094),
+        "bevy_ecs::name::Name": "Bulb",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::components::MaterialSpec": (
+          base_color: Srgba((
+            red: 1.0,
+            green: 0.85,
+            blue: 0.6,
+            alpha: 1.0,
+          )),
+          metallic: 0.0,
+          roughness: 0.4,
+          emissive: LinearRgba((
+            red: 1.0,
+            green: 0.7,
+            blue: 0.35,
+            alpha: 1.0,
+          )),
+          emissive_strength: 0.5,
+          texture: "",
+          unlit: false,
+          double_sided: false,
+          transparent: false,
+        ),
+        "editor_runtime::components::MeshPrimitive": Sphere(
+          radius: 0.15,
+        ),
+      },
+    ),
+  },
+)

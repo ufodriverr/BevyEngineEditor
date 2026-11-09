@@ -6,11 +6,16 @@
 //   play_sound("audio/coin.ogg")                 -> one-shot sound
 //   emit("burst", #{ target: "Sparkle", count }) -> ParticleEmitter named "Sparkle"
 // Press R to start the scene over (reload_scene, like Unity's LoadScene).
+// The ambience plays through the Music group of audio/main.mixer.ron (its
+// AudioSource3d's Output): M mutes the music (mixer_set on the exposed
+// MusicVolume), Q blends to the mixer's Quiet snapshot and back.
 
 fn start() {
     this.score = 0;
     this.last_second = -1;
     this.play_time = 0.0;
+    this.music_muted = false;
+    this.quiet = false;
     set_text("Score", "Coins: 0");
 }
 
@@ -46,5 +51,17 @@ fn update(dt) {
     }
     if key_just_pressed("R") {
         reload_scene();
+    }
+    if key_just_pressed("M") {
+        this.music_muted = !this.music_muted;
+        if this.music_muted {
+            mixer_set("MusicVolume", -80.0);
+        } else {
+            mixer_clear("MusicVolume");
+        }
+    }
+    if key_just_pressed("Q") {
+        this.quiet = !this.quiet;
+        mixer_transition(if this.quiet { "Quiet" } else { "Normal" }, 1.0);
     }
 }

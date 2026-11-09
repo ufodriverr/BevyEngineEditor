@@ -56,6 +56,8 @@ pub fn play(world: &mut World) -> Result<(), String> {
     // Play runs the scene: Prefab Mode closes first (saving with Auto Save;
     // with unsaved prefab changes and Auto Save off, Play waits).
     crate::prefab_mode::leave_before(world, "Play")?;
+    // The Animation window's preview ends: the scene plays as it is.
+    crate::anim_preview::stop(world);
     crate::history::commit(world, "edit");
     if world.get_resource::<crate::log_capture::ConsolePrefs>().is_some_and(|p| p.clear_on_play) {
         crate::log_capture::clear();
