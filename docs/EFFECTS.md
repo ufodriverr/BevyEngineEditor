@@ -1,16 +1,285 @@
-# Effects: lines, trails, pools, sounds at a point
+# Effects: particles, lines, trails, pools, sounds at a point
 
-Unity's `LineRenderer`, `TrailRenderer`, `Object.Instantiate`, `ObjectPool<T>`
-and `AudioSource.PlayClipAtPoint`, for scenes, scripts and Rust games.
-Particles are in [COMPONENTS.md](COMPONENTS.md#particleemitter--editor_gameplayparticlesparticleemitter).
+Unity's Particle System, `LineRenderer`, `TrailRenderer`, `Object.Instantiate`,
+`ObjectPool<T>` and `AudioSource.PlayClipAtPoint`, for scenes, scripts and
+Rust games.
 
 | What | Where |
 |------|-------|
+| `ParticleSystem` | `editor_runtime::particles` (Add Component ▸ Effects; GameObject ▸ Effects ▸ Particle System / Particle Presets) |
+| Curves and gradients (`MinMaxCurve`, `AnimCurve`, `Gradient`, `MinMaxGradient`) | `editor_runtime::curves` (any component can use them; the Inspector edits them) |
 | `LineRenderer`, `TrailRenderer` | `editor_runtime::effects` (Add Component ▸ Effects; GameObject ▸ Effects ▸ Line / Trail) |
 | Instantiate, `ObjectPool` | `editor_runtime::instantiate` (Add Component ▸ Gameplay ▸ ObjectPool) |
 | `play_clip_at_point` | `editor_gameplay::play_clip_at_point` |
-| Script functions | [SCRIPTING.md](SCRIPTING.md#lines-trails-pools-and-sounds-at-a-point) |
-| Rust API | [GAME_CODE.md](GAME_CODE.md#instantiate-object-pools-lines-and-sounds-from-rust) |
+| Script functions | [SCRIPTING.md](SCRIPTING.md#particle-systems), [SCRIPTING.md](SCRIPTING.md#lines-trails-pools-and-sounds-at-a-point) |
+| Rust API | [below](#from-rust), [GAME_CODE.md](GAME_CODE.md#instantiate-object-pools-lines-and-sounds-from-rust) |
+
+## Particle System
+
+Unity's Particle System ("Shuriken"): particles simulated on the CPU and
+drawn as quads in **one mesh with one material per system** (one draw call,
+no entity per particle). The mesh's buffers are reused frame to frame:
+nothing is allocated per frame once they have grown.
+
+### Making one
+
+- **GameObject ▸ Effects ▸ Particle System**: Unity's defaults (a 25° cone
+  of radius 1, 10 particles a second, 5 s life, speed 5, size 1, white soft
+  dots). Shapes open along the object's local **+Y** (Unity's open along +Z
+  on an object turned -90° on X: same look, no turn needed).
+- **GameObject ▸ Effects ▸ Particle Presets ▸** Fire, Smoke, Sparks,
+  Explosion (a fireball with an "Explosion Sparks" child system), Muzzle
+  Flash (plays when told: Play On Awake off), Dust Impact, Magic Swirl.
+  `editor.spawn {kind}`: `particle_system`, `particle_fire`,
+  `particle_smoke`, `particle_sparks`, `particle_explosion`,
+  `particle_muzzle_flash`, `particle_dust_impact`, `particle_magic_swirl`.
+  Rust: `editor_runtime::particles::presets::preset("particle_fire")`.
+- **Add Component ▸ Effects ▸ ParticleSystem** on any object.
+
+### The Inspector
+
+Like Unity's: one foldout per module, its on / off box in the header (Main,
+Emission, Shape and Renderer open, the others folded). Fields that don't
+apply are hidden (the Y / Z sizes without 3D Start Size, the cone's angle
+for a sphere, Planes in World collision mode…).
+
+**Curve fields** (`MinMaxCurve`, everywhere a value can vary): ▾ picks the
+mode, Constant, Random Between Two Constants, Curve or Random Between Two
+Curves, keeping the value where it can. A curve shows as a small picture
+next to its multiplier; a click opens the **Curve Editor**: drag a key,
+double-click empty space to add one, right-click a key for Delete / Smooth /
+Linear / Flat; the selected key's time, value and tangents are numbers under
+the graph; presets (Constant, Linear up / down, Ease In-Out, Ease In, Ease
+Out, Bell) and All Smooth / All Linear. With two curves, Min / Max picks the
+one to edit. Curves run over 0..1: a particle's life (over-lifetime
+modules) or the system's duration (Main module, Emission's rate).
+
+**Gradient fields** (`MinMaxGradient`: Color, Random Between Two Colors,
+Gradient, Random Between Two Gradients, Random Color): a gradient shows as
+a bar over a checkerboard (alpha shows); a click opens the **Gradient
+Editor**: alpha keys above the bar, colour keys below, drag to move, click
+to edit (colour picker or alpha slider, location in %), double-click beside
+the bar to add one, Delete removes it (one of each kind stays), Mode Blend
+/ Fixed, presets. Colours blend in linear space.
+
+Both editors work for any component field of these types.
+
+### The Scene view preview
+
+As in Unity, **the selected particle system plays in the Scene view while
+editing**, with every particle system of its effect (its topmost
+particle-system parent and all systems below it). It starts and stops when
+the selection changes, never while nothing changed; the simulation is
+never saved and doesn't mark the scene changed.
+
+The **overlay** at the bottom right of the Scene view (Unity's Particle
+Effect overlay) drives the selected effect: **Play / Pause, Restart,
+Stop**, **Playback Speed** (editing only; kept across selections),
+**Playback Time** and the live **Particles** count. While playing it drives
+the running game's systems.
+
+World collisions preview against the colliders built from their components
+(made once a frame, only while a previewed system needs them). Stop actions
+(Disable, Destroy, Callback) only happen while playing.
+
+### Modules
+
+Every field name below is the component's (and the API's); the Inspector
+shows them as Unity does ("start_lifetime" → Start Lifetime).
+
+**Main**: `duration` (5 s; the curves of this module run over it),
+`looping`, `prewarm` (start as if one cycle had run; looping only),
+`start_delay`, `start_lifetime`, `start_speed`, `start_size` (or
+`start_size_3d` with `start_size_y` / `_z`), `start_rotation` (degrees),
+`start_color` (gradient: over the duration), `gravity_modifier` (times
+the project's gravity, Project Settings ▸ Physics), `simulation_space`
+(Local: particles move with the object; World: they stay where born),
+`simulation_speed`, `scaling_mode` (Hierarchy: the whole hierarchy's scale
+scales sizes; Local: only the object's own; Shape: sizes never scale; the
+shape always follows the object), `play_on_awake`, `max_particles`,
+`stop_action` (None, Disable: hide the object, Destroy: despawn it and its
+children, Callback: the script's `on_particle_system_stopped()`),
+`random_seed` (0: new each play).
+
+**Emission**: `rate_over_time` (per second), `rate_over_distance` (per unit
+the object moves; World space spreads them along the path), `bursts`: each
+`time` (into the cycle), `count` (constant or random between two),
+`cycles` (0 = forever), `interval`, `probability` (0..1). Bursts fire again
+every loop.
+
+**Shape**: `shape` Sphere / Hemisphere (outwards), Cone (up from a disc,
+spreading by `angle`; `cone_emit_from` Base or Volume up to `length`), Box
+(up from a box of size `scale`; `box_emit_from` Volume / Shell / Edge),
+Circle (outwards in the XZ disc), Edge (up from a line along X, `radius`
+each way); `radius`, `radius_thickness` (0 = the rim / surface, 1 = all
+of it), `arc` (degrees around the Y axis), `position` / `rotation` /
+`scale` (the shape's own transform), `randomize_direction` and
+`spherize_direction` (0..1 blends). Off: from the origin, straight up.
+
+**Velocity over Lifetime**: `linear` (X / Y / Z, in `space` Local or World),
+`orbital` (degrees per second around X / Y / Z through `offset`), `radial`
+(away from that centre), `speed_modifier` (times the whole velocity). This
+motion is added on top, not accumulated.
+
+**Limit Velocity over Lifetime**: `speed` (the limit), `dampen` (0..1 of the
+excess taken away, per 1/30 s), `drag` (fraction of velocity lost per
+second), `multiply_drag_by_size`, `multiply_drag_by_velocity`.
+
+**Force over Lifetime**: `force` X / Y / Z (an acceleration, units/s²) in
+`space` Local or World.
+
+**Color over Lifetime**: `color` multiplies the start colour over the life.
+**Color by Speed**: `color` by speed, `range` (speeds at the gradient's
+ends).
+
+**Size over Lifetime**: `size` multiplies the start size over the life
+(`separate_axes`: `size`, `y`, `z`). **Size by Speed**: `size` over
+`range` of speeds.
+
+**Rotation over Lifetime**: `angular_velocity`, degrees per second.
+
+**Noise**: `strength` (units per second of drift), `frequency`,
+`scroll_speed` (the noise field moves), `damping` (strength in proportion to
+frequency), `octaves` (1..4, each finer by `octave_scale` and weaker by
+`octave_multiplier`), `position_amount`. Smooth 3D value noise.
+
+**Collision**: `mode` Planes (the objects named in `planes`: each one's
+local XZ plane, facing +Y; cheap) or World (a ray from each particle's last
+position to its new one against the colliders on `collides_with`'s layers,
+every layer but Ignore Raycast when empty; triggers are passed through),
+`dampen` (speed lost along the surface), `bounce` (speed kept off it),
+`lifetime_loss` (part of the life lost per hit; 1 = dies), `min_kill_speed`
+/ `max_kill_speed` (after a hit), `radius_scale` (times half the particle's
+size), `send_collision_messages` (scripts' `on_particle_collision(other,
+point)` on both objects and Rust's `ParticleCollision` messages, at most 64
+a frame per system).
+
+**Sub Emitters**: `emitters`, each an `emitter` (another system's object
+name: its children are looked at first), `trigger` Birth / Collision / Death,
+`emit_count`, `probability`, `inherit_color`, `inherit_size`,
+`inherit_velocity` (0..1). The other system emits there, from its own shape
+around the point. A system named as a sub emitter doesn't emit by itself.
+(Unity's Birth sub emitter keeps emitting along the particle; here it emits
+once when the particle is born.)
+
+**Texture Sheet Animation**: the Renderer's texture is a grid of `tiles_x`
+× `tiles_y` frames; `animation` Whole Sheet or Single Row (`random_row`, or
+`row_index`; row 0 is the top), `frame_over_time` (0..1 over the frames),
+`start_frame`, `cycles` per life.
+
+**Renderer**: `render_mode` Billboard (faces the camera), Stretched
+Billboard (along the motion: `length_scale` times the size plus
+`speed_scale` per unit of speed), Horizontal Billboard (flat, facing up),
+Vertical Billboard (upright, turned to the camera); `texture` (an image;
+empty: a soft round dot), `blend` Additive (order doesn't matter),
+Alpha or Premultiplied; `sort_mode` None (birth order, the youngest on
+top: free), By Distance (back to front, sorted each frame; never with
+Additive), Oldest in Front, Youngest in Front (free); `min_particle_size` /
+`max_particle_size` (on screen, a fraction of the view's height; 0.5 by
+default as Unity); `intensity` (brightness; above 1 glows with bloom).
+
+Quads face the highest-order active 3D camera (the Scene view's camera
+while editing, the game camera while playing).
+
+### Scripts
+
+`this.particles_play()`, `particles_pause()`, `particles_stop()` /
+`particles_stop(true)`, `particles_emit(n)`, `particles_clear()`,
+`particle_count()`, `particles_is_playing()`; callbacks
+`fn on_particle_collision(other, point)` and `fn on_particle_system_stopped()`.
+See [SCRIPTING.md](SCRIPTING.md#particle-systems). The older events
+`emit("burst", #{ target, count })` and `emit("set_emitting", #{ target, on })`
+still work.
+
+### From Rust
+
+```rust
+use editor_runtime::particles::{ParticleAction, ParticleCollision, ParticleControl, ParticleSystemState, ParticleSystemStopped};
+
+fn shoot(mut control: MessageWriter<ParticleControl>, flash: Single<Entity, With<MuzzleFlash>>) {
+    control.write(ParticleControl { entity: *flash, action: ParticleAction::Restart });
+}
+
+fn sparks_hit(mut hits: MessageReader<ParticleCollision>) {
+    for hit in hits.read() {
+        info!("{} hit {} at {}", hit.system, hit.other, hit.point);
+    }
+}
+
+fn count(q: Query<&ParticleSystemState>) {
+    for state in &q {
+        info!("{} alive, {:?}", state.alive(), state.playback());
+    }
+}
+```
+
+- The `Particles` system parameter: `particles.play(e)`, `pause`, `stop(e,
+  clear)`, `restart`, `emit(e, n)`, `clear`, `alive(e)`, `is_playing(e)`
+  (applied at once to a running system, else as a `ParticleControl`).
+- `ParticleControl { entity, action }` (Play, Pause, Stop { clear },
+  Restart, Emit(n), Clear), applied in `ParticleSystems::Simulate` the
+  same frame. With `&mut World`: `editor_runtime::particles::control(world,
+  entity, action)` (applies at once; makes the runtime state if needed).
+- `ParticleSystemState` (runtime only, not saved): `alive()`, `playback()`,
+  `is_playing()`, `time()`, and `sim` (the simulation: `apply(..)`,
+  `particles()`).
+- Messages: `ParticleCollision { system, other, point, normal, velocity }`,
+  `ParticleSystemStopped { entity, action }` (while playing).
+- System sets (PostUpdate, after transforms): `ParticleSystems::Simulate`,
+  `Collide` (the physics crate's world rays), `Finish` (deaths, sub
+  emitters, messages, stop actions), `Render`.
+- A pooled system (`ObjectPool`) is hidden while in the pool and starts
+  afresh when taken (plays again if it plays on awake).
+
+### For an LLM
+
+- `editor.particles {entity, action: play|pause|stop|restart|emit|clear,
+  count?, clear?, children?, speed?}`: while editing it is the Scene view
+  preview (until the selection changes; never saved), while playing it
+  drives the game. Acts on the systems below it too unless `children:
+  false`.
+- `editor.particles_info {entity}`: simulating, state
+  (playing / paused / stopping / stopped), alive, time, cycle_t,
+  preview_speed, which modules are on, the same for child systems, and
+  alive_total.
+- Edit modules with `editor.set_component {component: "ParticleSystem",
+  value: {...}}` (a partial value is merged). Curves are `{"Constant": 5}`,
+  `{"RandomBetweenTwoConstants": {"min": 1, "max": 2}}`, `{"Curve":
+  {"multiplier": 1, "curve": {"keys": [{"time": 0, "value": 0,
+  "in_tangent": 1, "out_tangent": 1}, …]}}}`; colours `{"Color": {"Srgba":
+  {…}}}` or `{"Gradient": {"mode": "Blend", "color_keys": [{"time": 0,
+  "color": …}], "alpha_keys": [{"time": 0, "alpha": 1}]}}`.
+
+### Cost
+
+Measured cost is not in yet; estimates for a release build on one core:
+about 10 ns a particle a frame to simulate with no optional module, 25 ns to
+build its quad, a few ns per enabled over-lifetime module, ~30 ns per Noise
+octave, ~1 µs per particle for World collisions (a ray cast each); Planes
+are a dot product per plane. So 10 000 particles in one system with a
+couple of modules cost about 0.5 ms a frame on the CPU, plus the upload of
+a 40 000-vertex mesh. Disabled modules are skipped by one check per system
+per frame; only By Distance sorting sorts (an unstable sort of 10 000 keys:
+~0.3 ms); gradients are baked into 64-entry tables when the component
+changes, so a colour lookup is a lerp.
+
+### The old ParticleEmitter
+
+Scenes and prefabs made before the Particle System have
+`editor_gameplay::particles::ParticleEmitter`. They still load: the emitter
+turns into the equivalent `ParticleSystem` the moment it is added (World
+space; spread as a cone; gravity as Force over Lifetime; drag as Limit
+Velocity's drag; start / end size and colour as Size / Color over
+Lifetime; `intensity` and `blend` on the Renderer), and saving writes the
+new component. Its `preview` flag is gone: the selected system previews.
+
+### Not done (yet)
+
+Trails, Lights, External Forces, Inherit Velocity and Custom Data modules;
+mesh particles; Collision's quality settings and dynamic-collider forces;
+Birth sub emitters that keep emitting along the particle; Shape's Mesh /
+Sprite / Donut / Rectangle shapes; the curve editor's tangent handles are
+numbers, not draggable; shape gizmos in the Scene view.
 
 ## LineRenderer
 

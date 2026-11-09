@@ -13,6 +13,11 @@
 //! overlap_box(center, vec3(1, 2, 1)) / check_sphere(center, r) / ..._layers(.., ["Enemy"])
 //! let hit = sphere_cast(origin, 0.5, dir, 20.0, this);   // also capsule_cast(a, b, r, ..), box_cast(center, half, ..)
 //! for h in raycast_all(origin, dir, 50.0) { }            // every hit, nearest first
+//! sphere_cast_all(o, r, dir, max, ["Enemy"], "ignore")  // layers, trigger rule (use_global / ignore / collide)
+//! box_cast(center, half, rotation, dir, max, [])         // a turned box (Euler degrees); [] = default layers
+//! this.add_force(v, "impulse"); this.add_torque(v, "velocity_change")  // Unity's ForceMode
+//! this.add_explosion_force(500.0, at, 8.0, 1.0, "impulse"); this.add_force_at_position(f, p)
+//! this.sleep(); this.wake_up(); this.is_sleeping(); this.move_position(p); this.closest_point(p)
 //! if hit.hitbox != () { damage *= hit.hitbox.multiplier; }  // a hitbox: name, multiplier, bone, character
 //! this.ragdoll(true); this.ragdoll(true, impulse, point); this.ragdoll(false)  // Ragdoll on / off
 //! overlap_capsule(a, b, r) / check_box(center, half) / check_capsule(a, b, r)
@@ -31,9 +36,10 @@ use bevy::platform::collections::HashMap;
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
-use editor_physics::queries::{QueryFilter, QueryHit, QueryLayers, QueryShape};
+use editor_physics::queries::{QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
 use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, ColliderSet, CollisionFlags, ControllerColliderHit};
 use editor_runtime::hitbox::{RagdollCommand, RagdollRequest};
+use editor_runtime::physics_debug::{BodyPush, ForceMode, PhysicsQueryLog, QueryRecord, QuerySource};
 use rhai::{Dynamic, Engine, Map};
 
 use crate::{ScriptEntity, Shared, lock};
@@ -54,16 +60,31 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("overlap_box_layers", "overlap_box on these layers only."),
     ("check_sphere", "Whether any collider is inside a sphere (Unity's Physics.CheckSphere)."),
     ("check_sphere_layers", "check_sphere on these layers only."),
-    ("raycast_all", "Every collider along a ray, nearest first, as an array of raycast results (Unity's Physics.RaycastAll)."),
-    ("sphere_cast", "Move a sphere along a direction: the first collider it meets, as raycast's #{ hit, point, normal, distance, entity } (Unity's Physics.SphereCast); optionally an entity to ignore. A collider it starts inside is hit at distance 0."),
+    ("raycast_all", "Every collider along a ray, nearest first, as an array of raycast results (Unity's Physics.RaycastAll); optionally layers ([] = all but Ignore Raycast) and a trigger rule: \"use_global\" (the project's Queries Hit Triggers), \"ignore\" or \"collide\"."),
+    ("sphere_cast", "Move a sphere along a direction: the first collider it meets, as raycast's #{ hit, point, normal, distance, entity } (Unity's Physics.SphereCast). A fifth argument is an entity to ignore or a layer list; sphere_cast(o, r, dir, max, layers, triggers) also takes a trigger rule (use_global, ignore, collide). A collider it starts inside is hit at distance 0."),
     ("sphere_cast_layers", "sphere_cast that hits only colliders on these layers."),
-    ("capsule_cast", "Move a capsule (the centers of its two end spheres and its radius) along a direction: the first collider it meets (Unity's Physics.CapsuleCast); optionally an entity to ignore."),
+    ("capsule_cast", "Move a capsule (the centers of its two end spheres and its radius) along a direction: the first collider it meets (Unity's Physics.CapsuleCast). A sixth argument is an entity to ignore or a layer list; then a trigger rule (use_global, ignore, collide)."),
     ("capsule_cast_layers", "capsule_cast that hits only colliders on these layers."),
-    ("box_cast", "Move an axis-aligned box (center, half size) along a direction: the first collider it meets (Unity's Physics.BoxCast); optionally an entity to ignore."),
+    ("box_cast", "Move a box (center, half size) along a direction: the first collider it meets (Unity's Physics.BoxCast). box_cast(center, half, dir, max) is axis-aligned, a fifth argument is an entity to ignore or a layer list; box_cast(center, half, rotation, dir, max, ignore_or_layers) turns it by Euler degrees (as this.rotation), then a trigger rule (use_global, ignore, collide)."),
     ("box_cast_layers", "box_cast that hits only colliders on these layers."),
+    ("sphere_cast_all", "Every collider a moving sphere meets, nearest first, as an array of raycast results (Unity's Physics.SphereCastAll); optionally layers ([] = all but Ignore Raycast) and a trigger rule (use_global, ignore, collide)."),
+    ("capsule_cast_all", "Every collider a moving capsule meets, nearest first (Unity's Physics.CapsuleCastAll); optionally layers and a trigger rule."),
+    ("box_cast_all", "Every collider a moving box (center, half size, rotation in Euler degrees) meets, nearest first (Unity's Physics.BoxCastAll); optionally layers and a trigger rule."),
     ("overlap_capsule", "The colliders inside a capsule given by the centers of its end spheres and its radius (Unity's Physics.OverlapCapsule)."),
     ("overlap_capsule_layers", "overlap_capsule on these layers only."),
-    ("check_box", "Whether any collider is inside an axis-aligned box (center, half size; Unity's Physics.CheckBox)."),
+    ("check_box", "Whether any collider is inside a box (center, half size, optionally a rotation in Euler degrees; Unity's Physics.CheckBox)."),
+    ("closest_point", "The point on this object's colliders (its own, or its body's child colliders) nearest to a world point; the point itself when inside, () without a collider (Unity's Collider.ClosestPoint)."),
+    ("add_force", "Push a rigid body (world space; Unity's Rigidbody.AddForce). The mode: \"force\" (default; over this frame, mass counts), \"acceleration\" (over this frame, mass ignored), \"impulse\" (at once, mass counts) or \"velocity_change\" (at once, mass ignored)."),
+    ("add_relative_force", "add_force with the vector in the body's own space (Unity's AddRelativeForce)."),
+    ("add_torque", "Turn a rigid body (world space; Unity's AddTorque), with the same modes as add_force."),
+    ("add_relative_torque", "add_torque with the vector in the body's own space (Unity's AddRelativeTorque)."),
+    ("add_force_at_position", "Push a rigid body at a world point, so it also turns (Unity's AddForceAtPosition); optionally a mode as add_force."),
+    ("add_explosion_force", "Push a rigid body away from an explosion (force, center, radius; Unity's AddExplosionForce): full force at the center, fading to nothing at the radius (radius 0: everywhere). Optionally an upwards modifier (the push seems to come from that far below the center, lifting things) and a mode (default force; impulse for a one-off blast)."),
+    ("sleep", "Put a rigid body to sleep until something touches it (Unity's Rigidbody.Sleep)."),
+    ("wake_up", "Wake a sleeping rigid body (Unity's Rigidbody.WakeUp)."),
+    ("is_sleeping", "Whether the rigid body is asleep (Unity's IsSleeping)."),
+    ("move_position", "Move a rigid body to a world position in the next physics step (Unity's MovePosition): a kinematic body travels there and pushes what is in the way, a dynamic one is put there."),
+    ("move_rotation", "Turn a rigid body to a rotation (Euler degrees, as this.rotation) in the next physics step (Unity's MoveRotation), like move_position."),
     ("check_capsule", "Whether any collider is inside a capsule (Unity's Physics.CheckCapsule)."),
     ("move", "Character controller: walk in a direction this frame (world space)."),
     ("jump", "Character controller: jump when standing on something."),
@@ -91,23 +112,57 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("overlap_sphere", &["center", "radius"]),
     ("overlap_sphere_layers", &["center", "radius", "layers"]),
     ("overlap_box", &["center", "half_extents"]),
+    ("overlap_box", &["center", "half_extents", "rotation"]),
     ("overlap_box_layers", &["center", "half_extents", "layers"]),
+    ("overlap_box_layers", &["center", "half_extents", "rotation", "layers"]),
     ("check_sphere", &["center", "radius"]),
     ("check_sphere_layers", &["center", "radius", "layers"]),
     ("raycast_all", &["origin", "direction", "max_distance"]),
+    ("raycast_all", &["origin", "direction", "max_distance", "layers"]),
+    ("raycast_all", &["origin", "direction", "max_distance", "layers", "triggers"]),
     ("sphere_cast", &["origin", "radius", "direction", "max_distance"]),
-    ("sphere_cast", &["origin", "radius", "direction", "max_distance", "ignore"]),
+    ("sphere_cast", &["origin", "radius", "direction", "max_distance", "ignore_or_layers"]),
+    ("sphere_cast", &["origin", "radius", "direction", "max_distance", "layers", "triggers"]),
     ("sphere_cast_layers", &["origin", "radius", "direction", "max_distance", "layers"]),
     ("capsule_cast", &["point1", "point2", "radius", "direction", "max_distance"]),
-    ("capsule_cast", &["point1", "point2", "radius", "direction", "max_distance", "ignore"]),
+    ("capsule_cast", &["point1", "point2", "radius", "direction", "max_distance", "ignore_or_layers"]),
+    ("capsule_cast", &["point1", "point2", "radius", "direction", "max_distance", "layers", "triggers"]),
     ("capsule_cast_layers", &["point1", "point2", "radius", "direction", "max_distance", "layers"]),
     ("box_cast", &["center", "half_extents", "direction", "max_distance"]),
-    ("box_cast", &["center", "half_extents", "direction", "max_distance", "ignore"]),
+    ("box_cast", &["center", "half_extents", "direction", "max_distance", "ignore_or_layers"]),
+    ("box_cast", &["center", "half_extents", "rotation", "direction", "max_distance", "ignore_or_layers"]),
+    ("box_cast", &["center", "half_extents", "rotation", "direction", "max_distance", "layers", "triggers"]),
     ("box_cast_layers", &["center", "half_extents", "direction", "max_distance", "layers"]),
+    ("sphere_cast_all", &["origin", "radius", "direction", "max_distance"]),
+    ("sphere_cast_all", &["origin", "radius", "direction", "max_distance", "layers"]),
+    ("sphere_cast_all", &["origin", "radius", "direction", "max_distance", "layers", "triggers"]),
+    ("capsule_cast_all", &["point1", "point2", "radius", "direction", "max_distance"]),
+    ("capsule_cast_all", &["point1", "point2", "radius", "direction", "max_distance", "layers"]),
+    ("capsule_cast_all", &["point1", "point2", "radius", "direction", "max_distance", "layers", "triggers"]),
+    ("box_cast_all", &["center", "half_extents", "rotation", "direction", "max_distance"]),
+    ("box_cast_all", &["center", "half_extents", "rotation", "direction", "max_distance", "layers"]),
+    ("box_cast_all", &["center", "half_extents", "rotation", "direction", "max_distance", "layers", "triggers"]),
     ("overlap_capsule", &["point1", "point2", "radius"]),
     ("overlap_capsule_layers", &["point1", "point2", "radius", "layers"]),
     ("check_box", &["center", "half_extents"]),
+    ("check_box", &["center", "half_extents", "rotation"]),
     ("check_capsule", &["point1", "point2", "radius"]),
+    ("closest_point", &["point"]),
+    ("add_force", &["force"]),
+    ("add_force", &["force", "mode"]),
+    ("add_relative_force", &["force"]),
+    ("add_relative_force", &["force", "mode"]),
+    ("add_torque", &["torque"]),
+    ("add_torque", &["torque", "mode"]),
+    ("add_relative_torque", &["torque"]),
+    ("add_relative_torque", &["torque", "mode"]),
+    ("add_force_at_position", &["force", "position"]),
+    ("add_force_at_position", &["force", "position", "mode"]),
+    ("add_explosion_force", &["force", "center", "radius"]),
+    ("add_explosion_force", &["force", "center", "radius", "upwards_modifier"]),
+    ("add_explosion_force", &["force", "center", "radius", "upwards_modifier", "mode"]),
+    ("move_position", &["position"]),
+    ("move_rotation", &["rotation"]),
     ("ragdoll", &["on"]),
     ("ragdoll", &["on", "impulse", "point"]),
 ];
@@ -130,6 +185,15 @@ pub(crate) struct BodyData {
     /// `set_gravity_scale(s)` this frame.
     pub gravity_scale: Option<f32>,
     pub jump: bool,
+    /// `add_force(v, mode)`, `add_torque`, `add_explosion_force`... this frame, in order.
+    pub pushes: Vec<BodyPush>,
+    /// The body sleeps (snapshot).
+    pub sleeping: bool,
+    /// `sleep()` (true) or `wake_up()` (false) this frame; the last one counts.
+    pub sleep_request: Option<bool>,
+    /// `move_position(p)` / `move_rotation(r)` this frame (Unity's MovePosition / MoveRotation).
+    pub move_position: Option<Vec3>,
+    pub move_rotation: Option<Quat>,
 }
 
 #[derive(Default)]
@@ -142,6 +206,10 @@ pub(crate) struct PhysCtx {
     pub layers: editor_runtime::project::PhysicsSettings,
     /// `ragdoll(on)` calls this frame: (entity, what), sent as `RagdollRequest`s.
     pub ragdoll: Vec<(u64, RagdollCommand)>,
+    /// The Physics Debugger records queries ("Show script queries"): this
+    /// frame's go to `PhysicsQueryLog` after the scripts ran.
+    pub record_queries: bool,
+    pub recorded: Vec<QueryRecord>,
 }
 
 /// Collision messages not yet delivered to scripts, and the touching pairs
@@ -341,7 +409,103 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
             lock(&c).phys.ragdoll.push((e.id, command));
         });
     }
+    register_rigidbody(engine, &c);
     register_queries(engine, &c);
+}
+
+/// Unity's Rigidbody: `AddForce` / `AddRelativeForce` / `AddTorque` /
+/// `AddRelativeTorque` / `AddForceAtPosition` / `AddExplosionForce` with a
+/// `ForceMode`, `Sleep` / `WakeUp` / `IsSleeping`, `MovePosition` /
+/// `MoveRotation`. They are requests the frame's `apply` hands to
+/// `editor_physics` (`push_body`, `set_sleeping`, `KinematicMove`).
+fn register_rigidbody(engine: &mut Engine, c: &Shared) {
+    let push = {
+        let c = c.clone();
+        move |id: u64, p: BodyPush| body(&mut lock(&c), id).pushes.push(p)
+    };
+    for (name, torque, relative) in
+        [("add_force", false, false), ("add_relative_force", false, true), ("add_torque", true, false), ("add_relative_torque", true, true)]
+    {
+        let make = move |vector: Vec3, mode: ForceMode| {
+            if torque { BodyPush::Torque { vector, mode, relative } } else { BodyPush::Force { vector, mode, relative, at_point: None } }
+        };
+        let k = push.clone();
+        engine.register_fn(name, move |e: &mut ScriptEntity, v: Vec3| k(e.id, make(v, ForceMode::Force)));
+        let k = push.clone();
+        engine.register_fn(name, move |e: &mut ScriptEntity, v: Vec3, mode: rhai::ImmutableString| -> R<()> {
+            k(e.id, make(v, ForceMode::parse(mode.as_str())?));
+            Ok(())
+        });
+    }
+    let k = push.clone();
+    engine.register_fn("add_force_at_position", move |e: &mut ScriptEntity, f: Vec3, at: Vec3| {
+        k(e.id, BodyPush::Force { vector: f, mode: ForceMode::Force, relative: false, at_point: Some(at) })
+    });
+    let k = push.clone();
+    engine.register_fn("add_force_at_position", move |e: &mut ScriptEntity, f: Vec3, at: Vec3, mode: rhai::ImmutableString| -> R<()> {
+        k(e.id, BodyPush::Force { vector: f, mode: ForceMode::parse(mode.as_str())?, relative: false, at_point: Some(at) });
+        Ok(())
+    });
+    let explode = {
+        let k = push.clone();
+        move |id: u64, force: &Dynamic, center: Vec3, radius: &Dynamic, upwards: Option<&Dynamic>, mode: Option<&str>| -> R<()> {
+            let p = BodyPush::Explosion {
+                force: num(force, "force")?,
+                center,
+                radius: num(radius, "radius")?,
+                upwards_modifier: upwards.map(|u| num(u, "upwards_modifier")).transpose()?.unwrap_or(0.0),
+                mode: mode.map(ForceMode::parse).transpose()?.unwrap_or(ForceMode::Force),
+            };
+            k(id, p);
+            Ok(())
+        }
+    };
+    let x = explode.clone();
+    engine.register_fn("add_explosion_force", move |e: &mut ScriptEntity, force: Dynamic, center: Vec3, radius: Dynamic| -> R<()> {
+        x(e.id, &force, center, &radius, None, None)
+    });
+    let x = explode.clone();
+    engine.register_fn(
+        "add_explosion_force",
+        move |e: &mut ScriptEntity, force: Dynamic, center: Vec3, radius: Dynamic, upwards: Dynamic| -> R<()> {
+            x(e.id, &force, center, &radius, Some(&upwards), None)
+        },
+    );
+    let x = explode;
+    engine.register_fn(
+        "add_explosion_force",
+        move |e: &mut ScriptEntity, force: Dynamic, center: Vec3, radius: Dynamic, upwards: Dynamic, mode: rhai::ImmutableString| -> R<()> {
+            x(e.id, &force, center, &radius, Some(&upwards), Some(mode.as_str()))
+        },
+    );
+    {
+        let c = c.clone();
+        engine.register_fn("sleep", move |e: &mut ScriptEntity| {
+            body(&mut lock(&c), e.id).sleep_request = Some(true);
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("wake_up", move |e: &mut ScriptEntity| {
+            body(&mut lock(&c), e.id).sleep_request = Some(false);
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("is_sleeping", move |e: &mut ScriptEntity| lock(&c).phys.bodies.get(&e.id).is_some_and(|b| b.sleeping));
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("move_position", move |e: &mut ScriptEntity, p: Vec3| {
+            body(&mut lock(&c), e.id).move_position = Some(p);
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("move_rotation", move |e: &mut ScriptEntity, degrees: Vec3| {
+            body(&mut lock(&c), e.id).move_rotation = Some(crate::from_euler_degrees(degrees));
+        });
+    }
 }
 
 type R<T> = Result<T, Box<rhai::EvalAltResult>>;
@@ -358,8 +522,13 @@ fn num(v: &Dynamic, what: &str) -> R<f32> {
 }
 
 /// Layer names (Project Settings > Physics > Layers); an unknown one is an
-/// error naming the project's layers.
+/// error naming the project's layers. An empty list means no layer filter:
+/// every layer but Ignore Raycast (the queries that take layers before a
+/// trigger rule or a rotation need a list there).
 fn layers_of(phys: &PhysCtx, names: &rhai::Array) -> R<QueryLayers> {
+    if names.is_empty() {
+        return Ok(QueryLayers::Default);
+    }
     let mut wanted = Vec::with_capacity(names.len());
     for n in names {
         wanted.push(n.clone().into_string().map_err(|t| format!("layer names are text, not {t}"))?);
@@ -413,6 +582,22 @@ fn hitbox_map(h: &editor_runtime::hitbox::HitboxHit) -> Map {
     m
 }
 
+/// The filter with a trigger rule by name (`use_global`, `ignore`, `collide`); none keeps UseGlobal.
+fn with_triggers(f: QueryFilter, triggers: Option<&str>) -> R<QueryFilter> {
+    Ok(match triggers {
+        Some(t) => f.with_triggers(QueryTriggers::parse(t)?),
+        None => f,
+    })
+}
+
+/// Hand a query to the Physics Debugger while "Show script queries" is on
+/// (`apply` passes this frame's to `PhysicsQueryLog`).
+fn note(phys: &mut PhysCtx, make: impl FnOnce() -> QueryRecord) {
+    if phys.record_queries {
+        phys.recorded.push(make());
+    }
+}
+
 fn entities(ids: Vec<Entity>) -> rhai::Array {
     ids.into_iter().map(|e| Dynamic::from(ScriptEntity { id: e.to_bits() })).collect()
 }
@@ -426,9 +611,11 @@ fn register_queries(engine: &mut Engine, c: &Shared) {
     let ray = {
         let c = c.clone();
         move |o: Vec3, d: Vec3, max: f64, layers: Option<&rhai::Array>, ignore: Option<u64>| -> R<Map> {
-            let g = lock(&c);
+            let mut g = lock(&c);
             let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
-            Ok(hit_map(g.phys.colliders.raycast(o, d, max as f32, &filter(layers, ignore)), &g.phys.colliders))
+            let hit = g.phys.colliders.raycast(o, d, max as f32, &filter(layers, ignore));
+            note(&mut g.phys, || QueryRecord::ray(o, d, max as f32, hit.as_slice(), QuerySource::Script));
+            Ok(hit_map(hit, &g.phys.colliders))
         }
     };
     let r = ray.clone();
@@ -451,68 +638,215 @@ fn register_queries(engine: &mut Engine, c: &Shared) {
     engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array, ignore: ScriptEntity| {
         r(o, d, max as f64, Some(&layers), Some(ignore.id))
     });
-    let cc = c.clone();
-    engine.register_fn("raycast_all", move |o: Vec3, d: Vec3, max: Dynamic| -> R<rhai::Array> {
-        let max = num(&max, "max_distance")?;
-        let g = lock(&cc);
-        let hits = g.phys.colliders.raycast_all(o, d, max, &filter(None, None));
-        Ok(hits.into_iter().map(|h| Dynamic::from(hit_map(Some(h), &g.phys.colliders))).collect())
+    // Every hit along a ray, or of a shape moving along a direction
+    // (Unity's RaycastAll / SphereCastAll / CapsuleCastAll / BoxCastAll),
+    // nearest first. `shape` None: a ray.
+    let cast_all = {
+        let c = c.clone();
+        move |shape: Option<QueryShape>, o: Vec3, d: Vec3, max: &Dynamic, layers: Option<&rhai::Array>, triggers: Option<&str>| -> R<rhai::Array> {
+            let max = num(max, "max_distance")?;
+            let mut g = lock(&c);
+            let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
+            let f = with_triggers(filter(layers, None), triggers)?;
+            let hits = match &shape {
+                None => g.phys.colliders.raycast_all(o, d, max, &f),
+                Some(s) => g.phys.colliders.shape_cast_all(s, d, max, &f),
+            };
+            note(&mut g.phys, || match &shape {
+                None => QueryRecord::ray(o, d, max, &hits, QuerySource::Script),
+                Some(s) => QueryRecord::cast(s, d, max, &hits, QuerySource::Script),
+            });
+            Ok(hits.into_iter().map(|h| Dynamic::from(hit_map(Some(h), &g.phys.colliders))).collect())
+        }
+    };
+    let k = cast_all.clone();
+    engine.register_fn("raycast_all", move |o: Vec3, d: Vec3, max: Dynamic| -> R<rhai::Array> { k(None, o, d, &max, None, None) });
+    let k = cast_all.clone();
+    engine.register_fn("raycast_all", move |o: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<rhai::Array> {
+        k(None, o, d, &max, Some(&layers), None)
+    });
+    let k = cast_all.clone();
+    engine.register_fn("raycast_all", move |o: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<rhai::Array> {
+        k(None, o, d, &max, Some(&layers), Some(triggers.as_str()))
     });
 
     // Shape casts (Unity's SphereCast, CapsuleCast, BoxCast): the first
     // collider the shape meets moving along the direction.
     let cast = {
         let c = c.clone();
-        move |shape: QueryShape, d: Vec3, max: &Dynamic, layers: Option<&rhai::Array>, ignore: Option<u64>| -> R<Map> {
+        move |shape: QueryShape, d: Vec3, max: &Dynamic, layers: Option<&rhai::Array>, ignore: Option<u64>, triggers: Option<&str>| -> R<Map> {
             let max = num(max, "max_distance")?;
-            let g = lock(&c);
+            let mut g = lock(&c);
             let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
-            Ok(hit_map(g.phys.colliders.shape_cast(&shape, d, max, &filter(layers, ignore)), &g.phys.colliders))
+            let hit = g.phys.colliders.shape_cast(&shape, d, max, &with_triggers(filter(layers, ignore), triggers)?);
+            note(&mut g.phys, || QueryRecord::cast(&shape, d, max, hit.as_slice(), QuerySource::Script));
+            Ok(hit_map(hit, &g.phys.colliders))
         }
     };
     let sphere = |center: Vec3, r: &Dynamic| -> R<QueryShape> { Ok(QueryShape::Sphere { center, radius: num(r, "radius")? }) };
     let capsule = |a: Vec3, b: Vec3, r: &Dynamic| -> R<QueryShape> { Ok(QueryShape::Capsule { a, b, radius: num(r, "radius")? }) };
     let cuboid = |center: Vec3, half: Vec3| QueryShape::Box { center, half_extents: half, rotation: Quat::IDENTITY };
+    // A box turned by Euler degrees (x = pitch, y = yaw, z = roll), as `this.rotation`.
+    let turned = |center: Vec3, half: Vec3, degrees: Vec3| QueryShape::Box { center, half_extents: half, rotation: crate::from_euler_degrees(degrees) };
+
+    // The layer / trigger forms, and the `_all` forms.
     let k = cast.clone();
-    engine.register_fn("sphere_cast", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<Map> { k(sphere(o, &r)?, d, &max, None, None) });
+    engine.register_fn("sphere_cast", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(sphere(o, &r)?, d, &max, Some(&layers), None, None)
+    });
+    let k = cast.clone();
+    engine.register_fn(
+        "sphere_cast",
+        move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<Map> {
+            k(sphere(o, &r)?, d, &max, Some(&layers), None, Some(triggers.as_str()))
+        },
+    );
+    let k = cast.clone();
+    engine.register_fn("capsule_cast", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(capsule(a, b, &r)?, d, &max, Some(&layers), None, None)
+    });
+    let k = cast.clone();
+    engine.register_fn(
+        "capsule_cast",
+        move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<Map> {
+            k(capsule(a, b, &r)?, d, &max, Some(&layers), None, Some(triggers.as_str()))
+        },
+    );
+    let k = cast.clone();
+    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(cuboid(center, half), d, &max, Some(&layers), None, None)
+    });
+    let k = cast.clone();
+    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, rot: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(turned(center, half, rot), d, &max, Some(&layers), None, None)
+    });
+    let k = cast.clone();
+    engine.register_fn(
+        "box_cast",
+        move |center: Vec3, half: Vec3, rot: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<Map> {
+            k(turned(center, half, rot), d, &max, Some(&layers), None, Some(triggers.as_str()))
+        },
+    );
+    let k = cast_all.clone();
+    engine.register_fn("sphere_cast_all", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<rhai::Array> {
+        k(Some(sphere(o, &r)?), o, d, &max, None, None)
+    });
+    let k = cast_all.clone();
+    engine.register_fn("sphere_cast_all", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<rhai::Array> {
+        k(Some(sphere(o, &r)?), o, d, &max, Some(&layers), None)
+    });
+    let k = cast_all.clone();
+    engine.register_fn(
+        "sphere_cast_all",
+        move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<rhai::Array> {
+            k(Some(sphere(o, &r)?), o, d, &max, Some(&layers), Some(triggers.as_str()))
+        },
+    );
+    let k = cast_all.clone();
+    engine.register_fn("capsule_cast_all", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<rhai::Array> {
+        k(Some(capsule(a, b, &r)?), (a + b) * 0.5, d, &max, None, None)
+    });
+    let k = cast_all.clone();
+    engine.register_fn(
+        "capsule_cast_all",
+        move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<rhai::Array> {
+            k(Some(capsule(a, b, &r)?), (a + b) * 0.5, d, &max, Some(&layers), None)
+        },
+    );
+    let k = cast_all.clone();
+    engine.register_fn(
+        "capsule_cast_all",
+        move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<rhai::Array> {
+            k(Some(capsule(a, b, &r)?), (a + b) * 0.5, d, &max, Some(&layers), Some(triggers.as_str()))
+        },
+    );
+    let k = cast_all.clone();
+    engine.register_fn("box_cast_all", move |center: Vec3, half: Vec3, rot: Vec3, d: Vec3, max: Dynamic| -> R<rhai::Array> {
+        k(Some(turned(center, half, rot)), center, d, &max, None, None)
+    });
+    let k = cast_all.clone();
+    engine.register_fn(
+        "box_cast_all",
+        move |center: Vec3, half: Vec3, rot: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<rhai::Array> {
+            k(Some(turned(center, half, rot)), center, d, &max, Some(&layers), None)
+        },
+    );
+    let k = cast_all;
+    engine.register_fn(
+        "box_cast_all",
+        move |center: Vec3, half: Vec3, rot: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array, triggers: rhai::ImmutableString| -> R<rhai::Array> {
+            k(Some(turned(center, half, rot)), center, d, &max, Some(&layers), Some(triggers.as_str()))
+        },
+    );
+    let k = cast.clone();
+    engine.register_fn("sphere_cast", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<Map> { k(sphere(o, &r)?, d, &max, None, None, None) });
     let k = cast.clone();
     engine.register_fn("sphere_cast", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
-        k(sphere(o, &r)?, d, &max, None, Some(ignore.id))
+        k(sphere(o, &r)?, d, &max, None, Some(ignore.id), None)
     });
     let k = cast.clone();
     engine.register_fn("sphere_cast_layers", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
-        k(sphere(o, &r)?, d, &max, Some(&layers), None)
+        k(sphere(o, &r)?, d, &max, Some(&layers), None, None)
     });
     let k = cast.clone();
-    engine.register_fn("capsule_cast", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<Map> { k(capsule(a, b, &r)?, d, &max, None, None) });
+    engine.register_fn("capsule_cast", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<Map> {
+        k(capsule(a, b, &r)?, d, &max, None, None, None)
+    });
     let k = cast.clone();
     engine.register_fn("capsule_cast", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
-        k(capsule(a, b, &r)?, d, &max, None, Some(ignore.id))
+        k(capsule(a, b, &r)?, d, &max, None, Some(ignore.id), None)
     });
     let k = cast.clone();
     engine.register_fn("capsule_cast_layers", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
-        k(capsule(a, b, &r)?, d, &max, Some(&layers), None)
+        k(capsule(a, b, &r)?, d, &max, Some(&layers), None, None)
     });
     let k = cast.clone();
-    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic| -> R<Map> { k(cuboid(center, half), d, &max, None, None) });
+    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic| -> R<Map> {
+        k(cuboid(center, half), d, &max, None, None, None)
+    });
     let k = cast.clone();
     engine.register_fn("box_cast", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
-        k(cuboid(center, half), d, &max, None, Some(ignore.id))
+        k(cuboid(center, half), d, &max, None, Some(ignore.id), None)
+    });
+    let k = cast.clone();
+    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, rot: Vec3, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
+        k(turned(center, half, rot), d, &max, None, Some(ignore.id), None)
     });
     let k = cast;
     engine.register_fn("box_cast_layers", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
-        k(cuboid(center, half), d, &max, Some(&layers), None)
+        k(cuboid(center, half), d, &max, Some(&layers), None, None)
     });
 
     // Overlaps and checks (Unity's OverlapSphere / OverlapBox / OverlapCapsule, CheckSphere / CheckBox / CheckCapsule).
     let over = {
         let c = c.clone();
         move |shape: QueryShape, layers: Option<&rhai::Array>, limit: usize| -> R<Vec<Entity>> {
-            let g = lock(&c);
+            let mut g = lock(&c);
             let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
-            Ok(g.phys.colliders.overlap(&shape, &filter(layers, None), limit))
+            let found = g.phys.colliders.overlap(&shape, &filter(layers, None), limit);
+            note(&mut g.phys, || QueryRecord::overlap(&shape, &found, QuerySource::Script));
+            Ok(found)
         }
     };
+    // A box turned by Euler degrees.
+    let o = over.clone();
+    engine.register_fn("overlap_box", move |p: Vec3, half: Vec3, rot: Vec3| {
+        Ok::<_, Box<rhai::EvalAltResult>>(entities(o(turned(p, half, rot), None, usize::MAX)?))
+    });
+    let o = over.clone();
+    engine.register_fn("overlap_box_layers", move |p: Vec3, half: Vec3, rot: Vec3, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(entities(o(turned(p, half, rot), Some(&layers), usize::MAX)?))
+    });
+    let o = over.clone();
+    engine.register_fn("check_box", move |p: Vec3, half: Vec3, rot: Vec3| Ok::<_, Box<rhai::EvalAltResult>>(!o(turned(p, half, rot), None, 1)?.is_empty()));
+    // Unity's Collider.ClosestPoint: the point on this object's colliders
+    // (its own, or its body's child colliders) nearest to p; p when inside.
+    let cc = c.clone();
+    engine.register_fn("closest_point", move |e: &mut ScriptEntity, p: Vec3| -> Dynamic {
+        let g = lock(&cc);
+        let Some(me) = Entity::try_from_bits(e.id) else { return Dynamic::UNIT };
+        g.phys.colliders.closest_point(me, p).map_or(Dynamic::UNIT, Dynamic::from)
+    });
     let o = over.clone();
     engine.register_fn("overlap_sphere", move |p: Vec3, r: Dynamic| Ok::<_, Box<rhai::EvalAltResult>>(entities(o(sphere(p, &r)?, None, usize::MAX)?)));
     let o = over.clone();
@@ -548,12 +882,15 @@ fn register_queries(engine: &mut Engine, c: &Shared) {
 /// Fill the physics part of the script context.
 pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: bool) {
     ctx.phys.bodies.clear();
-    let mut q = world.query::<(Entity, &LinearVelocity, &AngularVelocity)>();
-    for (e, lv, av) in q.iter(world) {
+    let mut q = world.query::<(Entity, &LinearVelocity, &AngularVelocity, Has<Sleeping>)>();
+    for (e, lv, av, sleeping) in q.iter(world) {
         ctx.phys
             .bodies
-            .insert(e.to_bits(), BodyData { velocity: lv.0, angular_velocity: av.0, ..default() });
+            .insert(e.to_bits(), BodyData { velocity: lv.0, angular_velocity: av.0, sleeping, ..default() });
     }
+    // The Physics Debugger's "Show script queries".
+    ctx.phys.record_queries = world.get_resource::<PhysicsQueryLog>().is_some_and(|l| l.enabled());
+    ctx.phys.recorded.clear();
     let mut q = world.query::<(Entity, &CharacterState)>();
     for (e, s) in q.iter(world) {
         let b = ctx.phys.bodies.entry(e.to_bits()).or_default();
@@ -567,6 +904,12 @@ pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: 
 
 /// Write velocities / forces / character input back, and send the ragdoll requests.
 pub(crate) fn apply(world: &mut World, ctx: &mut crate::Ctx, spawned: &HashMap<u64, Entity>) {
+    let recorded = std::mem::take(&mut ctx.phys.recorded);
+    if !recorded.is_empty()
+        && let Some(mut log) = world.get_resource_mut::<PhysicsQueryLog>()
+    {
+        log.record_all(recorded);
+    }
     let ragdolls = std::mem::take(&mut ctx.phys.ragdoll);
     if !ragdolls.is_empty()
         && let Some(mut queue) = world.get_resource_mut::<Messages<RagdollRequest>>()
@@ -636,6 +979,16 @@ pub(crate) fn apply(world: &mut World, ctx: &mut crate::Ctx, spawned: &HashMap<u
             if b.torque != Vec3::ZERO {
                 f.apply_torque(b.torque);
             }
+        }
+        // Unity's AddForce family (a kinematic or static body takes none, as in Unity).
+        for push in &b.pushes {
+            let _ = editor_physics::push_body(world, entity, push);
+        }
+        if let Some(sleep) = b.sleep_request {
+            let _ = editor_physics::set_sleeping(world, entity, sleep);
+        }
+        if (b.move_position.is_some() || b.move_rotation.is_some()) && world.get::<RigidBody>(entity).is_some() {
+            world.entity_mut(entity).insert(editor_physics::KinematicMove::to(b.move_position, b.move_rotation));
         }
     }
 }
@@ -709,6 +1062,73 @@ pub(crate) fn collect_controller_news(world: &mut World) -> HashMap<Entity, Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A floor (top at y = 0) and a trigger ball (radius 0.5 at y = 2), as a script's frame sees them.
+    fn host_over_a_floor() -> crate::ScriptHost {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let floor = editor_physics::ColliderShape::Box { size: Vec3::new(20.0, 1.0, 20.0) };
+        world.spawn((Transform::from_xyz(0.0, -0.5, 0.0), editor_physics::Collider3d { shape: floor, ..default() }));
+        let ball = editor_physics::ColliderShape::Sphere { radius: 0.5 };
+        world.spawn((Transform::from_xyz(0.0, 2.0, 0.0), editor_physics::Collider3d { shape: ball, sensor: true, ..default() }));
+        let host = crate::ScriptHost::new();
+        {
+            let mut g = lock(&host.ctx);
+            g.phys.colliders = ColliderSet::from_scene(&mut world, None);
+            g.phys.record_queries = true;
+        }
+        host
+    }
+
+    #[test]
+    fn scripts_cast_all_with_layers_trigger_rules_and_turned_boxes() {
+        let host = host_over_a_floor();
+        let eval = |src: &str| host.engine.eval::<Dynamic>(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let int = |src: &str| eval(src).as_int().unwrap();
+        let float = |src: &str| eval(src).as_float().unwrap();
+        // Down from y = 10: the trigger ball, then the floor (triggers count by default).
+        assert_eq!(int("sphere_cast_all(vec3(0, 10, 0), 0.25, vec3(0, -1, 0), 100.0).len()"), 2);
+        assert_eq!(int("sphere_cast_all(vec3(0, 10, 0), 0.25, vec3(0, -1, 0), 100.0, [], \"ignore\").len()"), 1);
+        assert!((float("sphere_cast(vec3(0, 10, 0), 0.25, vec3(0, -1, 0), 100.0, [\"Default\"], \"ignore\").distance") - 9.75).abs() < 1e-3);
+        assert!((float("raycast_all(vec3(0, 10, 0), vec3(0, -1, 0), 100.0)[0].distance") - 7.5).abs() < 1e-3, "the ball's top first");
+        // A thin bar 2 long: lying down it drops 4.9 to the floor, stood up (roll 90) only 4.
+        assert!((float("box_cast_all(vec3(5, 5, 5), vec3(1.0, 0.1, 0.1), vec3(0, 0, 0), vec3(0, -1, 0), 100.0)[0].distance") - 4.9).abs() < 1e-3);
+        assert!((float("box_cast(vec3(5, 5, 5), vec3(1.0, 0.1, 0.1), vec3(0, 0, 90), vec3(0, -1, 0), 100.0, []).distance") - 4.0).abs() < 1e-3);
+        assert_eq!(int("overlap_box(vec3(5.0, 0.5, 5.0), vec3(1.0, 0.1, 0.1), vec3(0, 0, 90)).len()"), 1, "stood up it reaches the floor");
+        assert_eq!(int("overlap_box(vec3(5.0, 0.5, 5.0), vec3(1.0, 0.1, 0.1)).len()"), 0);
+        assert!(host.engine.eval::<Dynamic>("sphere_cast_all(vec3(0, 10, 0), 0.25, vec3(0, -1, 0), 100.0, [], \"sometimes\")").is_err());
+        // Every query was recorded for the Physics Debugger.
+        let g = lock(&host.ctx);
+        assert_eq!(g.phys.recorded.len(), 8);
+        assert_eq!(g.phys.recorded[0].kind(), "sphere_cast");
+        assert_eq!(g.phys.recorded[0].hits.len(), 2);
+        assert_eq!(g.phys.recorded[6].kind(), "overlap_box");
+    }
+
+    #[test]
+    fn scripts_push_bodies_with_force_modes() {
+        let host = host_over_a_floor();
+        let mut scope = rhai::Scope::new();
+        scope.push("me", ScriptEntity { id: 42 });
+        host.engine
+            .run_with_scope(
+                &mut scope,
+                "me.add_force(vec3(1, 0, 0), \"impulse\"); me.add_relative_torque(vec3(0, 2, 0)); \
+                 me.add_explosion_force(10.0, vec3(0, 0, 0), 5.0, 1.0, \"VelocityChange\"); me.sleep(); me.move_position(vec3(1, 2, 3));",
+            )
+            .unwrap();
+        assert!(host.engine.run_with_scope(&mut scope, "me.add_force(vec3(1, 0, 0), \"shove\");").is_err(), "an unknown mode");
+        let g = lock(&host.ctx);
+        let b = &g.phys.bodies[&42];
+        assert_eq!(b.pushes.len(), 3);
+        assert_eq!(b.pushes[0], BodyPush::Force { vector: Vec3::X, mode: ForceMode::Impulse, relative: false, at_point: None });
+        assert_eq!(b.pushes[1], BodyPush::Torque { vector: Vec3::Y * 2.0, mode: ForceMode::Force, relative: true });
+        assert_eq!(
+            b.pushes[2],
+            BodyPush::Explosion { force: 10.0, center: Vec3::ZERO, radius: 5.0, upwards_modifier: 1.0, mode: ForceMode::VelocityChange }
+        );
+        assert_eq!((b.sleep_request, b.move_position), (Some(true), Some(Vec3::new(1.0, 2.0, 3.0))));
+    }
 
     #[test]
     fn controller_news_calls_its_hook() {

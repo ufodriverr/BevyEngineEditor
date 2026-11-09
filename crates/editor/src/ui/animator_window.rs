@@ -256,6 +256,22 @@ pub fn open(world: &mut World, rel: &str, object: Option<Entity>) {
     super::request(world, super::UiRequest::ShowTab(EditorTab::Animator));
 }
 
+/// Files moved (`asset_ops::move_asset`): the controller shown, and the
+/// pan / zoom kept per controller, follow a moved controller file.
+/// `moved(path)` is the new path of a moved one, None for the others.
+pub fn paths_moved(world: &mut World, moved: &dyn Fn(&str) -> Option<String>) {
+    let Some(mut win) = world.get_resource_mut::<AnimatorWindow>() else { return };
+    let new = win.controller.as_deref().and_then(moved);
+    if new.is_some() {
+        win.controller = new;
+    }
+    let views: Vec<(String, View)> = win.views.drain().collect();
+    for (rel, view) in views {
+        let key = moved(rel.as_str()).unwrap_or(rel);
+        win.views.insert(key, view);
+    }
+}
+
 /// [`open`] on layer `layer` of the controller (its state machine).
 pub fn open_layer(world: &mut World, rel: &str, object: Option<Entity>, layer: usize) {
     open(world, rel, object);

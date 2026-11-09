@@ -122,6 +122,10 @@ pub fn file_kind(path: &str) -> FileKind {
     if lower.ends_with(".asset.ron") {
         return FileKind::DataAsset;
     }
+    // A Shader Graph is a shader (it loads as one).
+    if lower.ends_with(".shadergraph.ron") {
+        return FileKind::Shader;
+    }
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     match ext {
         "glb" | "gltf" | "obj" | "fbx" => FileKind::Model,

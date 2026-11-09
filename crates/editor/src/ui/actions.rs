@@ -64,6 +64,10 @@ pub(super) fn save_scene_or_ask(world: &mut World) {
 }
 
 pub(super) fn request_new_scene(world: &mut World) {
+    // Prefab Mode closes first (it may ask about the prefab's changes).
+    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::NewScene) {
+        return;
+    }
     if world.resource::<History>().is_dirty() {
         world.resource_mut::<EditorUiState>().dialog =
             Dialog::ConfirmDiscard { then: PendingAfterConfirm::NewScene };
@@ -73,6 +77,9 @@ pub(super) fn request_new_scene(world: &mut World) {
 }
 
 pub fn request_open_scene(world: &mut World, path: PathBuf) {
+    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::OpenScene(path.clone())) {
+        return;
+    }
     if world.resource::<History>().is_dirty() {
         world.resource_mut::<EditorUiState>().dialog =
             Dialog::ConfirmDiscard { then: PendingAfterConfirm::OpenScene(path) };
@@ -82,6 +89,9 @@ pub fn request_open_scene(world: &mut World, path: PathBuf) {
 }
 
 pub fn request_exit(world: &mut World) {
+    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::Exit) {
+        return;
+    }
     let standalone = world.resource::<EditorState>().mode.is_standalone();
     if standalone && world.resource::<History>().is_dirty() {
         world.resource_mut::<EditorUiState>().dialog = Dialog::ConfirmDiscard { then: PendingAfterConfirm::Exit };

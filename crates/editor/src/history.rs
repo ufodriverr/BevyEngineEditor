@@ -185,6 +185,9 @@ pub fn commit(world: &mut World, label: &str) {
     let prev = std::mem::replace(&mut h.current, snap);
     h.push(Step::Scene { label: label.to_string(), snapshot: prev });
     h.update_dirty();
+    drop(h);
+    // Prefab Mode with Auto Save: the prefab file follows the edit.
+    crate::prefab_mode::after_commit(world);
 }
 
 /// `BEVY_EDITOR_DEBUG_HISTORY=1`: log where the scene text of a new undo
@@ -356,6 +359,8 @@ pub fn undo(world: &mut World) -> Result<String, String> {
     }
     h.current = now;
     h.update_dirty();
+    drop(h);
+    crate::prefab_mode::after_commit(world);
     Ok(label)
 }
 
@@ -391,5 +396,7 @@ pub fn redo(world: &mut World) -> Result<String, String> {
     }
     h.current = now;
     h.update_dirty();
+    drop(h);
+    crate::prefab_mode::after_commit(world);
     Ok(label)
 }

@@ -339,6 +339,122 @@ fn shade(in: VertexOutput, is_front: bool, color: vec4<f32>) -> vec4<f32> {
 }
 
 // -----------------------------------------------------------------------------
+// Shader Graph (the shaders generated from .shadergraph.ron files use these)
+// -----------------------------------------------------------------------------
+
+// The mesh's vertex color (white when the mesh has none).
+fn vertex_color(in: VertexOutput) -> vec4<f32> {
+#ifdef VERTEX_COLORS
+    return in.color;
+#else
+    return vec4(1.0);
+#endif
+}
+
+// Where the pixel is on the screen: xy 0..1 from the top-left corner of the
+// view, z its depth, w 1.
+fn screen_position(in: VertexOutput) -> vec4<f32> {
+    let uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+    return vec4(uv, in.position.z, 1.0);
+}
+
+// The world normal bent by a tangent-space normal (0, 0, 1 = unchanged). The
+// tangent frame comes from how the position and UVs change across the pixel,
+// so meshes without tangents work too.
+fn perturb_normal(in: VertexOutput, is_front: bool, normal_ts: vec3<f32>) -> vec3<f32> {
+    let n = world_normal(in, is_front);
+    let p = in.world_position.xyz;
+    let uv = mesh_uv(in);
+    let dpx = dpdx(p);
+    let dpy = dpdy(p);
+    let duvx = dpdx(uv);
+    let duvy = dpdy(uv);
+    let dpy_perp = cross(dpy, n);
+    let dpx_perp = cross(n, dpx);
+    let t = dpy_perp * duvx.x + dpx_perp * duvy.x;
+    let b = dpy_perp * duvx.y + dpx_perp * duvy.y;
+    let scale = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+    return normalize(t * scale * normal_ts.x + b * scale * normal_ts.y + n * normal_ts.z);
+}
+
+// Bevy PBR lighting with every surface input given (a Shader Graph's Output
+// node): base color + alpha, emission, world normal, metallic, roughness and
+// ambient occlusion (1 = none).
+fn shade_graph(
+    in: VertexOutput,
+    is_front: bool,
+    color: vec4<f32>,
+    emissive: vec3<f32>,
+    normal: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    occlusion: f32,
+) -> vec4<f32> {
+    var pbr_input = pbr_input_from_vertex_output(in, is_front, is_double_sided());
+    pbr_input.N = normal;
+    pbr_input.material.base_color = color;
+    pbr_input.material.perceptual_roughness = clamp(roughness, 0.0, 1.0);
+    pbr_input.material.metallic = clamp(metallic, 0.0, 1.0);
+    // alpha 0 = emissive is not scaled by the camera exposure.
+    pbr_input.material.emissive = vec4(emissive, 0.0);
+    pbr_input.diffuse_occlusion = vec3(clamp(occlusion, 0.0, 1.0));
+    pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    if is_transparent() {
+        pbr_input.material.flags |= pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND;
+    }
+    let lit = pbr_functions::apply_pbr_lighting(pbr_input);
+    return pbr_functions::main_pass_post_lighting_processing(pbr_input, lit);
+}
+
+// Vertex stage: the vertex's UVs (world XZ when the mesh has none).
+fn vertex_uv(v: Vertex) -> vec2<f32> {
+#ifdef VERTEX_UVS_A
+    return v.uv;
+#else
+    return vertex_world_position(v).xz;
+#endif
+}
+
+// Vertex stage: the vertex's position in the object's own space.
+fn vertex_local_position(v: Vertex) -> vec3<f32> {
+    return v.position;
+}
+
+// Vertex stage: the vertex's world normal (unit length).
+fn vertex_world_normal(v: Vertex) -> vec3<f32> {
+#ifdef VERTEX_NORMALS
+#ifdef SKINNED
+    return normalize(skinning::skin_normals(vertex_world_from_local(v), v.normal));
+#else
+    return normalize(mesh_functions::mesh_normal_local_to_world(v.normal, v.instance_index));
+#endif
+#else
+    return vec3(0.0, 1.0, 0.0);
+#endif
+}
+
+// Vertex stage: the vertex color (white when the mesh has none).
+fn vertex_color_of(v: Vertex) -> vec4<f32> {
+#ifdef VERTEX_COLORS
+    return v.color;
+#else
+    return vec4(1.0);
+#endif
+}
+
+// Unit vector from a world position towards the camera.
+fn view_dir_from(world_pos: vec3<f32>) -> vec3<f32> {
+    return normalize(view.world_position - world_pos);
+}
+
+// Vertex stage: where a world position lands on the screen (as screen_position).
+fn vertex_screen_position(world_pos: vec3<f32>) -> vec4<f32> {
+    let clip = position_world_to_clip(world_pos);
+    let ndc = clip.xyz / clip.w;
+    return vec4(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, ndc.z, 1.0);
+}
+
+// -----------------------------------------------------------------------------
 // Small math helpers
 // -----------------------------------------------------------------------------
 

@@ -29,9 +29,47 @@ the remote API): `editor_physics::RigidBody3d`, `editor_physics::Collider3d`,
 | `lock_position`, `lock_rotation` | Freeze movement / rotation per axis (`lock_rotation: (x: true, y: false, z: true)` keeps a body upright) |
 | `ccd` | Continuous (swept) collision detection, for fast small objects |
 | `can_sleep` | Let bodies at rest sleep (saves CPU) |
+| `interpolation` | Unity's Interpolate: `None` (the Transform jumps to each physics step), `Interpolate` (eased between the last two steps: smooth, one step behind) or `Extrapolate` (predicted from the velocity); avian's `TransformInterpolation` / `TransformExtrapolation`. Old scenes load as `None` |
 
 A body needs a collider, either on the same entity or on child entities (their
 shapes are combined, like Unity compound colliders).
+
+**While playing**, the RigidBody3d card in the Inspector adds Unity's
+**Info** foldout (read-only, every frame): Speed, Velocity, Angular Velocity,
+Inertia Tensor (principal moments) and its rotation, Local and World Center
+of Mass, Mass, Sleeping; and an **Apply** foldout: a force vector with a
+ForceMode (Force, Acceleration, Impulse, VelocityChange), Relative (the
+body's own space), At point (a world point: it also turns the body) and
+Apply, and a torque with its own mode and Apply Torque. Force and
+Acceleration act for one physics step, Impulse and VelocityChange at once.
+The API has the same: `editor.body_info {entity}` and `editor.physics_apply
+{entity, mode, force?, torque?, relative?, at_point?, explosion?}`.
+
+### Forces (Unity's `Rigidbody.AddForce` and friends)
+
+`editor_physics::push_body(world, entity, &BodyPush)` is the one path for
+scripts, the Inspector and the API (`BodyPush` and `ForceMode` live in
+`editor_runtime::physics_debug`, so the editor names them without this
+crate):
+
+| `BodyPush` | Unity |
+|--|--|
+| `Force { vector, mode, relative, at_point }` | `AddForce`, `AddRelativeForce` (`relative`), `AddForceAtPosition` (`at_point`, world space) |
+| `Torque { vector, mode, relative }` | `AddTorque`, `AddRelativeTorque` |
+| `Explosion { force, center, radius, upwards_modifier, mode }` | `AddExplosionForce`: away from `center` with `force × (1 − distance / radius)` (radius 0: the full force anywhere, outside it nothing); for the direction only the center seems `upwards_modifier` lower, which lifts things. Applied at the center of mass |
+
+`ForceMode` (`ForceMode::velocity_change` gives the velocity change of each
+over a step `dt`): `Force` = `v·dt/m` (avian's `apply_force`), `Acceleration` =
+`v·dt` (`apply_linear_acceleration`), `Impulse` = `v/m`
+(`apply_linear_impulse`), `VelocityChange` = `v` (an impulse of `m·v`; for
+torques the world inertia tensor times `v`). Only Dynamic bodies take them
+(an error for Kinematic / Static, which Unity ignores too).
+`set_sleeping(world, entity, sleep)` is `Sleep` / `WakeUp` (avian's
+`SleepBody` / `WakeBody`), and the `KinematicMove` component is
+`MovePosition` / `MoveRotation` for the next physics step: one explicit
+stage enum (`Requested` → `Stepping`), a kinematic body gets the velocity
+that takes it there in that step (so it pushes what is in the way) and loses
+it after the step; a dynamic body is put there. The component goes when done.
 
 ### `Collider3d` (Unity's Collider + physic material)
 
@@ -339,7 +377,13 @@ parts' volumes) and its joint, Unity's Character Joint mapped to avian's:
 A ball is avian's `SphericalJoint` (twist about the bone, a swing cone); a
 hinge is a `RevoluteJoint` about the axis the limb is bent about when the
 ragdoll turns on (straight: the model's sideways axis, either way). Edit the
-parts in the `Ragdoll` card (bone paths, masses, limits).
+parts in the `Ragdoll` card: a table of the parts (each part's bone and the
+one it hangs from by name, the full path on hover; its mass; its joint and
+limits in degrees) under the total mass.
+
+**Root motion**: an Animator with Apply Root Motion on a `RigidBody3d` (or
+under one) or a `CharacterController3d` hands its clips' root motion to that
+body as a velocity (see COMPONENTS.md, Root motion; `physics/src/root_motion.rs`).
 
 **One explicit state** (`RagdollState`, set when Play starts): `Animated`,
 the parts are kinematic hitboxes following the animation; `Ragdoll`, they
@@ -417,8 +461,9 @@ layer until set again).
   its avian components.
 - Stop restores the pre-play snapshot and removes all components added while
   playing, so nothing avian-related is left behind or saved.
-- avian runs in `FixedPostUpdate` (64 Hz) without transform interpolation, so
-  motion may look slightly stepped at other frame rates.
+- avian runs in `FixedPostUpdate` (64 Hz), so motion may look slightly
+  stepped at other frame rates; set a body's `interpolation` to `Interpolate`
+  (or `Extrapolate`) to smooth it.
 
 ## Collider gizmos
 
@@ -446,9 +491,30 @@ player have no layer-31 camera, so nothing is drawn there.
 - **Simulation** (while playing): dynamic / kinematic / static bodies and
   how many sleep, colliders and triggers, pairs with overlapping bounds and
   touching pairs, contact points, joints.
-- **Selected body**: kind, mass, center of mass, velocity and speed,
-  angular velocity, sleeping, its colliders, and what it touches (points,
-  impulse, overlap), hardest push first; click a name to select it.
+- **Selected body**: kind, mass, center of mass (local and world), inertia
+  tensor, velocity and speed, angular velocity, sleeping, its colliders, and
+  what it touches (points, impulse, overlap), hardest push first; click a
+  name to select it.
+- **Queries** (Edit mode too): cast a Ray, Sphere, Box (half extents,
+  rotation) or Capsule (radius, height) with a max distance, layers, a
+  trigger rule (Use Global / Ignore / Collide) and All hits. **◎ Cast in
+  Scene view** turns on a Scene-view tool: a click casts from the camera
+  through the cursor; a press on a surface and a drag casts from just off
+  that surface toward where you let go (Esc or Done ends it). **Cast** uses
+  the Origin / Direction fields. The cast is drawn (blue: missed, orange:
+  hit; the shape where it hit in red, normals in yellow) until the next one
+  or Clear, and its hits are listed: click one to select it. **Show script
+  queries**: every raycast, shape cast and overlap that scripts and Rust game
+  code (`PhysicsQueries`) make is drawn for N frames (default 30).
+  `editor.physics_debug_query` does all of it for the API (settings, `origin`
+  casts, `tool`, `record_script_queries`, `frames`, `clear`); the Scene-view
+  tool works with `editor.ui_click` / `editor.ui_drag`.
+
+Recording is explicit: each query function calls `PhysicsQueryLog::record`
+(a no-op while off; game systems share it through a lock, scripts hand
+their frame's queries over after running), and the drawer takes a frame's
+records in once a frame (`next_frame`), dropping those older than `frames`.
+The buffer holds at most 512.
 
 The contract lives in the runtime crate (`editor_runtime::physics_debug`):
 `PhysicsDebugSettings` (what is drawn) and `PhysicsDebugQueries`, one-shot
@@ -475,6 +541,11 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `raycast_all(origin, dir, max)` | Every hit along the ray, nearest first (Unity's `Physics.RaycastAll`) |
 | `sphere_cast(origin, radius, dir, max)`, `capsule_cast(p1, p2, radius, dir, max)`, `box_cast(center, half_extents, dir, max)` | The first collider the shape meets moving along `dir`, as a `raycast` map (Unity's `SphereCast` / `CapsuleCast` / `BoxCast`); an extra last argument is an object to ignore; `..._layers(.., ["Enemy"])` forms |
 | `overlap_capsule(p1, p2, radius)`, `check_box(center, half_extents)`, `check_capsule(p1, p2, radius)` | Unity's `OverlapCapsule`, `CheckBox`, `CheckCapsule`; `overlap_capsule_layers(..)` |
+| `sphere_cast_all(..)`, `capsule_cast_all(..)`, `box_cast_all(center, half, rotation, dir, max)`, `raycast_all(o, dir, max, layers)` | Every hit, nearest first (Unity's `*All`); optional layers, then a trigger rule `"use_global"` / `"ignore"` / `"collide"` |
+| `sphere_cast(o, r, dir, max, layers, triggers)`, `capsule_cast(.., layers, triggers)`, `box_cast(center, half, rotation, dir, max, layers_or_ignore[, triggers])` | A layer list in the ignore slot (`[]` = default layers), turned boxes (Euler degrees), trigger rules |
+| `overlap_box(center, half, rotation)`, `overlap_box_layers(center, half, rotation, layers)`, `check_box(center, half, rotation)` | Turned boxes |
+| `this.add_force(v, mode)`, `add_relative_force`, `add_torque`, `add_relative_torque`, `add_force_at_position(f, p, mode)`, `add_explosion_force(force, center, radius, upwards, mode)` | Unity's, with a ForceMode `"force"` / `"acceleration"` / `"impulse"` / `"velocity_change"` ([Forces](#forces-unitys-rigidbodyaddforce-and-friends)) |
+| `this.sleep()`, `this.wake_up()`, `this.is_sleeping()`, `this.move_position(p)`, `this.move_rotation(degrees)`, `this.closest_point(p)` | Unity's `Sleep`, `WakeUp`, `IsSleeping`, `MovePosition`, `MoveRotation`, `Collider.ClosestPoint` |
 | `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
 | `this.move_velocity(v)`, `this.set_gravity_scale(s)`, `this.is_grounded()`, `this.collision_flags()` | Character controller: move at a velocity this frame (`y` ignored), gravity on / off, `#{below, sides, above}`; `this.apply_impulse(v)` pushes it (a knock-back) |
 | `fn on_landed(fall_speed)`, `fn on_left_ground(jumped)`, `fn on_controller_hit(hit)` | Character controller: its move touched down / left the ground / pushed into a collider (`hit.other`, `hit.point`, `hit.normal`, `hit.move_direction`) |
@@ -493,8 +564,15 @@ One set of rules for every caller (`editor_runtime::physics_query`):
   (Unity's `DefaultRaycastLayers`), `All`, or `Mask(bits)`;
   `QueryLayers::named(settings, &["Enemy"])` turns names into bits (an
   unknown name is an error listing the project's layers).
-- **Triggers** (`QueryTriggers`): `Hit` (Unity's default) or `Ignore`
-  (`QueryTriggerInteraction.Ignore`).
+- **Triggers** (`QueryTriggers`, Unity's `QueryTriggerInteraction`):
+  `UseGlobal` (the default: Project Settings ▸ Physics ▸ **Queries Hit
+  Triggers**, `physics.queries_hit_triggers` in `project.ron`, on by default
+  as Unity's `Physics.queriesHitTriggers`), `Ignore` or `Collide`
+  (`QueryFilter::ignore_triggers()` / `hit_triggers()` / `with_triggers(..)`).
+  `QueryProject` carries what a project's settings mean (the Default layers'
+  mask, Queries Hit Triggers). The editor's `editor.raycast` / `overlap` /
+  `shape_cast` ignore triggers unless `include_triggers: true` or
+  `triggers: "use_global" | "collide"`.
 - **Exclusions**: the entities in `QueryFilter::exclude` are passed through,
   and so are the child colliders of an excluded rigid body.
 - **Results** (`QueryHit`): `entity` (the collider), `body` (its
@@ -531,6 +609,7 @@ fn aim(q: PhysicsQueries, me: Query<(Entity, &GlobalTransform), With<Player>>) {
 | `capsule_cast(p1, p2, radius, dir, max, &filter)` | `Physics.CapsuleCast` (the end spheres' centers) |
 | `box_cast(center, half_extents, rotation, dir, max, &filter)` | `Physics.BoxCast` |
 | `shape_cast(&QueryShape, ..)`, `shape_cast_where(.., keep)` | any of them |
+| `sphere_cast_all`, `capsule_cast_all`, `box_cast_all`, `shape_cast_all(&QueryShape, ..)` | `Physics.SphereCastAll` / `CapsuleCastAll` / `BoxCastAll`, nearest first |
 | `overlap_sphere`, `overlap_box`, `overlap_capsule`, `overlap(&QueryShape, &filter)` | `Physics.OverlapSphere` / `OverlapBox` / `OverlapCapsule` |
 | `check_sphere`, `check_box`, `check_capsule`, `check(&QueryShape, &filter)` | `Physics.CheckSphere` / `CheckBox` / `CheckCapsule` |
 | `layers(&["Enemy"])`, `hierarchy(root)`, `body_of(collider)` | layer masks, "ignore myself and my children", `hit.rigidbody` (a hitbox's: its character) |
@@ -552,7 +631,14 @@ depend on this crate): in Edit mode the set is built from the
 `Collider3d` / `CharacterController3d` components, with transforms worked out
 from the hierarchy, so an object placed a moment ago counts; in Play it is
 avian's live colliders. The editor's calls also see render meshes of objects
-without a collider (their layer counts as Default).
+without a collider (their layer counts as Default). `ColliderSet` also has
+`shape_cast_all` and `closest_point(owner, point)` (Unity's
+`Collider.ClosestPoint` over an object's colliders or a body's child
+colliders). `editor.shape_cast {shape: sphere|box|capsule, center|origin,
+radius, half_extents|size, rotation, point1, point2, direction,
+max_distance, all, layers, triggers, exclude}` is Unity's
+`SphereCast` / `BoxCast` / `CapsuleCast` (and `*All`) on colliders;
+`editor.overlap` takes a box `rotation` (Euler degrees).
 
 ## Dependency notes
 

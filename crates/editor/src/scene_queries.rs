@@ -27,7 +27,7 @@ pub const DEFAULT_REACH: f32 = 1000.0;
 /// Half the height of the thin box `drop_to_ground` lowers from an object's top.
 const SLAB: f32 = 0.005;
 
-fn hooks(world: &World) -> Option<PhysicsQueryFns> {
+pub(crate) fn hooks(world: &World) -> Option<PhysicsQueryFns> {
     world.get_resource::<PhysicsQueryHooks>().and_then(|h| h.physics)
 }
 
@@ -82,8 +82,9 @@ fn ancestors_or_self(world: &World, e: Entity) -> Vec<Entity> {
 // Parameters
 // ---------------------------------------------------------------------------
 
-/// `layers` (names, or "all"), `include_triggers` (default `triggers`) and
-/// `exclude` (objects, each with everything below it).
+/// `layers` (names, or "all"), `include_triggers` (default `triggers`) or
+/// `triggers` (Unity's QueryTriggerInteraction: `use_global`, `ignore`,
+/// `collide`), and `exclude` (objects, each with everything below it).
 pub fn filter_param(world: &mut World, params: &Option<Value>, triggers: QueryTriggers) -> Result<QueryFilter, String> {
     let mut filter = QueryFilter::new();
     match p(params, "layers") {
@@ -95,10 +96,11 @@ pub fn filter_param(world: &mut World, params: &Option<Value>, triggers: QueryTr
         }
         Some(other) => return Err(format!("'layers' is a list of layer names or \"all\", not {other}")),
     }
-    filter.triggers = match p_bool(params, "include_triggers") {
-        Some(true) => QueryTriggers::Hit,
-        Some(false) => QueryTriggers::Ignore,
-        None => triggers,
+    filter.triggers = match (p_str(params, "triggers"), p_bool(params, "include_triggers")) {
+        (Some(rule), _) => QueryTriggers::parse(&rule)?,
+        (None, Some(true)) => QueryTriggers::Collide,
+        (None, Some(false)) => QueryTriggers::Ignore,
+        (None, None) => triggers,
     };
     if let Some(list) = p(params, "exclude").cloned() {
         let list = match list {
@@ -135,7 +137,7 @@ fn direction_param(params: &Option<Value>) -> Result<Vec3, String> {
     d.try_normalize().ok_or_else(|| "'direction' can't be [0, 0, 0]".to_string())
 }
 
-fn hit_json(world: &World, hit: &QueryHit, source: &str) -> Value {
+pub(crate) fn hit_json(world: &World, hit: &QueryHit, source: &str) -> Value {
     json!({
         "hit": true,
         "entity": entity_ref_json(world, hit.entity),
@@ -205,7 +207,7 @@ fn mesh_raycast(world: &mut World, origin: Vec3, dir: Vec3, max_distance: f32, f
 }
 
 /// The nearest thing along a ray: a collider or a render mesh.
-fn scene_raycast(world: &mut World, origin: Vec3, dir: Vec3, max_distance: f32, filter: &QueryFilter, meshes: bool) -> Option<(QueryHit, &'static str)> {
+pub(crate) fn scene_raycast(world: &mut World, origin: Vec3, dir: Vec3, max_distance: f32, filter: &QueryFilter, meshes: bool) -> Option<(QueryHit, &'static str)> {
     let collider = hooks(world).and_then(|h| (h.raycast)(world, origin, dir, max_distance, filter)).map(|h| (h, "collider"));
     let mesh = if meshes {
         mesh_raycast(world, origin, dir, max_distance, filter)
@@ -662,6 +664,42 @@ pub fn m_overlap(world: &mut World, params: Option<Value>) -> Result<Value, Stri
         }
     }
     Ok(json!({ "count": rows.len(), "entities": rows, "colliders_checked": hooks(world).is_some() }))
+}
+
+/// `editor.shape_cast`: Unity's SphereCast / CapsuleCast / BoxCast (and
+/// their `*All` forms with `all`), on colliders only.
+pub fn m_shape_cast(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let mut params = params;
+    if p_str(&params, "shape").is_none() {
+        return Err("'shape' is sphere, box or capsule".into());
+    }
+    // `origin` (a point or an object) is where a sphere or box starts, as `center`.
+    if p(&params, "center").is_none()
+        && let Some(origin) = p(&params, "origin").cloned()
+    {
+        let at = point_or_entity(world, &origin)?;
+        if let Some(Value::Object(o)) = params.as_mut() {
+            o.insert("center".into(), vec3_json(at));
+        }
+    }
+    let shape = shape_param(&params)?;
+    let dir = direction_param(&params)?;
+    let reach = p_f32(&params, "max_distance").unwrap_or(DEFAULT_REACH).max(0.0);
+    let filter = filter_param(world, &params, QueryTriggers::Ignore)?;
+    let all = p_bool(&params, "all").unwrap_or(false);
+    let h = hooks(world).ok_or("this editor runs without the physics plugin (shape casts need colliders)")?;
+    let hits: Vec<QueryHit> = if all {
+        (h.shape_cast_all)(world, &shape, dir, reach, &filter)
+    } else {
+        (h.shape_cast)(world, &shape, dir, reach, &filter).into_iter().collect()
+    };
+    let rows: Vec<Value> = hits.iter().map(|hit| hit_json(world, hit, "collider")).collect();
+    Ok(json!({
+        "hit": !rows.is_empty(),
+        "count": rows.len(),
+        "nearest": rows.first().cloned(),
+        "hits": rows,
+    }))
 }
 
 /// `editor.bounds`.

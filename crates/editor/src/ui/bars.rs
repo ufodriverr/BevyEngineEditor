@@ -66,6 +66,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                 EditorTab::CodeMap,
                 EditorTab::Animator,
                 EditorTab::ScatterBrush,
+                EditorTab::ShaderGraph,
             ] {
                 // (The panel's own title and icon, not the command's.)
                 if ui.button(tab.title()).clicked() {
@@ -143,17 +144,38 @@ pub fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState, parent: Option<Enti
             menus.push(i.menu);
         }
     }
+    let entry = |ui: &mut egui::Ui, s: &mut EditorUiState, i: editor_runtime::create_menu::CreateMenuItem, label: &str| {
+        if ui.button(label).clicked() {
+            s.queue(move |w| {
+                // Like Unity: a new UI object goes under the selected one.
+                let context = parent.or_else(|| w.resource::<Selection>().primary());
+                let e = ops::spawn_menu_item(w, i, context);
+                w.resource_mut::<Selection>().set(e);
+                crate::history::commit(w, "Create");
+            });
+        }
+    };
     for menu in menus {
         ui.menu_button(menu, |ui| {
+            // A label "Group/Entry" goes into the submenu Group (Effects ▸ Particle Presets ▸ Fire).
+            let mut groups: Vec<&'static str> = Vec::new();
             for i in registered.iter().filter(|i| i.menu == menu).copied() {
-                if ui.button(i.label).clicked() {
-                    s.queue(move |w| {
-                        // Like Unity: a new UI object goes under the selected one.
-                        let context = parent.or_else(|| w.resource::<Selection>().primary());
-                        let e = ops::spawn_menu_item(w, i, context);
-                        w.resource_mut::<Selection>().set(e);
-                        crate::history::commit(w, "Create");
-                    });
+                match i.label.split_once('/') {
+                    Some((group, _)) => {
+                        if !groups.contains(&group) {
+                            groups.push(group);
+                            ui.menu_button(group, |ui| {
+                                for g in registered.iter().filter(|g| g.menu == menu).copied() {
+                                    if let Some((gg, label)) = g.label.split_once('/')
+                                        && gg == group
+                                    {
+                                        entry(ui, s, g, label);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    None => entry(ui, s, i, i.label),
                 }
             }
         });

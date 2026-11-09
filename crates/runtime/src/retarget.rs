@@ -1277,6 +1277,21 @@ pub fn model_clip_names(world: &mut World, model: &str) -> Result<Vec<String>, R
     Ok(gltf_clips(gltfs.get(&handle).expect("loaded above")).into_iter().map(|(n, _)| n).collect())
 }
 
+/// A model's node tree and its clips in file order (starts loading it;
+/// `Loading` until the model and its clips have loaded). For tools that
+/// read clips, such as root motion info.
+pub fn model_clips(world: &mut World, model: &str) -> Result<(Skeleton, Vec<(String, Handle<AnimationClip>)>), RetargetWait> {
+    let assets = assets_dir(world);
+    let file = model_file(assets.as_deref(), model).map_err(RetargetWait::Failed)?;
+    let (handle, skeleton) = load_skeleton(world, &file)?;
+    let clips = gltf_clips(world.resource::<Assets<Gltf>>().get(&handle).expect("loaded above"));
+    let loaded = world.resource::<Assets<AnimationClip>>();
+    if clips.iter().any(|(_, h)| loaded.get(h).is_none()) {
+        return Err(RetargetWait::Loading(format!("{file}'s clips are loading")));
+    }
+    Ok((skeleton, clips))
+}
+
 /// The avatar a model uses, as nodes of its skeleton.
 fn avatar_of(assets: Option<&Path>, model: &str, rig: &RigSettings, sk: &Skeleton) -> Result<BTreeMap<HumanBone, usize>, String> {
     let bones = match &rig.avatar {

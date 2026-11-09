@@ -107,6 +107,13 @@ pub fn preview_ui(ui: &mut egui::Ui, world: &mut World, kind: PreviewKind) {
     });
 }
 
+/// Show the previewed asset afresh (a Shader Graph's property defaults changed).
+pub fn refresh(world: &mut World) {
+    if let Some(mut p) = world.get_resource_mut::<AssetPreview>() {
+        p.shown = None;
+    }
+}
+
 /// Update: create the stage on first use, show what the Inspector asked for,
 /// and keep the camera active only while it keeps asking.
 #[allow(clippy::too_many_arguments)]
@@ -119,6 +126,7 @@ pub fn update_asset_preview(
     mut cameras: Query<&mut Camera>,
     mut transforms: Query<&mut Transform>,
     state: Res<crate::state::EditorState>,
+    graphs: Option<Res<crate::shadergraph_ops::GraphDocs>>,
 ) {
     let Some(mut preview) = preview else { return };
     let p = &mut *preview;
@@ -193,7 +201,20 @@ pub fn update_asset_preview(
                     roughness: 0.35,
                     ..default()
                 }),
-                PreviewKind::Shader(path) => subject.insert(editor_shaders::ShaderMaterial::with_shader(path.clone())),
+                PreviewKind::Shader(path) => {
+                    let mut sm = editor_shaders::ShaderMaterial::with_shader(path.clone());
+                    // A Shader Graph shows with its properties' defaults (as edited, else saved).
+                    if editor_shaders::graph::is_graph_file(path) {
+                        let graph = graphs.as_ref().and_then(|g| g.docs.get(path.as_str())).map(|d| d.graph.clone()).or_else(|| {
+                            let text = std::fs::read_to_string(state.mode.assets_dir()?.join(path)).ok()?;
+                            editor_shaders::graph::ShaderGraph::from_ron(&text).ok()
+                        });
+                        if let Some(g) = graph {
+                            editor_shaders::graph::apply_defaults(&g, &mut sm);
+                        }
+                    }
+                    subject.insert(sm)
+                }
             };
             p.subject = Some(subject.id());
             p.effect = effect;

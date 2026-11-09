@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 use editor_runtime::animator::{
     AnimatorController, AnimatorLayer, AnimatorTransition, AvatarMask, BASE_LAYER, BlendChild, BlendMotion, BlendTree, BlendTreeKind,
-    ControllerState, EventArgument, LayerBlending, StateEvent, StateMotion, is_animator_file, is_mask_file,
+    ControllerState, EventArgument, LayerBlending, RootMotionBake, StateEvent, StateMotion, is_animator_file, is_mask_file,
 };
 use serde_json::{Value, json};
 
@@ -184,7 +184,28 @@ fn state_json(s: &ControllerState, default: bool) -> Value {
         "speed": s.speed,
         "looped": s.looped,
         "events": s.events.iter().map(event_json).collect::<Vec<_>>(),
+        "root_motion": root_motion_json(s.root_motion),
     })
+}
+
+/// A state's Bake Into Pose options as the API shows and reads them.
+pub(crate) fn root_motion_json(b: RootMotionBake) -> Value {
+    json!({ "bake_rotation": b.rotation, "bake_position_y": b.position_y, "bake_position_xz": b.position_xz })
+}
+
+/// `{bake_rotation, bake_position_y, bake_position_xz}` (each optional) over `b`.
+fn root_motion_from_json(v: &Value, mut b: RootMotionBake) -> Result<RootMotionBake, String> {
+    let o = v.as_object().ok_or("root_motion: give {bake_rotation, bake_position_y, bake_position_xz} (true / false each)")?;
+    for (key, value) in o {
+        let on = value.as_bool().ok_or_else(|| format!("root_motion.{key}: true or false"))?;
+        match key.as_str() {
+            "bake_rotation" | "rotation" => b.rotation = on,
+            "bake_position_y" | "position_y" => b.position_y = on,
+            "bake_position_xz" | "position_xz" => b.position_xz = on,
+            other => return Err(format!("root_motion: no option '{other}' (bake_rotation, bake_position_y, bake_position_xz)")),
+        }
+    }
+    Ok(b)
 }
 
 fn layer_json(c: &AnimatorController, k: usize) -> Value {
@@ -391,6 +412,9 @@ fn set_state_fields(view: &mut AnimatorController, i: usize, params: &Option<Val
     }
     if let Some(l) = p_bool(params, "looped") {
         s.looped = l;
+    }
+    if let Some(v) = p(params, "root_motion") {
+        s.root_motion = root_motion_from_json(v, s.root_motion)?;
     }
     if let Some(list) = p(params, "events") {
         let list = list.as_array().ok_or("events: a list of {time, function, argument}")?;

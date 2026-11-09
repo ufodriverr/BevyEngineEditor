@@ -3,11 +3,18 @@
 //!
 //! Unity refers to assets by GUID; here a reference is a path relative to
 //! assets/, so a move rewrites it everywhere it is stored: scene and prefab
-//! files (`.scn.ron`), materials (`.material.ron`), project.ron's startup
-//! scene, and the open scene's objects (their marked fields, see
-//! `editor_runtime::asset_field`). The open scene's own file is rewritten
-//! only when it has no unsaved edits (else saving writes the new paths).
-//! Scripts that name the old path in their code are listed, not rewritten.
+//! files (`.scn.ron`), materials (`.material.ron`), Animator Controllers
+//! (`.animator.ron`: clips `"model#clip"` in states and blend trees of every
+//! layer, Avatar Masks), Avatar Masks (`.mask.ron`), material remaps
+//! (`.materials.ron`), rig settings (`.rig.ron`), data assets (`.asset.ron`),
+//! project.ron's startup scene, and the open scene's objects (their marked
+//! fields, see `editor_runtime::asset_field`; a clip field's model too). One
+//! rewrite does it all: [`rewrite_refs`]. Controllers and masks the editor has
+//! loaded or is editing follow in memory (`animator_ops::paths_moved` /
+//! `file_rewritten`). The open scene's own file is rewritten only when it has
+//! no unsaved edits (else saving writes the new paths). Scripts that name the
+//! old path in their code are listed, not rewritten. A move is not an undo
+//! step (the files on disk moved); move it back to undo it.
 //!
 //! Delete moves the file (or folder) into `<project>/.editor/deleted/<time>/`
 //! so it can be put back; the UI first lists what still uses it.
@@ -62,8 +69,60 @@ fn needle(rel: &str, is_dir: bool) -> String {
     if is_dir { format!("\"{rel}/") } else { format!("\"{rel}\"") }
 }
 
+/// What may follow a file's path inside a stored string: the closing quote,
+/// an escaped one (a RON value inside a string, such as a prefab override's),
+/// or `#` (a clip reference `"models/wolf.fbx#run"`).
+const PATH_ENDS: [&str; 3] = ["\"", "\\\"", "#"];
+
+/// `text` with every stored reference to `from` (a file or a folder under
+/// assets/) naming `to` instead: a file's quoted path (also escaped, and as
+/// the model of a `"model#clip"` reference), a folder's quoted prefix
+/// (everything under it). None when nothing in it refers to `from`. This is
+/// the one rewrite a move does in every data file (scenes, prefabs,
+/// materials, Animator Controllers, Avatar Masks, material remaps, rig
+/// settings, data assets) and in what the editor holds in memory.
+pub fn rewrite_refs(text: &str, from: &str, to: &str, is_dir: bool) -> Option<String> {
+    let patterns: Vec<(String, String)> = if is_dir {
+        vec![(format!("\"{from}/"), format!("\"{to}/"))]
+    } else {
+        PATH_ENDS.iter().map(|end| (format!("\"{from}{end}"), format!("\"{to}{end}"))).collect()
+    };
+    if !patterns.iter().any(|(old, _)| text.contains(old.as_str())) {
+        return None;
+    }
+    let mut out = text.to_string();
+    for (old, new) in &patterns {
+        out = out.replace(old.as_str(), new);
+    }
+    Some(out)
+}
+
+/// A field's value (no quotes around it) naming `from` or something in it
+/// (a clip of the model `from`, a file in the folder `from`), with `to` in
+/// its place; None when it doesn't.
+pub fn renamed_value(text: &str, from: &str, to: &str, is_dir: bool) -> Option<String> {
+    if is_dir {
+        return text.strip_prefix(&format!("{from}/")).map(|rest| format!("{to}/{rest}"));
+    }
+    if text == from {
+        return Some(to.to_string());
+    }
+    text.strip_prefix(&format!("{from}#")).map(|clip| format!("{to}#{clip}"))
+}
+
+/// Files whose text stores asset paths (rewritten when a file they name moves).
 fn is_data_file(name: &str) -> bool {
-    name.ends_with(".scn.ron") || name.ends_with(".material.ron")
+    [
+        ".scn.ron",
+        ".material.ron",
+        ".animator.ron",
+        ".mask.ron",
+        editor_runtime::model_materials::REMAP_SUFFIX,
+        editor_runtime::retarget::RIG_SUFFIX,
+        editor_runtime::data_asset::DATA_ASSET_EXTENSION,
+    ]
+    .iter()
+    .any(|ext| name.ends_with(ext))
 }
 
 fn is_code_file(name: &str) -> bool {
@@ -97,7 +156,6 @@ pub fn uses(world: &World, rel: &str) -> Result<Uses, String> {
     let root = root(world)?;
     let rel = clean(rel)?;
     let is_dir = root.join(&rel).is_dir();
-    let quoted = needle(&rel, is_dir);
     // Scenes store an FBX as its generated GLB.
     let generated = if is_dir { None } else { crate::model_import::generated_for(&root, &rel).map(|g| needle(&g, false)) };
     let mut out = Uses::default();
@@ -108,7 +166,9 @@ pub fn uses(world: &World, rel: &str) -> Result<Uses, String> {
         }
         let name = file_rel.rsplit('/').next().unwrap_or(&file_rel);
         if is_data_file(name) {
-            let names_it = |t: String| t.contains(&quoted) || generated.as_ref().is_some_and(|g| t.contains(g.as_str()));
+            // (Clip references "model#clip" count: rewrite_refs finds them.)
+            let names_it =
+                |t: String| rewrite_refs(&t, &rel, &rel, is_dir).is_some() || generated.as_ref().is_some_and(|g| t.contains(g.as_str()));
             if std::fs::read_to_string(&path).is_ok_and(names_it) {
                 out.data.push(file_rel);
             }
@@ -127,22 +187,22 @@ fn update_open_scene(world: &mut World, from: &str, to: &str, is_dir: bool) -> u
     let marked: Vec<(ReflectComponent, Vec<&'static str>)> = registry
         .iter()
         .filter_map(|r| {
-            let names: Vec<&'static str> = AssetField::fields_of(r.type_info()).into_iter().map(|(_, n, _)| n).collect();
+            // Fields that hold file paths (not object, bone, layer or area names, which a folder's name could prefix).
+            let names: Vec<&'static str> = AssetField::fields_of(r.type_info())
+                .into_iter()
+                .filter(|(_, _, k)| {
+                    !matches!(k, AssetField::Object | AssetField::Layer | AssetField::ScriptFunction | AssetField::Bone | AssetField::NavArea)
+                })
+                .map(|(_, n, _)| n)
+                .collect();
             if names.is_empty() {
                 return None;
             }
             Some((r.data::<ReflectComponent>()?.clone(), names))
         })
         .collect();
-    let renamed = |text: &str| -> Option<String> {
-        if text == from && !is_dir {
-            Some(to.to_string())
-        } else if is_dir && text.starts_with(&format!("{from}/")) {
-            Some(format!("{to}{}", &text[from.len()..]))
-        } else {
-            None
-        }
-    };
+    // A file's path, a clip of a moved model ("models/wolf.fbx#run"), a path in a moved folder.
+    let renamed = |text: &str| -> Option<String> { renamed_value(text, from, to, is_dir) };
     // Find first (reading does not mark components changed), then change.
     let mut changes: Vec<(Entity, usize, &'static str, String)> = Vec::new();
     let mut q = world.query_filtered::<EntityRef, Without<EditorOnly>>();
@@ -232,6 +292,10 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
     let mut moved = Moved::default();
     // The open scene's objects (not an undo step: the files moved too).
     moved.objects = update_open_scene(world, &from, &to, is_dir);
+    // What the editor holds of Animator Controllers and Avatar Masks: drafts
+    // being edited (their references, a moved file's own draft), the
+    // Animator window's controller.
+    crate::animator_ops::paths_moved(world, &from, &to, is_dir);
     crate::history::rebase(world);
     // Where the open scene's file is now, if it moved.
     let moved_path = |rel: &str| -> Option<String> {
@@ -249,8 +313,7 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
     {
         world.resource_mut::<EditorState>().scene_path = Some(root.join(new));
     }
-    // Data files: the quoted old path becomes the new one.
-    let (old_quoted, new_quoted) = (needle(&from, is_dir), needle(&to, is_dir));
+    // Data files: the quoted old path becomes the new one (see `rewrite_refs`).
     for (path, file_rel) in walk(&root) {
         let name = file_rel.rsplit('/').next().unwrap_or(&file_rel).to_string();
         if !is_data_file(&name) {
@@ -264,12 +327,17 @@ pub fn move_asset(world: &mut World, from: &str, to: &str) -> Result<Moved, Stri
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        if !text.contains(&old_quoted) {
-            continue;
-        }
-        std::fs::write(&path, text.replace(&old_quoted, &new_quoted)).map_err(|e| format!("could not update {file_rel}: {e}"))?;
+        let Some(new_text) = rewrite_refs(&text, &from, &to, is_dir) else { continue };
+        std::fs::write(&path, &new_text).map_err(|e| format!("could not update {file_rel}: {e}"))?;
         if open_now.as_deref() == Some(file_rel.as_str()) {
             crate::scene_watch::note_written(world, &path);
+        }
+        // A controller or mask: the loaded asset takes the new text at once
+        // (recorded, so a stale reload can't bring the old paths back).
+        crate::animator_ops::file_rewritten(world, &file_rel, &new_text);
+        // A material remap: the model's instances take the moved material.
+        if let Some(model) = file_rel.strip_suffix(editor_runtime::model_materials::REMAP_SUFFIX) {
+            editor_runtime::model_materials::remap_changed(world, model);
         }
         moved.rewritten.push(file_rel);
     }
@@ -426,5 +494,104 @@ mod tests {
         assert_eq!(text.matches(&needle("scripts/a.rhai", false)).count(), 1);
         assert!(text.contains(&needle("textures/x", true)));
         assert!(!text.contains(&needle("textures/xy", true)));
+    }
+
+    /// A controller with clips of the wolf in a state, a nested blend tree and a layer, and a mask.
+    const CONTROLLER: &str = r#"(
+    parameters: [(name: "Speed", default: Float(0.0))],
+    states: [
+        (name: "Idle", clip: "models/wolf.fbx#Rig|idle"),
+        (name: "Move", blend_tree: Some((parameter: "Speed", children: [
+            (motion: Clip("models/wolf.fbx#Rig|walk")),
+            (motion: Tree((parameter: "Speed", children: [(motion: Clip("models/wolf.fbx#Rig|run")), (motion: Clip("models/wolf.fbx2#Rig|run"))]))),
+        ]))),
+    ],
+    default_state: "Idle",
+    layers: [(name: "Head", mask: "masks/head.mask.ron", states: [(name: "Howl", clip: "models/wolf.fbx#Rig|howl")], default_state: "Howl")],
+)"#;
+
+    #[test]
+    fn a_moved_model_rewrites_clip_references_everywhere() {
+        let out = rewrite_refs(CONTROLLER, "models/wolf.fbx", "animals/wolf.fbx", false).expect("it names the wolf");
+        assert_eq!(out.matches("\"animals/wolf.fbx#").count(), 4, "{out}");
+        assert!(!out.contains("\"models/wolf.fbx#"), "{out}");
+        assert!(out.contains("\"models/wolf.fbx2#Rig|run\""), "another model with a longer name stays: {out}");
+        // It still parses, and the nested tree's leaf moved.
+        let c = editor_runtime::animator::AnimatorController::from_ron(&out).unwrap();
+        assert_eq!(c.all_clips()[2], "animals/wolf.fbx#Rig|run");
+        assert_eq!(c.layers[0].states[0].clip, "animals/wolf.fbx#Rig|howl");
+        // Nothing to do: None.
+        assert_eq!(rewrite_refs(CONTROLLER, "models/fox.glb", "x/fox.glb", false), None);
+        // A moved mask: the layer follows.
+        let out = rewrite_refs(CONTROLLER, "masks/head.mask.ron", "masks/upper.mask.ron", false).unwrap();
+        assert!(out.contains("mask: \"masks/upper.mask.ron\""), "{out}");
+        // A moved folder takes everything in it, clips and masks.
+        let out = rewrite_refs(CONTROLLER, "models", "art/models", true).unwrap();
+        assert_eq!(out.matches("\"art/models/").count(), 5, "{out}");
+        assert!(out.contains("\"masks/head.mask.ron\""));
+    }
+
+    #[test]
+    fn scene_components_and_escaped_values_follow() {
+        // A scene: a ModelAnimation's clip, an Animator's controller, a model,
+        // and a prefab override whose value is RON inside a string.
+        let scene = r#"(
+    "gameplay::animation::ModelAnimation": (clip: "models/wolf.fbx#Rig|run", speed: 1.0),
+    "gameplay::animator::Animator": (controller: "animators/wolf.animator.ron"),
+    "editor_runtime::GltfModel": (path: "models/wolf.fbx"),
+    entries: [(object: "Wolf", component: "ModelAnimation", value: "(clip: \"models/wolf.fbx#Rig|idle\")"), (value: "(path: \"models/wolf.fbx\")")],
+)"#;
+        let out = rewrite_refs(scene, "models/wolf.fbx", "models/Wolf/wolf.fbx", false).unwrap();
+        assert!(out.contains("(clip: \"models/Wolf/wolf.fbx#Rig|run\""), "{out}");
+        assert!(out.contains("(path: \"models/Wolf/wolf.fbx\")"), "{out}");
+        assert!(out.contains("\\\"models/Wolf/wolf.fbx#Rig|idle\\\""), "escaped clip: {out}");
+        assert!(out.contains("(path: \\\"models/Wolf/wolf.fbx\\\")"), "escaped path: {out}");
+        let out = rewrite_refs(scene, "animators/wolf.animator.ron", "animators/Wolf.animator.ron", false).unwrap();
+        assert!(out.contains("(controller: \"animators/Wolf.animator.ron\")"));
+        // Field values in the open scene.
+        assert_eq!(renamed_value("models/wolf.fbx#Rig|run", "models/wolf.fbx", "w.fbx", false).as_deref(), Some("w.fbx#Rig|run"));
+        assert_eq!(renamed_value("models/wolf.fbx", "models/wolf.fbx", "w.fbx", false).as_deref(), Some("w.fbx"));
+        assert_eq!(renamed_value("models/wolf.fbx2#run", "models/wolf.fbx", "w.fbx", false), None);
+        assert_eq!(renamed_value("models/a/b.glb#Walk", "models", "art", true).as_deref(), Some("art/a/b.glb#Walk"));
+        assert_eq!(renamed_value("modelsx/b.glb", "models", "art", true), None);
+        // Every file kind that stores paths is searched.
+        for name in ["a.scn.ron", "m.material.ron", "c.animator.ron", "h.mask.ron", "wolf.fbx.materials.ron", "wolf.fbx.rig.ron", "w.asset.ron"] {
+            assert!(is_data_file(name), "{name}");
+        }
+        assert!(!is_data_file("a.rhai") && !is_data_file("project.ron"));
+    }
+
+    /// Moving a folder on disk: every data file under assets/ naming a file
+    /// in it is rewritten (the same loop `move_asset` runs, without a world).
+    #[test]
+    fn a_folder_move_rewrites_the_files_that_name_it() {
+        let root = std::env::temp_dir().join(format!("asset_ops_move_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(root.join("models"));
+        let _ = std::fs::create_dir_all(root.join("animators"));
+        std::fs::write(root.join("models/wolf.glb"), b"glTF").unwrap();
+        std::fs::write(root.join("animators/wolf.animator.ron"), CONTROLLER.replace("wolf.fbx", "wolf.glb")).unwrap();
+        std::fs::write(root.join("animators/notes.rhai"), "// models/wolf.glb").unwrap();
+        std::fs::rename(root.join("models"), root.join("art")).unwrap();
+        let mut rewritten = Vec::new();
+        for (path, rel) in walk(&root) {
+            if !is_data_file(&rel) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Some(new) = rewrite_refs(&text, "models", "art", true) {
+                std::fs::write(&path, new).unwrap();
+                rewritten.push(rel);
+            }
+        }
+        assert_eq!(rewritten, vec!["animators/wolf.animator.ron".to_string()]);
+        let c = editor_runtime::animator::AnimatorController::from_ron(&std::fs::read_to_string(root.join("animators/wolf.animator.ron")).unwrap()).unwrap();
+        assert!(c.all_clips().iter().all(|clip| clip.starts_with("art/")), "{:?}", c.all_clips());
+        assert_eq!(std::fs::read_to_string(root.join("animators/notes.rhai")).unwrap(), "// models/wolf.glb", "code is not rewritten");
+        let _ = std::fs::remove_file(root.join("art/wolf.glb"));
+        let _ = std::fs::remove_file(root.join("animators/wolf.animator.ron"));
+        let _ = std::fs::remove_file(root.join("animators/notes.rhai"));
+        let _ = std::fs::remove_dir(root.join("art"));
+        let _ = std::fs::remove_dir(root.join("animators"));
+        let _ = std::fs::remove_dir(&root);
     }
 }

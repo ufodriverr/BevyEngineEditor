@@ -70,17 +70,28 @@ raw values (a table would read better). Bevel caps at a vertex with five
 or more edges: tested (session 8: a cone's tip, an icosahedron), they hold.
 
 **Session 8: engine parity while the owner's round-3 test is pending**
-(owner, 2026-11-09: "jsut do ur thing"; five parallel agents):
-1. ☐ Shader Graph (`.shadergraph.ron` → WGSL for ShaderMaterial, ~40 nodes,
+(owner, 2026-11-09: "jsut do ur thing"; five parallel agents; merged,
+gated, checked live with synthetic input):
+1. ☑ Shader Graph (`.shadergraph.ron` → WGSL for ShaderMaterial, ~49 nodes,
    Blackboard, Main Preview, `editor.shadergraph_*`).
-2. ☐ Particle System part 2 (Shuriken modules, MinMaxCurve / Gradient
+2. ☑ Particle System part 2 (Shuriken modules, MinMaxCurve / Gradient
    widgets, Scene-view preview of the selected system, presets).
-3. ☐ Physics, the rest (sphere / capsule / box casts, rotated overlap_box,
+3. ☑ Physics, the rest (sphere / capsule / box casts, rotated overlap_box,
    Physics Debugger queries, Rigidbody Info and forces while playing).
-4. ☐ Animation: "model#clip" refs follow moved models, root motion, Compute
-   Thresholds, Unity-like additive layers, `anim_play` on any layer, Ragdoll
-   card names, AnimatorLive table.
-5. ☐ Prefab Mode (isolation, breadcrumbs, Auto Save) and Prefab Variants.
+4. ☑ Animation: references follow moved models / masks / controllers, root
+   motion, Compute Thresholds, Unity-like additive layers, `anim_play` on
+   any layer, Ragdoll card names, AnimatorLive tables.
+5. ☑ Prefab Mode (isolation, breadcrumbs, Auto Save) and Prefab Variants.
+Known follow-ups: Shader Graph has no per-node previews or copy / paste
+between graphs, one texture, 2 colours and 8 numbers per graph, alpha clip
+not in shadows; particles have no Trails / Lights / External Forces /
+Inherit Velocity modules, mesh particles or shape gizmos, and a Birth
+sub-emitter fires once; explosion force pushes at the centre of mass;
+Apply's Force / Acceleration act for one step; a moved asset's reference
+rewrite is not an undo step; additive layers measure turns in the parent's
+space (exact only near the reference pose); Prefab Mode has no In Context
+view, variants can't add objects, overrides revert / apply per component;
+the Fox's clips walk in place, so no sample shows root motion moving it.
 
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:

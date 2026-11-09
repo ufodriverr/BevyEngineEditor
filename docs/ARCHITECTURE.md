@@ -215,8 +215,69 @@ are picked in `AnimatorController::pick_transition`, triggers used up in
   Transition) and writes every edit through `animator_ops::edit_as`; a selected
   state or transition shows in the Inspector through `animator_view`'s
   `state_page` / `arrow_page`. Live view: `AnimatorLive` (with `transition`, the
-  index being crossfaded, from `AnimatorPhase::Crossfading`); parameter edits
-  while running go out as `AnimatorRequest`s like a script's.
+  index being crossfaded, from `AnimatorPhase::Crossfading`; per layer the
+  state faded from, the crossfade's progress and the current state's clip
+  weights; root motion), drawn as tables by `ui/inspector/animator_live.rs`;
+  parameter edits while running go out as `AnimatorRequest`s like a script's.
+* **Clip copies** (`gameplay::animator::ClipVariant`, made once per clip and
+  kept in the `AnimatorRuntime` while the model is): an Additive layer plays
+  each clip as its differences from its first frame
+  (`runtime::animator::additive`), and with root motion on the Base Layer
+  plays each clip with the root bone's motion taken out
+  (`root_motion::in_place_clip`, per state's Bake Into Pose). The graph's
+  clip nodes play the copies; lengths and root motion are read from the
+  originals.
+* **Root motion** (`runtime::animator::root_motion`: plain math, tested):
+  `run_animators` notes how far each Base Layer clip played this frame
+  (`MotionPiece`, explicit data handed to the next system), and
+  `move_by_root_motion` (chained right after) samples the root bone at both
+  times (`RootBone::pose_at`, the bone's parent at rest), splits loop wraps
+  (`loop_pieces`), weights the clips (`blend_deltas`) and sends one
+  `AnimatorMove` per Animator. Who takes it is decided there once
+  (`RootMotionReceiver`): the Animator's mode Handled by Script → the
+  scripting crate calls `on_animator_move` (`scripting::animator::collect_moves`);
+  the nearest object (itself or above) with `RootMotionBody` → the physics
+  crate (`physics/src/root_motion.rs`; `CharacterController3d` and
+  `RigidBody3d` require `RootMotionBody`) sets the controller's
+  `CharacterState::motion` / the body's velocity; else gameplay moves the
+  Animator's Transform. Only while playing.
+* `editor::animator_ops::root_motion`: each clip's root motion for the model
+  Inspector and `editor.root_motion` (`retarget::model_clips`, cached per
+  model until files change), Compute Thresholds / Positions,
+  `editor.animator_live`, `editor.anim_play`.
+* **Moves keep references**: `asset_ops::move_asset` rewrites every data
+  file that stores the moved path through one function, `rewrite_refs` (a
+  quoted path, also escaped inside a RON string, and a clip reference
+  `"model#clip"`; a folder by its quoted prefix): scenes, prefabs, materials,
+  controllers (states, blend trees, layers' clips and masks), masks, material
+  remaps, rig settings, data assets. What the editor holds follows in memory:
+  `animator_ops::paths_moved` (drafts' text and keys, the Animator window's
+  controller and views) and `file_rewritten` (the loaded controller / mask
+  takes the new text at once and is recorded with `written_files::record`,
+  so a reload that read the old file can't undo it).
+
+### Shader Graph
+
+`shaders::graph` is the graph without UI: the file (`ShaderGraph`, serde
+RON, `*.shadergraph.ron`), the node library as one table (`nodes::NODES`:
+ports, defaults, a WGSL template per output), the generator (`codegen`:
+types resolved through the wires, properties given ShaderMaterial slots,
+one `let` per node output in a self-contained `graph_surface` /
+`graph_vertex`, entry points through the prelude; `validate` checks the
+graph part with naga) and the edits (`ops::apply`). `ShaderGraphLoader`
+loads the file as a Bevy `Shader`, so ShaderMaterial needs nothing new; the
+generated header's `// shader_graph:` line is read by `docs.rs` and the
+materials follow the graph's surface settings.
+
+In the editor, `shadergraph_ops` keeps one `GraphDoc` per open file (the
+graph as edited and as saved, its own undo, the generated WGSL). Every edit,
+from `ui/shader_graph_window/` or `editor.shadergraph_edit`, goes through
+`shadergraph_ops::edit`, which regenerates once and, when no mouse button is
+held, puts the WGSL into the loaded `Shader` asset (objects and the preview
+follow). An `AssetEvent<Shader>` for an open graph puts its unsaved WGSL
+back after a reload of the file, or reads a file changed outside the
+window. Save writes the file and moves the per-object property values of
+objects using it to the new slots (one scene undo step).
 
 ### Rigs and retargeting
 
@@ -451,9 +512,11 @@ image take its meta file along (`asset_ops`). API: `editor.texture_settings`
 
 A prefab is any scene file, by convention under `assets/prefabs/`. Hierarchy ▸
 right-click ▸ *Save as Prefab* writes the subtree (root at identity transform)
-and replaces it with an instance; dropping a `.scn.ron` from the Assets panel
-into the Scene view instances it. Editing the prefab file (open it like any
-scene) updates every instance through Bevy's asset hot reload. *Unpack* turns an
+and replaces it with an instance; so does dragging an object onto the Assets
+panel's empty space (an instance asks "Original Prefab or Prefab Variant?");
+dropping a `.scn.ron` from the Assets panel into the Scene view instances it.
+Editing the prefab file (in Prefab Mode, below) updates every instance through
+Bevy's asset hot reload. *Unpack* turns an
 instance's children into ordinary scene objects. A prefab that contains itself
 is detected and not spawned. Bevy's scene spawner writes `ChildOf` without
 relationship hooks, so `runtime::sync::repair_child_links` re-links newly
@@ -552,6 +615,111 @@ shorter in the snapshot. `replace_shrunk_components` (scene.rs) re-inserts the
 components that still differ after the write, so undo is exact for `Vec`
 fields too (one comparison per written component; Stop / undo on 2000 objects
 stay around 50 ms).
+
+**Prefab Mode** (`editor/src/prefab_mode.rs`, UI in `ui/prefab_stage.rs`;
+Unity's prefab editing in isolation). Where edits go is one enum,
+`EditContext`: `Scene`, or `Prefab { stack }` (a nested prefab opened from
+inside Prefab Mode pushes a level; the Hierarchy's breadcrumb, Scene › Lamp ›
+Bulb, shows the stack and goes back to any level). Entering and leaving are
+requests (`prefab_mode::open` / `close`: the Assets double-click on a file in
+a `prefabs` folder or a variant, Open on the Inspector's instance header,
+Open Prefab in the Hierarchy menu, `editor.prefab_open` / `prefab_close`),
+never inferred from what is loaded.
+
+*Entering* commits a pending edit, then puts what is open away
+(`put_away`): the undo snapshot's text (unsaved edits included) is kept, the
+objects' generated contents (prefab and model children, helper children) are
+despawned and every object becomes an empty `EditorOnly` entity that keeps
+its id (`PutAwayForPrefabMode`); the History resource (undo stack and its
+snapshot cache), the selection, the editor camera, the scene path, the 2D
+flag and `SceneWatch` are moved into the stack level. The prefab file is then
+loaded with the scene loader (`runtime::scene::load_scene_file`), the scene
+path becomes the prefab's, and a fresh History starts. So everything that
+works on "the scene" works on the prefab: the Hierarchy, the Inspector, undo,
+every `editor.*` object method, Ctrl+S / `save_scene` (they write the prefab
+file), the file watcher (the prefab changed on disk reloads). An
+`EditorOnly` directional light lights the prefab (the scene's lights are put
+away). A spawn still on its way into a put-away object (a model loading) is
+despawned when it lands (`drop_spawns_into_put_away`, on Bevy's
+`WorldInstanceReady`). What a ported game's code built (`GameSpawned`) is left
+as it is.
+
+*Leaving* (`close(Save | Discard)`) clears the prefab's objects and writes the
+kept text back onto the same entities (`bring_back`: `write_to_world_with`
+with an identity entity map, then `rebuild_children` and the root order), and
+puts the History, selection, camera, scene path and watch back. Entity ids,
+unsaved changes and the undo history are therefore exactly as before; every
+prefab instance and model spawns again from its (saved) file, the normal
+load path, so it shows the prefab's new contents with its own overrides.
+
+*Auto Save* (`PrefabStage::auto_save`, on by default as in Unity):
+`history::commit`, undo and redo call `prefab_mode::after_commit`, which
+writes the prefab while Prefab Mode is on. With it off, the Scene view bar's
+Save writes it, and leaving with unsaved changes asks Save / Don't Save /
+Cancel (`ui::prefab_stage::request_leave`, one dialog per dirty level);
+`editor.prefab_close` then needs `save: true|false`. *Play* leaves Prefab Mode
+first (`playmode::play` → `prefab_mode::leave_before`): with Auto Save it
+saves and goes back to the scene, with unsaved changes and Auto Save off Play
+is refused with a message (Unity 2018's behaviour, the simple one). Opening
+or making a scene and exiting go through the same exit (the UI asks; the API
+refuses with unsaved changes). The session stores the scene, not the prefab.
+In Context mode (the scene greyed behind the prefab) is not implemented.
+
+**Prefab Variants** (`editor/src/prefab_variants.rs`). A variant file is a
+prefab file whose only root object is an instance of its base, carrying the
+variant's overrides in the instance format above:
+
+```ron
+4294967296: (components: {
+  "bevy_ecs::name::Name": "Lamp Variant",
+  "editor_runtime::components::Prefab": (path: "prefabs/Lamp.scn.ron"),
+  "editor_runtime::prefab_overrides::PrefabOverrides": (entries: [
+    (object: "Lamp/Bulb", component: "editor_runtime::components::MaterialSpec", value: "(...)"),
+  ], removed: []),
+  ...
+}),
+```
+
+Nothing new loads it: an instance of the variant spawns the variant file,
+whose root spawns the base and applies the variant's overrides; then the
+instance's own overrides are applied. The instance sees the variant's root as
+one of its objects whose `PrefabOverrides` is a component, so an instance's
+own edits inside it would replace the variant's whole list; instead such an
+override is stored as a delta against the file's value
+(`prefab_overrides::overrides_delta` / `overrides_merge`: changed or new
+entries, `#inherit` for a file entry dropped here, `!path` for a deleted
+object brought back), so a later change of the variant's overrides still
+reaches instances that changed something else, and a variant of a variant
+chains the same way. Changes to the base respawn every variant built on it
+(its overridden values stay: they are overrides). The Inspector and the
+Hierarchy mark only an instance's own overrides (`inherited_overrides` is
+what the file gave, read from the outer instance's baseline), and Revert on
+a part of a variant instance goes back to the variant's value, not the
+base's. The Hierarchy and Inspector already merge chains of single roots
+(`merged_root` recursion), so a variant instance shows as one object.
+
+Creating: `create_variant` (Assets ▸ Create ▸ Prefab Variant on the selected
+prefab, the asset Inspector's Create Variant, `editor.prefab_create_variant`)
+writes the one-root file next to the base ("Lamp Variant.scn.ron"); dropping
+an instance on the Assets panel and choosing Prefab Variant
+(`variant_from_instance`) takes the instance's overrides into the variant and
+switches the instance to it (an instance with added objects keeps them and
+stays on its prefab; only the file is made). Cycles: `base_chain` follows the
+bases and returns the files that lead back; `create_variant` refuses them,
+`editor.prefab_variant_info` and the asset Inspector report them, and the
+spawn itself never loops (`sync_prefabs` skips a prefab inside itself).
+Opened in Prefab Mode, a variant's root is the base's instance, so the
+Inspector's override bars, Revert and Revert all work unchanged; **Apply to
+base** (`apply_override_to_base`, `editor.prefab_apply_override`) writes one
+component into the file the part comes from (`set_in_file` loads it into a
+scratch world under a holder, finds the object by its override path, writes
+the component and serializes it back), records the file edit as an undo step
+and drops the override (`rebase_component`). The Assets list shows prefab
+files with 🔷 and variants with "(variant of …)" (read once per file change,
+`VariantBadges`); the asset Inspector shows "Prefab Variant of <base>" (a
+link), the chain, a cycle warning and the overrides. Not supported yet:
+objects *added* in a variant (new children under the base's objects; add
+them to the base instead), per-field (rather than per-component) overrides.
 
 ## Undo, Play mode
 

@@ -54,12 +54,44 @@ impl QueryLayers {
 /// Whether a query sees triggers (Unity's `QueryTriggerInteraction`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QueryTriggers {
-    /// Triggers are hit like any collider (Unity's default:
-    /// `Physics.queriesHitTriggers` is on).
+    /// The project's setting decides (Project Settings > Physics > Queries
+    /// Hit Triggers, Unity's `Physics.queriesHitTriggers`; on by default).
     #[default]
-    Hit,
+    UseGlobal,
     /// Triggers are passed through.
     Ignore,
+    /// Triggers are hit like any collider.
+    Collide,
+}
+
+impl QueryTriggers {
+    /// Whether triggers are hit, given the project's Queries Hit Triggers.
+    pub fn hits(self, queries_hit_triggers: bool) -> bool {
+        match self {
+            Self::UseGlobal => queries_hit_triggers,
+            Self::Ignore => false,
+            Self::Collide => true,
+        }
+    }
+
+    /// From its name: `use_global`, `ignore` or `collide` (any case; Unity's
+    /// `UseGlobal`, `Ignore`, `Collide` too).
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_ascii_lowercase().replace(['_', ' '], "").as_str() {
+            "useglobal" | "global" => Ok(Self::UseGlobal),
+            "ignore" => Ok(Self::Ignore),
+            "collide" | "hit" => Ok(Self::Collide),
+            _ => Err(format!("unknown trigger rule '{name}' (use_global, ignore or collide)")),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::UseGlobal => "use_global",
+            Self::Ignore => "ignore",
+            Self::Collide => "collide",
+        }
+    }
 }
 
 /// What a query sees: its layers, whether triggers count, and objects it
@@ -74,8 +106,8 @@ pub struct QueryFilter {
 }
 
 impl QueryFilter {
-    /// Every layer but Ignore Raycast, triggers included, nothing excluded
-    /// (Unity's defaults).
+    /// Every layer but Ignore Raycast, triggers as the project says (hit by
+    /// default), nothing excluded (Unity's defaults).
     pub fn new() -> Self {
         Self::default()
     }
@@ -91,6 +123,17 @@ impl QueryFilter {
         self
     }
 
+    /// Hit triggers whatever the project says (`QueryTriggerInteraction.Collide`).
+    pub fn hit_triggers(mut self) -> Self {
+        self.triggers = QueryTriggers::Collide;
+        self
+    }
+
+    pub fn with_triggers(mut self, triggers: QueryTriggers) -> Self {
+        self.triggers = triggers;
+        self
+    }
+
     /// Pass through these entities' colliders (and their bodies' colliders).
     pub fn excluding(mut self, entities: impl IntoIterator<Item = Entity>) -> Self {
         self.exclude.extend(entities);
@@ -98,17 +141,42 @@ impl QueryFilter {
     }
 
     /// Everything but the layer test: is a collider on `entity` (of `body`,
-    /// a trigger or not) seen?
-    pub fn passes(&self, entity: Entity, body: Option<Entity>, sensor: bool) -> bool {
-        if sensor && self.triggers == QueryTriggers::Ignore {
+    /// a trigger or not) seen? `queries_hit_triggers` is the project's
+    /// setting ([`PhysicsSettings::queries_hit_triggers`]).
+    pub fn passes(&self, entity: Entity, body: Option<Entity>, sensor: bool, queries_hit_triggers: bool) -> bool {
+        if sensor && !self.triggers.hits(queries_hit_triggers) {
             return false;
         }
         !self.exclude.contains(&entity) && body.is_none_or(|b| !self.exclude.contains(&b))
     }
 
     /// The full test for a collider whose layer bits are `layer_bits`.
-    pub fn accepts(&self, entity: Entity, body: Option<Entity>, sensor: bool, layer_bits: u32, default_mask: u32) -> bool {
-        layer_bits & self.layers.bits(default_mask) != 0 && self.passes(entity, body, sensor)
+    pub fn accepts(&self, entity: Entity, body: Option<Entity>, sensor: bool, layer_bits: u32, project: &QueryProject) -> bool {
+        layer_bits & self.layers.bits(project.default_mask) != 0 && self.passes(entity, body, sensor, project.queries_hit_triggers)
+    }
+}
+
+/// What a project's settings mean for queries: the layers
+/// [`QueryLayers::Default`] stands for, and whether [`QueryTriggers::UseGlobal`]
+/// hits triggers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryProject {
+    /// [`PhysicsSettings::raycast_mask`]: every layer but Ignore Raycast.
+    pub default_mask: u32,
+    /// [`PhysicsSettings::queries_hit_triggers`].
+    pub queries_hit_triggers: bool,
+}
+
+impl QueryProject {
+    pub fn of(settings: &PhysicsSettings) -> Self {
+        Self { default_mask: settings.raycast_mask(), queries_hit_triggers: settings.queries_hit_triggers }
+    }
+}
+
+impl Default for QueryProject {
+    /// A project with the default settings.
+    fn default() -> Self {
+        Self::of(&PhysicsSettings::default())
     }
 }
 
@@ -178,8 +246,12 @@ pub struct QueryHit {
 pub struct PhysicsQueryFns {
     /// The nearest collider along a ray (`dir` need not be unit length).
     pub raycast: fn(&mut World, origin: Vec3, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Option<QueryHit>,
+    /// Every collider along a ray, nearest first (one hit per collider).
+    pub raycast_all: fn(&mut World, origin: Vec3, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit>,
     /// The nearest collider a shape meets moving along `dir`.
     pub shape_cast: fn(&mut World, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Option<QueryHit>,
+    /// Every collider a shape meets moving along `dir`, nearest first.
+    pub shape_cast_all: fn(&mut World, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit>,
     /// The colliders a shape overlaps (their entities).
     pub overlap: fn(&mut World, shape: &QueryShape, filter: &QueryFilter) -> Vec<Entity>,
     /// The world box (min, max) of the colliders on these entities, and how many there are.
@@ -222,14 +294,35 @@ mod tests {
         let my_part = Entity::from_raw_u32(2).unwrap();
         let wall = Entity::from_raw_u32(3).unwrap();
         let f = QueryFilter::new().excluding([me]);
-        assert!(!f.passes(me, None, false));
-        assert!(!f.passes(my_part, Some(me), false), "a child collider of an excluded body");
-        assert!(f.passes(wall, None, true), "triggers are hit by default");
-        assert!(!f.clone().ignore_triggers().passes(wall, None, true));
-        let default = settings().raycast_mask();
-        assert!(f.accepts(wall, None, false, 1, default));
-        assert!(!f.accepts(wall, None, false, 1 << 1, default), "a collider on Ignore Raycast");
-        assert!(f.clone().with_layers(QueryLayers::All).accepts(wall, None, false, 1 << 1, default));
+        assert!(!f.passes(me, None, false, true));
+        assert!(!f.passes(my_part, Some(me), false, true), "a child collider of an excluded body");
+        assert!(f.passes(wall, None, true, true), "triggers are hit by default");
+        assert!(!f.clone().ignore_triggers().passes(wall, None, true, true));
+        let project = QueryProject::of(&settings());
+        assert!(f.accepts(wall, None, false, 1, &project));
+        assert!(!f.accepts(wall, None, false, 1 << 1, &project), "a collider on Ignore Raycast");
+        assert!(f.clone().with_layers(QueryLayers::All).accepts(wall, None, false, 1 << 1, &project));
+    }
+
+    #[test]
+    fn trigger_rules_follow_unitys_query_trigger_interaction() {
+        let trigger = Entity::from_raw_u32(9).unwrap();
+        let f = QueryFilter::new();
+        // UseGlobal: the project's Queries Hit Triggers decides.
+        assert!(f.passes(trigger, None, true, true));
+        assert!(!f.passes(trigger, None, true, false));
+        // Collide and Ignore override it.
+        assert!(f.clone().hit_triggers().passes(trigger, None, true, false));
+        assert!(!f.clone().ignore_triggers().passes(trigger, None, true, true));
+        // A plain collider is seen whatever the rule.
+        assert!(f.clone().ignore_triggers().passes(trigger, None, false, false));
+        assert_eq!(QueryTriggers::parse("UseGlobal").unwrap(), QueryTriggers::UseGlobal);
+        assert_eq!(QueryTriggers::parse("collide").unwrap(), QueryTriggers::Collide);
+        assert!(QueryTriggers::parse("maybe").is_err());
+        let mut s = settings();
+        assert!(QueryProject::of(&s).queries_hit_triggers, "on by default, as in Unity");
+        s.queries_hit_triggers = false;
+        assert!(!QueryProject::of(&s).queries_hit_triggers);
     }
 
     #[test]

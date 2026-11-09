@@ -144,6 +144,17 @@ a `Collider3d`. The character's own colliders (the model, the objects above
 it such as a character controller, the objects below it) are never ground.
 Put the `FootPlacement` on the model whose origin is at its feet.
 
+## With root motion and layers
+
+IK works the same on an Animator with **Apply Root Motion** (docs:
+[COMPONENTS.md, Root motion](COMPONENTS.md#root-motion)): the root bone's
+motion moves the object before propagation, so targets, foot rays and the
+pelvis are measured from where the object is now; a Foot Placement on a
+model whose walk is in place keeps planting its feet as the object moves.
+Additive layers add their clips' change from the first frame (not raw
+values), so an aim or lean layer under a Look At keeps the base pose's
+bones where the IK expects them.
+
 ## When it runs
 
 `PostUpdate`, in `editor_runtime::ik::IkSystems` (Resolve, Prepare, Probe,

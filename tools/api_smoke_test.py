@@ -656,6 +656,116 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 os.remove(file)
     step("prefab_overrides", prefab_overrides)
 
+    def prefab_mode_and_variants():
+        # A throwaway prefab and variant (files removed below): the base is a
+        # cube; the variant makes it red; then the base is opened in Prefab
+        # Mode, scaled and turned blue: the plain instance gets both, the
+        # variant instance the scale but keeps its red.
+        cube = call("spawn", {"kind": "cube", "name": "SmokePrefabCube", "position": [0, 0.5, -6]})["id"]
+        call("set_material", {"entity": cube, "color": "#808080"})
+        r = call("create_prefab", {"entity": cube, "path": "prefabs/SmokeModeBase"})
+        base, inst = r["path"], r["instance"]["id"]
+        vpath = "prefabs/SmokeModeBase Variant.scn.ron"
+        v2path = "prefabs/SmokeModeBase Variant 2.scn.ron"
+        files = [os.path.join(assets_dir, *p.split("/")) for p in (base, vpath, v2path)]
+
+        def color(e):
+            return comp(entity(e), "MaterialSpec")["value"]["base_color"]["Srgba"]
+
+        def is_red(e):
+            c = color(e)
+            return c["red"] > 0.9 and c["blue"] < 0.1
+
+        def is_blue(e):
+            c = color(e)
+            return c["blue"] > 0.9 and c["red"] < 0.1
+
+        def scale(e):
+            return comp(entity(e), "Transform")["value"]["scale"]
+
+        def leaf(ref, depth):
+            # The object `depth` levels under ref through first children (None while it respawns).
+            try:
+                e = ref
+                for _ in range(depth):
+                    kids = entity(e)["children"]
+                    if not kids:
+                        return None
+                    e = kids[0]["id"]
+                return e
+            except RpcError:
+                return None
+
+        try:
+            ok("prefab_stage", call("prefab_stage")["context"] == "scene", "starts in the scene")
+            ok("prefab_close", "no prefab is open" in call_err("prefab_close", {}), "close without a prefab")
+            ok("prefab_open", "does not exist" in call_err("prefab_open", {"path": "prefabs/NoSuchPrefab"}), "missing file error")
+
+            # A variant of the base.
+            r = call("prefab_create_variant", {"base": base})
+            ok("prefab_create_variant", r["path"] == vpath and r["is_variant"] and r["base"] == base, f"variant {r}")
+            ok("prefab_create_variant", "already exists" in call_err("prefab_create_variant", {"base": base, "path": vpath}), "taken path error")
+            ok("prefab_variant_info", call("prefab_variant_info", {"path": base})["is_variant"] is False, "the base is no variant")
+
+            # Make the variant red in Prefab Mode (Auto Save writes the file).
+            steps_before = call("info")["undo_steps"]
+            r = call("prefab_open", {"path": vpath})
+            ok("prefab_open", r["context"] == "prefab" and r["prefab"] == vpath and r["breadcrumb"][-1] == "SmokeModeBase Variant", f"open {r}")
+            ok("prefab_open", wait_for(lambda: find_one("SmokePrefabCube") is not None, 10), "the base spawns inside the variant")
+            ok("prefab_open", find_one("SmokeCube") is None, "the scene's objects are put away")
+            call("set_material", {"entity": "SmokePrefabCube", "color": "#ff0000"})
+            info = call("prefab_variant_info", {"path": vpath})
+            ok("prefab_variant_info", any(o["component"] == "MaterialSpec" for o in info["overrides"]), f"the variant's override saved {info}")
+            r = call("prefab_close", {})
+            ok("prefab_close", r["context"] == "scene", f"back in the scene {r}")
+            ok("prefab_close", find_one("SmokeCube") is not None and call("info")["undo_steps"] == steps_before, "the scene and its undo history are back")
+
+            # A variant instance next to the plain one (an unsaved scene change).
+            vinst = call("spawn", {"kind": "prefab", "path": vpath, "name": "SmokeVariantInst", "position": [2, 0.5, -6]})["id"]
+            ok("prefab_create_variant", wait_for(lambda: leaf(vinst, 2) is not None and is_red(leaf(vinst, 2)), 10), "a variant instance is the base plus the variant's override")
+
+            # Edit the base in Prefab Mode with Auto Save off: change, Save, close.
+            ok("prefab_stage", call("prefab_stage", {"auto_save": False})["auto_save"] is False, "auto save off")
+            call("prefab_open", {"path": base})
+            ok("prefab_open", wait_for(lambda: find_one("SmokePrefabCube") is not None, 5) and find_one("SmokeVariantInst") is None, "only the base shows")
+            call("set_transform", {"entity": "SmokePrefabCube", "scale": [1, 2, 1]})
+            call("set_material", {"entity": "SmokePrefabCube", "color": "#0000ff"})
+            ok("prefab_stage", call("prefab_stage")["dirty"] is True, "unsaved changes")
+            ok("prefab_close", "unsaved" in call_err("prefab_close", {}), "asks save=true|false")
+            r = call("prefab_save")
+            ok("prefab_save", r["saved"] == base and r["dirty"] is False, f"saved {r}")
+            call("prefab_close", {})
+            call("prefab_stage", {"auto_save": True})
+            ok("prefab_close", call("info")["unsaved_changes"] is True and entity(vinst)["name"] == "SmokeVariantInst", "the scene's unsaved changes and ids are kept")
+            ok("prefab_close", wait_for(lambda: leaf(inst, 1) is not None and close(scale(leaf(inst, 1)), [1, 2, 1]) and is_blue(leaf(inst, 1)), 10),
+               "the plain instance has the base's new scale and color")
+            ok("prefab_close", wait_for(lambda: leaf(vinst, 2) is not None and close(scale(leaf(vinst, 2)), [1, 2, 1]) and is_red(leaf(vinst, 2)), 10),
+               "the variant instance has the new scale and keeps its red")
+
+            # A chain: a variant of the variant.
+            r = call("prefab_create_variant", {"base": vpath, "path": v2path})
+            ok("prefab_variant_info", call("prefab_variant_info", {"path": v2path})["chain"] == [vpath, base], f"chain of two {r}")
+
+            # Apply to base: in Prefab Mode of the variant, its red goes into the base.
+            call("prefab_open", {"path": vpath})
+            ok("prefab_apply_override", wait_for(lambda: find_one("SmokePrefabCube") is not None, 10), "variant open")
+            r = call("prefab_apply_override", {"entity": "SmokePrefabCube", "component": "MaterialSpec"})
+            ok("prefab_apply_override", r["applied_to"] == base, f"applied {r}")
+            ok("prefab_apply_override", not any(o["component"] == "MaterialSpec" for o in call("prefab_variant_info", {"path": vpath})["overrides"]),
+               "the variant's override went into the base")
+            with open(files[0], encoding="utf-8") as f:
+                ok("prefab_apply_override", "red: 1.0" in f.read(), "the base file has the red")
+            call("prefab_close", {"all": True})
+            ok("prefab_stage", call("prefab_stage")["context"] == "scene", "back in the scene")
+            call("delete", {"entities": [inst, vinst]})
+        finally:
+            if call("prefab_stage")["context"] != "scene":
+                call("prefab_close", {"all": True, "save": False})
+            for f in files:
+                if os.path.basename(f).startswith("SmokeModeBase") and os.path.isfile(f):
+                    os.remove(f)
+    step("prefab_open", prefab_mode_and_variants)
+
     def reparent():
         # Reorder a root among the roots (like dragging it in the Hierarchy), then put it back.
         roots = [n["name"] for n in call("scene_tree", {})["entities"]]
@@ -1016,6 +1126,101 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
             os.remove(path)
     step("physics_replay", physics_replay)
+
+    # Shape casts (Unity's SphereCast / BoxCast and *All), the Physics Debugger's
+    # Queries (its own cast, the Scene view tool, script queries) and, while
+    # playing, Rigidbody Info and forces with a ForceMode.
+    def physics_queries():
+        rel = "scripts/_smoke_query.rhai"
+        path = os.path.join(assets_dir, "scripts", "_smoke_query.rhai")
+        with open(path, "w", newline="\n") as f:
+            f.write("fn update(dt) {\n    raycast(this.position, vec3(0, -1, 0), 20.0);\n}\n")
+        floor = call("spawn", {"kind": "cube", "name": "SmokeQFloor", "position": [60, -0.5, 0], "scale": [10, 1, 10]})["id"]
+        trigger = call("spawn", {"kind": "sphere", "name": "SmokeQTrigger", "position": [60, 2, 0]})["id"]
+        ball = call("spawn", {"kind": "sphere", "name": "SmokeQBall", "position": [63, 0.5, 3]})["id"]
+        try:
+            call("add_component", {"entity": floor, "component": "Collider3d"})
+            call("add_component", {"entity": trigger, "component": "Collider3d", "value": {"sensor": True}})
+            call("add_component", {"entity": trigger, "component": "Script", "value": {"path": rel}})
+            call("add_component", {"entity": ball, "component": "RigidBody3d", "value": {"mass": 2.0}})
+            call("add_component", {"entity": ball, "component": "Collider3d"})
+            down = {"direction": [0, -1, 0], "max_distance": 50}
+            # A small ball dropped from y = 10: triggers are passed through by default.
+            r = call("shape_cast", {"shape": "sphere", "center": [60, 10, 0], "radius": 0.25, "all": True, **down})
+            first = (r["hits"] or [{}])[0]
+            ok("shape_cast", r["hit"] and first.get("entity", {}).get("name") == "SmokeQFloor" and abs(first["distance"] - 9.75) < 0.01,
+               f"lands on the floor {r}")
+            r = call("shape_cast", {"shape": "sphere", "center": [60, 10, 0], "radius": 0.25, "all": True, "triggers": "collide", **down})
+            names = [h["entity"]["name"] for h in r["hits"]]
+            ok("shape_cast", names[:2] == ["SmokeQTrigger", "SmokeQFloor"] and abs(r["hits"][0]["distance"] - 7.25) < 0.01,
+               f"with triggers: the trigger first, then the floor {names}")
+            # A bar 2 long: lying it falls 4.9, stood up (roll 90) only 4.
+            bar = {"shape": "box", "center": [57, 5, 3], "half_extents": [1, 0.1, 0.1], **down}
+            lying = call("shape_cast", bar)["nearest"] or {}
+            standing = call("shape_cast", {**bar, "rotation": [0, 0, 90]})["nearest"] or {}
+            ok("shape_cast", abs(lying.get("distance", -1) - 4.9) < 0.01 and abs(standing.get("distance", -1) - 4.0) < 0.01,
+               f"a rotated box {lying.get('distance')} / {standing.get('distance')}")
+            ok("shape_cast", "sphere, box or capsule" in call_err("shape_cast", {"center": [0, 0, 0]}), "missing shape error")
+            # The Physics Debugger's own cast (drawn in the Scene view until cleared).
+            r = call("physics_debug_query", {"shape": "ray", "origin": [57, 10, -3], "all": True, **down})
+            res = r["result"] or {}
+            ok("physics_debug_query", r["cast"] and res.get("kind") == "ray" and res.get("hit")
+               and res["hits"][0]["entity"]["name"] == "SmokeQFloor" and abs(res["hits"][0]["distance"] - 10) < 0.01, f"a ray {res}")
+            r = call("physics_debug_query", {"shape": "capsule", "radius": 0.3, "height": 1.0, "origin": [57, 10, -3]})
+            ok("physics_debug_query", r["result"]["kind"] == "capsule_cast" and abs(r["hits"][0]["distance"] - 9.2) < 0.01,
+               f"a capsule (bottom 0.8 below its center) {r['hits'][:1]}")
+            ok("physics_debug_query", call("physics_debug_query", {"clear": True})["result"] is None, "clear")
+            ok("physics_debug_query", "unknown shape" in call_err("physics_debug_query", {"shape": "cone"}), "bad shape error")
+            # The Scene view tool with synthetic input: a click casts from the camera through the cursor.
+            ok("physics_debug_query", call("physics_debug_query", {"tool": True, "shape": "ray"})["tool"], "the Scene view tool is on")
+            ok("physics_debug_query", wait_for(lambda: call("info")["scene_view_rect"] is not None, 5), "the Scene view is drawn")
+            x, y, w, h = call("info")["scene_view_rect"]
+            call("ui_click", {"x": x + w * 0.5, "y": y + h * 0.5})
+            ok("physics_debug_query", ui_idle() and wait_for(lambda: (call("physics_debug_query", {})["result"] or {}).get("source") == "debugger", 5),
+               "a Scene view click cast a ray")
+            ok("physics_debug_query", call("physics_debug_query", {"tool": False, "clear": True})["tool"] is False, "tool off")
+            # Edit mode has no simulated bodies.
+            ok("body_info", "no simulated body" in call_err("body_info", {"entity": ball}), "editing: no body")
+            call("play")
+            ok("physics_queries", wait_for(lambda: call("info")["simulation"] == "Playing"), "playing")
+            def simulated():
+                try:
+                    return call("body_info", {"entity": ball})["kind"] == "Dynamic"
+                except RpcError:
+                    return False
+            ok("body_info", wait_for(simulated, 5), "the ball is simulated")
+            b = call("body_info", {"entity": ball})
+            ok("body_info", b["kind"] == "Dynamic" and abs(b["mass"] - 2.0) < 1e-3 and min(b["inertia_tensor"]) > 0
+               and len(b["world_center_of_mass"]) == 3, f"Info {b}")
+            # VelocityChange ignores mass; an Impulse of 4 on 2 kg adds 2 m/s (both at once).
+            r = call("physics_apply", {"entity": ball, "mode": "velocity_change", "force": [0, 0, 5]})
+            vz = r["body"]["linear_velocity"][2]
+            ok("physics_apply", r["applied"] == 1 and abs(vz - 5.0) < 0.3, f"velocity change {vz}")
+            r = call("physics_apply", {"entity": ball, "mode": "impulse", "force": [0, 0, 4]})
+            ok("physics_apply", abs(r["body"]["linear_velocity"][2] - vz - 2.0) < 0.3, f"impulse on 2 kg {r['body']['linear_velocity']}")
+            r = call("physics_apply", {"entity": ball, "mode": "impulse", "explosion": {"force": 10, "center": [63, -2, 3], "radius": 0}})
+            ok("physics_apply", r["body"]["linear_velocity"][1] > 1.0, f"an explosion below lifts it {r['body']['linear_velocity']}")
+            ok("physics_apply", "Static" in call_err("physics_apply", {"entity": floor, "force": [0, 1, 0]}), "a static body takes no forces")
+            ok("physics_apply", "unknown force mode" in call_err("physics_apply", {"entity": ball, "mode": "shove", "force": [0, 1, 0]}),
+               "bad mode error")
+            # Show script queries: the trigger's script raycasts every frame.
+            call("physics_debug_query", {"record_script_queries": True, "frames": 10})
+            ok("physics_debug_query", wait_for(lambda: any(q["source"] == "script" and q["kind"] == "ray"
+                                                          for q in call("physics_debug_query", {})["recording"]["recent"]), 5),
+               "a script's raycast is recorded")
+            r = call("physics_debug_query", {"record_script_queries": False})
+            ok("physics_debug_query", not r["recording"]["on"] and r["recording"]["shown"] == 0, "recording off forgets")
+        finally:
+            call("stop")
+            wait_for(lambda: call("info")["simulation"] == "Editing")
+            call("physics_debug_query", {"record_script_queries": False, "tool": False, "clear": True})
+            for e in (floor, trigger, ball):
+                try:
+                    call("delete", {"entity": e})
+                except Exception:
+                    pass
+            os.remove(path)
+    step("physics_queries", physics_queries)
 
     # Presets (Unity's): save a component's values as a file, apply them elsewhere.
     def presets():
@@ -2501,6 +2706,121 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
     step("animator_layers", animator_layers_blend)
 
+    # --- Animator follow-ups: moves keep clip references, root motion, layers from scripts --
+    def animator_followups():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_anim8")
+        ctrl = "_smoke_anim8/walker.animator.ron"
+        fox = None
+        moved_to = None
+
+        def retry(name, params, timeout=20.0):
+            # Models and controllers load through the asset server the first time they are asked for.
+            end = time.time() + timeout
+            while True:
+                try:
+                    return call(name, params)
+                except RpcError as e:
+                    if ("loading" not in str(e) and "loaded" not in str(e)) or time.time() > end:
+                        raise
+                    time.sleep(0.25)
+
+        def controller_text():
+            with open(os.path.join(assets_dir, ctrl), encoding="utf-8") as f:
+                return f.read()
+
+        try:
+            call("select", {"entities": []})
+            os.makedirs(os.path.join(d, "models"), exist_ok=True)
+            shutil.copy(os.path.join(assets_dir, "models", "Fox.glb"), os.path.join(d, "models", "fox.glb"))
+            m = "_smoke_anim8/models/fox.glb"
+            # A controller naming the copy in a state, a nested blend tree and a layer, with a mask.
+            with open(os.path.join(d, "head.mask.ron"), "w", encoding="utf-8") as f:
+                f.write('(model: "%s", bones: [])\n' % m)
+            text = ('(parameters: [(name: "Speed", default: Float(0.0))], states: ['
+                    '(name: "Walk", clip: "%(m)s#Walk"), '
+                    '(name: "Move", blend_tree: Some((parameter: "Speed", children: [(motion: Clip("%(m)s#Survey")), '
+                    '(motion: Tree((parameter: "Speed", children: [(motion: Clip("%(m)s#Walk")), (motion: Clip("%(m)s#Run"), threshold: 1.0)])), threshold: 1.0)])))], '
+                    'default_state: "Walk", layers: [(name: "Head", mask: "_smoke_anim8/head.mask.ron", '
+                    'states: [(name: "Look", clip: "%(m)s#Survey"), (name: "Still", clip: "%(m)s#Walk")], default_state: "Still")])\n') % {"m": m}
+            with open(os.path.join(assets_dir, ctrl), "w", encoding="utf-8") as f:
+                f.write(text)
+            retry("animator_layers", {"path": ctrl})
+
+            # Renaming the model rewrites every "model#clip" (state, nested tree, layer).
+            r = call("move_asset", {"from": m, "to": "_smoke_anim8/models/fox_renamed.glb"})
+            ok("move_asset", ctrl in r["rewritten"], f"{r}")
+            t = controller_text()
+            ok("move_asset", t.count("_smoke_anim8/models/fox_renamed.glb#") == 6 and "models/fox.glb#" not in t, t[:400])
+            r = retry("animator_layers", {"path": ctrl})
+            ok("move_asset", r["layers"][0]["states"][0]["clip"] == "_smoke_anim8/models/fox_renamed.glb#Walk", "the loaded controller follows at once")
+            # A moved mask: the layer follows. A moved folder: everything in it.
+            call("move_asset", {"from": "_smoke_anim8/head.mask.ron", "to": "_smoke_anim8/upper.mask.ron"})
+            ok("move_asset", '"_smoke_anim8/upper.mask.ron"' in controller_text(), "the layer's mask follows")
+            call("move_asset", {"from": "_smoke_anim8/models", "to": "_smoke_anim8/art"})
+            t = controller_text()
+            ok("move_asset", t.count("_smoke_anim8/art/fox_renamed.glb#") == 6, t[:400])
+            m = "_smoke_anim8/art/fox_renamed.glb"
+            ok("asset_uses", ctrl in call("asset_uses", {"path": m})["used_by"], "a controller using a model's clips uses the model")
+
+            # Root motion info, like the clip Inspector's.
+            r = retry("root_motion", {"model": m})
+            names = [c["clip"] for c in r["clips"]]
+            ok("root_motion", r["bone"] != "" and {"Survey", "Walk", "Run"} <= set(names), f"{r['bone']} {names}")
+            walk = next(c for c in r["clips"] if c["clip"] == "Walk")
+            run = next(c for c in r["clips"] if c["clip"] == "Run")
+            ok("root_motion", walk["duration"] > 0 and isinstance(walk["loop"]["rotation_matches"], bool), f"{walk}")
+            ok("root_motion", "no clip 'Nope'" in call_err("root_motion", {"model": m, "clip": "Nope"}), "an unknown clip")
+
+            # Compute Thresholds on the nested tree: Walk's and Run's speeds.
+            r = retry("compute_thresholds", {"path": ctrl, "state": "Move", "tree": [1], "by": "speed"})
+            th = [c["threshold"] for c in r["blend_tree"]["children"]]
+            ok("compute_thresholds", r["changed"] == 2 and abs(th[0] - round(walk["speed"], 3)) < 2e-3 and abs(th[1] - round(run["speed"], 3)) < 2e-3,
+               f"{th} vs {walk['speed']} {run['speed']}")
+            ok("compute_thresholds", "plays a clip" in call_err("compute_thresholds", {"path": ctrl, "state": "Walk"}), "a clip state has no tree")
+
+            # Bake Into Pose options on a state.
+            r = call("animator_state", {"path": ctrl, "state": "Walk", "root_motion": {"bake_position_y": True}})
+            ok("animator_state", r["state"]["root_motion"] == {"bake_rotation": False, "bake_position_y": True, "bake_position_xz": False}, f"{r['state']}")
+
+            # Playing with Apply Root Motion: the Fox moves by its clip's root motion; anim_play reaches a layer.
+            fox = call("spawn", {"kind": "model", "path": m, "name": "SmokeRootFox", "position": [80, 0, -80], "select": False})["id"]
+            call("add_component", {"entity": fox, "component": "Animator", "value": {"controller": ctrl, "root_motion": "Apply"}})
+            start = entity(fox)["transform"]["position"]
+            call("play")
+            ok("animator_live", wait_for(lambda: call("animator_live", {"entity": fox})["ready"], 20), "it runs")
+            lv = call("animator_live", {"entity": fox})
+            ok("animator_live", [l["name"] for l in lv["layers"]] == ["Base Layer", "Head"] and lv["layers"][0]["state"] == "Walk", f"{lv['layers']}")
+            ok("animator_live", lv["root_motion"]["bone"] != "" or lv["root_motion"]["problem"] != "", f"{lv['root_motion']}")
+            # A Walk that goes somewhere takes the object along (one that walks in place may still sway it).
+            moves = abs(walk["speed"]) > 0.01
+            moved = wait_for(lambda: not close(entity(fox)["transform"]["position"], start, 1e-3), 3)
+            ok("animator_live", moved or not moves, f"moved {moved}, the Walk clip's speed {walk['speed']}")
+            r = call("anim_play", {"entity": fox, "state": "Look", "layer": "Head", "fade": 0.1})
+            ok("anim_play", r["layer"] == 1, f"{r}")
+            ok("anim_play", wait_for(lambda: call("animator_live", {"entity": fox})["layers"][1]["state"] == "Look", 5), "the Head layer plays Look")
+            ok("anim_play", "no state 'Nope'" in call_err("anim_play", {"entity": fox, "state": "Nope", "layer": 1}), "an unknown state")
+            ok("anim_play", "no layer" in call_err("anim_play", {"entity": fox, "state": "Look", "layer": "Arms"}), "an unknown layer")
+            r = call("animator_live", {"entity": fox, "set": {"Speed": 0.5}})
+            ok("animator_live", r["set"] == ["Speed"], f"{r['set']}")
+            ok("animator_live", wait_for(lambda: next(p["value"] for p in call("animator_live", {"entity": fox})["parameters"] if p["name"] == "Speed") == 0.5, 3),
+               "a parameter set while playing")
+            call("stop")
+            ok("animator_live", wait_for(lambda: call("info")["simulation"] == "Editing"), "stopped")
+            ok("animator_live", close(entity(fox)["transform"]["position"], start), "Stop puts it back")
+        finally:
+            if call("info")["simulation"] != "Editing":
+                call("stop")
+                wait_for(lambda: call("info")["simulation"] == "Editing")
+            if fox is not None:
+                call("delete", {"entity": fox})
+            if os.path.isdir(d):
+                r = call("delete_asset", {"path": "_smoke_anim8"})
+                moved_to = r["moved_to"]
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+    step("move_asset", animator_followups)
+
     # --- ProBuilder, part 2: more operations, selection commands, vertex colours, UVs, Poly Shape ----
     def promesh_more():
         made = []
@@ -2588,6 +2908,148 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 except RpcError:
                     pass
     step("promesh_polyshape", promesh_more)
+
+    # --- Shader Graph: a fresnel rim with a time pulse in Emission, on a cube ---------------
+    def shader_graph():
+        rel = "shaders/_smoke/smoke_graph.shadergraph.ron"
+        path = os.path.join(assets_dir, "shaders", "_smoke", "smoke_graph.shadergraph.ron")
+        cube = None
+        if os.path.exists(path):
+            os.remove(path)
+        try:
+            lib = call("shadergraph_nodes")
+            kinds = {n["kind"] for n in lib["nodes"]}
+            ok("shadergraph_nodes", len(kinds) >= 40 and {"FresnelEffect", "Time", "SampleTexture2D", "Voronoi", "Output"} <= kinds, f"{len(kinds)} kinds")
+            fres = call("shadergraph_nodes", {"kind": "fresnel effect"})["nodes"]
+            ok("shadergraph_nodes", len(fres) == 1 and [p["id"] for p in fres[0]["inputs"]] == ["Normal", "ViewDir", "Power"], f"{fres}")
+
+            r = call("shadergraph_create", {"path": "shaders/_smoke/smoke_graph", "template": "lit"})
+            ok("shadergraph_create", r["path"] == rel and os.path.exists(path), f"{r.get('path')}")
+            ok("shadergraph_create", r["properties"][0]["reference"] == "_BaseColor" and r["output_connections"]["BaseColor"]["node"] == "n1",
+               f"lit template: {r['properties']} {r['output_connections']}")
+            ok("shadergraph_create", "exists" in call_err("shadergraph_create", {"path": rel}), "an existing file is not overwritten")
+
+            ops = [
+                {"op": "add_property", "name": "Rim Color", "type": "Color", "default": "#33e6ff"},          # 0
+                {"op": "add_property", "name": "Pulse Speed", "type": "Range", "min": 0, "max": 10, "default": 3},  # 1
+                {"op": "add_node", "kind": "FresnelEffect", "id": "fresnel", "values": {"Power": 3}},         # 2
+                {"op": "add_node", "kind": "Property", "property": "_RimColor"},                             # 3
+                {"op": "add_node", "kind": "Multiply"},                                                      # 4
+                {"op": "connect", "from": "fresnel", "to": "$4", "to_port": "A"},
+                {"op": "connect", "from": "$3", "to": "$4", "to_port": "B"},
+                {"op": "add_node", "kind": "Time"},                                                          # 7
+                {"op": "add_node", "kind": "Property", "property": "_PulseSpeed"},                           # 8
+                {"op": "add_node", "kind": "Multiply"},                                                      # 9
+                {"op": "connect", "from": "$7", "from_port": "Time", "to": "$9", "to_port": "A"},
+                {"op": "connect", "from": "$8", "to": "$9", "to_port": "B"},
+                {"op": "add_node", "kind": "Sine"},                                                          # 12
+                {"op": "connect", "from": "$9", "to": "$12", "to_port": "In"},
+                {"op": "add_node", "kind": "Remap", "values": {"OutMinMax": [0.4, 1.0]}},                   # 14
+                {"op": "connect", "from": "$12", "to": "$14", "to_port": "In"},
+                {"op": "add_node", "kind": "Multiply"},                                                      # 16
+                {"op": "connect", "from": "$4", "to": "$16", "to_port": "A"},
+                {"op": "connect", "from": "$14", "to": "$16", "to_port": "B"},
+                {"op": "connect", "from": "$16", "to": "output", "to_port": "emission"},
+                {"op": "set_settings", "surface": "transparent"},
+                {"op": "set_value", "node": "output", "port": "Alpha", "value": 0.8},
+            ]
+            r = call("shadergraph_edit", {"path": rel, "ops": ops})
+            created = r["created"]
+            ok("shadergraph_edit", r["saved"] and not r["unsaved"] and r["error"] is None, f"saved, no error: {r.get('error')}")
+            ok("shadergraph_edit", created[0] == "_RimColor" and created[2] == "fresnel" and r["output_connections"]["Emission"]["node"] == created[16],
+               f"created {created}, outputs {r['output_connections']}")
+            slots = {p["reference"]: p["slot"] for p in r["properties"]}
+            ok("shadergraph_edit", slots == {"_BaseColor": "color", "_RimColor": "secondary_color", "_PulseSpeed": "params.x"}, f"slots {slots}")
+            ok("shadergraph_edit", "op 0" in call_err("shadergraph_edit", {"path": rel, "ops": [{"op": "add_node", "kind": "Nope"}]}), "a bad op names it")
+            ok("shadergraph_edit", "loop" in call_err("shadergraph_edit", {"path": rel, "ops": [
+                {"op": "connect", "from": created[16], "to": created[4], "to_port": "A"}]}), "no loops")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            ok("shadergraph_edit", "FresnelEffect" in text and "_RimColor" in text and "Transparent" in text, "written to the file")
+
+            info = call("shadergraph_info", {"path": rel})
+            wgsl = info["wgsl"] or ""
+            ok("shadergraph_info", "fn graph_surface(i: GraphInputs) -> GraphOutputs" in wgsl and "// Fresnel Effect (fresnel)" in wgsl
+               and "// shader_graph: transparent lit one_sided" in wgsl and "material.params.x" in wgsl, wgsl[:400])
+            ok("shadergraph_info", len(info["nodes"]) == 11 and info["settings"]["surface"] == "transparent" and not info["unsaved"],
+               f"{len(info['nodes'])} nodes, {info['settings']}")
+
+            # On a cube (ShaderMaterial), where the camera looks so Bevy compiles it.
+            call("show_tab", {"tab": "scene"})
+            since = call("logs", {"limit": 1})["next_seq"]
+            pivot = call("info")["editor_camera"]["pivot"]
+            cube = call("spawn", {"kind": "cube", "name": "SmokeGraphCube", "position": pivot})["id"]
+            call("add_component", {"entity": cube, "component": "ShaderMaterial", "value": {"shader": rel}})
+            ok("shadergraph_info", comp(entity(cube), "ShaderMaterial")["value"]["shader"] == rel, "the cube uses the graph")
+            time.sleep(2.0)
+            bad = [e["message"][:200] for e in call("logs", {"since": since})["entries"]
+                   if e["level"] in ("ERROR", "WARN") and ("smoke_graph" in e["message"] or "shader" in e["message"].lower())]
+            ok("shadergraph_info", not bad, f"no shader errors in the log: {bad}")
+            ok("shadergraph_info", all(e["path"] != rel for e in call("code_errors")["errors"]), "no compile error listed")
+            ok("shadergraph_info", call("shadergraph_info", {"path": rel, "wgsl": False})["compile_error"] is None, "no compile error on the graph")
+
+            # The window shows it (its rects come from the next frame).
+            call("shadergraph_info", {"path": rel, "open": True, "wgsl": False})
+            ok("shadergraph_info", wait_for(lambda: "window" in call("shadergraph_info", {"path": rel, "wgsl": False}), 5), "the Shader Graph window draws it")
+        finally:
+            if cube is not None:
+                try:
+                    call("delete", {"entity": cube})
+                except RpcError:
+                    pass
+            call("show_tab", {"tab": "scene"})
+            if os.path.exists(path):
+                os.remove(path)
+    step("shadergraph_edit", shader_graph)
+
+    # --- Particle systems: a burst, colour over lifetime and plane collision; preview, then play ---------
+    def particle_systems():
+        names = ["SmokeParticles", "SmokeParticleFloor"]
+        try:
+            call("spawn", {"kind": "empty", "name": "SmokeParticleFloor", "position": [60, -1, 60], "select": False})
+            fx = call("spawn", {"kind": "particle_system", "name": "SmokeParticles", "position": [60, 0, 60], "select": False})["id"]
+            value = {
+                "main": {"duration": 1.0, "start_lifetime": {"Constant": 2.0}, "gravity_modifier": {"Constant": 1.0}},
+                "emission": {"rate_over_time": {"Constant": 0.0},
+                             "bursts": [{"time": 0.0, "count": {"Constant": 40.0}, "cycles": 0, "interval": 0.5, "probability": 1.0}]},
+                "color_over_lifetime": {"enabled": True},
+                "collision": {"enabled": True, "mode": "Planes", "planes": [{"object": "SmokeParticleFloor"}],
+                              "bounce": {"Constant": 0.5}, "send_collision_messages": True},
+            }
+            call("set_component", {"entity": fx, "component": "ParticleSystem", "value": value})
+            info = call("particles_info", {"entity": fx})
+            ok("particles_info", info["modules"]["collision"] and info["modules"]["color_over_lifetime"] and info["modules"]["emission"],
+               f"modules: {info['modules']}")
+            dirty = call("info")["unsaved_changes"]
+            # Edit mode: play is the Scene view preview.
+            r = call("particles", {"entity": fx, "action": "play"})
+            ok("particles", r["simulating"] and r["state"] == "playing", f"play: {r}")
+            ok("particles_info", wait_for(lambda: call("particles_info", {"id": fx})["alive"] > 0, 5), "particles while previewing")
+            r = call("particles", {"entity": fx, "action": "emit", "count": 7})
+            ok("particles", r["alive"] >= 7, f"emit: {r['alive']}")
+            ok("particles", call("info")["unsaved_changes"] == dirty, "previewing doesn't change the scene")
+            r = call("particles", {"entity": fx, "action": "stop"})
+            ok("particles", r["state"] == "stopped" and r["alive"] == 0, f"stop clears: {r}")
+            ok("particles", "unknown action" in call_err("particles", {"entity": fx, "action": "explode"}), "a bad action is refused")
+            ok("particles", "no ParticleSystem" in call_err("particles", {"entity": "SmokeParticleFloor", "action": "play"}), "not a system")
+            # Play mode: it plays on awake; pause and stop it there.
+            call("play")
+            ok("particles_info", wait_for(lambda: call("info")["simulation"] == "Playing"), "state Playing")
+            ok("particles_info", wait_for(lambda: call("particles_info", {"entity": "SmokeParticles"})["alive"] > 0, 5), "it plays on awake")
+            r = call("particles", {"entity": "SmokeParticles", "action": "pause"})
+            ok("particles", r["state"] == "paused", f"pause: {r['state']}")
+            r = call("particles", {"entity": "SmokeParticles", "action": "stop"})
+            ok("particles", r["state"] == "stopped" and r["alive"] == 0, f"stop: {r['state']} {r['alive']}")
+        finally:
+            if call("info")["simulation"] != "Editing":
+                call("stop")
+                wait_for(lambda: call("info")["simulation"] == "Editing")
+            for n in names:
+                try:
+                    call("delete", {"entity": n})
+                except RpcError:
+                    pass
+    step("particles", particle_systems)
 
     def build():
         if args.skip_build:

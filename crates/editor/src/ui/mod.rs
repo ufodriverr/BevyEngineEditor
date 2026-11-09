@@ -7,6 +7,9 @@ mod bars;
 mod clip_field;
 mod commands;
 mod completion;
+pub mod curve_field;
+pub mod gradient_field;
+mod particle_inspector;
 pub mod code;
 pub mod code_map;
 pub mod source_links;
@@ -21,9 +24,11 @@ pub mod mesh_boolean;
 #[cfg(test)]
 mod glyph_check;
 pub mod object_field;
+pub mod prefab_stage;
 pub mod scene_tools;
 pub mod shape_handles;
 pub mod uv_editor;
+pub mod shader_graph_window;
 pub mod input_settings;
 pub mod project_settings_tab;
 mod input_debugger;
@@ -83,6 +88,7 @@ pub enum EditorTab {
     ProjectSettings,
     Animator,
     ScatterBrush,
+    ShaderGraph,
 }
 
 impl EditorTab {
@@ -102,6 +108,7 @@ impl EditorTab {
             EditorTab::ProjectSettings => "⚙ Project Settings",
             EditorTab::Animator => "🔗 Animator",
             EditorTab::ScatterBrush => "🎨 Scatter Brush",
+            EditorTab::ShaderGraph => "✨ Shader Graph",
         }
     }
 
@@ -277,7 +284,7 @@ impl EditorUiState {
                 // Next to the Scene view, like Unity: the graph needs the
                 // room (under it, beside the Console, it was a strip). Drag
                 // the tab under the Scene view to watch it while playing.
-                EditorTab::Animator => self.dock.find_tab(&EditorTab::Scene),
+                EditorTab::Animator | EditorTab::ShaderGraph => self.dock.find_tab(&EditorTab::Scene),
                 _ => None,
             };
             // Right after the tab it opens beside, not at the end of the row:
@@ -501,6 +508,7 @@ pub fn editor_ui_system(world: &mut World) {
 
         let t = std::time::Instant::now();
         dialogs(&ctx, world, &mut ui_state);
+        prefab_stage::dialogs(&ctx, world, &mut ui_state);
         ui_state.tab_ms.push(("Dialogs", ms_since(t)));
         let t = std::time::Instant::now();
         quick_search::show(&ctx, world, &mut ui_state);
@@ -581,6 +589,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::ProjectSettings => project_settings_tab::project_settings_tab(ui, self.world, self.ui),
             EditorTab::Animator => animator_window::animator_tab(ui, self.world, self.ui),
             EditorTab::ScatterBrush => scene_tools::scatter::window::scatter_tab(ui, self.world, self.ui),
+            EditorTab::ShaderGraph => shader_graph_window::shader_graph_tab(ui, self.world, self.ui),
         }
         // A press in this panel gives it the keys F2 acts on (Unity's focused window).
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.clip_rect()) {

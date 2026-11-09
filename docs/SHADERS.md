@@ -9,6 +9,9 @@ Crate: `crates/shaders` (package `editor_shaders`, plugin `ShadersPlugin`,
 registered in `crates/game_plugins`), so shaders work the same in the editor,
 in Play mode and in a built game.
 
+Prefer nodes to code? See [Shader Graph](#shader-graph-node-based-shaders):
+the same ShaderMaterial takes a `.shadergraph.ron` file.
+
 ## Quick start
 
 1. Assets panel ▸ **➕ Shader** creates a commented template file in the current
@@ -135,6 +138,10 @@ Import what you use: `#import editor::shader_material::{material, time, shade}`.
 | `finish(in, color)` | fog + tone mapping only |
 | `hash_2d(p)`, `value_noise(p)`, `fbm(p)` | random number / smooth noise / fractal noise in 0..1 for a vec2 |
 | `hsv_to_rgb(h, s, v)` | color wheel helper |
+| `vertex_color(in)`, `screen_position(in)` | the mesh's vertex color (white without); xy 0..1 on the screen |
+| `perturb_normal(in, is_front, normal_ts)` | the world normal bent by a tangent-space normal (no mesh tangents needed) |
+| `shade_graph(in, is_front, color, emissive, normal, metallic, roughness, occlusion)` | PBR lighting with every surface input given (Shader Graph's Output node) |
+| `vertex_uv(v)`, `vertex_local_position(v)`, `vertex_world_normal(v)`, `vertex_color_of(v)`, `view_dir_from(p)`, `vertex_screen_position(p)` | the same inputs in a vertex stage |
 
 You can also import anything from Bevy itself (`bevy_pbr::mesh_view_bindings::view`,
 `bevy_pbr::pbr_functions`, `bevy_pbr::mesh_functions`…), as in Bevy's own
@@ -155,6 +162,160 @@ it expects and what every param does.
 | `rainbow.wgsl` | scrolling hue bands | `unlit` for neon |
 | `water.wgsl` | scrolling ripples, foam, sun glints (for a Plane) | roughness 0.1, `transparent` + color alpha 0.85 |
 | `waves.wgsl` | the surface really moves (a **vertex** stage), lit along the slopes, light crests | a Plane; `cast_shadows` off, roughness 0.15 |
+
+## Shader Graph (node-based shaders)
+
+Unity's Shader Graph, basic but real: build a shader from nodes instead of
+writing WGSL. A graph is a `*.shadergraph.ron` file; a ShaderMaterial uses it
+exactly like a `.wgsl` file (`shader = "shaders/hologram.shadergraph.ron"`),
+in the editor, in Play and in a built game, with hot reload.
+
+### In the editor
+
+* **Create:** Assets ▸ + ▸ **Shader Graph**, then *Shader Graph* (Lit: a
+  *Base Color* property wired into Base Color) or *Unlit Graph*. The new graph
+  opens in the **Shader Graph window** (also Window ▸ Shader Graph, a
+  double-click on the file, or right-click ▸ Open in Shader Graph).
+* **Canvas:** pan with the middle button (or Alt + drag), zoom with the wheel;
+  the graph is framed when it first opens (**Frame All** or F / A again).
+  Right-click empty space or press **Space** for the searchable **Create
+  Node** menu (type to filter, Enter takes the first match). Drag from a port
+  to another to wire them; ports and wires are colored by type (Float cyan,
+  Vector2 green, Vector3 yellow, Vector4 pink, Texture red). Drop a wire on
+  empty space and Create Node opens for it (the new node gets wired). Drag a
+  wired input to move its wire, or drop it on nothing to remove it. Click a
+  wire to select it; **Delete** removes the selected nodes / wires,
+  **Ctrl+D** duplicates nodes, drag on empty space box-selects (Ctrl / Shift
+  add). Inputs without a wire show their value on the node: edit it there
+  (zoom in a little if the fields are text) or in the Graph Inspector.
+* **Blackboard** (left): the exposed properties. **+** adds one (Float,
+  Range, Color, Vector2/3/4, Texture2D, Boolean); double-click renames;
+  right-click moves or deletes it; **drag a property onto the canvas** for a
+  Property node (they are also at the top of Create Node).
+* **Graph Inspector** (right): *Node Settings* shows the selected node's
+  settings and input values, a property's name, reference, type, range and
+  default, or a wire; *Graph Settings* has **Surface Type** (Opaque /
+  Transparent), **Lighting** (Lit / Unlit), **Two Sided** and **Alpha
+  Clipping**. Under it the **Main Preview** (sphere / cube, drag to turn it)
+  shows the graph with its properties' defaults.
+* **Save** (Ctrl+S or the button; `name*` = unsaved). Objects using the graph
+  show edits at once, before saving (the editor puts the new shader in the
+  loaded asset); Save writes the file, which a built game uses. **Undo /
+  Redo** (Ctrl+Z / Ctrl+Y, the buttons) are the graph's own; **Revert** goes
+  back to the file.
+* **Generated Code** shows the WGSL the graph becomes (read-only).
+* **Errors** show in the window's toolbar and outline the node they come
+  from: a graph problem (a loop, a Property node without a property, a
+  missing port), the WGSL check (naga, run on every edit) and Bevy's compile
+  error from the log (mapped back to the node through the generated line).
+
+### Properties on objects
+
+Each property lives in a slot of the object's ShaderMaterial, in Blackboard
+order: Colors in `color`, then `secondary_color`; numbers and vectors in
+`params` and `extra_params` (8 numbers: a Float takes one, a Vector3 three in
+one vec4; a third Color takes a whole vec4); one Texture2D in `texture`. The
+Graph Inspector shows a property's slot. The generated shader documents them
+in its header, so the object's Inspector shows them **by name** at the top of
+its ShaderMaterial card, like a hand-written shader's named rows. Giving an
+object the graph (drop the file on it, Assets ▸ Apply shader to selection)
+writes the defaults into its slots; setting `shader` by hand
+(`editor.add_component`) keeps the slots' values. Saving a graph moves each
+object's values with their properties (new properties, and values still at
+the old default, get the new default).
+
+The graph's Surface Type / Lighting / Two Sided replace the component's
+`transparent` / `unlit` / `double_sided` on every object using it.
+
+### The Output node
+
+| Port | Stage | Meaning |
+|---|---|---|
+| Position Offset | Vertex | Added to each vertex, in object space (moves vertices; shadows keep the mesh's shape) |
+| Base Color | Fragment | Albedo (Lit) or the color (Unlit) |
+| Alpha | Fragment | Opacity (Transparent), or tested by Alpha Clipping |
+| Alpha Clip Threshold | Fragment | With Alpha Clipping: pixels with Alpha below it are not drawn |
+| Emission | Fragment | Light the surface gives off (added on top, not lit) |
+| Metallic | Fragment | 0 plastic .. 1 metal (Lit) |
+| Smoothness | Fragment | 0 rough .. 1 mirror (Lit; `shade()`'s roughness = 1 - Smoothness) |
+| Normal (Tangent Space) | Fragment | (0, 0, 1) = unchanged; the tangent frame comes from screen-space derivatives, so meshes without tangents work |
+| Ambient Occlusion | Fragment | 1 = none (Lit) |
+
+### Nodes
+
+| Category | Nodes |
+|---|---|
+| Input | Time (Time, Sine Time, Cosine Time, Delta Time), UV, Position (Object / World), Normal Vector (world), View Direction, Vertex Color, Screen Position (xy 0..1), Property |
+| Constant | Float, Vector 2, Vector 3, Vector 4, Color |
+| Math | Add, Subtract, Multiply, Divide, Power, Minimum, Maximum, Modulo, Absolute, Negate, One Minus, Saturate, Fraction, Floor, Sine, Cosine, Clamp, Lerp, Step, Smoothstep, Remap, Dot Product, Cross Product, Normalize, Length, Distance |
+| Channel | Split, Combine, Swizzle (mask like `xy`, `zyx`, `rrr`) |
+| UV | Tiling And Offset, Rotate (radians) |
+| Procedural | Simple Noise, Gradient Noise, Voronoi (Out, Cells), Checkerboard |
+| Texture | Sample Texture 2D (the object's texture; RGBA, R, G, B, A) |
+| Artistic | Fresnel Effect |
+
+**Types** convert like Unity's: a Float fills every component of a vector, a
+longer vector is cut (`.xy`), a shorter one gets zeros. Math nodes are
+*Dynamic*: they take the size of the widest wire into them (UV + Time is a
+Vector2). Inputs named UV, Normal and View Dir use the mesh's own when they
+have no wire. Colors picked on nodes are sRGB; the shader gets them linear.
+
+Adding a node kind is one entry in `crates/shaders/src/graph/nodes.rs`
+(`NODES`): its ports, defaults and the WGSL each output becomes (a template
+such as `"pow({A}, {B})"`, or a function for nodes with settings), plus any
+`sg_*` helper it calls (`codegen.rs`, `HELPERS`).
+
+### How the WGSL maps to ShaderMaterial
+
+The file loads through `editor_shaders::graph::ShaderGraphLoader`, an asset
+loader whose asset is Bevy's `Shader` (Bevy picks the loader by asset type
+and then the longest matching extension, so `.shadergraph.ron` doesn't clash
+with `.wgsl` or other `.ron` files). The generated shader has:
+
+1. a header: the properties as named rows (`//   params.x  Speed (Float
+   property _Speed)`) and `// shader_graph: transparent unlit two_sided`,
+   which the material follows;
+2. the graph, self-contained: `struct GraphInputs` / `GraphOutputs`, the
+   helpers, and `fn graph_surface(i: GraphInputs) -> GraphOutputs` (plus
+   `graph_vertex` when Position Offset is used) with **one `let` per node
+   output under a comment naming the node**, e.g.
+   `// Fresnel Effect (n2)` / `let v_n2_out = pow(1.0 - saturate(...), 3.0);`.
+   Properties read `material.color`, `material.params.x`…;
+3. entry points: `fragment` fills `GraphInputs` with the prelude
+   (`mesh_uv`, `world_normal`, `view_dir`, `time()`…), calls
+   `graph_surface` and lights the result with `shade_graph` (Lit) or
+   `finish` (Unlit); `vertex` (with Position Offset) calls `displaced`.
+
+Unit tests in `crates/shaders/src/graph/` check the generated code of every
+node kind and of several whole graphs with naga (parse + validate, no GPU),
+with stand-ins for the prelude.
+
+### From the API (LLM)
+
+```sh
+bevy-editor-mcp call shadergraph_create '{"path": "shaders/rim.shadergraph.ron", "template": "unlit"}'
+bevy-editor-mcp call shadergraph_nodes '{"category": "Artistic"}'
+bevy-editor-mcp call shadergraph_edit '{"path": "shaders/rim.shadergraph.ron", "ops": [
+  {"op": "add_property", "name": "Rim Color", "type": "Color", "default": "#33e6ff"},
+  {"op": "add_node", "kind": "FresnelEffect", "values": {"Power": 3}},
+  {"op": "add_node", "kind": "Property", "property": "_RimColor"},
+  {"op": "add_node", "kind": "Multiply"},
+  {"op": "connect", "from": "$1", "to": "$3", "to_port": "A"},
+  {"op": "connect", "from": "$2", "to": "$3", "to_port": "B"},
+  {"op": "connect", "from": "$3", "to": "output", "to_port": "Emission"},
+  {"op": "set_settings", "surface": "transparent"}]}'
+bevy-editor-mcp call shadergraph_info '{"path": "shaders/rim.shadergraph.ron"}'
+```
+
+`editor.shadergraph_edit` applies its ops as one step (all or none; `$k` is
+the node op *k* created) and saves (`save: false` keeps it unsaved).
+`editor.shadergraph_info` returns nodes with their resolved port types,
+edges, properties with their slots, the generated WGSL and any error;
+`open: true` shows the graph in the window (then `window` has every node,
+port and wire in screenshot pixels for `editor.ui_click` / `ui_drag`).
+
+Sample: `sample_project/assets/shaders/hologram.shadergraph.ron` (the
+hologram as nodes: fresnel rim, scrolling lines, flicker; transparent, unlit).
 
 ## Full-screen effects (PostProcessShader)
 

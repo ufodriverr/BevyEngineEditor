@@ -7,7 +7,11 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::relationship::RelationshipTarget;
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
-use editor_runtime::physics_debug::{BodyInfo, DebugBodyKind, DebugContact, PhysicsDebugQueries, PhysicsDebugSettings, PhysicsStats};
+use editor_runtime::physics_debug::{
+    BodyInfo, DebugBodyKind, DebugContact, PhysicsDebugCast, PhysicsDebugQueries, PhysicsDebugSettings, PhysicsQueryLog, PhysicsStats,
+    QueryRecord,
+};
+use editor_runtime::physics_query::QueryShape;
 
 use crate::gizmos::ColliderGizmos;
 use crate::{EDITOR_GIZMO_LAYER, JointApplied};
@@ -24,7 +28,8 @@ const NORMAL_COLOR: Color = Color::srgb(1.0, 0.85, 0.3);
 pub(crate) fn build(app: &mut App) {
     let stats = app.world_mut().register_system(stats);
     let body = app.world_mut().register_system(body_info);
-    app.insert_resource(PhysicsDebugQueries { stats, body });
+    app.insert_resource(PhysicsDebugQueries { stats, body, push: crate::body::push_body });
+    app.init_resource::<PhysicsQueryLog>().init_resource::<PhysicsDebugCast>();
 }
 
 pub(crate) fn kind_of(rb: &RigidBody) -> DebugBodyKind {
@@ -78,10 +83,19 @@ fn body_info(
         Has<Sleeping>,
         Option<&RigidBodyColliders>,
     )>,
+    poses: Query<(&Position, &Rotation, Option<&ComputedAngularInertia>)>,
     graph: Res<ContactGraph>,
 ) -> Option<BodyInfo> {
     let body = if bodies.contains(e) { e } else { of.get(e).ok()?.body };
     let (rb, mass, com, lin, ang, sleeping, colliders) = bodies.get(body).ok()?;
+    let local_com = com.map_or(Vec3::ZERO, |c| c.0);
+    let (world_com, (inertia, inertia_rotation)) = match poses.get(body) {
+        Ok((p, r, inertia)) => (
+            p.0 + r.0 * local_com,
+            inertia.map_or((Vec3::ZERO, Quat::IDENTITY), |i| i.principal_angular_inertia_with_local_frame()),
+        ),
+        Err(_) => (local_com, (Vec3::ZERO, Quat::IDENTITY)),
+    };
     let own: Vec<Entity> = colliders.map_or_else(Vec::new, |c| c.iter().collect());
     let mut contacts: Vec<DebugContact> = Vec::new();
     for &c in &own {
@@ -97,7 +111,10 @@ fn body_info(
         body,
         kind: kind_of(rb),
         mass: mass.map_or(0.0, |m| m.value()),
-        center_of_mass: com.map_or(Vec3::ZERO, |c| c.0),
+        center_of_mass: local_com,
+        world_center_of_mass: world_com,
+        inertia,
+        inertia_rotation,
         linear_velocity: lin.map_or(Vec3::ZERO, |v| v.0),
         angular_velocity: ang.map_or(Vec3::ZERO, |v| v.0),
         sleeping,
@@ -140,6 +157,79 @@ pub(crate) fn draw_contacts(
                     return;
                 }
             }
+        }
+    }
+}
+
+/// A query that hit something.
+const QUERY_HIT: Color = Color::srgb(1.0, 0.5, 0.15);
+/// A query that found nothing.
+const QUERY_MISS: Color = Color::srgb(0.3, 0.85, 1.0);
+/// Where a cast hit, and the shape there.
+const QUERY_POINT: Color = Color::srgb(1.0, 0.2, 0.2);
+/// How far a ray or cast without an end is drawn.
+const QUERY_REACH: f32 = 200.0;
+/// At most this many shapes along one cast (its hits).
+const QUERY_SHAPES: usize = 16;
+
+/// The Physics Debugger's queries in the Scene view (Unity's Physics
+/// Debugger ▸ Queries): its own cast until the next one or Clear, and the
+/// queries scripts and game code made for `frames` frames while "Show
+/// script queries" is on (the log takes in this frame's queries here).
+pub(crate) fn draw_queries(mut log: ResMut<PhysicsQueryLog>, cast: Res<PhysicsDebugCast>, mut gizmos: Gizmos<ColliderGizmos>) {
+    if log.enabled() {
+        log.next_frame();
+        for (_, r) in log.shown() {
+            draw_query(&mut gizmos, r, 0.6);
+        }
+    }
+    if let Some(r) = &cast.result {
+        draw_query(&mut gizmos, r, 1.0);
+    }
+}
+
+fn draw_query(gizmos: &mut Gizmos<ColliderGizmos>, r: &QueryRecord, alpha: f32) {
+    let color = (if r.hit() { QUERY_HIT } else { QUERY_MISS }).with_alpha(alpha);
+    let Some(dir) = r.direction else {
+        // An overlap: the shape where it tested.
+        if let Some(shape) = &r.shape {
+            draw_shape(gizmos, shape, color);
+        }
+        return;
+    };
+    let reach = if r.max_distance.is_finite() { r.max_distance.clamp(0.0, QUERY_REACH) } else { QUERY_REACH };
+    // The path to the first hit (or the end), fainter past it.
+    let first = r.hits.first().map_or(reach, |h| h.distance.clamp(0.0, reach));
+    gizmos.line(r.origin, r.origin + dir * first, color);
+    if first < reach {
+        gizmos.line(r.origin + dir * first, r.origin + dir * reach, color.with_alpha(alpha * 0.3));
+    }
+    if let Some(shape) = &r.shape {
+        draw_shape(gizmos, shape, color);
+        if r.hits.is_empty() {
+            draw_shape(gizmos, &shape.moved(dir * reach), color.with_alpha(alpha * 0.4));
+        }
+        for h in r.hits.iter().take(QUERY_SHAPES) {
+            draw_shape(gizmos, &shape.moved(dir * h.distance), QUERY_POINT.with_alpha(alpha * 0.8));
+        }
+    }
+    for h in &r.hits {
+        gizmos.sphere(Isometry3d::from_translation(h.point), 0.05, QUERY_POINT.with_alpha(alpha));
+        gizmos.arrow(h.point, h.point + h.normal * NORMAL_LENGTH * 1.6, NORMAL_COLOR.with_alpha(alpha));
+    }
+}
+
+fn draw_shape(gizmos: &mut Gizmos<ColliderGizmos>, shape: &QueryShape, color: Color) {
+    match *shape {
+        QueryShape::Sphere { center, radius } => {
+            gizmos.sphere(Isometry3d::from_translation(center), radius, color);
+        }
+        QueryShape::Box { center, half_extents, rotation } => {
+            gizmos.cube(Transform { translation: center, rotation, scale: (half_extents * 2.0).max(Vec3::splat(1e-3)) }, color);
+        }
+        QueryShape::Capsule { a, b, radius } => {
+            let (center, rotation) = shape.pose();
+            gizmos.primitive_3d(&Capsule3d::new(radius, a.distance(b)), Isometry3d::new(center, rotation), color);
         }
     }
 }

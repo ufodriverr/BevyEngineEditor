@@ -84,7 +84,8 @@ pub fn parse_shader(message: &str) -> Option<Parsed> {
     let column = parts.next()?.trim().parse().ok()?;
     let line = parts.next()?.trim().parse().ok()?;
     let path = parts.next()?.trim().replace('\\', "/");
-    if !path.ends_with(".wgsl") {
+    // (A Shader Graph's line is one of its generated WGSL.)
+    if !path.ends_with(".wgsl") && !path.ends_with(".shadergraph.ron") {
         return None;
     }
     let error = message

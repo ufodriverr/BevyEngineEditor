@@ -99,6 +99,10 @@ pub struct PhysicsSettings {
     /// Layer pairs that don't collide (Unity's Layer Collision Matrix: the
     /// unticked boxes), by name.
     pub ignored_pairs: Vec<[String; 2]>,
+    /// Queries (raycasts, shape casts, overlaps) hit trigger colliders unless
+    /// they say otherwise (Unity's Queries Hit Triggers,
+    /// `Physics.queriesHitTriggers`; a query's `QueryTriggers::UseGlobal`).
+    pub queries_hit_triggers: bool,
 }
 
 impl Default for PhysicsSettings {
@@ -108,6 +112,7 @@ impl Default for PhysicsSettings {
             // Unity's built-in layers (TransparentFX, a rendering one, aside).
             layers: ["Default", "Ignore Raycast", "Water", "UI"].map(String::from).to_vec(),
             ignored_pairs: Vec::new(),
+            queries_hit_triggers: true,
         }
     }
 }

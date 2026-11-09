@@ -374,6 +374,7 @@ fn clip_details(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel
         ui.label(format!("0 to {}", clip.frames()));
         ui.end_row();
     });
+    root_motion_info(ui, world, rel, &clip.name);
     let mut looped = settings.clip_loops(&clip.name);
     if ui
         .checkbox(&mut looped, "Loop Time")
@@ -403,6 +404,60 @@ fn clip_details(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, rel
             }
         });
     }
+}
+
+/// A clip's root motion like Unity's clip Inspector shows it: the bone it is
+/// measured on, its average velocity and turn rate over one loop, and the
+/// loop match lights (green: the end's turn / height / place matches the start).
+fn root_motion_info(ui: &mut egui::Ui, world: &mut World, rel: &str, clip: &str) {
+    use editor_runtime::retarget::RetargetWait;
+    let motion = crate::animator_ops::root_motion::model_motion(world, rel);
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new("Root Motion").id_salt(("model_clip_root_motion", rel)).default_open(true).show(ui, |ui| {
+        let m = match motion {
+            Ok(m) => m,
+            Err(RetargetWait::Loading(_)) => {
+                ui.weak("Reading the clip...");
+                return;
+            }
+            Err(RetargetWait::Failed(e)) => {
+                ui.weak(format!("No root motion: {e}"));
+                return;
+            }
+        };
+        let Some((_, info)) = m.clips.iter().find(|(n, _)| n == clip) else {
+            ui.weak("This clip has not loaded.");
+            return;
+        };
+        let (rotation, y, xz) = info.loop_matches();
+        let light = |ui: &mut egui::Ui, ok: bool, what: &str, value: String| {
+            let color = if ok { egui::Color32::from_rgb(90, 200, 110) } else { egui::Color32::from_rgb(220, 120, 80) };
+            let (dot, r) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, color);
+            r.on_hover_text(if ok { "loop match: the end matches the start" } else { "the end differs from the start" });
+            ui.label(format!("{what} {value}"));
+        };
+        egui::Grid::new(("model_clip_root_motion_grid", rel)).num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+            ui.label("Root bone").on_hover_text("The highest bone the model's clips move (an Animator can name another: Animator > Root Bone)");
+            ui.label(editor_runtime::ik::bones::bone_name(&m.bone)).on_hover_text(m.bone.as_str());
+            ui.end_row();
+            let v = info.average_velocity;
+            ui.label("Average Velocity").on_hover_text("One loop's move divided by its length, in the clip's starting facing (z: forward or back)");
+            ui.label(format!("({:.3}, {:.3}, {:.3}) · {:.3} per s", v.x, v.y, v.z, v.length()));
+            ui.end_row();
+            ui.label("Average Angular Y Speed");
+            ui.label(format!("{:.1}° per s", info.angular_speed_degrees));
+            ui.end_row();
+            ui.label("Loop Match");
+            ui.horizontal(|ui| {
+                light(ui, rotation, "Rotation", format!("{:.1}°", info.loop_rotation_degrees));
+                light(ui, y, "Y", format!("{:.3}", info.loop_position_y));
+                light(ui, xz, "XZ", format!("{:.3}", info.loop_position_xz));
+            });
+            ui.end_row();
+        });
+        ui.weak("Bake Into Pose is set per Animator state (its Root Motion options), so it ships with the controller.");
+    });
 }
 
 /// `models/Materials/fur.material.ron` -> `fur`.

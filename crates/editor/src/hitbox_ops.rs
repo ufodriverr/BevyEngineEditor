@@ -353,6 +353,61 @@ pub fn model_card(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e
     });
 }
 
+/// The Ragdoll component's card: the total mass, then its parts as a table
+/// (the part's bone and the one it hangs from by name, full path on hover;
+/// its mass; its joint and limits), aligned in columns. Returns whether a
+/// value changed (the caller makes it an undo step).
+pub fn ragdoll_card(ui: &mut egui::Ui, world: &mut World, e: Entity, editable: bool) -> bool {
+    let Some(mut r) = world.get::<Ragdoll>(e).cloned() else { return false };
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label("Total Mass").on_hover_text("The mass the parts share (kg); Rebuild Ragdoll on the model shares it again by size");
+        changed |= ui.add_enabled(editable, egui::DragValue::new(&mut r.total_mass).range(0.1..=100_000.0).speed(0.5).suffix(" kg")).changed();
+        ui.weak(format!("{} parts", r.parts.len()));
+    });
+    if r.parts.is_empty() {
+        ui.weak("No parts: Create Ragdoll on the model's card (Hitboxes & Ragdoll).");
+    }
+    let degrees = |ui: &mut egui::Ui, value: &mut f32, what: &str| {
+        ui.add_enabled(editable, egui::DragValue::new(value).range(0.0..=180.0).speed(0.5).suffix("°")).on_hover_text(what).changed()
+    };
+    egui::Grid::new(("ragdoll_parts", e)).num_columns(4).striped(true).spacing([12.0, 2.0]).show(ui, |ui| {
+        ui.weak("Part");
+        ui.weak("Hangs from");
+        ui.weak("Mass");
+        ui.weak("Joint");
+        ui.end_row();
+        for part in &mut r.parts {
+            ui.label(bones::bone_name(&part.bone)).on_hover_text(part.bone.as_str());
+            if part.parent.trim().is_empty() {
+                ui.weak("(root)").on_hover_text("The root part: it carries the others");
+            } else {
+                ui.label(bones::bone_name(&part.parent)).on_hover_text(part.parent.as_str());
+            }
+            changed |= ui.add_enabled(editable, egui::DragValue::new(&mut part.mass).range(0.0..=10_000.0).speed(0.05).suffix(" kg")).changed();
+            ui.horizontal(|ui| match &mut part.joint {
+                RagdollJoint::None => {
+                    ui.weak("none");
+                }
+                RagdollJoint::Ball { swing, twist } => {
+                    ui.label("Ball");
+                    changed |= degrees(ui, swing, "Swing: the cone it turns in");
+                    changed |= degrees(ui, twist, "Twist: about the bone, each way");
+                }
+                RagdollJoint::Hinge { max_bend } => {
+                    ui.label("Hinge");
+                    changed |= degrees(ui, max_bend, "Max bend: from straight");
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if changed && let Some(mut ragdoll) = world.get_mut::<Ragdoll>(e) {
+        *ragdoll = r;
+    }
+    changed
+}
+
 /// The card's Create Hitboxes: one undo step and a status line.
 fn create_from_card(world: &mut World, e: Entity, choices: Option<&[BoneChoice]>) -> Result<String, String> {
     let (made, added) = create(world, e, choices, HITBOX_LAYER)?;
