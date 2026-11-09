@@ -54,6 +54,9 @@ pub struct UvEditorWindow {
     zoom: f32,
     /// The UV point at the canvas center.
     pan: Vec2,
+    /// Asked by opening the window and by its Frame button: fit the view to
+    /// the faces' UVs and the texture the next time it draws.
+    frame_request: bool,
     drag: Option<UvDrag>,
     /// The texture shown: (asset path, its handle (kept loaded), egui's id).
     texture: Option<(String, Handle<Image>, egui::TextureId)>,
@@ -63,7 +66,15 @@ pub struct UvEditorWindow {
 
 impl Default for UvEditorWindow {
     fn default() -> Self {
-        UvEditorWindow { open: false, zoom: 1.0, pan: Vec2::splat(0.5), drag: None, texture: None, file_textures: HashMap::new() }
+        UvEditorWindow {
+            open: false,
+            zoom: 1.0,
+            pan: Vec2::splat(0.5),
+            frame_request: true,
+            drag: None,
+            texture: None,
+            file_textures: HashMap::new(),
+        }
     }
 }
 
@@ -71,6 +82,7 @@ impl Default for UvEditorWindow {
 pub fn open(world: &mut World) {
     let mut w = world.get_resource_or_insert_with(UvEditorWindow::default);
     w.open = true;
+    w.frame_request = true;
     // Material files may have changed since it was last open.
     w.file_textures.clear();
 }
@@ -190,12 +202,22 @@ fn contents(ui: &mut egui::Ui, world: &mut World, win: &mut UvEditorWindow, targ
             }
         }
         ui.add(egui::Slider::new(&mut win.zoom, 0.1..=8.0).logarithmic(true).text("zoom"));
+        if ui.small_button("Frame").on_hover_text("Fit the view to the faces' UVs and the texture").clicked() {
+            win.frame_request = true;
+        }
     });
     let tex = texture_path(world, win, e, &pm, &faces);
     let size = ui.available_size().max(egui::vec2(200.0, 200.0));
     let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
     let rect = resp.rect;
     painter.rect_filled(rect, 0.0, egui::Color32::from_gray(30));
+    if win.frame_request {
+        win.frame_request = false;
+        // The UVs and the 0..1 tile, with a margin (ppu below: zoom 1 shows 1.25 units).
+        let (lo, hi) = uv::uv_bounds(&pm, &faces, &to_world).map_or((Vec2::ZERO, Vec2::ONE), |(lo, hi)| (lo.min(Vec2::ZERO), hi.max(Vec2::ONE)));
+        win.pan = (lo + hi) * 0.5;
+        win.zoom = (0.9 / 0.8 / (hi - lo).max_element().max(1e-3)).clamp(0.1, 8.0);
+    }
     let ppu = win.zoom * rect.width().min(rect.height()) * 0.8;
     let pan = win.pan;
     let to_screen = |u: Vec2| egui::pos2(rect.center().x + (u.x - pan.x) * ppu, rect.center().y + (u.y - pan.y) * ppu);
