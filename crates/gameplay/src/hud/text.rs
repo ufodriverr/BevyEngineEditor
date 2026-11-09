@@ -19,9 +19,9 @@ pub struct HudText {
     pub color: Color,
     /// Where on the screen the text sits.
     pub anchor: HudAnchor,
-    /// Anchored: distance in pixels from the anchored screen edges (x from
-    /// left/right, y from top/bottom). Following: pixels from the object's
-    /// point on screen (x right, y up).
+    /// Anchored: pixels from the anchored screen edges (x from left/right, y
+    /// from top/bottom); on a centred axis, from the centre (x right, y up).
+    /// Following: pixels from the object's point on screen (x right, y up).
     pub offset: Vec2,
     /// Draw a soft drop shadow behind the text.
     pub shadow: bool,
@@ -33,6 +33,10 @@ pub struct HudText {
     #[reflect(default)]
     #[reflect(@editor_runtime::AssetField::Object)]
     pub follow: String,
+    /// Following: world units added to the followed object's position (a bar
+    /// over a head: (0, 2.2, 0) for a character whose origin is at its feet).
+    #[reflect(default)]
+    pub world_offset: Vec3,
 }
 
 impl Default for HudText {
@@ -46,6 +50,7 @@ impl Default for HudText {
             shadow: true,
             camera: String::new(),
             follow: String::new(),
+            world_offset: Vec3::ZERO,
         }
     }
 }
@@ -86,6 +91,9 @@ impl HudElement for HudText {
     }
     fn follow(&self) -> &str {
         &self.follow
+    }
+    fn world_offset(&self) -> Vec3 {
+        self.world_offset
     }
 
     fn spawn_content(&self, commands: &mut Commands, _: &AssetServer, label: &str) -> Entity {

@@ -1175,7 +1175,7 @@
             alpha: 1.0,
           )),
           anchor: Center,
-          offset: (60.0, -60.0),
+          offset: (60.0, 60.0),
           shadow: true,
           camera: "",
           follow: "",

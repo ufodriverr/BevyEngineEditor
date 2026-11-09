@@ -1,22 +1,53 @@
 //! The game's scene components: the data a designer edits in the Inspector and that scenes save.
 //!
-//! `ArenaRules` is the port of the source game's `Tempo` (the movement tempo it loads) and its
+//! `ArenaTuning` is the port of the source game's `Tempo` (the movement tempo it loads) and its
 //! weapon records: the same fields the mechanics read, with this game's own values (no numbers or
-//! tables are taken from the original game's data files). Everything else here marks scene
+//! tables are taken from the original game's data files). It is a data asset
+//! (`assets/data/arena_tuning.asset.ron`, Unity's ScriptableObject) that the "Game Rules" object's
+//! `ArenaRules` points at, so every level shares one weapon table. Everything else here marks scene
 //! objects for the game's systems: who fights (`Fighter`), who is driven by the keyboard
 //! (`PlayerControlled`) or the AI (`BotBrain`), where to hide (`CoverPoint`), what each HUD object
 //! shows (`HudSlot`) and the model part that shows the pose (`FighterVisual`). Spawn points are
-//! plain objects with the engine's `Tag` "Respawn".
+//! plain objects with the engine's `Tag` "Respawn". `FighterStatus` is runtime-only (`LiveState`):
+//! the Inspector shows it while playing, Add Component doesn't offer it, scenes don't save it.
 
 use bevy::prelude::*;
+use editor_runtime::ReflectLiveState;
+use editor_runtime::data_asset::{DataAsset, DataAssetChanged, DataAssetHandles, DataRef};
 
-/// The match's rules and tuning: movement, weapons, respawn. One per scene (the "Game Rules"
-/// object); without one the defaults below apply.
+/// The movement tempo and the weapon table: a data asset file (Assets > Create > Data Asset >
+/// ArenaTuning) that every level's "Game Rules" points at.
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Debug, Clone)]
+pub struct ArenaTuning {
+    pub movement: Movement,
+    /// The weapons fighters can carry; a `Fighter`'s kit names them.
+    pub weapons: Vec<WeaponSpec>,
+}
+
+impl Default for ArenaTuning {
+    fn default() -> Self {
+        Self { movement: Movement::default(), weapons: default_weapons() }
+    }
+}
+
+fn default_weapons() -> Vec<WeaponSpec> {
+    vec![WeaponSpec::rifle(), WeaponSpec::scatter(), WeaponSpec::rail(), WeaponSpec::blade()]
+}
+
+/// The match's rules: the tuning file and respawn. One per scene (the "Game Rules" object);
+/// without one the defaults below apply.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ArenaRules {
+    /// The movement tempo and weapon table (an `ArenaTuning` data asset); none: the defaults in
+    /// code.
+    pub tuning: DataRef<ArenaTuning>,
+    /// The tuning file's movement, copied in when the file loads or changes (not saved).
+    #[reflect(ignore)]
     pub movement: Movement,
-    /// The weapons fighters can carry; a `Fighter`'s kit names them.
+    /// The tuning file's weapons (not saved); a `Fighter`'s kit names them.
+    #[reflect(ignore)]
     pub weapons: Vec<WeaponSpec>,
     /// Seconds dead before respawning at a "Respawn"-tagged object.
     pub respawn_delay: f32,
@@ -29,8 +60,9 @@ pub struct ArenaRules {
 impl Default for ArenaRules {
     fn default() -> Self {
         Self {
+            tuning: DataRef::default(),
             movement: Movement::default(),
-            weapons: vec![WeaponSpec::rifle(), WeaponSpec::scatter(), WeaponSpec::rail(), WeaponSpec::blade()],
+            weapons: default_weapons(),
             respawn_delay: 3.0,
             spawn_protect: 2.0,
             kill_height: -20.0,
@@ -41,6 +73,64 @@ impl Default for ArenaRules {
 impl ArenaRules {
     pub fn weapon(&self, name: &str) -> Option<&WeaponSpec> {
         self.weapons.iter().find(|w| w.name == name)
+    }
+
+    /// Copy the tuning file's values in (asking for the file when nothing has yet). Without a
+    /// file: the defaults in code. A file that is still loading changes nothing yet: its values
+    /// arrive with `DataAssetChanged`.
+    fn retune(&mut self, server: &AssetServer, handles: &mut DataAssetHandles, assets: &Assets<DataAsset>) {
+        if self.tuning.is_none() {
+            let t = ArenaTuning::default();
+            (self.movement, self.weapons) = (t.movement, t.weapons);
+            return;
+        }
+        handles.load(server, &self.tuning.path);
+        if let Some(t) = self.tuning.get(handles, assets) {
+            (self.movement, self.weapons) = (t.movement.clone(), t.weapons.clone());
+        }
+    }
+}
+
+/// A "Game Rules" object appeared (scene loaded, Add Component, Stop): load its tuning file and
+/// take its values. (The copy bypasses change detection: it is derived data, not an edit.)
+pub fn on_rules_inserted(
+    ev: On<Insert, ArenaRules>,
+    mut rules: Query<&mut ArenaRules>,
+    server: Res<AssetServer>,
+    mut handles: ResMut<DataAssetHandles>,
+    assets: Res<Assets<DataAsset>>,
+) {
+    if let Ok(mut r) = rules.get_mut(ev.entity) {
+        r.bypass_change_detection().retune(&server, &mut handles, &assets);
+    }
+}
+
+/// A tuning file loaded or changed (saved in the Inspector, edited on disk): the rules pointing
+/// at it take the new values, also while playing.
+pub fn on_tuning_changed(
+    ev: On<DataAssetChanged>,
+    mut rules: Query<&mut ArenaRules>,
+    server: Res<AssetServer>,
+    mut handles: ResMut<DataAssetHandles>,
+    assets: Res<Assets<DataAsset>>,
+) {
+    for mut r in &mut rules {
+        if r.tuning.is(&ev.path) {
+            r.bypass_change_detection().retune(&server, &mut handles, &assets);
+        }
+    }
+}
+
+/// While playing: a "Game Rules" edited in the Inspector (another tuning file picked) retunes.
+/// The first run, at Play, sees every one as changed.
+pub fn retune_changed_rules(
+    mut rules: Query<&mut ArenaRules, Changed<ArenaRules>>,
+    server: Res<AssetServer>,
+    mut handles: ResMut<DataAssetHandles>,
+    assets: Res<Assets<DataAsset>>,
+) {
+    for mut r in &mut rules {
+        r.bypass_change_detection().retune(&server, &mut handles, &assets);
     }
 }
 
@@ -372,7 +462,7 @@ pub enum HudKind {
     Message,
     /// The bot's health (a `HudBar` following the bot).
     BotHp,
-    /// The crosshair (turns red for a moment on a hit).
+    /// The crosshair (the "Hit Marker" object, an engine `HudHitMarker`, flashes round it on a hit).
     Crosshair,
 }
 
@@ -396,9 +486,10 @@ pub struct WeaponModel {
 }
 
 /// Runtime numbers of a fighter while playing, reflected so the Inspector and
-/// `editor.entity` can read them (the game writes it; edits are overwritten).
+/// `editor.entity` can read them (the game writes it; edits are overwritten). Runtime-only
+/// (`LiveState`): shown read-only, not offered in Add Component, never saved.
 #[derive(Component, Reflect, Clone, Debug, PartialEq, Default)]
-#[reflect(Component, Default, Debug, Clone)]
+#[reflect(Component, Default, Debug, Clone, LiveState)]
 pub struct FighterStatus {
     pub hp: f32,
     pub sp: f32,

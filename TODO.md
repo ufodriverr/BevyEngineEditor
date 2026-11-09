@@ -31,22 +31,23 @@ Eight parallel agents, each on one tool; Scene-view tools share one
 Merged, compiled, live-tested, gated; checkpoint in dist.
 
 **Session 6: the gaps the arena port found** (`games/arena_test/GAPS.md`;
-six parallel agents, each also moves the arena game onto its feature):
-1. ☐ CharacterController3d motion API: Move(velocity), gravity scale,
+six parallel agents, each also moves the arena game onto its feature;
+merged, compiled, checked live in the stock editor and the arena game):
+1. ☑ CharacterController3d motion API: Move(velocity), gravity scale,
    collision flags and hits, Landed / LeftGround / ControllerColliderHit
    messages, step offset, impulses (A1-A4).
-2. ☐ Physics queries for Rust and scripts (layers, Ignore Raycast);
+2. ☑ Physics queries for Rust and scripts (layers, Ignore Raycast);
    `editor.raycast / overlap / bounds / drop_to_ground`, spawn with
    components, place between two points; the bot follows NavMesh paths.
-3. ☐ Scenes and data: lenient loading (missing fields take defaults),
+3. ☑ Scenes and data: lenient loading (missing fields take defaults),
    unknown components kept as "Missing" and saved back, data assets
    (ScriptableObject), runtime-only components.
-4. ☐ Effects: LineRenderer, TrailRenderer, instantiate prefabs from Rust,
+4. ☑ Effects: LineRenderer, TrailRenderer, instantiate prefabs from Rust,
    object pools, a one-shot sound at a point.
-5. ☐ Third-person camera (shoulder offset, aim mode, impulse shake, orbit
+5. ☑ Third-person camera (shoulder offset, aim mode, impulse shake, orbit
    from code) and HUD fixes (centred offsets, world follow offset, damage
    numbers, hit marker).
-6. ☐ Input interactions (Tap / MultiTap / Hold / SlowTap with phases), the
+6. ☑ Input interactions (Tap / MultiTap / Hold / SlowTap with phases), the
    mouse wheel as a button, per-direction presses on 2D composites.
 Known follow-ups: ProMesh has no Rhai functions; moving a model doesn't
 rewrite "model#clip" refs in `.animator.ron`; a `.gltf` with an external

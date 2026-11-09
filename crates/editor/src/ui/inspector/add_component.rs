@@ -259,6 +259,8 @@ pub(super) fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut 
             let mut others: Vec<(TypeId, String, String)> = registry
                 .iter()
                 .filter(|r| r.data::<ReflectComponent>().is_some() && r.data::<ReflectDefault>().is_some())
+                // Runtime-only state (LiveState) is the game's to add while playing.
+                .filter(|r| r.data::<editor_runtime::ReflectLiveState>().is_none())
                 .filter(|r| !scene_reg.contains(r.type_id()) && !present.contains(&r.type_id()))
                 .map(|r| {
                     let t = r.type_info().type_path_table();

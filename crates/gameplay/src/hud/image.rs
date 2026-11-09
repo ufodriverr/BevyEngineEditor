@@ -21,8 +21,9 @@ pub struct HudImage {
     pub color: Color,
     /// Where on the screen the image sits.
     pub anchor: HudAnchor,
-    /// Anchored: pixels from the anchored screen edges. Following: pixels
-    /// from the object's point on screen (x right, y up).
+    /// Anchored: pixels from the anchored screen edges (x from left/right, y
+    /// from top/bottom); on a centred axis, from the centre (x right, y up).
+    /// Following: pixels from the object's point on screen (x right, y up).
     pub offset: Vec2,
     /// `Name` of the game camera to draw on. Empty = the primary game camera.
     #[reflect(@editor_runtime::AssetField::Object)]
@@ -31,6 +32,10 @@ pub struct HudImage {
     /// anchored to the screen.
     #[reflect(@editor_runtime::AssetField::Object)]
     pub follow: String,
+    /// Following: world units added to the followed object's position (a bar
+    /// over a head: (0, 2.2, 0) for a character whose origin is at its feet).
+    #[reflect(default)]
+    pub world_offset: Vec3,
 }
 
 impl Default for HudImage {
@@ -43,6 +48,7 @@ impl Default for HudImage {
             offset: Vec2::new(16.0, 16.0),
             camera: String::new(),
             follow: String::new(),
+            world_offset: Vec3::ZERO,
         }
     }
 }
@@ -69,6 +75,9 @@ impl HudElement for HudImage {
     }
     fn follow(&self) -> &str {
         &self.follow
+    }
+    fn world_offset(&self) -> Vec3 {
+        self.world_offset
     }
 
     fn spawn_content(&self, commands: &mut Commands, assets: &AssetServer, label: &str) -> Entity {

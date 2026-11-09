@@ -21,6 +21,15 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   objects. Your own components get them with `#[reflect(@AssetField::Image)]` on
   a field ([docs/COMPONENTS.md](docs/COMPONENTS.md#object-fields)); `Entity` fields
   always do.
+* **Data assets like Unity's ScriptableObject** – a game's own reflected type
+  saved as a file (`*.asset.ron`): Assets ▸ Create ▸ Data Asset, edited in the
+  Inspector, pointed at by `DataRef<T>` fields (an object field that only takes
+  files of that type), live while playing; `editor.create_asset` /
+  `editor.data_asset` for an LLM. Scenes open safely without the code that made
+  them: a game's components the editor doesn't have are kept as "Missing"
+  cards and saved back unchanged, a missing field takes its default, an
+  unknown one is dropped. Runtime-only state (`#[reflect(LiveState)]`) shows in
+  the Inspector but is never saved ([docs/DATA_ASSETS.md](docs/DATA_ASSETS.md)).
 * **Scene view like Unity's** – its bar has Pivot / Center (Z) and Global / Local
   (X) for the handles, Snap with the move / rotate / scale increments, and 2D;
   the Select / Move / Rotate / Scale tools sit in its corner, and the
@@ -140,6 +149,12 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   selected objects at the Scene view camera's position and rotation; Move To
   View (Ctrl+Alt+F) moves them to the point the view looks at. One undo step.
   For an LLM: `editor.align_with_view`.
+* **Move To Ground and scene queries** – the End key drops the selected
+  objects onto the surface below (their bounds' bottom on the highest collider
+  or mesh under them; one undo step). For an LLM building a level:
+  `editor.raycast`, `editor.overlap`, `editor.bounds`, `editor.drop_to_ground`
+  (optionally tilted to the surface), `editor.place_between` (beams and ramps
+  from two points), and `editor.spawn` with `components` and `from` / `to`.
 * **Splines like Unity's Splines package** – GameObject ▸ Spline makes a
   curve (Draw Spline starts an empty one in the Spline tool). Edit Spline in
   its Inspector: click to add knots (on surfaces or the ground), drag knots
@@ -197,7 +212,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   (hologram, toon, dissolve, gradient, rainbow, water). See [docs/SHADERS.md](docs/SHADERS.md).
 * **Standard component library** – audio sources, glTF animation playback,
   camera effects (HDR, bloom, tonemapping, fog), HUD text, CPU particles,
-  lifetimes and spawners, all scriptable. Every built-in component is listed in
+  line and trail renderers, object pools, lifetimes and spawners, all
+  scriptable; instantiate and pools from Rust too ([docs/EFFECTS.md](docs/EFFECTS.md)).
+  Every built-in component is listed in
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`,
   and `scenes/ui_demo.scn.ron` for the game UI (a settings menu).
 * **Rigs and retargeting like Unity's** – a model's Rig tab sets its Animation
@@ -275,7 +292,12 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   while playing, and the selected body's mass, velocities and contacts.
 * **Physics** – Unity-style `RigidBody3d`, `Collider3d` and
   `CharacterController3d` powered by avian3d, collider gizmos, and physics in
-  scripts (velocity, impulses, raycasts, collision callbacks). The collider
+  scripts (velocity, impulses, raycasts, collision callbacks). Unity's
+  physics queries (`Physics.Raycast`, `SphereCast`, `CapsuleCast`, `BoxCast`,
+  `OverlapSphere` / `Box` / `Capsule`, `Check...`) with the project's layers,
+  Ignore Raycast and trigger rules, for Rust games (`PhysicsQueries`) and
+  scripts alike; the End key (Move To Ground) drops selected objects onto the
+  surface below them. The collider
   card's **Edit Collider** button puts Unity's dots on the shape in the Scene
   view: drag a box face, a radius or a capsule's end, and the opposite side
   stays put. The character controller moves like Unity's: by a velocity
@@ -305,7 +327,14 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Third-person player in one click** – GameObject ▸ Character ▸ Third Person
   Player (like Unity's Starter Assets): a character that walks where the
   camera looks and jumps, and a `ThirdPersonCamera` that orbits it with the
-  mouse or right stick, zooms with the wheel and stays out of walls. Try
+  mouse or right stick, zooms with the wheel and stays out of walls. Like
+  Cinemachine's 3rd Person Follow it can sit over a shoulder (shoulder
+  offset, camera side, vertical arm) and blend to an aim mode (field of view,
+  distance, mouse sensitivity); game code and scripts turn it, aim it or cut
+  it after a respawn (`CameraRigRequest`, `camera_aim` / `camera_look`).
+  Camera shake is Cinemachine Impulse: `CameraImpulse` /
+  `CameraImpulseSource` / `camera_impulse(strength, seconds)`, felt by any
+  game camera with `CameraEffects`. Try
   `sample_project/assets/scenes/third_person_demo.scn.ron`.
 * **Scatter brush (level design)** – Window ▸ Scatter Brush, like Unity's
   Prefab Brush: drop prefabs, models or scene files on its palette (or add

@@ -15,6 +15,7 @@ use bevy_egui::egui;
 
 use super::EditorUiState;
 
+pub mod line_points;
 pub mod mesh_edit;
 pub mod scatter;
 pub mod spline;
@@ -34,13 +35,15 @@ pub enum SceneTool {
     Spline(Entity),
     /// Edit this mesh's vertices, edges and faces.
     MeshEdit(Entity),
+    /// Drag, add and delete this LineRenderer's points.
+    LinePoints(Entity),
 }
 
 impl SceneTool {
     /// The object the tool edits, if it edits one.
     pub fn target(self) -> Option<Entity> {
         match self {
-            SceneTool::Terrain(e) | SceneTool::Spline(e) | SceneTool::MeshEdit(e) => Some(e),
+            SceneTool::Terrain(e) | SceneTool::Spline(e) | SceneTool::MeshEdit(e) | SceneTool::LinePoints(e) => Some(e),
             SceneTool::None | SceneTool::Scatter => None,
         }
     }
@@ -115,5 +118,6 @@ pub fn scene_input(
         SceneTool::Scatter => scatter::scene_input(ui, world, s, &view),
         SceneTool::Spline(e) => spline::scene_input(ui, world, s, &view, e),
         SceneTool::MeshEdit(e) => mesh_edit::scene_input(ui, world, s, &view, e),
+        SceneTool::LinePoints(e) => line_points::scene_input(ui, world, s, &view, e),
     }
 }

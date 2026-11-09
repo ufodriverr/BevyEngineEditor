@@ -70,7 +70,9 @@ struct Door {
 Kinds: `Script`, `Material`, `Shader`, `Effect`, `Model`, `Prefab`,
 `ModelOrPrefab`, `Scene`, `Image`, `Audio`, `Font`, `Object` (a scene object's
 `Name`). `Entity` fields always show as object fields (click to find, ☉ to
-pick, drop a Hierarchy row). Code: `runtime/src/asset_field.rs`,
+pick, drop a Hierarchy row). A `DataRef<T>` field (a data asset file of the
+game's type `T`, [DATA_ASSETS.md](DATA_ASSETS.md)) is one too, taking only
+files that hold a `T`. Code: `runtime/src/asset_field.rs`,
 `editor/src/ui/object_field.rs`.
 
 ---
@@ -285,8 +287,37 @@ Post-processing and fog for the entity's `GameCamera`. Applied in edit mode too.
 | `fog_density` | 0.05 | Exponential fog density. |
 | `fog_sun_color` | transparent | Glow toward directional lights through the fog. |
 | `editor_camera` | true | Primary camera only: the editor's Scene-view camera gets the same HDR, bloom, tonemapping and exposure (not fog), so glowing things look the same while editing. |
+| `impulse_gain` | 1 | Impulse listener (Cinemachine Impulse Listener): how strongly `CameraImpulse`s shake this camera; 0 = never. |
 
 Becomes Bevy's `Hdr`, `Bloom`, `Tonemapping`, `Exposure`, `Msaa` and `DistanceFog`.
+A camera that should only listen for shakes and keep Bevy's look: `hdr: false`,
+`bloom_intensity: 0`, `editor_camera: false` (the rest as the defaults).
+
+### Camera shake: CameraImpulse (Cinemachine Impulse)
+A `CameraImpulse` message shakes every game camera whose `CameraEffects` listens,
+for `duration` seconds, strongest at the start: a small jitter of position (up
+to 0.08 m per unit of strength) and turn (1.2 degrees per unit), on top of
+wherever the camera put itself (a `ThirdPersonCamera`, a `FollowTarget`, a
+fixed camera): it is applied to the camera's world placement after transforms
+are propagated, and the camera is put back exactly when the last shake ends.
+`strength` 1 is a firm hit. With an `origin`, cameras farther than
+`impact_radius` from it feel less, fading to nothing over
+`dissipation_distance`; without one (`CameraImpulse::global`) every camera
+feels it fully. Game code: `MessageWriter<CameraImpulse>` with
+`CameraImpulse::global(strength, seconds)` or `CameraImpulse::at(point, strength, seconds)`.
+Scripts: `camera_impulse(strength, seconds)`, `camera_impulse(strength, seconds, position)`.
+
+### CameraImpulseSource — `editor_gameplay::camera_fx::CameraImpulseSource`
+Makes impulses from an object (Cinemachine Impulse Source): an explosion, a
+landing, a gun. Code writes `source.impulse_at(position)`; a script calls
+`generate_impulse(this)` (or the object's name).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `strength` | 1 | 1 = a firm hit. |
+| `duration` | 0.3 | Seconds the shake lasts. |
+| `impact_radius` | 4 | Cameras within this distance feel it fully. |
+| `dissipation_distance` | 20 | Beyond the impact radius it fades out over this distance. |
 
 ## Post-processing
 
@@ -368,7 +399,7 @@ paths: `editor_runtime::spline::<Name>`.
 | `Tag` | a name (`Tag("Player")`) | The object's tag (Unity's GameObject.tag), set in the Inspector's header (Tag, under the name) from the project's tags (`project.ron` `tags`, Project Settings ▸ Tags; Unity's built-ins Untagged, Respawn, Finish, MainCamera, Player, GameController). No component = Untagged. Scripts: `find_with_tag`, `this.tag`; `editor.find {tag}`. |
 | `KeyboardController` | `speed` (5), `face_movement` (true), `allow_vertical` (false) | The project's Move input action (WASD, arrows, left stick) on XZ; Jump / Crouch (Space / C, gamepad South / East) up / down. Rebind them in Project Settings ▸ Input. |
 | `FollowTarget` | `target` (name), `offset` (0,5,10), `smoothing` (5), `look_at` (true) | Follows another entity by name, optionally looking at it. |
-| `ThirdPersonCamera` | `target` (name), `distance` (4, zoom 1.5 – 8), `pivot_offset` (0,1.4,0), pitch limits (-40° – 70°), `mouse_sensitivity`, `stick_speed_degrees`, `avoid_walls` (true), `lock_cursor` (true) … | Unity's Cinemachine FreeLook, lite: orbits the target with the mouse / right stick (Look action), zooms with the wheel (Zoom action), pulls in in front of walls. On the game camera. See [PHYSICS.md](PHYSICS.md#thirdpersoncamera-cinemachine-freelook-lite). |
+| `ThirdPersonCamera` | `target` (name), `distance` (4, zoom 1.5 – 8), `pivot_offset` (0,1.4,0), pitch limits (-40° – 70°), `mouse_sensitivity`, `stick_speed_degrees`, `avoid_walls` (true), `lock_cursor` (true), `shoulder_offset` / `camera_side` / `vertical_arm_length` (over the shoulder), `aim_*` (aim mode) … | Unity's Cinemachine FreeLook and 3rd Person Follow, lite: orbits the target with the mouse / right stick (Look action), zooms with the wheel (Zoom action), sits over a shoulder, blends to aim mode, pulls in in front of walls; game code steers it with `CameraRigRequest`s. On the game camera. See [PHYSICS.md](PHYSICS.md#thirdpersoncamera-cinemachine-freelook-and-3rd-person-follow-lite). |
 
 Type paths: `editor_runtime::components::<Name>` (`ThirdPersonCamera`:
 `editor_physics::third_person::ThirdPersonCamera`, it needs physics for its
@@ -720,14 +751,15 @@ marked `raycast_target` and controls stop them, as in Unity.
 
 HUD elements are drawn with Bevy UI over the game camera's view (inside the Game
 view in the editor, the whole window in a built game) while the game plays. All
-three share these placement fields:
+of them (text, bar, image, hit marker) share these placement fields:
 
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `anchor` | `TopLeft` | `TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`, `BottomCenter`, `BottomRight`. |
-| `offset` | (16, 16) | Anchored: pixels from the anchored edges. Following: pixels from the object's point on screen (x right, y up). |
+| `offset` | (16, 16) | Anchored: pixels from the anchored edges (x from the left / right edge, y from the top / bottom edge, inward); on a centred axis, from the centre, x right and y up (Unity's anchored position: `Center` with (0, -40) sits 40 px under the middle of the screen). Following: pixels from the object's point on screen (x right, y up). |
 | `camera` | "" | Name of the game camera to draw on; empty = primary. |
 | `follow` | "" | World object to follow: its name (the first object with it), its id or its Hierarchy ref ("12v0"). The element is centred on its point on screen (name plates, health bars over heads, markers), and hidden while the object is missing or behind the camera. Empty = anchored. A script points it at one entity with `set("HudText", #{ follow: other })`. |
+| `world_offset` | (0, 0, 0) | Following: world units added to the object's position before it goes on screen: (0, 2.2, 0) puts a bar over the head of a character whose origin is at its feet (no empty child needed). |
 
 Hiding the entity (`Visibility::Hidden`, or `this.visible = false` in a script)
 hides the element. The shared placement lives in `crates/gameplay/src/hud/mod.rs`
@@ -762,7 +794,7 @@ A bar on the screen: health, stamina, progress, loading.
 | `background` | black, 60 % | |
 
 Scripts change it with `set_bar("Name", hp / max_hp)`. A health bar over an
-enemy: `follow: "Goblin"`, `offset: (0, 40)`, `size: (80, 8)`.
+enemy: `follow: "Goblin"`, `world_offset: (0, 2.2, 0)`, `size: (80, 8)`.
 
 ### HudImage — `editor_gameplay::hud::HudImage`
 An image on the screen: icon, crosshair, portrait, key prompt.
@@ -772,6 +804,34 @@ An image on the screen: icon, crosshair, portrait, key prompt.
 | `image` | "" | Asset path (`ui/heart.png`). Empty = a plain rectangle of `color`. |
 | `size` | (64, 64) | Logical pixels; (0, 0) = the image's own size. |
 | `color` | white | Tint. |
+
+### HudHitMarker — `editor_gameplay::hud::HudHitMarker`
+An X of four short ticks round the crosshair, hidden until a hit flashes it; it
+then fades out over `duration`. Defaults to `anchor: Center`, `offset: (0, 0)`.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `size` | 9 | Length of each tick, logical pixels. |
+| `thickness` | 2 | Width of each tick. |
+| `gap` | 5 | From the centre to where each tick starts. |
+| `color` | white | Its colour (a flash can ask for another, e.g. red for a critical hit). |
+| `duration` | 0.25 | Seconds it shows after a hit, fading out. |
+
+Game code: `MessageWriter<ShowHitMarker>` with `ShowHitMarker::all()` (every
+marker), `ShowHitMarker { marker: Some(entity), color: None }`, or
+`.with_color(red)`. Scripts: `hit_marker()`, `hit_marker("Name")`,
+`emit("hit_marker", #{ color: [1.0, 0.2, 0.2] })`.
+
+### Floating text (damage numbers): `FloatingText`
+A message, not a component: text at a world point that rises (`rise` pixels,
+fast then slowing) and fades out over the second half of `duration` (Unity has
+no built-in; this is the usual world-space Canvas text). Game code:
+`MessageWriter<FloatingText>` with
+`FloatingText::new(point, "25").with_color(orange).with_font_size(32.0)`
+(defaults: white, 26 px, 0.8 s, 50 px, the primary camera). Scripts:
+`floating_text(position, text)` or `floating_text(position, text, #{ color: vec3(1.0, 0.4, 0.1), size: 32.0, duration: 0.8, rise: 50.0 })`.
+Each one is a bevy_ui node "Floating text (HUD)" with a `FloatingTextUi`,
+despawned when it ends (and on Stop).
 
 ## Effects
 
@@ -798,19 +858,48 @@ entities). Particles leave along the entity's local +Y.
 | `blend` | `Additive` | `Additive` (fire, sparks) or `Alpha` (smoke; sorted back to front). |
 | `preview` | false | Also run while editing. |
 
+GameObject ▸ Effects ▸ Particle System makes one (with `preview` on).
+
+### LineRenderer — `editor_runtime::effects::line::LineRenderer`
+A ribbon through a list of points (Unity's LineRenderer), shown while
+editing and playing: `points`, `use_world_space`, `looped`, `width`
+(start / end or a curve), `color` (start / end or a gradient), `alignment`
+(`View` faces the camera, `TransformZ`), `texture_mode`, `material` (a
+material file; empty: unlit white). Edit Points on its card edits the
+points in the Scene view. GameObject ▸ Effects ▸ Line. See
+[EFFECTS.md](EFFECTS.md#linerenderer).
+
+### TrailRenderer — `editor_runtime::effects::trail::TrailRenderer`
+A ribbon behind a moving object (Unity's TrailRenderer): `time` (seconds a
+point lives), `min_vertex_distance`, `width` and `color` over the trail,
+`emitting`, `alignment`, `texture_mode`, `material`. GameObject ▸ Effects ▸
+Trail. See [EFFECTS.md](EFFECTS.md#trailrenderer).
+
 ## Gameplay
 
 ### Lifetime — `editor_gameplay::spawning::Lifetime`
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `seconds` | 5 | Despawns the entity (and its children) after this much play time. |
+| `seconds` | 5 | Despawns the entity (and its children) after this much play time. On an object from an `ObjectPool` it releases it to the pool instead (and counts from zero when it is taken again). |
+
+### ObjectPool — `editor_runtime::instantiate::ObjectPool`
+Reusable objects (Unity's `ObjectPool<T>`): scripts take them with
+`find("Bullet Pool").pool_get(pos)` and give them back with
+`b.pool_release()`; Rust games with `ObjectPools`. Released objects are
+hidden and kept, not despawned. See [EFFECTS.md](EFFECTS.md#objectpool).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `prefab` | "" | What the pool makes: a primitive name, a model or a prefab. |
+| `prewarm` | 10 | Objects made (hidden) when Play starts. |
+| `max_size` | 100 | Released objects kept; more are despawned. |
 
 ### Spawner — `editor_gameplay::spawning::Spawner`
 Spawns objects at the entity's position while playing (they are removed on Stop).
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `prefab` | "sphere" | A primitive name (`cube`, `sphere`, `capsule`…), a model (`models/crate.glb`) or a prefab scene (`prefabs/coin.scn.ron`, its root entities are moved to the spawn point). |
+| `prefab` | "sphere" | A primitive name (`cube`, `sphere`, `capsule`…), a model (`models/crate.glb`) or a prefab scene (`prefabs/coin.scn.ron`, copied whole: its root goes to the spawn point, turned by the spawner). Made by the same code as Rust's and scripts' instantiate. |
 | `interval` | 1 | Seconds between spawns. |
 | `count` | 0 | Total to spawn (0 = no limit). |
 | `spawn_on_start` | true | Spawn one immediately. |
@@ -829,7 +918,13 @@ Scripts send events that these components react to:
 |-------------|--------|
 | `set_text("Score", "Coins: 3")` | Sets the `HudText` of the entity named `Score`. |
 | `set_bar("HpBar", 0.5)` | Sets how full the `HudBar` of the entity named `HpBar` is (0..1). |
+| `floating_text(pos, "25")` / `emit("floating_text", #{ position: [x, y, z], text: "25", color: [1, 0.4, 0.1], size: 32, duration: 0.8, rise: 50 })` | A damage number at a world point. |
+| `hit_marker()` / `hit_marker("Name")` / `emit("hit_marker", #{ target: "Name", color: [1, 0.2, 0.2] })` | Flash `HudHitMarker`s (every one, or by name / entity). |
+| `camera_impulse(1.0, 0.3)` / `emit("camera_impulse", #{ strength: 1.0, duration: 0.3, position: [x, y, z] })` | Shake the listening cameras (`CameraEffects.impulse_gain`); with a position it falls off with distance. |
+| `generate_impulse("Name")` / `generate_impulse(this)` | Fire the `CameraImpulseSource` on that object at its position. |
+| `camera_aim(true)`, `camera_look(dir)`, `camera_face(dir)`, `camera_reset()` | Steer every `ThirdPersonCamera` (aim mode, look / face a direction, back to its start); they become `editor_runtime::camera_rig::CameraRigRequest`s. |
 | `play_sound("audio/coin.ogg")` / `emit("play_sound", #{ path: "audio/coin.ogg", volume: 0.5 })` | One-shot sound. |
+| `play_clip_at_point("audio/boom.ogg", pos, 0.8)` | One-shot positional sound at a point (Unity's `AudioSource.PlayClipAtPoint`). |
 | `emit("play_audio", "Name")` / `emit("stop_audio", "Name")` | (Re)start / stop an `AudioSource3d`. |
 | `emit("play_animation", "Name")` / `emit("play_animation", #{ target: "Name", clip: "Spin" })` / `emit("stop_animation", "Name")` | Control a `ModelAnimation`. |
 | `emit("burst", #{ target: "Name", count: 40 })` | Emit particles at once. |

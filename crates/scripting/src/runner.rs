@@ -281,6 +281,7 @@ pub fn run_scripts(world: &mut World) {
             }
             crate::animator::snapshot(world, &mut ctx.anim);
             crate::nav::snapshot(world, &mut ctx.nav);
+            crate::effects::snapshot(world, &mut ctx.effects);
             #[cfg(feature = "physics")]
             physics::snapshot(world, &mut ctx, needs_colliders);
         }
@@ -434,17 +435,36 @@ pub fn run_scripts(world: &mut World) {
         let mut spawned: HashMap<u64, Entity> = HashMap::new();
         let spawns = std::mem::take(&mut ctx.spawns);
         for req in spawns {
+            use editor_runtime::instantiate::{Instantiate, InstantiateSource, instantiate, pool_get};
             let data = ctx.entities.get(&req.pending_id).cloned().unwrap_or_default();
-            let mut ec = world.spawn((Name::new(data.name.clone()), data.transform, Visibility::default()));
-            let kind = req.kind.to_ascii_lowercase();
-            if let Some(p) = MeshPrimitive::from_name(&kind) {
-                ec.insert((p, MaterialSpec { base_color: data.color.unwrap_or(Color::srgb(0.8, 0.8, 0.8)), ..default() }));
-            } else if kind.ends_with(".glb") || kind.ends_with(".gltf") {
-                ec.insert(editor_runtime::GltfModel { path: req.kind.clone(), scene: 0 });
-            } else if kind.ends_with(".scn.ron") {
-                ec.insert(editor_runtime::Prefab { path: req.kind.clone() });
+            // `instantiate(..)` and `pool.pool_get(..)`: the code Rust games and the Spawner use.
+            let made = match req.pool {
+                Some(pool) => match spawned.get(&pool).copied().or_else(|| Entity::try_from_bits(pool)) {
+                    Some(pool) => pool_get(world, pool, data.transform),
+                    None => Err(format!("pool_get: the pool {pool} is gone")),
+                },
+                None => Instantiate::parse(&req.kind).and_then(|mut r| {
+                    r.transform = data.transform;
+                    // A prefab's root keeps its name from the file.
+                    r.name = (!matches!(r.source, InstantiateSource::Prefab(_))).then(|| data.name.clone());
+                    r.color = Some(data.color.unwrap_or(Color::srgb(0.8, 0.8, 0.8)));
+                    instantiate(world, &r)
+                }),
+            };
+            let entity = match made {
+                Ok(e) => e,
+                Err(err) => {
+                    // An empty object, so the script's handle stays valid.
+                    warn!(target: "script", "{err}");
+                    world.spawn((Name::new(data.name.clone()), data.transform, Visibility::default())).id()
+                }
+            };
+            // The script's view of it as made (a prefab root keeps its own scale, a
+            // reused pool object its scale), written back below unchanged.
+            if let (Some(t), Some(d)) = (world.get::<Transform>(entity).copied(), ctx.entities.get_mut(&req.pending_id)) {
+                d.transform = t;
             }
-            spawned.insert(req.pending_id, ec.id());
+            spawned.insert(req.pending_id, entity);
         }
         // `e.parent = ..`: after the spawns, so a new instance can go under a
         // canvas (or another new object) in the frame it was made.
@@ -523,12 +543,14 @@ pub fn run_scripts(world: &mut World) {
         let spline_requests = std::mem::take(&mut ctx.spline.requests);
         let nav_requests = std::mem::take(&mut ctx.nav.requests);
         let ik_requests = std::mem::take(&mut ctx.ik.requests);
+        let effect_requests = std::mem::take(&mut ctx.effects.requests);
         drop(ctx);
         crate::player::apply(world, player_requests);
         crate::animator::apply(world, anim_requests, &spawned);
         crate::spline::apply(world, spline_requests, &spawned);
         crate::nav::apply(world, nav_requests, &spawned);
         crate::ik::apply(world, ik_requests, &spawned);
+        crate::effects::apply(world, effect_requests, &spawned);
         // `lock_cursor(..)`: in the editor the lock only holds while the game
         // has the Game view focus (see the editor's free_cursor_without_game_focus).
         if let Some(on) = cursor_lock {
@@ -689,6 +711,7 @@ mod snapshot_tests {
         world.init_resource::<ButtonInput<MouseButton>>();
         #[cfg(feature = "physics")]
         world.init_resource::<crate::physics::CollisionCursor>();
+        world.init_resource::<crate::physics::ControllerCursor>();
         let target = world.spawn((Name::new("Target"), Transform::from_xyz(1.0, 0.0, 0.0))).id();
         let gone = world.spawn((Name::new("Gone"), Transform::default())).id();
         let me = world.spawn((Name::new("Watcher"), Transform::default(), Script { path: "watch.rhai".into(), ..default() })).id();

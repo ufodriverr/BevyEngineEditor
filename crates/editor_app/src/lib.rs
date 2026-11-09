@@ -78,7 +78,13 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                 .set(LogPlugin {
                     custom_layer: editor::log_capture::capture_layer,
                     // egui::context warns when a selection change moves a widget id between its two passes (harmless).
-                    filter: "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn,egui::context=error".into(),
+                    // bevy_asset's loader registry warns that the runtime's lenient scene loader shares
+                    // `.scn.ron` with Bevy's own: intended, Bevy picks the last one registered (ours).
+                    filter: concat!(
+                        "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn,",
+                        "egui::context=error,bevy_asset::server::loaders=error"
+                    )
+                    .into(),
                     ..default()
                 }),
         )

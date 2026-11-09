@@ -61,7 +61,10 @@ pub fn open_scene(world: &mut World, path: &Path) -> Result<usize, String> {
     crate::scene_watch::note_written(world, path);
     crate::history::reset(world);
     frame_scene(world);
-    set_status(world, format!("Opened {} ({} objects)", path.display(), entities.len()));
+    // Components of types this editor doesn't know: kept, shown as Missing, saved back unchanged.
+    let missing = editor_runtime::scene_format::missing_count(world, &entities);
+    let note = if missing > 0 { format!("; {missing} missing component(s) kept, see the Console") } else { String::new() };
+    set_status(world, format!("Opened {} ({} objects{note})", path.display(), entities.len()));
     Ok(entities.len())
 }
 

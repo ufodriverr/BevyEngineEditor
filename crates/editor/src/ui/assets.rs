@@ -22,6 +22,17 @@ pub struct AssetPayload {
     pub relative: String,
 }
 
+/// Create > Data Asset > <type>: the name row for a new data asset file.
+#[derive(Clone, Debug)]
+pub struct NewDataAsset {
+    /// The type's full path (a registered data asset type).
+    pub type_path: String,
+    /// Its short name, for the row's label.
+    pub short: String,
+    /// The name typed (the row is open while it is Some).
+    pub name: Option<String>,
+}
+
 /// Drag payload for a model's part (a clip, material, mesh, texture or its
 /// skeleton) dragged from under its model in the Assets panel, as Unity
 /// drags a model's clips out of the Project window: clip fields take it.
@@ -86,6 +97,12 @@ pub struct AssetBrowserState {
     /// the name: `ui::rename`).
     pub(crate) rename_rect: Option<egui::Rect>,
     pub new_scene_name: Option<String>,
+    /// Create > Data Asset: the open name row, with its type.
+    pub new_data_asset: Option<NewDataAsset>,
+    /// The data asset types the game registered (type path, short name), for
+    /// Create > Data Asset: read on the first draw (they are registered at
+    /// start-up and don't change while the editor runs).
+    data_types: Option<Vec<(String, String)>>,
     /// The listing's rows as drawn this UI pass (`editor.assets_rows`).
     drawn_rows: Vec<DrawnRow>,
 }
@@ -361,6 +378,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     if s.assets.tile_size < 40.0 {
         s.assets.tile_size = 80.0;
     }
+    if s.assets.data_types.is_none() {
+        let types = world.get_resource::<editor_runtime::data_asset::DataAssetTypes>();
+        s.assets.data_types =
+            Some(types.map(|t| t.entries.iter().map(|e| (e.type_path.clone(), e.name.clone())).collect()).unwrap_or_default());
+    }
     // Files the OS drags over the editor: where they are (to light up the folder that takes them).
     let os_hover = crate::asset_import::hover_point(world, s.pixels_per_point);
     let panel_rect = ui.clip_rect();
@@ -457,6 +479,26 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             }
         });
         s.assets.invalidate();
+    }
+    if let Some(pending) = s.assets.new_data_asset.as_mut() {
+        let label = format!("New {}:", pending.short);
+        let created = prompt_row(ui, &label, &mut pending.name, &[("Create", "")]);
+        // Create and Cancel close the row.
+        if pending.name.is_none() {
+            let type_path = pending.type_path.clone();
+            s.assets.new_data_asset = None;
+            if let Some((name, _)) = created {
+                let dir2 = dir.clone();
+                s.queue(move |w| match crate::data_asset_ops::create_file(w, &dir2, &type_path, &name, None) {
+                    Ok(rel) => {
+                        w.resource_mut::<crate::state::Selection>().clear();
+                        w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel);
+                    }
+                    Err(e) => crate::state::set_status(w, e),
+                });
+                s.assets.invalidate();
+            }
+        }
     }
     if let Some((name, _)) = prompt_row(ui, "New Animator Controller:", &mut s.assets.new_animator_name, &[("Create", "")]) {
         let dir2 = dir.clone();
@@ -1369,7 +1411,11 @@ fn open_asset(world: &mut World, path: &Path, rel: &str) {
         crate::project_ops::spawn_asset(world, rel, None);
     } else if is_image(&name) {
         crate::project_ops::apply_texture_to_selection(world, rel);
-    } else if editor_shaders::is_shader_file(&name) || is_script(&name) || editor_runtime::material_asset::is_material_file(&name) {
+    } else if editor_shaders::is_shader_file(&name)
+        || is_script(&name)
+        || editor_runtime::material_asset::is_material_file(&name)
+        || editor_runtime::data_asset::is_data_asset_file(&name)
+    {
         super::code::request_open(world, path.to_path_buf(), 1);
     } else if editor_runtime::animator::is_animator_file(&name) {
         // Unity: it opens in the Animator window (the Inspector shows its lists).
@@ -1466,11 +1512,27 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         s.assets.new_shader_name = Some("new_shader".into());
         ui.close();
     }
+    // A game's own types saved as files (Unity's ScriptableObject).
+    let types = s.assets.data_types.clone().unwrap_or_default();
+    ui.menu_button("📄 Data Asset", |ui| {
+        if types.is_empty() {
+            ui.weak("No data asset types: a game registers one with app.register_data_asset::<T>()");
+        }
+        for (type_path, short) in &types {
+            if ui.button(short).on_hover_text(type_path).clicked() {
+                s.assets.new_data_asset =
+                    Some(NewDataAsset { type_path: type_path.clone(), short: short.clone(), name: Some(format!("new_{}", short.to_lowercase())) });
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("A value of a game's own type saved as a file (Unity's ScriptableObject); components point at it with a DataRef field");
 }
 
 /// The project's file types whose extension has two parts.
 const COMPOUND_EXTENSIONS: &[&str] =
-    &[".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
+    &[".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".asset.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
 
 /// Characters of a file name before its extension (all of it when it has
 /// none): "wolf.animator.ron" -> 4, "idle 1.anim.glb" -> 6, "v1.2.png" -> 4.

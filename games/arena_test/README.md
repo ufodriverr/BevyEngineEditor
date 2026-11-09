@@ -59,8 +59,9 @@ scatter at mid-short, rifle mid, rail far when skill > 0.55), keeps the weapon's
 strafing, hops and rolls now and then, fires in bursts with a trailing, leading aim and a small
 error, hunts the last seen spot for 2.5 s after losing sight, and runs to a `CoverPoint` object
 hidden from the player when its HP drops below 35 % or its magazine is empty (reloads there, comes
-out after 3 s or when flanked). It moves through one function, `bot::steer_to`, which a
-NavMeshAgent will replace.
+out after 3 s or when flanked). It moves through one function, `bot::steer_to`, which follows the
+NavMesh's path corners (the "NavMesh Surface" object; baked when Play starts until you press Bake on
+it in the editor) and walks straight when there is no mesh.
 
 ## How the project is put together
 
@@ -71,9 +72,12 @@ NavMeshAgent will replace.
 | The game's code | `crates/arena_test/src/` |
 
 The scene uses the engine's components wherever one exists: `CharacterController3d` (the fighters'
-movement and collision), `ThirdPersonCamera` (the camera), `Collider3d` (the level), the `Tag`
-"Respawn" (spawn points), `HudBar` / `HudText` / `HudImage` (the HUD), `MeshPrimitive` +
-`MaterialSpec` + `Lifetime` (tracers and sparks), raycasts through avian's `SpatialQuery`. The
+movement and collision), `ThirdPersonCamera` (the camera, over the right shoulder, with aim
+mode for the Rail), `CameraEffects` (listens for camera shake), `Collider3d` (the level), the `Tag`
+"Respawn" (spawn points), `HudBar` / `HudText` / `HudImage` / `HudHitMarker` and `FloatingText`
+damage numbers (the HUD), `ObjectPool`s of `LineRenderer` tracers and `MeshPrimitive` sparks,
+each with a `Lifetime` that gives it back to its pool, raycasts through the engine's
+`PhysicsQueries`, the bot's paths from `NavMeshSurface` / `NavMeshes`. The
 game's own components (Inspector category "Game"): `ArenaRules`, `Fighter`, `PlayerControlled`,
 `BotBrain`, `CoverPoint`, `HudSlot`, `FighterVisual`, `WeaponModel`, and `FighterStatus` (added while
 playing: HP, SP, state, ammo, kills, readable with `editor.entity`).
@@ -86,9 +90,9 @@ Code, file by file (source = `s4league-bevy/src`):
 | `guns.rs` | spread pattern, pellet ring, damage falloff | `weapons.rs` (`smg_pattern`, `REVOLVER_PELLETS`, `dropoff`) |
 | `melee.rs` | blade attacks: hit volumes, timings, follow-ups, tap / hold | `weapons.rs` (`MeleeAttack`, `Volume`, `overlaps`, `follow_up`, `HOLD_TIME`) |
 | `combat.rs` | shots (raycasts), swings, damage and reactions, kills, respawn | `fx.rs` (`resolve_shots`), `game.rs` (`resolve_swings`, `apply_hits`, `launch`), `rules.rs` (respawn wait) |
-| `input.rs` | input actions to `Intent`, the Rail's zoom | `player.rs` (`input`, `camera` zoom) |
+| `input.rs` | input actions to `Intent`, the Rail's zoom (the camera's aim mode), the camera facing the spawn after a respawn | `player.rs` (`input`, `camera` zoom) |
 | `bot.rs` | the bot's brain | `bot.rs` (`think`, `Bot`, `turn_toward`, `ground_ahead`, `Rng`) |
-| `hud.rs`, `fx.rs` | HUD values, tracers and sparks | new (the source drew the original game's HUD and effects) |
+| `hud.rs`, `fx.rs` | HUD values, hit marker, damage numbers, camera shake; tracers and sparks | new (the source drew the original game's HUD and effects) |
 | `rules.rs` | the scene components | `data.rs` (`Tempo`, `WeaponStats`: same fields, own values) |
 
 Unit tests: `cargo test -p arena_test`.

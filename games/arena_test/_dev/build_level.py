@@ -124,12 +124,23 @@ def hud_slot(kind):
     return ("arena_test::rules::HudSlot", f"(\n          kind: {kind},\n        )")
 
 
-def hud_bar(value, size, fill, anchor, offset, follow=""):
+def hud_bar(value, size, fill, anchor, offset, follow="", world=None):
     return (
         "editor_gameplay::hud::HudBar",
         "(\n          value: " + f(value) + ",\n          size: " + vec(*size) + ",\n          fill: " + linear(*fill) + ",\n          background: "
         + linear(0, 0, 0, 0.6) + ",\n          anchor: " + anchor + ",\n          offset: " + vec(*offset) + ",\n          camera: \"\",\n          follow: \""
-        + follow + "\",\n        )",
+        + follow + "\","
+        + ("" if world is None else "\n          world_offset: " + vec(*world) + ",")
+        + "\n        )",
+    )
+
+
+def hit_marker():
+    return (
+        "editor_gameplay::hud::HudHitMarker",
+        "(\n          size: 9.0,\n          thickness: 2.0,\n          gap: 6.0,\n          color: " + linear(1, 1, 1, 0.95)
+        + ",\n          duration: 0.25,\n          anchor: Center,\n          offset: (0.0, 0.0),\n          camera: \"\",\n          follow: \"\","
+        + "\n          world_offset: (0.0, 0.0, 0.0),\n        )",
     )
 
 
@@ -165,55 +176,13 @@ def fighter(team):
     )
 
 
-def weapon(name, kind, power, rof, mag, reserve, reload, per_round, fnear, ffar, fmin, crit, move, attack_move, spread, pellets, push, charge_t, charge_p, zoom, rng, color):
-    i = " " * 14
-    rows = [
-        ("name", f'"{name}"'),
-        ("kind", kind),
-        ("power", f(power)),
-        ("rate_of_fire", f(rof)),
-        ("magazine", str(mag)),
-        ("reserve", str(reserve)),
-        ("reload_time", f(reload)),
-        ("reload_per_round", "true" if per_round else "false"),
-        ("falloff_near", f(fnear)),
-        ("falloff_far", f(ffar)),
-        ("falloff_min", f(fmin)),
-        ("crit", f(crit)),
-        ("move_rate", f(move)),
-        ("attack_move_rate", f(attack_move)),
-        ("spread", f(spread)),
-        ("pellets", str(pellets)),
-        ("push_speed", f(push)),
-        ("charge_time", f(charge_t)),
-        ("charge_power", f(charge_p)),
-        ("zoom_fov", f(zoom)),
-        ("range", f(rng)),
-        ("tracer_color", srgba(*color, ind=14)),
-    ]
-    return "            (\n" + "".join(f"{i}{k}: {v},\n" for k, v in rows) + "            )"
-
-
 def rules():
-    m = [
-        ("hp_max", 100), ("sp_max", 100), ("sp_regen", 0.3), ("max_fall", 40), ("move_speed", 6.5), ("front_rate", 1.0),
-        ("side_rate", 0.9), ("back_rate", 0.75), ("jump_speed", 8.5), ("air_move_rate", 0.9), ("land_move_rate", 0.5),
-        ("land_delay", 0.15), ("sprint_rate", 1.6), ("sprint_required", 20), ("sprint_drain", 8), ("sprint_drain_period", 0.5),
-        ("dodge_required", 15), ("dodge_speed", 13), ("dodge_time", 0.25), ("dodge_decel", 45), ("dodge_delay", 0.2),
-        ("walljump_required", 20), ("walljump_force", 10), ("walljump_cling", 0.2), ("walljump_rise", 0.35),
-        ("walljump_landing", 0.15), ("wall_reach", 0.35), ("jump_buffer", 0.15), ("coyote_time", 0.1),
-    ]
-    movement = "(\n" + "".join(f"            {k}: {f(v)},\n" for k, v in m) + "          )"
-    weapons = [
-        weapon("Rifle", "Auto", 7, 10, 30, 150, 1.6, False, 25, 50, 0.3, 2.0, 1.0, 0.8, 0.012, 1, 0, 0, 1, 0, 120, (1.0, 0.85, 0.4)),
-        weapon("Scatter", "Pellets", 9, 1.6, 6, 36, 1.8, False, 10, 25, 0.2, 1.5, 1.0, 0.85, 0.045, 5, 9, 0, 1, 0, 60, (1.0, 0.6, 0.3)),
-        weapon("Rail", "Charge", 30, 1.2, 4, 16, 0.9, True, 200, 300, 1.0, 1.5, 0.9, 0.5, 0.0, 1, 0, 1.5, 2.5, 25, 250, (0.4, 0.8, 1.0)),
-        weapon("Blade", "Blade", 12, 0, 0, 0, 0, False, 25, 50, 0.3, 1.0, 1.1, 0.3, 0.0, 1, 0, 0, 1, 0, 0, (0.9, 0.95, 1.0)),
-    ]
+    # The movement tempo and the weapon table live in the ArenaTuning data asset
+    # (assets/data/arena_tuning.asset.ron, edited in the editor's Inspector); the rules point at it.
     return (
         "arena_test::rules::ArenaRules",
-        "(\n          movement: " + movement + ",\n          weapons: [\n" + ",\n".join(weapons)
-        + ",\n          ],\n          respawn_delay: 3.0,\n          spawn_protect: 2.0,\n          kill_height: -20.0,\n        )",
+        "(\n          tuning: (\n            path: \"data/arena_tuning.asset.ron\",\n          ),\n"
+        "          respawn_delay: 3.0,\n          spawn_protect: 2.0,\n          kill_height: -20.0,\n        )",
     )
 
 
@@ -323,31 +292,47 @@ def main():
                  [("arena_test::rules::PlayerControlled", "(\n          camera: \"Main Camera\",\n        )")])
     bot = make_fighter("Bot", (12, 0.1, 17), 1, (0.85, 0.3, 0.25),
                        [("arena_test::rules::BotBrain", "(\n          skill: 0.5,\n          sight: 60.0,\n          cover_below: 0.35,\n          cover_time: 3.0,\n        )")])
-    s.add("Bot Head", (0, 2.3, 0), parent=bot)
+    # (the bot's HP bar follows the bot with a world offset over its head: no "Bot Head" empty)
 
-    # ---- the camera: the engine's third-person orbit camera on the player
+    # ---- the camera: the engine's third-person camera over the player's right shoulder (aim mode
+    # driven by the game for the Rail's zoom); CameraEffects listens for camera impulses
     s.add("Main Camera", (-12, 2.6, -13.5), comps=[
+        ("editor_gameplay::camera_fx::CameraEffects",
+         "(\n          hdr: false,\n          bloom_intensity: 0.0,\n          tonemapping: TonyMcMapface,\n          exposure_ev100: 9.7,\n          msaa: Sample4,\n          fog: Off,\n          fog_color: "
+         + linear(0.35, 0.42, 0.52) + ",\n          fog_start: 10.0,\n          fog_end: 60.0,\n          fog_density: 0.05,\n          fog_sun_color: " + linear(0, 0, 0, 0)
+         + ",\n          editor_camera: false,\n          impulse_gain: 1.0,\n        )"),
         ("editor_runtime::components::GameCamera",
          "(\n          primary: true,\n          fov_degrees: 65.0,\n          near: 0.1,\n          far: 500.0,\n          orthographic: false,\n          ortho_height: 10.0,\n          order: 0,\n          two_d: false,\n        )"),
         ("editor_physics::third_person::ThirdPersonCamera",
-         "(\n          target: \"Player\",\n          pivot_offset: (0.0, 2.0, 0.0),\n          distance: 3.6,\n          min_distance: 1.5,\n          max_distance: 6.0,\n          zoom_per_wheel_line: 0.5,\n          zoom_speed: 4.0,\n          start_pitch_degrees: 8.0,\n          min_pitch_degrees: -60.0,\n          max_pitch_degrees: 65.0,\n          mouse_sensitivity: 0.12,\n          stick_speed_degrees: 180.0,\n          invert_y: false,\n          look_action: \"Look\",\n          zoom_action: \"Zoom\",\n          follow_damping: 0.03,\n          avoid_walls: true,\n          collision_radius: 0.2,\n          lock_cursor: true,\n        )"),
+         "(\n          target: \"Player\",\n          pivot_offset: (0.0, 1.55, 0.0),\n          shoulder_offset: (0.55, 0.1, 0.0),\n          camera_side: 1.0,\n          vertical_arm_length: 0.25,\n          distance: 3.2,\n          min_distance: 1.5,\n          max_distance: 6.0,\n          zoom_per_wheel_line: 0.5,\n          zoom_speed: 4.0,\n          start_pitch_degrees: 8.0,\n          min_pitch_degrees: -60.0,\n          max_pitch_degrees: 65.0,\n          mouse_sensitivity: 0.12,\n          stick_speed_degrees: 180.0,\n          invert_y: false,\n          look_action: \"Look\",\n          zoom_action: \"Zoom\",\n          follow_damping: 0.03,\n          avoid_walls: true,\n          collision_radius: 0.2,\n          lock_cursor: true,\n          aim_action: \"\",\n          aim_fov_degrees: 30.0,\n          aim_distance: 1.6,\n          aim_shoulder_offset: (0.6, 0.15, 0.0),\n          aim_mouse_sensitivity: 0.04,\n          aim_blend_seconds: 0.12,\n        )"),
     ])
 
     # ---- the HUD (the engine's HudBar / HudText / HudImage; HudSlot says what each shows)
     hud = s.add("HUD")
     s.add("HP Bar", parent=hud, comps=[hud_bar(1, (260, 18), (0.9, 0.2, 0.2), "BottomLeft", (24, 48)), hud_slot("PlayerHp")])
     s.add("SP Bar", parent=hud, comps=[hud_bar(1, (260, 10), (0.3, 0.7, 1.0), "BottomLeft", (24, 30)), hud_slot("PlayerSp")])
-    s.add("Charge Bar", parent=hud, comps=[hud_bar(0, (140, 6), (0.4, 0.85, 1.0), "BottomCenter", (0, 110)), hud_slot("Charge")])
+    s.add("Charge Bar", parent=hud, comps=[hud_bar(0, (140, 6), (0.4, 0.85, 1.0), "Center", (0, -40), world=(0, 0, 0)), hud_slot("Charge")])
     s.add("Ammo Text", parent=hud, comps=[hud_text("Rifle  30 / 150", 26, (1, 1, 1), "BottomRight", (24, 30)), hud_slot("Ammo")])
     s.add("Score Text", parent=hud, comps=[hud_text("Kills 0   Deaths 0", 20, (1, 1, 1), "TopRight", (24, 20)), hud_slot("Score")])
     s.add("Message Text", parent=hud, comps=[hud_text("", 26, (1, 0.9, 0.5), "TopCenter", (0, 120)), hud_slot("Message")])
     s.add("Crosshair", parent=hud, comps=[hud_image((6, 6), (1, 1, 1, 0.85), "Center"), hud_slot("Crosshair")])
-    s.add("Bot HP Bar", parent=hud, comps=[hud_bar(1, (80, 8), (0.9, 0.25, 0.2), "TopLeft", (0, 0), follow="Bot Head"), hud_slot("BotHp")])
+    s.add("Bot HP Bar", parent=hud, comps=[hud_bar(1, (80, 8), (0.9, 0.25, 0.2), "TopLeft", (0, 0), follow="Bot", world=(0, 2.3, 0)), hud_slot("BotHp")])
     s.add("Controls Text", parent=hud, comps=[hud_text(
         "WASD move  Mouse look  LMB fire  RMB zoom (Rail)  R reload  1-4 / Q weapons\n"
         "Space jump  A/D+Space dodge  Space at a wall mid-jump: wall jump  Shift sprint\n"
         "Blade: tap LMB combo, hold LMB heavy, LMB in the air slam",
         15, (0.9, 0.9, 0.9), "TopLeft", (16, 16))])
+    s.add("Hit Marker", parent=hud, comps=[hit_marker()])
+
+    # ---- the bot's paths: the engine's NavMeshSurface over the level's colliders, sized for the
+    # fighters (radius 0.4, 1.8 tall). While `data` is empty the game bakes it in memory when Play
+    # starts (bot.rs); pressing Bake on it in the editor saves arena.navmesh next to the scene.
+    s.add("NavMesh Surface", comps=[(
+        "editor_runtime::navmesh::NavMeshSurface",
+        "(\n          agent_radius: 0.4,\n          agent_height: 1.8,\n          max_slope: 45.0,\n          step_height: 0.4,"
+        "\n          cell_size: 0.2,\n          cell_height: 0.1,\n          min_region_area: 2.0,\n          collect: All,"
+        "\n          use_geometry: PhysicsColliders,\n          include_layers: [],\n          data: \"\",\n        )",
+    )])
     s.write(OUT)
     print("wrote", os.path.normpath(OUT), len(s.entities), "objects")
 

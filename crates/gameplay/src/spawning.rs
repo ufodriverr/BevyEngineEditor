@@ -1,16 +1,15 @@
-//! [`Lifetime`] and [`Spawner`].
+//! [`Lifetime`] and [`Spawner`]. What a spawner makes is instantiated by
+//! `editor_runtime::instantiate`, the code Rust games and scripts use too.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-
-use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
-use editor_runtime::scene::{parse_scene, spawn_dynamic_world};
-use editor_runtime::{GltfModel, MaterialSpec, MeshPrimitive, Mover, SimulationState};
+use editor_runtime::instantiate::{InPool, Instantiate, InstantiateSource, ObjectPools, PooledBy, instantiate};
+use editor_runtime::{Mover, SimulationState};
 
 use crate::Rng;
 
-/// Despawns the entity (and its children) after `seconds` of play time.
+/// Despawns the entity (and its children) after `seconds` of play time. On
+/// an object from an `ObjectPool` it releases the object to its pool instead
+/// (and counts from zero again when the object is taken).
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct Lifetime {
@@ -95,13 +94,11 @@ struct SpawnRequest {
 #[derive(Resource, Default)]
 struct SpawnQueue {
     requests: Vec<SpawnRequest>,
-    /// Prefab scene files, read once.
-    prefab_text: HashMap<String, Result<String, String>>,
-    assets_dir: PathBuf,
 }
 
-pub(crate) fn build(app: &mut App, assets_dir: PathBuf) {
-    app.insert_resource(SpawnQueue { assets_dir, ..default() })
+pub(crate) fn build(app: &mut App) {
+    app.init_resource::<SpawnQueue>()
+        .add_observer(restart_lifetime)
         .add_systems(
             Update,
             (tick_lifetimes, tick_spawners, process_spawn_queue).chain().run_if(in_state(SimulationState::Playing)),
@@ -109,14 +106,23 @@ pub(crate) fn build(app: &mut App, assets_dir: PathBuf) {
         .add_systems(OnEnter(SimulationState::Editing), clear_spawn_state);
 }
 
-fn tick_lifetimes(time: Res<Time>, mut commands: Commands, mut q: Query<(Entity, &Lifetime, Option<&mut LifetimeAge>)>) {
+fn tick_lifetimes(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut pools: ObjectPools,
+    mut q: Query<(Entity, &Lifetime, Option<&mut LifetimeAge>, Has<PooledBy>), Without<InPool>>,
+) {
     let dt = time.delta_secs();
-    for (e, lifetime, age) in &mut q {
+    for (e, lifetime, age, pooled) in &mut q {
         match age {
             Some(mut age) => {
                 age.0 += dt;
                 if age.0 >= lifetime.seconds {
-                    commands.entity(e).try_despawn();
+                    if !pooled {
+                        commands.entity(e).try_despawn();
+                    } else if let Err(err) = pools.release(e) {
+                        warn_once!("Lifetime: {err}");
+                    }
                 }
             }
             None => {
@@ -175,90 +181,48 @@ fn tick_spawners(
     }
 }
 
-/// Exclusive: spawning prefab scenes needs the whole world.
+/// A pooled object was taken again: its lifetime starts over.
+fn restart_lifetime(ev: On<Remove, InPool>, ages: Query<(), With<LifetimeAge>>, mut commands: Commands) {
+    if ages.contains(ev.entity) {
+        commands.entity(ev.entity).try_remove::<LifetimeAge>();
+    }
+}
+
+/// The instantiate request for a spawn. A primitive or a model is named
+/// "<Kind> (spawned)" and a prefab's root keeps its name from the file,
+/// unless the spawner gives a name.
+fn instantiate_request(req: &SpawnRequest) -> Result<Instantiate, String> {
+    let mut out = Instantiate::parse(&req.prefab)?
+        .with_transform(Transform { translation: req.position, rotation: req.rotation, scale: Vec3::splat(req.scale) })
+        .with_color(req.color);
+    out.name = match (&out.source, req.name.is_empty()) {
+        (_, false) => Some(req.name.clone()),
+        (InstantiateSource::Prefab(_), true) => None,
+        (source, true) => Some(format!("{} (spawned)", source.default_name())),
+    };
+    Ok(out)
+}
+
+/// Exclusive: instantiating prefabs needs the whole world.
 fn process_spawn_queue(world: &mut World) {
     let requests = std::mem::take(&mut world.resource_mut::<SpawnQueue>().requests);
     for req in requests {
-        let roots = match spawn_one(world, &req) {
-            Ok(roots) => roots,
+        let root = match instantiate_request(&req).and_then(|r| instantiate(world, &r)) {
+            Ok(root) => root,
             Err(err) => {
                 let name = world.get::<Name>(req.spawner).map(|n| n.as_str().to_string()).unwrap_or_default();
                 warn_once!("Spawner '{name}': {err}");
                 continue;
             }
         };
-        for root in roots {
-            let mut ec = world.entity_mut(root);
-            if !req.name.is_empty() {
-                ec.insert(Name::new(req.name.clone()));
-            }
-            if req.scale != 1.0
-                && let Some(mut t) = ec.get_mut::<Transform>()
-            {
-                t.scale *= req.scale;
-            }
-            if req.velocity != Vec3::ZERO {
-                ec.insert(Mover { velocity: req.velocity });
-            }
-            if req.lifetime > 0.0 {
-                ec.insert(Lifetime { seconds: req.lifetime });
-            }
+        let mut ec = world.entity_mut(root);
+        if req.velocity != Vec3::ZERO {
+            ec.insert(Mover { velocity: req.velocity });
+        }
+        if req.lifetime > 0.0 {
+            ec.insert(Lifetime { seconds: req.lifetime });
         }
     }
-}
-
-fn spawn_one(world: &mut World, req: &SpawnRequest) -> Result<Vec<Entity>, String> {
-    let lower = req.prefab.to_ascii_lowercase();
-    let base_name = req.prefab.rsplit(['/', '\\']).next().unwrap_or(&req.prefab).to_string();
-    if let Some(p) = MeshPrimitive::from_name(&lower) {
-        let e = world
-            .spawn((
-                Name::new(format!("{} (spawned)", p.kind_name())),
-                Transform::from_translation(req.position).with_rotation(req.rotation),
-                Visibility::default(),
-                p,
-                MaterialSpec::with_color(req.color),
-            ))
-            .id();
-        return Ok(vec![e]);
-    }
-    if lower.ends_with(".glb") || lower.ends_with(".gltf") {
-        let e = world
-            .spawn((
-                Name::new(format!("{base_name} (spawned)")),
-                Transform::from_translation(req.position).with_rotation(req.rotation),
-                Visibility::default(),
-                GltfModel { path: req.prefab.clone(), scene: 0 },
-            ))
-            .id();
-        return Ok(vec![e]);
-    }
-    if lower.ends_with(".ron") {
-        let text = {
-            let mut queue = world.resource_mut::<SpawnQueue>();
-            let path = queue.assets_dir.join(&req.prefab);
-            queue
-                .prefab_text
-                .entry(req.prefab.clone())
-                .or_insert_with(|| std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display())))
-                .clone()?
-        };
-        let scene = parse_scene(world, &text)?;
-        let pairs = spawn_dynamic_world(world, &scene, &EntityHashMap::default())?;
-        // Move the prefab's root entities to the spawn point.
-        let mut roots = Vec::new();
-        for (_, e) in pairs {
-            if world.get::<ChildOf>(e).is_some() {
-                continue;
-            }
-            if let Some(mut t) = world.get_mut::<Transform>(e) {
-                t.translation += req.position;
-            }
-            roots.push(e);
-        }
-        return Ok(roots);
-    }
-    Err(format!("don't know how to spawn '{}' (use a primitive name, a .glb or a .scn.ron)", req.prefab))
 }
 
 fn clear_spawn_state(
@@ -268,12 +232,43 @@ fn clear_spawn_state(
     ages: Query<Entity, With<LifetimeAge>>,
 ) {
     queue.requests.clear();
-    // Prefab files may have been edited while stopped.
-    queue.prefab_text.clear();
     for e in &spawners {
         commands.entity(e).remove::<SpawnerState>();
     }
     for e in &ages {
         commands.entity(e).remove::<LifetimeAge>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(prefab: &str, name: &str) -> SpawnRequest {
+        SpawnRequest {
+            spawner: Entity::PLACEHOLDER,
+            prefab: prefab.into(),
+            position: Vec3::new(1.0, 2.0, 3.0),
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            lifetime: 0.0,
+            color: Color::WHITE,
+            scale: 2.0,
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn spawns_become_instantiate_requests() {
+        let r = instantiate_request(&request("cube", "")).unwrap();
+        assert_eq!(r.name.as_deref(), Some("Cube (spawned)"));
+        assert_eq!(r.transform.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(r.transform.scale, Vec3::splat(2.0));
+        assert_eq!(r.color, Some(Color::WHITE));
+        let r = instantiate_request(&request("prefabs/coin.scn.ron", "")).unwrap();
+        assert_eq!(r.source, InstantiateSource::Prefab("prefabs/coin.scn.ron".into()));
+        assert_eq!(r.name, None, "a prefab keeps its own name");
+        assert_eq!(instantiate_request(&request("prefabs/coin.scn.ron", "Coin")).unwrap().name.as_deref(), Some("Coin"));
+        assert!(instantiate_request(&request("nonsense", "")).is_err());
     }
 }

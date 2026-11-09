@@ -63,6 +63,21 @@ tests (`cargo test --workspace`) and the API smoke test
   the ground; ANIMATION_RIGGING.md); `games/arena_test`, a third-person
   arena with the base mechanics of a shooter (own level, one bot) whose
   GAPS.md ranks the tools still missing.
+- The arena port's gaps, session 6 (six parallel agents, merged and tested
+  live, the arena game moved onto each): CharacterController3d like Unity's
+  (Move by velocity, gravity scale, collision flags and hits, Landed /
+  LeftGround / ControllerColliderHit messages, step offset, slope limit,
+  pushes); physics queries for Rust games and scripts (layers, Ignore
+  Raycast, casts, overlaps) and `editor.raycast / overlap / bounds /
+  drop_to_ground / place_between`, spawn with components, End = Move To
+  Ground; the bot follows NavMesh paths; scenes keep unknown components as
+  "Missing" and save them back, missing fields take defaults, data assets
+  (ScriptableObject), runtime-only components; LineRenderer, TrailRenderer,
+  instantiate from Rust, ObjectPool, play_clip_at_point, GameObject >
+  Effects; third-person camera shoulder offset, aim mode, impulse shake,
+  orbit requests; HUD centred offsets, world follow offsets, damage numbers,
+  hit marker; input interactions (Press / Hold / Tap / SlowTap / MultiTap
+  with phases), the wheel as a button, per-direction presses.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

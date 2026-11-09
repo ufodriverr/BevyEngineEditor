@@ -6,15 +6,21 @@
 //! | Audio     | [`AudioSource3d`]  | plays an `.ogg` sound (looped / one-shot, 2D or spatial) |
 //! | Animation | [`ModelAnimation`] | plays a clip of the entity's glTF model                  |
 //! | Animation | [`Animator`]       | runs an Animator Controller (states, transitions) on it  |
-//! | Rendering | [`CameraEffects`]  | HDR, bloom, tonemapping, exposure, MSAA, distance fog    |
+//! | Rendering | [`CameraEffects`]  | HDR, bloom, tonemapping, exposure, MSAA, distance fog; camera shake listener |
+//! | Rendering | [`CameraImpulseSource`] | makes camera shakes ([`CameraImpulse`], Cinemachine Impulse) |
 //! | Post-processing | [`ColorAdjustments`] | exposure, contrast, saturation, hue, white balance |
 //! | Post-processing | Bevy's `Vignette`, `ChromaticAberration`, `DepthOfField`, `MotionBlur`, `Fxaa`, `Smaa`, `ContrastAdaptiveSharpening` | as they are |
 //! | UI        | [`HudText`]        | screen-space text on the game camera's view              |
 //! | UI        | [`HudBar`]         | a health / progress bar on the screen                    |
 //! | UI        | [`HudImage`]       | an icon / crosshair / portrait on the screen             |
+//! | UI        | [`HudHitMarker`]   | an X that flashes round the crosshair on a hit           |
+//! | UI        | [`FloatingText`]   | (a message) a damage number rising and fading at a world point |
 //! | Effects   | [`ParticleEmitter`]| fast CPU billboard particles (one mesh per emitter)      |
-//! | Gameplay  | [`Lifetime`]       | despawns the entity after N seconds                      |
+//! | Effects   | [`LineRenderer`], [`TrailRenderer`] | ribbons through points / behind a moving object (runtime crate) |
+//! | Audio     | [`play_clip_at_point`] | a one-shot sound at a point (Unity's PlayClipAtPoint) |
+//! | Gameplay  | [`Lifetime`]       | despawns the entity after N seconds (releases a pooled one) |
 //! | Gameplay  | [`Spawner`]        | spawns primitives or prefab scenes on an interval        |
+//! | Gameplay  | [`ObjectPool`]     | reusable objects: get / release instead of spawn / despawn (runtime crate) |
 //!
 //! All of them are plain scene data (`Default + Reflect`, saved in `.scn.ron`
 //! files). They act while the game is playing and are harmless while editing
@@ -44,12 +50,20 @@ use editor_scripting::ScriptEvent;
 
 pub use animation::{ModelAnimation, ModelAnimationState};
 pub use animator::{Animator, AnimatorRuntime};
-pub use audio::{AudioSource3d, GameplayAudio, OneShotSound};
-pub use camera_fx::{CameraEffects, CameraMsaa, CameraTonemapping, FogMode};
+pub use audio::{AudioSource3d, CLIP_AT_POINT_SPATIAL_SCALE, GameplayAudio, OneShotSound, play_clip_at_point};
+pub use camera_fx::{
+    ActiveImpulse, CameraEffects, CameraImpulse, CameraImpulseSource, CameraMsaa, CameraShake, CameraTonemapping, FogMode,
+};
 pub use post_fx::ColorAdjustments;
-pub use hud::{HudAnchor, HudBar, HudElement, HudFollow, HudImage, HudRoot, HudText, HudTextUi, HudUi};
+pub use hud::{
+    FloatingText, FloatingTextUi, HudAnchor, HudBar, HudElement, HudFollow, HudHitMarker, HudImage, HudRoot, HudText, HudTextUi,
+    HudUi, ShowHitMarker,
+};
 pub use particles::{EmitterShape, ParticleBlend, ParticleEmitter, ParticleEmitterState, ParticleRenderMesh};
 pub use spawning::{Lifetime, Spawner};
+// Lines, trails, instantiate and pools live in the runtime (the editor and scripts use them too).
+pub use editor_runtime::effects::{LineRenderer, TrailRenderer};
+pub use editor_runtime::instantiate::{Instantiate, InstantiateCommandsExt, ObjectPool, ObjectPools, PoolFactory};
 pub use sprite_animation::{SpriteAnimation, SpriteAnimationClock};
 
 /// System sets of the gameplay plugin.
@@ -87,9 +101,11 @@ impl Plugin for GameplayPlugin {
             .register_scene_component::<Animator>("Animation")
             .register_scene_component::<SpriteAnimation>("Animation")
             .register_scene_component::<CameraEffects>("Rendering")
+            .register_scene_component::<CameraImpulseSource>("Rendering")
             .register_scene_component::<HudText>("UI")
             .register_scene_component::<HudBar>("UI")
             .register_scene_component::<HudImage>("UI")
+            .register_scene_component::<HudHitMarker>("UI")
             .register_scene_component::<ParticleEmitter>("Effects")
             .register_scene_component::<Lifetime>("Gameplay")
             .register_scene_component::<Spawner>("Gameplay");
@@ -108,7 +124,7 @@ impl Plugin for GameplayPlugin {
         post_fx::build(app);
         hud::build(app);
         particles::build(app);
-        spawning::build(app, self.assets_dir.clone());
+        spawning::build(app);
         sprite_animation::build(app);
     }
 }
@@ -165,6 +181,17 @@ pub(crate) fn event_target(data: &serde_json::Value) -> Option<EventTarget<'_>> 
 
 pub(crate) fn event_f32(data: &serde_json::Value, key: &str) -> Option<f32> {
     data.as_object().and_then(|m| m.get(key)).and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+/// A point or direction in event data: `[x, y, z]` or `{x, y, z}`.
+pub(crate) fn event_vec3(data: &serde_json::Value, key: &str) -> Option<Vec3> {
+    let v = data.as_object().and_then(|m| m.get(key))?;
+    let f = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_f64()).map(|x| x as f32);
+    match v {
+        serde_json::Value::Array(a) if a.len() == 3 => Some(Vec3::new(f(a.first())?, f(a.get(1))?, f(a.get(2))?)),
+        serde_json::Value::Object(m) => Some(Vec3::new(f(m.get("x"))?, f(m.get("y"))?, f(m.get("z"))?)),
+        _ => None,
+    }
 }
 
 pub(crate) fn event_str<'a>(data: &'a serde_json::Value, key: &str) -> Option<&'a str> {
@@ -231,5 +258,14 @@ mod tests {
         assert!(by_entity.matches(e, Some(&name)) && !by_entity.matches(other, Some(&name)));
         assert!(EventTarget::Name("Goblin").matches(other, Some(&name)));
         assert!(!EventTarget::Name("Goblin").matches(e, None));
+    }
+
+    #[test]
+    fn event_points_are_arrays_or_xyz_maps() {
+        let v = Vec3::new(1.0, 2.5, -3.0);
+        assert_eq!(event_vec3(&json!({ "p": [1.0, 2.5, -3.0] }), "p"), Some(v));
+        assert_eq!(event_vec3(&json!({ "p": { "x": 1.0, "y": 2.5, "z": -3.0 } }), "p"), Some(v));
+        assert_eq!(event_vec3(&json!({ "p": [1.0, 2.5] }), "p"), None);
+        assert_eq!(event_vec3(&json!({ "q": [1.0, 2.5, 3.0] }), "p"), None);
     }
 }

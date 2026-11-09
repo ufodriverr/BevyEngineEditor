@@ -4,6 +4,10 @@
 //! components registered in [`SceneComponentRegistry`] are written, so files
 //! stay small and readable. Hierarchy is stored as `ChildOf` only; `Children`
 //! is rebuilt on load in file order.
+//!
+//! Reading and writing go through [`crate::scene_format`]: components of types
+//! this program doesn't know are kept (`MissingComponents`) and written back
+//! unchanged, missing fields take their defaults, unknown fields are dropped.
 
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
@@ -12,9 +16,7 @@ use std::path::Path;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::reflect::{GetTypeRegistration, TypeRegistry};
-use bevy::world_serialization::serde::WorldDeserializer;
 use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder, WorldFilter};
-use serde::de::DeserializeSeed;
 
 use crate::components::{EditorOnly, is_instance_root};
 
@@ -287,7 +289,7 @@ pub fn serialize_entities(world: &World, entities: &[Entity]) -> Result<String, 
     let dyn_world = build_dynamic_world(world, entities);
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
-    dyn_world.serialize(&registry).map_err(|e| format!("failed to serialize scene: {e}"))
+    crate::scene_format::write_world(&dyn_world, &registry).map_err(|e| format!("failed to serialize scene: {e}"))
 }
 
 /// Serialize `root` and its scene descendants as a prefab file: the root is
@@ -314,7 +316,7 @@ pub fn serialize_prefab(world: &World, root: Entity) -> Result<String, String> {
     }
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
-    dyn_world.serialize(&registry).map_err(|e| format!("failed to serialize prefab: {e}"))
+    crate::scene_format::write_world(&dyn_world, &registry).map_err(|e| format!("failed to serialize prefab: {e}"))
 }
 
 pub fn save_scene_to_file(world: &mut World, path: &Path) -> Result<(), String> {
@@ -338,9 +340,17 @@ pub fn parse_scene_with(
     asset_server: &mut AssetServer,
     text: &str,
 ) -> Result<DynamicWorld, String> {
-    let mut de = ron::de::Deserializer::from_str(text).map_err(|e| format!("scene parse error: {e}"))?;
-    let seed = WorldDeserializer { type_registry: registry, load_from_path: asset_server };
-    seed.deserialize(&mut de).map_err(|e| format!("scene parse error: {e}"))
+    parse_scene_report(registry, asset_server, text).map(|(scene, _)| scene)
+}
+
+/// [`parse_scene_with`], also saying what was kept as Missing, dropped or
+/// defaulted (see [`crate::scene_format::ReadReport`]).
+pub fn parse_scene_report(
+    registry: &TypeRegistry,
+    asset_server: &mut AssetServer,
+    text: &str,
+) -> Result<(DynamicWorld, crate::scene_format::ReadReport), String> {
+    crate::scene_format::read_world(text, registry, asset_server).map_err(|e| format!("scene parse error: {e}"))
 }
 
 /// Despawn every scene entity (what a ported game's code built stays, see
@@ -381,16 +391,30 @@ pub fn spawn_dynamic_world(
 /// Replace the current scene with the one in `text`.
 pub fn load_scene_from_str(world: &mut World, text: &str) -> Result<Vec<Entity>, String> {
     let scene = parse_scene(world, text)?;
+    replace_scene(world, &scene)
+}
+
+/// Replace the current scene with `scene`; returns the new objects in file order.
+fn replace_scene(world: &mut World, scene: &DynamicWorld) -> Result<Vec<Entity>, String> {
     clear_scene(world);
-    let pairs = spawn_dynamic_world(world, &scene, &EntityHashMap::default())?;
+    let pairs = spawn_dynamic_world(world, scene, &EntityHashMap::default())?;
     let entities: Vec<Entity> = pairs.into_iter().map(|(_, w)| w).collect();
     set_root_order(world, &entities);
     Ok(entities)
 }
 
+/// Open a scene file: replace the current scene with it. What it kept as
+/// Missing, dropped or defaulted goes to the log (the Console).
 pub fn load_scene_file(world: &mut World, path: &Path) -> Result<Vec<Entity>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    load_scene_from_str(world, &text)
+    let (scene, report) = {
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let registry = registry.read();
+        let mut asset_server = world.resource::<AssetServer>().clone();
+        parse_scene_report(&registry, &mut asset_server, &text)?
+    };
+    report.log(&path.display().to_string());
+    replace_scene(world, &scene)
 }
 
 /// Restore a snapshot taken earlier in this session (undo/redo, leaving Play mode).

@@ -27,6 +27,12 @@ fn euler_to_quat(deg: Vec3) -> Quat {
 }
 
 pub fn m_spawn(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let spawned = spawn_object_from_params(world, params.clone())?;
+    // `components` and `from` / `to` placement, in the same undo step.
+    crate::scene_queries::spawn_extras(world, spawned, &params)
+}
+
+fn spawn_object_from_params(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let kind_name = p_str(&params, "kind").ok_or("missing 'kind'")?;
     if kind_name.eq_ignore_ascii_case("prefab") {
         let path = p_str(&params, "path").ok_or("kind=prefab needs 'path' (a scene file, e.g. prefabs/lamp.scn.ron)")?;

@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 import traceback
@@ -2143,6 +2144,159 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("input_actions", wait_for(lambda: not [a for a in call("input_actions")["actions"] if a["name"] == "SmokeSlash"], 5),
            "input set back")
     step("input_actions", input_interactions)
+
+    # --- Scene queries: a temp floor with a collider, a mesh-only box, a crate dropped onto the
+    # floor, a beam placed between two points, a spawn with components; all at x, z = 500.
+    def scene_queries():
+        made = []
+
+        def spawn(params):
+            r = call("spawn", dict(params, select=False))
+            made.append(r["id"])
+            return r
+
+        try:
+            floor = spawn({"kind": "cube", "name": "SmokeQFloor", "position": [500, -0.5, 500], "scale": [10, 1, 10],
+                           "components": {"Collider3d": {}}})
+            ok("spawn", floor.get("components") and "Collider3d" in floor["components"][0], f"components applied: {floor}")
+            floor = floor["id"]
+            r = call("raycast", {"origin": [500, 10, 500]})
+            ok("raycast", r["hit"] and r["entity"]["id"] == floor and abs(r["point"][1]) < 1e-3 and close(r["normal"], [0, 1, 0])
+               and abs(r["distance"] - 10) < 1e-3 and r["source"] == "collider", f"down onto the floor: {r}")
+            r = call("raycast", {"origin": [500, 10, 500], "max_distance": 20, "exclude": [floor]})
+            ok("raycast", r["hit"] is False, f"the floor excluded: {r}")
+            r = call("raycast", {"origin": [500, 10, 500], "layers": ["Ignore Raycast"]})
+            ok("raycast", r["hit"] is False, f"only Ignore Raycast: {r}")
+            ok("raycast", "no layer named" in call_err("raycast", {"origin": [500, 10, 500], "layers": ["NoSuchLayer"]}), "unknown layer")
+            # A box without a collider is found by its mesh (once Bevy has its bounds: next frame).
+            box = spawn({"kind": "cube", "name": "SmokeQMeshBox", "position": [503, 0.5, 503]})["id"]
+            ok("raycast", wait_for(lambda: call("raycast", {"origin": [503, 10, 503]}).get("source") == "mesh"), "a mesh-only box is hit by its mesh")
+            r = call("raycast", {"origin": [503, 10, 503]})
+            ok("raycast", r["entity"]["id"] == box and abs(r["point"][1] - 1) < 1e-3, f"{r}")
+            ok("raycast", call("raycast", {"origin": [503, 10, 503], "meshes": False})["entity"]["id"] == floor, "meshes off: the floor")
+
+            r = call("overlap", {"shape": "sphere", "center": [500, -0.1, 500], "radius": 0.2})
+            ok("overlap", r["count"] == 1 and r["entities"][0]["id"] == floor and r["entities"][0]["by"] == "collider", f"{r}")
+            r = call("overlap", {"shape": "box", "center": [503, 0.5, 503], "size": [0.5, 0.5, 0.5]})
+            ids = {e["id"]: e["by"] for e in r["entities"]}
+            ok("overlap", ids.get(box) == "bounds" and floor not in ids, f"the mesh box by its bounds, not the floor: {r}")
+            r = call("overlap", {"shape": "capsule", "point1": [500, 3, 500], "point2": [501, 3, 500], "radius": 0.5})
+            ok("overlap", r["count"] == 0, f"nothing in the air: {r}")
+
+            b = call("bounds", {"entity": floor})
+            ok("bounds", close(b["min"], [495, -1, 495]) and close(b["max"], [505, 0, 505]) and b["colliders"]["count"] == 1, f"{b}")
+
+            crate = spawn({"kind": "cube", "name": "SmokeQCrate", "position": [501, 5, 498], "components": {"Collider3d": {}}})["id"]
+            r = call("drop_to_ground", {"entities": [crate]})
+            o = r["objects"][0]
+            ok("drop_to_ground", r["moved"] == 1 and o["moved"] and abs(o["to"][1] - 0.5) < 1e-3 and o["ground"]["id"] == floor, f"{r}")
+            lost = spawn({"kind": "cube", "name": "SmokeQLost", "position": [900, 5, 900]})["id"]
+            ok("drop_to_ground", "nothing was moved" in call_err("drop_to_ground", {"entity": lost}), "nothing below")
+
+            beam = spawn({"kind": "cube", "name": "SmokeQBeam"})["id"]
+            r = call("place_between", {"entity": beam, "from": [500, 0, 504], "to": [500, 2, 496], "thickness": 0.4, "anchor": "top"})
+            length = math.sqrt(4 + 64)
+            ok("place_between", abs(r["scale"][2] - length) < 1e-3 and abs(r["scale"][1] - 0.4) < 1e-4 and abs(r["length"] - length) < 1e-3, f"{r}")
+            r = spawn({"kind": "cube", "name": "SmokeQRail", "from": [510, 1, 500], "to": [514, 1, 500], "thickness": 0.1, "width": 0.1})
+            ok("spawn", r.get("placed") and abs(r["placed"]["scale"][2] - 4) < 1e-3 and close(r["placed"]["position"], [512, 1, 500]), f"spawn from/to: {r}")
+            err = call_err("spawn", {"kind": "cube", "name": "SmokeQBad", "components": {"NoSuchComponentType": {}}})
+            ok("spawn", "removed again" in err and find_one("SmokeQBad") is None, f"a bad component undoes the spawn: {err}")
+        finally:
+            for e in made:
+                try:
+                    call("delete", {"entity": e})
+                except Exception:
+                    pass
+    step("raycast", scene_queries)
+
+    # --- scenes keep components of unknown types; data assets ----------------------------
+    def ids_in_order(text):
+        # Entity ids change when a scene is opened again: number them in order of appearance.
+        seen = {}
+        return re.sub(r"\b\d{8,}\b", lambda m: str(seen.setdefault(m.group(0), len(seen))), text)
+
+    def missing_and_data():
+        rel = "scenes/_smoke/missing_types"
+        path = os.path.join(assets_dir, "scenes", "_smoke", "missing_types.scn.ron")
+        call("new_scene")
+        call("spawn", {"kind": "empty", "name": "SmokeMissing"})
+        call("save_scene", {"path": rel})
+        text = open(path, encoding="utf-8", newline="").read()
+        # A game's component this editor doesn't have, written as that game's editor writes it
+        # (sorted last among the object's components).
+        i = text.index('        "bevy_ecs::name::Name": "SmokeMissing",\n')
+        j = text.index("      },\n", i)
+        foreign = '        "zz_smoke_game::Thing": (\n          speed: 2.0,\n          tags: ["a", "b"],\n        ),\n'
+        text2 = text[:j] + foreign + text[j:]
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text2)
+        call("open_scene", {"path": rel})
+        missing = entity("SmokeMissing").get("missing") or []
+        ok("entity", len(missing) == 1 and missing[0]["type"] == "zz_smoke_game::Thing" and "speed: 2.0" in missing[0]["ron"]
+           and missing[0]["reason"] == "unknown type", f"the unknown component is listed as missing: {missing}")
+        call("save_scene")
+        saved = open(path, encoding="utf-8", newline="").read()
+        ok("save_scene", ids_in_order(saved) == ids_in_order(text2), "a scene with an unknown component saves back unchanged")
+        call("play")
+        wait_for(lambda: call("info")["simulation"] == "Playing")
+        call("stop")
+        wait_for(lambda: call("info")["simulation"] == "Editing")
+        ok("stop", len(entity("SmokeMissing").get("missing") or []) == 1, "Play / Stop keeps the missing component")
+        # A field the type no longer has is dropped; the scene still opens.
+        k = saved.index("translation:", saved.index('"SmokeMissing"'))
+        text3 = saved[:k] + "old_field: 3.0,\n          " + saved[k:]
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text3)
+        call("open_scene", {"path": rel})
+        ok("open_scene", find_one("SmokeMissing") is not None, "an unknown field doesn't stop the scene from opening")
+
+        types = call("data_asset")["types"]
+        ok("data_asset", isinstance(types, list), f"types listed: {types}")
+        if not types:
+            err = call_err("create_asset", {"type": "NoSuchType", "path": "_smoke_data/x"})
+            ok("create_asset", "no data asset type" in err, f"refused without registered types: {err}")
+            err = call_err("data_asset", {"path": "_smoke_data/none.asset.ron"})
+            ok("data_asset", "none.asset.ron" in err, f"a missing file: {err}")
+            return
+        t = types[0]
+        try:
+            r = call("create_asset", {"type": t["name"], "path": "_smoke_data/first"})
+            ok("create_asset", r["path"] == "_smoke_data/first.asset.ron"
+               and os.path.isfile(os.path.join(assets_dir, "_smoke_data", "first.asset.ron")), f"created: {r['path']}")
+            ok("create_asset", "already exists" in call_err("create_asset", {"type": t["name"], "path": "_smoke_data/first"}),
+               "an existing file is refused")
+            got = call("data_asset", {"path": r["path"]})
+            ok("data_asset", got["type"] == t["type_path"] and got["value"] == t["default"], "a new file holds the default")
+
+            def number_path(v):
+                # A patch changing the first number field found (nested objects too), and its new value.
+                if isinstance(v, dict):
+                    for key, x in v.items():
+                        if isinstance(x, (int, float)) and not isinstance(x, bool):
+                            return {key: x + 1}, x + 1
+                        inner = number_path(x)
+                        if inner:
+                            return {key: inner[0]}, inner[1]
+                return None
+            def leaf(v, patch):
+                # The value at the patch's path.
+                while isinstance(patch, dict):
+                    key = next(iter(patch))
+                    v, patch = v[key], patch[key]
+                return v
+            found = number_path(got["value"])
+            if found:
+                patch, want = found
+                after = call("data_asset", {"path": r["path"], "value": patch})
+                ok("data_asset", abs(leaf(after["value"], patch) - want) < 1e-4, f"the change is saved: {patch}")
+                text = open(os.path.join(assets_dir, "_smoke_data", "first.asset.ron"), encoding="utf-8").read()
+                ok("data_asset", text.lstrip().startswith("{") and t["type_path"] in text, "the file names its type")
+            else:
+                ok("data_asset", call("data_asset", {"path": r["path"], "value": {}})["value"] == got["value"], "an empty change")
+        finally:
+            if os.path.isdir(os.path.join(assets_dir, "_smoke_data")):
+                call("delete_asset", {"path": "_smoke_data"})
+    step("data_asset", missing_and_data)
 
     def build():
         if args.skip_build:

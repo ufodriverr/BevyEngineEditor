@@ -13,8 +13,9 @@ Field, Scroll View and Dropdown; next: scrollbars, a world-space canvas, UI
 keyboard / gamepad navigation. `RectTransform` and `CanvasScale` are plain data in
 `editor_runtime::ui_rect` (the editor's card and Game view tools use them);
 everything that builds Bevy UI is in `crates/game_ui`. The
-HUD components (`HudText`, `HudBar`, `HudImage`, see
-COMPONENTS.md) stay as the quick way to show a value on screen; the UI
+HUD components (`HudText`, `HudBar`, `HudImage`, `HudHitMarker`, and
+`FloatingText` damage numbers, see COMPONENTS.md) stay as the quick way to
+show a value on screen; the UI
 system is for menus, panels and real interfaces.
 
 ## What is saved: plain data, like every scene component

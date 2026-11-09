@@ -2,15 +2,15 @@
 //!
 //! Ported from the source's `fx.rs` (`resolve_shots`), `game.rs` (`resolve_swings`,
 //! `apply_hits`, `launch`) and `rules.rs` (the respawn wait). Shots are the engine's raycasts
-//! (avian's `SpatialQuery`, so they stop at any collider in the scene) instead of the source's
+//! (`editor_physics::PhysicsQueries`: they stop at any collider on the project's raycast layers,
+//! triggers let them through) instead of the source's
 //! per-bone boxes against its own map triangles: the first collider a ray meets is the victim if
 //! it is a fighter's capsule; upper-body hits (the top part of the capsule) are critical, as the
 //! source's Head / UpperSpine boxes. Swings test the source's volumes against each body and need
 //! a clear line from the volume to the body.
 
 use bevy::prelude::*;
-use editor_physics::avian3d::prelude::{Sensor, SpatialQuery, SpatialQueryFilter};
-use editor_physics::{CharacterController3d, CharacterState};
+use editor_physics::{CharacterController3d, CharacterState, PhysicsQueries, QueryFilter};
 use editor_runtime::components::Tag;
 
 use crate::actor::{rules_or, Actor, PushRun, St};
@@ -66,6 +66,13 @@ pub enum Fx {
 #[derive(Message, Clone, Debug)]
 pub struct PlayerHitSomeone;
 
+/// A fighter came back at `at` (the player's camera turns to face its way: `input.rs`).
+#[derive(Message, Clone, Debug)]
+pub struct Respawned {
+    pub entity: Entity,
+    pub at: Transform,
+}
+
 /// Share of the capsule's height from which a hit counts as upper body (critical).
 pub const UPPER_BODY: f32 = 0.62;
 
@@ -78,19 +85,21 @@ pub fn upper_body(point: Vec3, feet: Vec3, height: f32) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_shots(
     mut shots: MessageReader<Shot>,
-    spatial: SpatialQuery,
+    physics: PhysicsQueries,
     actors: Query<(&Actor, &Transform, &CharacterController3d)>,
-    sensors: Query<(), With<Sensor>>,
     players: Query<(), With<crate::rules::PlayerControlled>>,
     mut hits: MessageWriter<Hit>,
     mut fx: MessageWriter<Fx>,
     mut marker: MessageWriter<PlayerHitSomeone>,
 ) {
     for s in shots.read() {
-        let Ok(dir) = Dir3::new(s.dir) else { continue };
-        let filter = SpatialQueryFilter::default().with_excluded_entities([s.shooter]);
-        let pass = |e: Entity| sensors.contains(e) || actors.get(e).is_ok_and(|(a, _, _)| !a.alive());
-        let hit = spatial.cast_ray_predicate(s.origin, dir, s.range, true, &filter, &|e| !pass(e));
+        if Dir3::new(s.dir).is_err() {
+            continue;
+        }
+        // Triggers and dead bodies let the shot through; so does the shooter's own body.
+        let filter = QueryFilter::new().ignore_triggers().excluding([s.shooter]);
+        let dead = |e: Entity| actors.get(e).is_ok_and(|(a, _, _)| !a.alive());
+        let hit = physics.raycast_where(s.origin, s.dir, s.range, &filter, &|e| !dead(e));
         let end = hit.as_ref().map_or(s.origin + s.dir * s.range, |h| s.origin + s.dir * h.distance);
         fx.write(Fx::Tracer { from: s.muzzle, to: end, color: s.tracer });
         let Some(h) = hit else { continue };
@@ -123,9 +132,8 @@ pub fn resolve_shots(
 /// Blade swings: every live body inside the volume with a clear line to it.
 pub fn resolve_swings(
     mut swings: MessageReader<Swing>,
-    spatial: SpatialQuery,
+    physics: PhysicsQueries,
     actors: Query<(Entity, &Actor, &Transform, &CharacterController3d)>,
-    sensors: Query<(), With<Sensor>>,
     players: Query<(), With<crate::rules::PlayerControlled>>,
     mut hits: MessageWriter<Hit>,
     mut fx: MessageWriter<Fx>,
@@ -145,12 +153,11 @@ pub fn resolve_swings(
             }
             let to = ttf.translation + Vec3::Y * cc.height * 0.5;
             let d = to.distance(origin);
-            if d > 0.3
-                && let Ok(dir) = Dir3::new(to - origin)
-            {
-                let filter = SpatialQueryFilter::default().with_excluded_entities([s.attacker, e]);
-                let blocked = spatial
-                    .cast_ray_predicate(origin, dir, d, true, &filter, &|x| !sensors.contains(x) && actors.get(x).is_err())
+            if d > 0.3 {
+                // Walls only: triggers and fighters let the check through.
+                let filter = QueryFilter::new().ignore_triggers().excluding([s.attacker, e]);
+                let blocked = physics
+                    .raycast_where(origin, to - origin, d, &filter, &|x| actors.get(x).is_err())
                     .is_some_and(|w| w.distance < d - 0.3);
                 if blocked {
                     continue;
@@ -254,6 +261,7 @@ pub fn respawn_dead(
     fallback: Local<ArenaRules>,
     spawns: Query<(&Tag, &GlobalTransform)>,
     mut q: Query<(Entity, &mut Actor, &mut Transform, Option<&mut CharacterState>)>,
+    mut respawned: MessageWriter<Respawned>,
 ) {
     let rules = rules_or(&rules_q, &fallback);
     let dt = time.delta_secs();
@@ -276,6 +284,7 @@ pub fn respawn_dead(
         if let Some(mut cs) = cs {
             cs.velocity = Vec3::ZERO;
         }
+        respawned.write(Respawned { entity: e, at });
     }
 }
 

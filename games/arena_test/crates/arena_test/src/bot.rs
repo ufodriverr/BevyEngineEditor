@@ -4,14 +4,14 @@
 //! living enemy with a clear line), the memory of a lost target, the trailing aim with lead and
 //! an error renewed every 0.35 s, the reaction pause on a new target, the weapon by range, the
 //! range band per weapon with strafing that flips and the odd hop, bursts with pauses, the stuck
-//! check and the "no walking off a ledge" probe. Not ported: the source's nav-graph routes (it
-//! builds a graph from the map's triangles); the bot walks straight with a little obstacle
-//! avoidance in `steer_to`, the one function a NavMeshAgent will replace. New here: taking cover
-//! (`CoverPoint` objects) when hurt or out of ammo.
+//! check and the "no walking off a ledge" probe. The source's nav-graph routes are the engine's
+//! NavMesh here: `steer_to` follows a path's corners when the scene has a baked mesh, and walks
+//! straight with a little obstacle avoidance when it has none. Its rays are the engine's
+//! `PhysicsQueries`. New here: taking cover (`CoverPoint` objects) when hurt or out of ammo.
 
 use bevy::prelude::*;
-use editor_physics::avian3d::prelude::{Sensor, SpatialQuery, SpatialQueryFilter};
-use editor_physics::{CharacterController3d, CharacterState};
+use editor_physics::{CharacterController3d, CharacterState, PhysicsQueries, QueryFilter};
+use editor_runtime::navmesh::{bake, collect, NavMeshSurface, NavMeshes};
 use editor_runtime::components::Tag;
 
 use crate::actor::{rules_or, Actor, Intent, St};
@@ -168,38 +168,55 @@ pub fn pick_cover(pos: Vec3, enemy: Vec3, points: &[Vec3], max: f32, blocked: im
         .min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)))
 }
 
+/// What the bot's rays see: walls and floors (triggers let them through; fighters are let
+/// through by the callers' `skip`).
+fn walls() -> QueryFilter {
+    QueryFilter::new().ignore_triggers()
+}
+
 /// Is there a clear line from `from` to `to` (walls only: fighters and triggers let it through)?
-fn clear_line(spatial: &SpatialQuery, from: Vec3, to: Vec3, skip: &dyn Fn(Entity) -> bool) -> bool {
+fn clear_line(physics: &PhysicsQueries, from: Vec3, to: Vec3, skip: &dyn Fn(Entity) -> bool) -> bool {
     let v = to - from;
     let d = v.length();
-    let Ok(dir) = Dir3::new(v) else { return true };
-    spatial.cast_ray_predicate(from, dir, d, true, &SpatialQueryFilter::default(), &|e| !skip(e)).is_none_or(|h| h.distance >= d - 0.3)
+    physics.raycast_where(from, v, d, &walls(), &|e| !skip(e)).is_none_or(|h| h.distance >= d - 0.3)
 }
 
 /// Floor within a safe drop `dist` ahead (the source's `ground_ahead`, without its nav play area).
-fn ground_ahead(spatial: &SpatialQuery, me: Entity, pos: Vec3, dir: Vec3, dist: f32, skip: &dyn Fn(Entity) -> bool) -> bool {
+fn ground_ahead(physics: &PhysicsQueries, me: Entity, pos: Vec3, dir: Vec3, dist: f32, skip: &dyn Fn(Entity) -> bool) -> bool {
     let p = pos + dir.with_y(0.0).normalize_or_zero() * dist + Vec3::Y;
-    let filter = SpatialQueryFilter::default().with_excluded_entities([me]);
-    spatial.cast_ray_predicate(p, Dir3::NEG_Y, 4.0, true, &filter, &|e| !skip(e)).is_some()
+    physics.raycast_where(p, Vec3::NEG_Y, 4.0, &walls().excluding([me]), &|e| !skip(e)).is_some()
 }
 
-/// THE bot movement function: the world direction to walk toward `goal`. Today it walks
-/// straight and turns up to 100 degrees either way round something in its way (knee- and
-/// chest-high rays 1.5 m ahead; a ramp's slope doesn't count as a wall). A NavMeshAgent
-/// replaces the body of this function: ask the agent for its next corner toward `goal` and walk
-/// at it (the callers stay as they are).
-pub fn steer_to(spatial: &SpatialQuery, me: Entity, pos: Vec3, goal: Vec3, skip: &dyn Fn(Entity) -> bool) -> Vec3 {
+/// The direction (flat, unit length) to the first corner of a NavMesh `path` the bot doesn't
+/// already stand at; None when it is at the path's end.
+pub fn next_corner(path: &[Vec3], pos: Vec3) -> Option<Vec3> {
+    path.iter().skip(1).map(|c| (*c - pos).with_y(0.0)).find(|d| d.length() > 0.3).map(|d| d.normalize())
+}
+
+/// THE bot movement function: the world direction to walk toward `goal`.
+///
+/// With a baked NavMesh in the scene (the arena's "NavMesh Surface"; `bake_missing_navmesh`
+/// bakes it when Play starts if it was never baked) it follows the path's corners: round the
+/// crates, up the right ramp to the deck or the ledge. The path is planned again every frame (an
+/// A* over a few hundred polygons, for one bot), so it follows a moving target without
+/// remembering anything. Without a mesh, or when `goal` is off it (a cover point hugging a crate
+/// closer than the mesh's agent radius), it walks straight and turns up to 100 degrees either
+/// way round something in its way (knee- and chest-high rays 1.5 m ahead; a ramp's slope doesn't
+/// count as a wall).
+pub fn steer_to(physics: &PhysicsQueries, navmeshes: &NavMeshes, me: Entity, pos: Vec3, goal: Vec3, skip: &dyn Fn(Entity) -> bool) -> Vec3 {
     let flat = (goal - pos).with_y(0.0);
     if flat.length() < 0.3 {
         return Vec3::ZERO;
     }
+    if let Some(dir) = navmeshes.find_path(pos, goal).and_then(|path| next_corner(&path, pos)) {
+        return dir;
+    }
     let dir = flat.normalize();
-    let filter = SpatialQueryFilter::default().with_excluded_entities([me]);
+    let filter = walls().excluding([me]);
     let free = |d: Vec3| {
-        let Ok(dir3) = Dir3::new(d) else { return false };
         [0.4, 1.2].iter().all(|h| {
-            spatial
-                .cast_ray_predicate(pos + Vec3::Y * *h, dir3, 1.5_f32.min(flat.length()), true, &filter, &|e| !skip(e))
+            physics
+                .raycast_where(pos + Vec3::Y * *h, d, 1.5_f32.min(flat.length()), &filter, &|e| !skip(e))
                 .is_none_or(|hit| hit.normal.y > 0.7)
         })
     };
@@ -210,6 +227,36 @@ pub fn steer_to(spatial: &SpatialQuery, me: Entity, pos: Vec3, goal: Vec3, skip:
         }
     }
     dir
+}
+
+/// Play started with a `NavMeshSurface` that was never baked (its `data` is empty): bake it now,
+/// in memory, so the bot has paths. (The editor's Bake button saves a file next to the scene,
+/// which loads with it and makes this skip; see GAPS.md B1.) Runs when a bot gets its mind,
+/// i.e. once per Play.
+pub fn bake_missing_navmesh(world: &mut World) {
+    let never_baked: Vec<Entity> =
+        world.query::<(Entity, &NavMeshSurface)>().iter(world).filter(|(_, s)| s.data.trim().is_empty()).map(|(e, _)| e).collect();
+    let unbaked: Vec<Entity> = never_baked.into_iter().filter(|e| world.resource::<NavMeshes>().get(*e).is_none()).collect();
+    for surface in unbaked {
+        let Some(settings) = world.get::<NavMeshSurface>(surface).map(|s| s.build_settings()) else { continue };
+        let result = settings.validate().and_then(|_| collect::collect_geometry(world, surface)).and_then(|c| {
+            if c.input.triangles.is_empty() {
+                Err("no level geometry to bake".to_string())
+            } else {
+                bake::bake(&c.input, &settings)
+            }
+        });
+        match result {
+            Ok((data, stats)) => {
+                info!(
+                    "NavMesh baked at Play start: {} polygons in {:.0} ms (press Bake on the NavMesh Surface in the editor to save it with the scene)",
+                    stats.polygons, stats.milliseconds
+                );
+                world.resource_mut::<NavMeshes>().insert(surface, String::new(), std::sync::Arc::new(data));
+            }
+            Err(e) => warn!("NavMesh bake at Play start failed: {e}; the bot walks straight"),
+        }
+    }
 }
 
 /// The bot's decisions, written into its `Intent` (the source's `think`).
@@ -223,15 +270,15 @@ pub fn bot_think(
     covers: Query<&GlobalTransform, With<CoverPoint>>,
     spawns: Query<(&Tag, &GlobalTransform)>,
     bodies: Query<(), With<Actor>>,
-    sensors: Query<(), With<Sensor>>,
-    spatial: SpatialQuery,
+    physics: PhysicsQueries,
+    navmeshes: Res<NavMeshes>,
 ) {
     let rules = rules_or(&rules_q, &fallback);
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
-    let skip = |e: Entity| sensors.contains(e) || bodies.contains(e);
+    let skip = |e: Entity| bodies.contains(e);
     let cover_points: Vec<Vec3> = covers.iter().map(|g| g.translation()).collect();
     let roam_points: Vec<Vec3> = spawns.iter().filter(|(t, _)| t.0 == "Respawn").map(|(_, g)| g.translation()).chain(cover_points.iter().copied()).collect();
     for (me, brain, mut bot, mut int, a, tf, cc, cs) in &mut bots {
@@ -265,7 +312,7 @@ pub fn bot_think(
                 if d > brain.sight || best.is_some_and(|b| b.0 <= d) {
                     continue;
                 }
-                if clear_line(&spatial, eye, otf.translation + Vec3::Y * occ.height * 0.75, &skip) {
+                if clear_line(&physics, eye, otf.translation + Vec3::Y * occ.height * 0.75, &skip) {
                     best = Some((d, e, otf.translation));
                 }
             }
@@ -305,7 +352,7 @@ pub fn bot_think(
         let dry = spec.is_some_and(|s| !s.melee() && ammo.mag == 0);
         if bot.mode == Mode::Fight && bot.cover_cd <= 0.0 && (a.hp < brain.cover_below * rules.movement.hp_max || dry) {
             let chest = tpos + Vec3::Y * theight * 0.75;
-            let blocked = |p: Vec3, enemy: Vec3| !clear_line(&spatial, p + Vec3::Y * 1.2, enemy, &skip);
+            let blocked = |p: Vec3, enemy: Vec3| !clear_line(&physics, p + Vec3::Y * 1.2, enemy, &skip);
             if let Some(at) = pick_cover(pos, chest, &cover_points, 30.0, blocked) {
                 bot.mode = Mode::Cover { at, t: 0.0 };
                 bot.press = None;
@@ -325,7 +372,7 @@ pub fn bot_think(
                     bot.roam_t = 0.0;
                 }
                 if let Some(g) = bot.roam {
-                    want_dir = steer_to(&spatial, me, pos, g, &skip);
+                    want_dir = steer_to(&physics, &navmeshes, me, pos, g, &skip);
                     if want_dir != Vec3::ZERO {
                         face = Some(yaw_to(want_dir));
                     }
@@ -335,7 +382,7 @@ pub fn bot_think(
             Mode::Cover { at, t } => {
                 face = Some(yaw_to(dir));
                 if (at - pos).with_y(0.0).length() > 0.8 {
-                    want_dir = steer_to(&spatial, me, pos, at, &skip);
+                    want_dir = steer_to(&physics, &navmeshes, me, pos, at, &skip);
                 } else {
                     // there: reload, wait, come out when the time is up or the enemy walks round
                     let t = t + dt;
@@ -382,7 +429,7 @@ pub fn bot_think(
                 let kind = spec.map_or(WeaponKind::Auto, |s| s.kind);
                 if kind == WeaponKind::Blade {
                     // close in and swing: taps, now and then the heavy
-                    want_dir = if d > 1.8 { steer_to(&spatial, me, pos, tpos, &skip) } else { Vec3::new(-dir.z, 0.0, dir.x) * bot.strafe * 0.3 };
+                    want_dir = if d > 1.8 { steer_to(&physics, &navmeshes, me, pos, tpos, &skip) } else { Vec3::new(-dir.z, 0.0, dir.x) * bot.strafe * 0.3 };
                     if d < 3.0 && a.free() && bot.press.is_none() && bot.action_t <= 0.0 && bot.pause_t <= 0.0 {
                         let heavy = bot.rng.f() < 0.25;
                         bot.press = Some(Press { t: 0.0, hold: if heavy { 0.3 } else { 0.0 } });
@@ -409,7 +456,7 @@ pub fn bot_think(
                     let side = Vec3::new(-dir.z, 0.0, dir.x);
                     want_dir = (dir * fwd + side * bot.strafe).normalize_or_zero();
                     if !bot.visible || d > far + 8.0 {
-                        want_dir = steer_to(&spatial, me, pos, tpos, &skip);
+                        want_dir = steer_to(&physics, &navmeshes, me, pos, tpos, &skip);
                     }
                     if roll {
                         // a dodge: Jump with only the sideways key
@@ -486,7 +533,7 @@ pub fn bot_think(
             i.yaw = a.yaw;
         }
         // no walking (or rolling) off a ledge
-        if want_dir != Vec3::ZERO && a.grounded && !ground_ahead(&spatial, me, pos, want_dir, 1.4, &skip) {
+        if want_dir != Vec3::ZERO && a.grounded && !ground_ahead(&physics, me, pos, want_dir, 1.4, &skip) {
             want_dir = Vec3::ZERO;
             bot.strafe = -bot.strafe;
             bot.roam = None;
@@ -541,6 +588,39 @@ mod tests {
         assert!((yaw_to(Vec3::NEG_Z)).abs() < 1e-6);
         let f = Quat::from_rotation_y(yaw_to(Vec3::X)) * Vec3::NEG_Z;
         assert!(f.dot(Vec3::X) > 0.999);
+    }
+
+    #[test]
+    fn the_next_corner_skips_where_the_bot_stands() {
+        let path = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.1), Vec3::new(0.0, 1.0, -5.0), Vec3::new(5.0, 1.0, -5.0)];
+        let d = next_corner(&path, Vec3::ZERO).unwrap();
+        assert!(d.distance(Vec3::NEG_Z) < 1e-5, "flat, unit length, at the first corner further than 0.3 m: {d}");
+        assert_eq!(next_corner(&path[..2], Vec3::ZERO), None, "at the end of the path");
+    }
+
+    #[test]
+    fn a_never_baked_surface_is_baked_at_play_and_paths_go_round_a_wall() {
+        use editor_runtime::navmesh::{NavCollectObjects, NavMeshHooks};
+        let mut world = World::new();
+        world.init_resource::<NavMeshes>();
+        world.init_resource::<NavMeshHooks>();
+        world.init_resource::<Assets<Mesh>>();
+        let surface = world.spawn((NavMeshSurface { collect: NavCollectObjects::Children, ..default() }, Transform::default(), GlobalTransform::default())).id();
+        let floor = Mesh::from(Cuboid::new(20.0, 0.2, 20.0));
+        let wall = Mesh::from(Cuboid::new(1.0, 3.0, 12.0));
+        let (floor, wall) = {
+            let mut meshes = world.resource_mut::<Assets<Mesh>>();
+            (meshes.add(floor), meshes.add(wall))
+        };
+        world.spawn((Mesh3d(floor), GlobalTransform::from_xyz(0.0, -0.1, 0.0), ChildOf(surface)));
+        world.spawn((Mesh3d(wall), GlobalTransform::from_xyz(0.0, 1.5, 0.0), ChildOf(surface)));
+        bake_missing_navmesh(&mut world);
+        let nav = world.resource::<NavMeshes>();
+        assert!(nav.get(surface).is_some(), "baked in memory");
+        let path = nav.find_path(Vec3::new(-4.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0)).expect("a way round the wall");
+        assert!(path.iter().any(|p| p.z.abs() > 5.5), "the path goes round the wall's end: {path:?}");
+        let first = next_corner(&path, Vec3::new(-4.0, 0.0, 0.0)).unwrap();
+        assert!(first.z.abs() > 0.5, "the first step heads for the wall's end, not straight at it: {first}");
     }
 
     #[test]

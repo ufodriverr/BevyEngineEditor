@@ -216,5 +216,21 @@ pub fn m_entity(world: &mut World, params: Option<Value>) -> Result<Value, Strin
         out["transform"] = transform_summary(&t);
         out["world_position"] = vec3_json(ops::compute_global_transform(world, e).translation());
     }
+    // Components of types this editor doesn't know, kept from the file (Unity's Missing Script).
+    if let Some(m) = world.get::<editor_runtime::scene_format::MissingComponents>(e) {
+        use editor_runtime::scene_format::MissingReason;
+        let missing: Vec<Value> = m
+            .entries
+            .iter()
+            .map(|k| {
+                let reason = match &k.reason {
+                    MissingReason::UnknownType => "unknown type".to_string(),
+                    MissingReason::Unreadable(err) => format!("unreadable: {err}"),
+                };
+                json!({ "type": k.type_path, "short": k.short_name(), "reason": reason, "note": k.explain(), "ron": k.ron })
+            })
+            .collect();
+        out["missing"] = json!(missing);
+    }
     Ok(out)
 }

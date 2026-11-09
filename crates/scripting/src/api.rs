@@ -68,6 +68,16 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("play_sound", &["path"]),
     ("set_text", &["target", "text"]),
     ("set_bar", &["target", "value"]),
+    ("floating_text", &["position", "text"]),
+    ("floating_text", &["position", "text", "options"]),
+    ("hit_marker", &["target"]),
+    // Camera
+    ("camera_impulse", &["strength", "duration"]),
+    ("camera_impulse", &["strength", "duration", "position"]),
+    ("generate_impulse", &["source"]),
+    ("camera_aim", &["on"]),
+    ("camera_look", &["direction"]),
+    ("camera_face", &["direction"]),
     ("load_scene", &["scene"]),
     // Terrain
     ("terrain_height", &["x", "z"]),
@@ -198,7 +208,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("action_value", "A Button or Axis input action's value: 0..1 for a button (triggers are analog), -1..1 for an axis."),
     ("action_vector", "A Vector2 input action's direction as vec3(x, y, 0), x right and y up, each -1..1, e.g. action_vector(\"Move\") from WASD, arrows or the left stick. \"Look\" gives the mouse movement in pixels (y up) or the right stick."),
     ("action_started", "True on the frame an input action's interaction started (a press began: the first tap of a double tap, the start of a hold). Unity's started."),
-    ("action_performed", "True on the frame an input action performed (Unity's WasPerformedThisFrame): with its interactions (Project Settings > Input: Press, Hold, Tap, Slow Tap, Multi Tap) the tap, the hold's time, the double tap; without, a button performs when pressed. e.g. if action_performed(\"Sprint\") { ... }"),
+    ("action_performed", "True on the frame an input action performed (Unity's WasPerformedThisFrame): with its interactions (Project Settings > Input: Press, Hold, Tap, Slow Tap, Multi Tap) the tap, the hold's time, the double tap; without, a button performs when pressed. Use it as if action_performed(\"Sprint\") { ... } in update()."),
     ("action_canceled", "True on the frame an input action's interactions gave up (Unity's canceled): a hold let go early or after it performed, a tap held too long, a double tap's second tap too late."),
     ("action_phase", "An input action's phase: \"Waiting\", \"Started\" (a press is going, e.g. a hold not long enough yet) or \"Performed\" (staying performed while held)."),
     ("action_performed_by", "Which interaction performed the input action this frame: \"Tap\", \"Hold\", \"Press\", \"SlowTap\", \"MultiTap\", \"Default\", or \"\" when it didn't perform. Tells a click from a held press when an action has both Tap and Hold."),
@@ -221,7 +231,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     // Scene
     ("find", "The first entity with this name, or () when there is none. For a prefab instance it is the prefab's own root (where its scripts run)."),
     ("find_all", "An array of the entities whose name starts with the prefix (prefab instances count once, as their prefab's root)."),
-    ("instantiate", "Create a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position; like Unity's Instantiate. Returns the entity (`spawn` is a reserved word in Rhai)."),
+    ("instantiate", "Create a primitive (cube, sphere, plane, cylinder, capsule, cone, torus), a model (\"models/tree.glb\") or a prefab (\"prefabs/Lamp.scn.ron\"), optionally at a position; like Unity's Instantiate. Returns the entity: for a prefab, the copy of the file's root object with its scripts and children (`spawn` is a reserved word in Rhai)."),
     ("destroy", "Despawn an entity at the end of the frame."),
     ("param", "A parameter with a default, shown and edited in the Inspector (Script > params), e.g. let speed = param(\"speed\", 3.0)."),
     // Messages and game events
@@ -231,6 +241,15 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("play_sound", "Play a sound file once, e.g. play_sound(\"audio/coin.ogg\")."),
     ("set_text", "Set the text of the HudText on the object with this name, or on an entity: set_text(this, \"HP 3\")."),
     ("set_bar", "Set how full the HudBar on the object with this name (or on an entity) is, 0..1, e.g. set_bar(\"HpBar\", hp / max_hp)."),
+    ("floating_text", "Text that rises and fades at a world point, e.g. a damage number: floating_text(target.position + vec3(0.0, 2.0, 0.0), 25). Options: #{ color: vec3(1.0, 0.3, 0.2), size: 30.0, duration: 0.8, rise: 50.0 }."),
+    ("hit_marker", "Flash the HudHitMarker (an X round the crosshair): every one, or the one on the object with this name or on an entity."),
+    // Camera
+    ("camera_impulse", "Shake the game camera (Cinemachine Impulse): camera_impulse(strength, seconds), 1.0 is a firm hit; with a position it fades with the camera's distance from it. The camera needs CameraEffects (impulse_gain)."),
+    ("generate_impulse", "Fire the CameraImpulseSource on this object (or the object with this name) at its position, e.g. generate_impulse(this)."),
+    ("camera_aim", "Aim mode on the ThirdPersonCamera on (true) or off (false): it blends to its aim field of view, distance, shoulder and mouse sensitivity."),
+    ("camera_look", "Turn the ThirdPersonCamera to look along a world direction (yaw and pitch), e.g. camera_look(this.forward)."),
+    ("camera_face", "Turn the ThirdPersonCamera to face a world direction on the ground (yaw only; the pitch stays), e.g. after a respawn."),
+    ("camera_reset", "Put the ThirdPersonCamera back as Play started it: behind its target, start pitch and distance, no aim, no glide."),
     // Scenes
     ("load_scene", "Switch to another scene at the start of the next frame: a path, load_scene(\"scenes/level2.scn.ron\"), or its index in File > Build Settings, load_scene(1) (0 is the startup scene). In the editor, Stop returns to the scene you were editing."),
     ("scene_count", "How many scenes File > Build Settings lists (the startup scene is index 0)."),
@@ -914,7 +933,7 @@ impl ScriptHost {
                 let mut g = lock(&c2);
                 let id = g.next_pending;
                 g.next_pending += 1;
-                // A prefab instance is named after its file, as in the editor.
+                // A prefab is named after its file until the next frame shows its root's own name.
                 let name = match kind.strip_suffix(".scn.ron") {
                     Some(stem) => stem.rsplit('/').next().unwrap_or(stem).to_string(),
                     None => kind.to_string(),
@@ -930,7 +949,7 @@ impl ScriptHost {
                         ..default()
                     },
                 );
-                g.spawns.push(SpawnRequest { pending_id: id, kind: kind.to_string() });
+                g.spawns.push(SpawnRequest { pending_id: id, kind: kind.to_string(), pool: None });
                 ScriptEntity { id }
             };
             let s2 = spawn.clone();
@@ -985,6 +1004,63 @@ impl ScriptHost {
             engine.register_fn("set_bar", move |target: ScriptEntity, value: f64| {
                 h("set_bar", Dynamic::from(target), "value", Dynamic::from(value))
             });
+
+            // Floating text, the hit marker, camera shake and the camera rig
+            // (editor_gameplay handles the events). Points go as [x, y, z].
+            let point = |v: Vec3| Dynamic::from_array(vec![Dynamic::from(v.x as f64), Dynamic::from(v.y as f64), Dynamic::from(v.z as f64)]);
+            let e2 = emit.clone();
+            let floating = move |position: Vec3, text: Dynamic, options: Map| {
+                let mut m = Map::new();
+                for (k, v) in options {
+                    let v = if v.is::<Vec3>() { point(v.cast::<Vec3>()) } else { v };
+                    m.insert(k, v);
+                }
+                m.insert("position".into(), point(position));
+                m.insert("text".into(), Dynamic::from(text.to_string()));
+                e2("floating_text", Dynamic::from_map(m))
+            };
+            let f = floating.clone();
+            engine.register_fn("floating_text", move |position: Vec3, text: Dynamic| f(position, text, Map::new()));
+            engine.register_fn("floating_text", move |position: Vec3, text: Dynamic, options: Map| floating(position, text, options));
+            let e2 = emit.clone();
+            engine.register_fn("hit_marker", move || e2("hit_marker", Dynamic::UNIT));
+            let e2 = emit.clone();
+            engine.register_fn("hit_marker", move |target: &str| e2("hit_marker", Dynamic::from(target.to_string())));
+            let e2 = emit.clone();
+            engine.register_fn("hit_marker", move |target: ScriptEntity| e2("hit_marker", Dynamic::from(target)));
+            let e2 = emit.clone();
+            let impulse = move |strength: f64, duration: f64, position: Option<Vec3>| {
+                let mut m = Map::new();
+                m.insert("strength".into(), Dynamic::from(strength));
+                m.insert("duration".into(), Dynamic::from(duration));
+                if let Some(p) = position {
+                    m.insert("position".into(), point(p));
+                }
+                e2("camera_impulse", Dynamic::from_map(m))
+            };
+            let i2 = impulse.clone();
+            engine.register_fn("camera_impulse", move |strength: f64, duration: f64| i2(strength, duration, None));
+            engine.register_fn("camera_impulse", move |strength: f64, duration: f64, position: Vec3| impulse(strength, duration, Some(position)));
+            let e2 = emit.clone();
+            engine.register_fn("generate_impulse", move |source: &str| e2("generate_impulse", Dynamic::from(source.to_string())));
+            let e2 = emit.clone();
+            engine.register_fn("generate_impulse", move |source: ScriptEntity| e2("generate_impulse", Dynamic::from(source)));
+            let e2 = emit.clone();
+            engine.register_fn("camera_aim", move |on: bool| {
+                let mut m = Map::new();
+                m.insert("on".into(), Dynamic::from(on));
+                e2("camera_aim", Dynamic::from_map(m))
+            });
+            for name in ["camera_look", "camera_face"] {
+                let e2 = emit.clone();
+                engine.register_fn(name, move |direction: Vec3| {
+                    let mut m = Map::new();
+                    m.insert("direction".into(), point(direction));
+                    e2(name, Dynamic::from_map(m))
+                });
+            }
+            let e2 = emit.clone();
+            engine.register_fn("camera_reset", move || e2("camera_reset", Dynamic::UNIT));
         }
 
         // ---- scenes ------------------------------------------------------
@@ -1027,6 +1103,7 @@ impl ScriptHost {
         animator::register(&mut engine, ctx);
         spline::register(&mut engine, ctx);
         nav::register(&mut engine, ctx);
+        effects::register(&mut engine, ctx);
         crate::ik::register(&mut engine, ctx);
         #[cfg(feature = "physics")]
         physics::register(&mut engine, ctx);
