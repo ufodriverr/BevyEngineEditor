@@ -150,11 +150,11 @@ def hud_image(size, color, anchor):
 
 
 def controller():
-    # speed = the fastest horizontal move the game asks for (dodge, sprint, wall jump): the game
-    # passes shares of it (see GAPS.md); gravity is the fighters' gravity
+    # speed = the walk speed (the game moves the fighters by `CharacterState::motion`, a velocity,
+    # so the controller's speed is only for its built-in input); gravity is the fighters' gravity
     return (
         "editor_physics::character::CharacterController3d",
-        "(\n          radius: 0.4,\n          height: 1.8,\n          speed: 20.0,\n          jump_speed: 8.5,\n          gravity: 22.0,\n          max_slope_degrees: 50.0,\n          keyboard: false,\n          face_movement: false,\n          turning: Instant,\n          relative_to: \"\",\n          layer: \"Default\",\n        )",
+        "(\n          radius: 0.4,\n          height: 1.8,\n          speed: 6.5,\n          jump_speed: 8.5,\n          gravity: 22.0,\n          max_slope_degrees: 50.0,\n          step_offset: 0.3,\n          skin_width: 0.01,\n          push_deceleration: 20.0,\n          keyboard: false,\n          face_movement: false,\n          turning: Instant,\n          relative_to: \"\",\n          layer: \"Default\",\n        )",
     )
 
 

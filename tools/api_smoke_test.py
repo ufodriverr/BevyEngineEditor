@@ -2108,6 +2108,42 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 call("delete", {"entity": fox})
     step("ik_add", ik)
 
+    def input_interactions():
+        # Interactions on an action and on one binding, the wheel as a button: written through
+        # set_project_settings, read back by input_actions, bad ones refused.
+        path = os.path.join(project_dir, "project.ron")
+        original = open(path, encoding="utf-8", newline="").read()
+        s = call("project_settings")["settings"]
+        try:
+            acts = [a for a in s["input"]["actions"] if a["name"] != "SmokeSlash"]
+            slash = {"name": "SmokeSlash", "kind": "Button",
+                     "bindings": [{"MouseButton": "Left"}, {"Key": "KeyK"}, {"MouseWheel": "Down"}],
+                     "interactions": [{"Tap": {"duration": 0.2}}, {"Hold": {}}],
+                     "binding_interactions": [{"binding": 1, "interactions": [{"MultiTap": {"hold_last_tap": True}}]}]}
+            r = call("set_project_settings", {"input": {"actions": acts + [slash]}})
+            ok("set_project_settings", r["changed"] == ["input"], f"interactions saved: {r['changed']}")
+            got = [a for a in call("input_actions")["actions"] if a["name"] == "SmokeSlash"]
+            ok("input_actions", len(got) == 1 and [list(i)[0] for i in got[0]["interactions"]] == ["Tap", "Hold"]
+               and got[0]["interactions"][1]["Hold"]["duration"] == 0.4
+               and got[0]["binding_interactions"][0]["binding"] == 1
+               and got[0]["binding_interactions"][0]["interactions"][0]["MultiTap"]["tap_count"] == 2
+               and {"MouseWheel": "Down"} in got[0]["bindings"], f"Unity's defaults filled in: {got}")
+            ok("input_actions", got[0]["phase"] == "Waiting" and got[0]["performed_by"] is None
+               and got[0]["history"]["performed"] == 0 and got[0]["directions"] == [], f"idle: {got}")
+            bad = dict(slash, binding_interactions=[{"binding": 7, "interactions": [{"Hold": {}}]}])
+            err = call_err("set_project_settings", {"input": {"actions": acts + [bad]}})
+            ok("set_project_settings", "binding 7" in err, f"a binding index past the bindings is refused: {err}")
+            bad = dict(slash, interactions=[{"Tap": {"duration": 0}}])
+            err = call_err("set_project_settings", {"input": {"actions": acts + [bad]}})
+            ok("set_project_settings", "duration" in err, f"a zero tap time is refused: {err}")
+        finally:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(original)
+            call("refresh")
+        ok("input_actions", wait_for(lambda: not [a for a in call("input_actions")["actions"] if a["name"] == "SmokeSlash"], 5),
+           "input set back")
+    step("input_actions", input_interactions)
+
     def build():
         if args.skip_build:
             print("  (editor.build skipped: --skip-build)")

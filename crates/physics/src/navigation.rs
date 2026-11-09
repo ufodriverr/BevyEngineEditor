@@ -276,13 +276,15 @@ pub(crate) fn run_nav_agents(
         }
 
         let step = st.velocity * dt + push;
-        if let Some(cc) = cc {
-            // Steer the character controller (it moves, collides and turns).
+        if cc.is_some() {
+            // Steer the character controller (it moves, collides and turns)
+            // at the agent's own speed: a velocity for this frame (Unity's
+            // SimpleMove), not a fraction of the controller's walking speed.
             if let Some(mut cs) = cstate
                 && dt > 0.0
             {
                 let wanted = step / dt;
-                cs.move_input += wanted / cc.speed.max(0.01);
+                cs.motion = Some(cs.motion.unwrap_or(Vec3::ZERO) + wanted);
             }
         } else if step.length_squared() > 1e-12 && !navmeshes.is_empty() {
             // Move along the mesh, sliding along its edges.

@@ -244,7 +244,7 @@ pub fn code_map_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState)
                 ui.horizontal_wrapped(|ui| {
                     ui.weak("fns:");
                     for (name, line) in &sc.callbacks {
-                        let known = matches!(name.as_str(), "start" | "update" | "on_message" | "on_collision" | "on_trigger" | "on_click" | "on_value_changed" | "on_end_edit" | "on_joint_break");
+                        let known = matches!(name.as_str(), "start" | "update" | "on_message" | "on_collision" | "on_trigger" | "on_click" | "on_value_changed" | "on_end_edit" | "on_joint_break" | "on_landed" | "on_left_ground" | "on_controller_hit");
                         let text = if known { egui::RichText::new(name).strong() } else { egui::RichText::new(name) };
                         let hint = if known { format!("Callback (line {line})") } else { format!("Helper fn (line {line})") };
                         if ui.link(text).on_hover_text(hint).clicked() {

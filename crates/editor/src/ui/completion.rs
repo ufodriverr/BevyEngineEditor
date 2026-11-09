@@ -107,6 +107,9 @@ const CALLBACKS: &[(&str, &str)] = &[
     ("on_value_changed", "fn on_value_changed(value) — this object's UI toggle (true / false), slider (number), input field (text) or dropdown (the option's index) changed"),
     ("on_end_edit", "fn on_end_edit(text) — this object's UI input field lost the focus"),
     ("on_joint_break", "fn on_joint_break(force) — this object's Joint3d broke (its force passed break_force)"),
+    ("on_landed", "fn on_landed(fall_speed) — this object's character controller touched down"),
+    ("on_left_ground", "fn on_left_ground(jumped) — this object's character controller left the ground (jumped = false: walked off a ledge)"),
+    ("on_controller_hit", "fn on_controller_hit(hit) — this object's character controller pushed into a collider: hit.other, hit.point, hit.normal, hit.move_direction"),
 ];
 
 impl Source {

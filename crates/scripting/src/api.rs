@@ -32,6 +32,14 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("action_just_released", &["action"]),
     ("action_value", &["action"]),
     ("action_vector", &["action"]),
+    ("action_started", &["action"]),
+    ("action_performed", &["action"]),
+    ("action_canceled", &["action"]),
+    ("action_phase", &["action"]),
+    ("action_performed_by", &["action"]),
+    ("action_direction_pressed", &["action", "direction"]),
+    ("action_direction_just_pressed", &["action", "direction"]),
+    ("action_direction_just_released", &["action", "direction"]),
     ("lock_cursor", &["locked"]),
     ("set_fullscreen", &["on"]),
     ("after", &["seconds", "function"]),
@@ -189,6 +197,14 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("action_just_released", "True on the frame an input action was let go."),
     ("action_value", "A Button or Axis input action's value: 0..1 for a button (triggers are analog), -1..1 for an axis."),
     ("action_vector", "A Vector2 input action's direction as vec3(x, y, 0), x right and y up, each -1..1, e.g. action_vector(\"Move\") from WASD, arrows or the left stick. \"Look\" gives the mouse movement in pixels (y up) or the right stick."),
+    ("action_started", "True on the frame an input action's interaction started (a press began: the first tap of a double tap, the start of a hold). Unity's started."),
+    ("action_performed", "True on the frame an input action performed (Unity's WasPerformedThisFrame): with its interactions (Project Settings > Input: Press, Hold, Tap, Slow Tap, Multi Tap) the tap, the hold's time, the double tap; without, a button performs when pressed. e.g. if action_performed(\"Sprint\") { ... }"),
+    ("action_canceled", "True on the frame an input action's interactions gave up (Unity's canceled): a hold let go early or after it performed, a tap held too long, a double tap's second tap too late."),
+    ("action_phase", "An input action's phase: \"Waiting\", \"Started\" (a press is going, e.g. a hold not long enough yet) or \"Performed\" (staying performed while held)."),
+    ("action_performed_by", "Which interaction performed the input action this frame: \"Tap\", \"Hold\", \"Press\", \"SlowTap\", \"MultiTap\", \"Default\", or \"\" when it didn't perform. Tells a click from a held press when an action has both Tap and Hold."),
+    ("action_direction_pressed", "True while one direction of a Vector2 (or Axis) input action is held: \"up\", \"down\", \"left\", \"right\" (an Axis: \"negative\", \"positive\"), e.g. action_direction_pressed(\"Move\", \"left\") for A of WASD or the stick pushed left past half way."),
+    ("action_direction_just_pressed", "True on the frame one direction of a Vector2 (or Axis) input action went down, e.g. action_direction_just_pressed(\"Move\", \"left\"): A just pressed, while W may stay held (a dodge after a jump)."),
+    ("action_direction_just_released", "True on the frame one direction of a Vector2 (or Axis) input action was let go."),
     ("mouse_delta", "How far the mouse moved this frame in pixels, as vec3(x, y, 0) with y down; for mouse-look. Zero while the game doesn't have the input focus."),
     ("lock_cursor", "Lock and hide the cursor for mouse-look (true) or free it (false). In the editor the cursor is freed whenever the game loses the input focus (Escape)."),
     ("set_fullscreen", "Fullscreen (true) or a window (false), like Unity's Screen.fullScreen. In the editor the Game view is maximized instead (Stop restores the layout)."),
@@ -387,6 +403,30 @@ impl ScriptHost {
             engine.register_fn("action_value", move |a: &str| action(&lock(&c), a).map(|s| s.value.x as f64));
             let c = ctx.clone();
             engine.register_fn("action_vector", move |a: &str| action(&lock(&c), a).map(|s| Vec3::new(s.value.x, s.value.y, 0.0)));
+            let c = ctx.clone();
+            engine.register_fn("action_started", move |a: &str| action(&lock(&c), a).map(|s| s.started));
+            let c = ctx.clone();
+            engine.register_fn("action_performed", move |a: &str| action(&lock(&c), a).map(|s| s.performed));
+            let c = ctx.clone();
+            engine.register_fn("action_canceled", move |a: &str| action(&lock(&c), a).map(|s| s.canceled));
+            let c = ctx.clone();
+            engine.register_fn("action_phase", move |a: &str| action(&lock(&c), a).map(|s| format!("{:?}", s.phase)));
+            let c = ctx.clone();
+            engine.register_fn("action_performed_by", move |a: &str| {
+                action(&lock(&c), a).map(|s| s.performed_by.map_or(String::new(), |k| format!("{k:?}")))
+            });
+            let c = ctx.clone();
+            engine.register_fn("action_direction_pressed", move |a: &str, d: &str| {
+                action_direction(&lock(&c), a, d).map(|(s, i)| s.directions.pressed[i])
+            });
+            let c = ctx.clone();
+            engine.register_fn("action_direction_just_pressed", move |a: &str, d: &str| {
+                action_direction(&lock(&c), a, d).map(|(s, i)| s.directions.just_pressed[i])
+            });
+            let c = ctx.clone();
+            engine.register_fn("action_direction_just_released", move |a: &str, d: &str| {
+                action_direction(&lock(&c), a, d).map(|(s, i)| s.directions.just_released[i])
+            });
             let c = ctx.clone();
             engine.register_fn("axis", move |neg: &str, pos: &str| {
                 let g = lock(&c);
@@ -1003,6 +1043,14 @@ fn add_timer(ctx: &Shared, seconds: f64, f: &str, repeat: bool) {
     // A repeating timer needs a step, or it would never move past `now`.
     let every = repeat.then_some(seconds.max(0.001));
     g.timers.entry(id).or_default().push(ScriptTimer { function: f.to_string(), due: now + seconds, every });
+}
+
+/// An input action and the index of a direction named "up", "down", "left",
+/// "right" (an Axis's "negative" / "positive"), or an error.
+fn action_direction<'a>(g: &'a Ctx, name: &str, dir: &str) -> Result<(&'a editor_runtime::input_actions::ActionState, usize), Box<EvalAltResult>> {
+    let d = editor_runtime::input_actions::InputDirection::parse(dir)
+        .ok_or_else(|| err(format!("'{dir}' is not a direction: use \"up\", \"down\", \"left\", \"right\" (an Axis: \"negative\", \"positive\")")))?;
+    Ok((action(g, name)?, d.index()))
 }
 
 /// An input action by name, or an error naming the project's actions.

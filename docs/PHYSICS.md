@@ -88,6 +88,50 @@ direction. With `face_movement` it turns toward where it walks: `turning`
 is `Instant` (the default, as before) or `Smooth` at a number of degrees a
 second (the Third Person Player uses 720).
 
+**Slopes, steps and skin** (Unity's Slope Limit, Step Offset, Skin Width).
+`max_slope_degrees` is the steepest ground: it can't walk up anything
+steeper and slides down it. `step_offset` (default 0.3, Unity's) is the
+highest ledge it climbs without jumping: when a ledge stops a move on the
+ground, the move is tried again lifted by the step offset and set down on
+the ledge. Going down steps and slopes it keeps to the ground (up to the
+step offset) instead of falling off each edge. 0 turns both off.
+`skin_width` (default 0.01) is the gap it keeps from what it touches.
+
+**Moving it from code** (Unity's `CharacterController.Move` /
+`SimpleMove`). Game code (Rust) asks for each frame's move on the entity's
+`CharacterState`, before `PhysicsSetupSystems::Characters`:
+
+| `CharacterState` | |
+|--|--|
+| `move_input` | A direction (length ≤ 1) walked at `speed`; reset after the move |
+| `motion: Option<Vec3>` | A horizontal world velocity for this frame that replaces `move_input × speed` and the built-in input (dodges, sprints, lunges at their own speed); `y` is not used; reset after the move |
+| `velocity` | The last move's velocity; its `y` carries over (set it for a jump of the game's own) |
+| `jump` | Jump at `jump_speed` this frame if grounded |
+| `gravity_scale` | Gravity multiplier, kept until changed (1 = `gravity`, 0 = hang: a wall cling) |
+| `add_impulse(v)` / `push` | A knock-back: the sideways part goes into `push`, added to every move and slowing down at `push_deceleration` (units/s²), stopping at walls; the upward part into `velocity.y` |
+
+**What the move did** (Unity's `collisionFlags`, `isGrounded`,
+`OnControllerColliderHit`). After the move, `CharacterState` has
+`grounded`, `collision_flags` (`below` = ground it stands on, also the top
+of a ledge it is perched on; `sides` = walls and slopes too steep to stand
+on; `above` = a ceiling) and `hits`: what the move pushed into
+(`ControllerHit { other, point, normal }`, the normal pointing out of
+`other`). The controller also sends these messages from the move that saw
+it happen (read them with a `MessageReader` after
+`PhysicsSetupSystems::Characters`, no need to compare `grounded` with last
+frame's):
+
+| Message | When |
+|--|--|
+| `CharacterLanded { entity, fall_speed }` | The move touched down (also a character's first frame on the ground) |
+| `CharacterLeftGround { entity, jumped }` | The move left the ground; `jumped` = it went up (a jump, a launch), false = walked off a ledge |
+| `ControllerColliderHit { entity, other, point, normal, move_direction }` | One per hit, every frame the move pushes into it (the ground too while gravity presses it down) |
+
+Scripts get the same as `this.move_velocity(v)`, `this.set_gravity_scale(s)`,
+`this.apply_impulse(v)`, `this.collision_flags()` and the callbacks
+`on_landed(fall_speed)`, `on_left_ground(jumped)`, `on_controller_hit(hit)`
+(see [Scripting](#scripting)).
+
 **A model on the character.** The controller and its capsule live on the
 parent object; put the visible model (an imported glTF, dragged from the
 Assets panel) on a child. The child follows and turns with the parent; its
@@ -277,6 +321,8 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `check_sphere(center, radius)` | Whether anything is inside (Unity's `Physics.CheckSphere`) |
 | `overlap_sphere_layers(c, r, ["Enemy"])`, `overlap_box_layers(..)`, `check_sphere_layers(..)` | The same on those layers only |
 | `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
+| `this.move_velocity(v)`, `this.set_gravity_scale(s)`, `this.is_grounded()`, `this.collision_flags()` | Character controller: move at a velocity this frame (`y` ignored), gravity on / off, `#{below, sides, above}`; `this.apply_impulse(v)` pushes it (a knock-back) |
+| `fn on_landed(fall_speed)`, `fn on_left_ground(jumped)`, `fn on_controller_hit(hit)` | Character controller: its move touched down / left the ground / pushed into a collider (`hit.other`, `hit.point`, `hit.normal`, `hit.move_direction`) |
 | `fn on_collision(other)` | Called when this entity's collider starts touching another |
 | `fn on_trigger(other)` | Same, when one of the two is a sensor |
 | `fn on_collision_exit(other)`, `fn on_trigger_exit(other)` | They stopped touching (Unity's OnCollisionExit / OnTriggerExit); `other.exists` is false when it was destroyed |

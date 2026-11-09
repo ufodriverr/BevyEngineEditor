@@ -74,9 +74,10 @@ fn actions_ui(ui: &mut egui::Ui, world: &World) {
         let part = p.part.map(|x| format!(" ({x:?})")).unwrap_or_default();
         ui.colored_label(egui::Color32::from_rgb(220, 180, 90), format!("Waiting for a press to rebind {} binding {}{part} (Escape cancels)", p.action, p.index));
     }
-    egui::Grid::new("input_actions").num_columns(3).striped(true).show(ui, |ui| {
+    egui::Grid::new("input_actions").num_columns(4).striped(true).show(ui, |ui| {
         ui.weak("Action");
         ui.weak("Value");
+        ui.weak("Phase").on_hover_text("Its interactions' phase (Unity's InputAction.phase); hover a row's phase for its counts");
         ui.weak("Bindings");
         ui.end_row();
         for (i, (action, state)) in actions.settings().actions.iter().zip(actions.states()).enumerate() {
@@ -86,6 +87,10 @@ fn actions_ui(ui: &mut egui::Ui, world: &World) {
                 editor_runtime::input_actions::ActionKind::Vector2 => format!("{:+.2}, {:+.2}", state.value.x, state.value.y),
                 _ => format!("{:.2}", state.value.x),
             });
+            let h = state.history;
+            let last = h.last_performed_by.map_or(String::new(), |k| format!(", last by {}", k.label()));
+            ui.label(format!("{:?}", state.phase))
+                .on_hover_text(format!("started {}, performed {}, canceled {}{last}", h.started, h.performed, h.canceled));
             let project = actions.project_settings().actions.get(i);
             let bindings: Vec<String> = action
                 .bindings

@@ -56,7 +56,7 @@
                 name: "Zoom",
                 kind: Vector2,
                 bindings: [
-                    MouseScroll,
+                    GamepadStick(DPad),
                 ],
             ),
             (
@@ -88,7 +88,22 @@
                 kind: Button,
                 bindings: [
                     Key(ShiftLeft),
+                    Key(KeyW),
                     GamepadButton(LeftThumb),
+                ],
+                binding_interactions: [
+                    (
+                        binding: 1,
+                        interactions: [
+                            MultiTap(
+                                tap_count: 2,
+                                tap_time: 0.25,
+                                tap_delay: 0.3,
+                                press_point: 0.5,
+                                hold_last_tap: true,
+                            ),
+                        ],
+                    ),
                 ],
             ),
             (
@@ -132,7 +147,15 @@
                 kind: Button,
                 bindings: [
                     Key(KeyQ),
+                    MouseWheel(Down),
                     GamepadButton(North),
+                ],
+            ),
+            (
+                name: "PrevWeapon",
+                kind: Button,
+                bindings: [
+                    MouseWheel(Up),
                 ],
             ),
             (

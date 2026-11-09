@@ -44,7 +44,10 @@ use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive, SimulationState};
 
 pub use avian3d;
-pub use character::{CharacterController3d, CharacterState, Turning};
+pub use character::{
+    CharacterController3d, CharacterLanded, CharacterLeftGround, CharacterState, CollisionFlags, ControllerColliderHit, ControllerHit,
+    Turning,
+};
 pub use third_person::{ThirdPersonCamera, ThirdPersonCameraState};
 pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
 
@@ -230,6 +233,10 @@ impl Plugin for PhysicsPlugin {
             .register_scene_component::<ThirdPersonCamera>("Behaviour")
             .register_scene_component::<Joint3d>("Physics")
             .add_message::<JointBroke>()
+            // What character controllers' moves did (landed, left the ground, hit something).
+            .add_message::<CharacterLanded>()
+            .add_message::<CharacterLeftGround>()
+            .add_message::<ControllerColliderHit>()
             // Terrain edits rebuild heightfields (the runtime registers it; an app without it still runs).
             .add_message::<editor_runtime::terrain::TerrainEdited>()
             .register_type::<PhysicsDebugSettings>()

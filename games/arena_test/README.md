@@ -30,12 +30,12 @@ GAPS.md).
 | Mouse | look and aim (the fighter faces where the camera looks; shots go through the crosshair) |
 | Left mouse | fire / blade: tap = 3-step combo, hold = heavy slash (knocks into the air), in the air = slam |
 | Right mouse | zoom (Rail) |
-| Space | jump; with only A or D held: dodge roll (15 SP, also in the air) |
+| Space | jump; with only A or D held, or A / D pressed up to 0.15 s after it: dodge roll (15 SP, also in the air) |
 | Space against a wall mid-jump | wall jump (the jump must have started while moving; 20 SP; chain it between the pillars and the walls) |
-| Shift | sprint (needs 20 SP, drains SP, ends on releasing W or firing) |
+| W twice (tap, then hold), or Shift | sprint (needs 20 SP, drains SP, ends on releasing W or firing) |
 | R | reload (an empty magazine reloads by itself) |
-| 1-4, Q | weapons: Rifle, Scatter, Rail, Blade; Q = next |
-| Mouse wheel | camera distance |
+| 1-4, Q, mouse wheel | weapons: Rifle, Scatter, Rail, Blade; Q / wheel down = next, wheel up = previous |
+| Gamepad D-pad up / down | camera distance |
 
 All keys are input actions (Project Settings > Input), so they can be rebound there.
 
