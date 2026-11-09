@@ -66,8 +66,21 @@ Known follow-ups: additive layers add clip values as they are (Unity
 subtracts each clip's first frame); thresholds from clip speeds need root
 motion; `anim_play` only reaches Base Layer states; the Ragdoll card lists
 full bone paths (cut off: show bone names); the AnimatorLive card prints
-raw values (a table would read better); bevel caps at a vertex with five
-or more edges are untested.
+raw values (a table would read better). Bevel caps at a vertex with five
+or more edges: tested (session 8: a cone's tip, an icosahedron), they hold.
+
+**Session 8: engine parity while the owner's round-3 test is pending**
+(owner, 2026-11-09: "jsut do ur thing"; five parallel agents):
+1. ☐ Shader Graph (`.shadergraph.ron` → WGSL for ShaderMaterial, ~40 nodes,
+   Blackboard, Main Preview, `editor.shadergraph_*`).
+2. ☐ Particle System part 2 (Shuriken modules, MinMaxCurve / Gradient
+   widgets, Scene-view preview of the selected system, presets).
+3. ☐ Physics, the rest (sphere / capsule / box casts, rotated overlap_box,
+   Physics Debugger queries, Rigidbody Info and forces while playing).
+4. ☐ Animation: "model#clip" refs follow moved models, root motion, Compute
+   Thresholds, Unity-like additive layers, `anim_play` on any layer, Ragdoll
+   card names, AnimatorLive table.
+5. ☐ Prefab Mode (isolation, breadcrumbs, Auto Save) and Prefab Variants.
 
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:

@@ -904,6 +904,59 @@ mod tests {
         assert!((m.signed_volume() - before).abs() < 1e-4, "a flat bevel keeps the volume");
     }
 
+    /// Bevels on a convex solid cut material off: the result is valid, closed
+    /// and a little smaller.
+    fn assert_cut(m: &ProMesh, what: &str, before: f32) {
+        m.validate().unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(m.is_closed(), "{what}: not closed");
+        let after = m.signed_volume();
+        assert!(after < before - 1e-6 && after > before * 0.5, "{what}: volume {after} (before {before})");
+    }
+
+    #[test]
+    fn bevelling_at_a_vertex_with_five_or_more_edges() {
+        // A six-sided cone's tip has six edges.
+        let cone = ProShape::Cone { radius: 0.5, height: 1.0, sides: 6, smooth: false }.to_pro_mesh();
+        let tip = (0..cone.positions.len() as u32).max_by(|&a, &b| cone.positions[a as usize].y.total_cmp(&cone.positions[b as usize].y)).unwrap();
+        let mut around: Vec<[u32; 2]> = cone.edges().into_iter().filter(|e| e.contains(&tip)).collect();
+        assert_eq!(around.len(), 6);
+        // Order them around the tip (by the angle of their other end).
+        let angle = |e: &[u32; 2]| {
+            let p = cone.positions[if e[0] == tip { e[1] } else { e[0] } as usize];
+            p.z.atan2(p.x)
+        };
+        around.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+        let before = cone.signed_volume();
+        let cases: [(&str, Vec<[u32; 2]>); 4] = [
+            ("one tip edge", vec![around[0]]),
+            ("two neighbouring tip edges", vec![around[0], around[1]]),
+            ("two opposite tip edges", vec![around[0], around[3]]),
+            ("all six tip edges", around.clone()),
+        ];
+        for (what, edges) in cases {
+            let mut m = cone.clone();
+            let made = bevel_edges(&mut m, &edges, 0.05);
+            assert!(made.len() >= edges.len(), "{what}: {} new faces", made.len());
+            assert_cut(&m, what, before);
+        }
+        // An icosahedron: every vertex has five edges; bevel them all.
+        let ico = ProShape::Sphere { radius: 1.0, subdivisions: 0, smooth: false }.to_pro_mesh();
+        let before = ico.signed_volume();
+        let mut m = ico.clone();
+        let all = m.edges();
+        assert_eq!(all.len(), 30);
+        let made = bevel_edges(&mut m, &all, 0.05);
+        // 30 strips and a pentagon cap at each of the 12 vertices.
+        assert_eq!(made.len(), 42, "strips and caps");
+        assert_cut(&m, "every icosahedron edge", before);
+        // The five edges around one vertex only.
+        let mut m = ico.clone();
+        let star: Vec<[u32; 2]> = m.edges().into_iter().filter(|e| e.contains(&0)).collect();
+        assert_eq!(star.len(), 5);
+        bevel_edges(&mut m, &star, 0.05);
+        assert_cut(&m, "the five edges at one vertex", before);
+    }
+
     #[test]
     fn bridging_two_squares_makes_a_box() {
         // The bottom (facing down) and top (facing up) of a unit box.
