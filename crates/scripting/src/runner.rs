@@ -178,6 +178,8 @@ pub fn run_scripts(world: &mut World) {
         });
         #[cfg(feature = "physics")]
         let collisions = physics::collect_collisions(world);
+        #[cfg(feature = "physics")]
+        let controller_news = physics::collect_controller_news(world);
         let play_time = now - *host.play_start.get_or_insert(now);
         // Breakpoints are armed while some are set and no trace is being looked at.
         {
@@ -343,6 +345,12 @@ pub fn run_scripts(world: &mut World) {
                 };
                 let other = Dynamic::from(ScriptEntity { id: touch.other.to_bits() });
                 call_hook(&mut host, &ast, &mut scope, &mut this, path, f, (other,), &mut error, &mut hit);
+            }
+            // Its character controller's moves: on_landed / on_left_ground / on_controller_hit.
+            #[cfg(feature = "physics")]
+            for news in controller_news.get(e).into_iter().flatten() {
+                let (f, arg) = news.hook();
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, f, (arg,), &mut error, &mut hit);
             }
             // `after` / `every` calls that are due (also ones set this frame).
             let due = {

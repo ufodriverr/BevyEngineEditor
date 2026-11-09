@@ -278,7 +278,10 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   scripts (velocity, impulses, raycasts, collision callbacks). The collider
   card's **Edit Collider** button puts Unity's dots on the shape in the Scene
   view: drag a box face, a radius or a capsule's end, and the opposite side
-  stays put. See [docs/PHYSICS.md](docs/PHYSICS.md).
+  stays put. The character controller moves like Unity's: by a velocity
+  from code (`SimpleMove`), gravity per character, step offset and slope
+  limit, knock-back pushes, collision flags and hits, and landed /
+  left-ground / hit messages and script callbacks. See [docs/PHYSICS.md](docs/PHYSICS.md).
 * **Modeling (ProBuilder)** – GameObject ▸ ProBuilder ▸ New Shape makes
   editable meshes (cube, plane, cylinder, cone, icosphere, torus, straight and
   curved stairs, arch, pipe, prism, door) whose parameters stay editable in the
@@ -337,7 +340,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   like Unity's has no Save button: a change applies when you finish it (let go
   of a drag, leave a field, click): **Player** (name, startup scene, the game's window
   size, transparent window, VSync), **Quality** (shadow resolution, distance,
-  cascades, soft shadows), **Input** (actions and bindings with Listen),
+  cascades, soft shadows), **Input** (actions and bindings with Listen; Unity's
+  interactions Press / Hold / Tap / Slow Tap / Multi Tap on an action or a binding,
+  the mouse wheel as a button, per-direction presses of WASD),
   **Physics** (gravity, collision layers and the Layer Collision Matrix),
   **Tags**, **Time** (target frame rate and maximum allowed timestep for the
   regular frame, fixed timestep for physics, time scale while playing),

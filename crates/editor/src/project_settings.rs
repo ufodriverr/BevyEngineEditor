@@ -148,6 +148,9 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
         } else if !names.insert(a.name.as_str()) {
             problems.push(format!("two input actions are named '{}'", a.name));
         }
+        if let Err(e) = a.check() {
+            problems.push(format!("input action {e}"));
+        }
     }
     problems
 }
@@ -387,8 +390,17 @@ pub fn m_input_actions(world: &mut World, _params: Option<Value>) -> Result<Valu
                 "name": a.name,
                 "kind": a.kind,
                 "bindings": a.bindings,
+                "interactions": a.interactions,
+                "binding_interactions": a.binding_interactions,
                 "pressed": s.pressed,
                 "value": [s.value.x, s.value.y],
+                "phase": s.phase,
+                "performed_by": s.performed_by,
+                "history": s.history,
+                "directions": editor_runtime::input_actions::InputDirection::ALL
+                    .iter()
+                    .filter(|d| s.directions.pressed[d.index()])
+                    .collect::<Vec<_>>(),
             })
         })
         .collect();

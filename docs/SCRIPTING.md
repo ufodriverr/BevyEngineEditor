@@ -18,6 +18,9 @@ While the game is playing (▶ Play in the editor, or in a built game):
   Inspector can also call any function of a script by name),
 * `fn on_joint_break(force)` when the object's `Joint3d` breaks, and
   functions named in `after(..)` / `every(..)` when they are due,
+* on a `CharacterController3d`: `fn on_landed(fall_speed)`,
+  `fn on_left_ground(jumped)` and `fn on_controller_hit(hit)` after the
+  controller's move that saw it happen (see [Physics](#physics)),
 * `this` is the entity the script is attached to.
 
 Scripts reload automatically when you save the file. Errors appear in the
@@ -200,8 +203,10 @@ spawned this frame gets its real id there too.
 | `play_time()` | Seconds since Play started |
 | `after(2.0, "explode")`, `every(1.0, "tick")`, `cancel("tick")` | Call one of this script's functions (no arguments) once after a delay / repeatedly (Unity's `Invoke`, `InvokeRepeating`, `CancelInvoke`). Timers belong to the object: they go with it, with a scene switch and with Stop |
 | `send(entity_or_name, "msg", data)`, `broadcast("msg", data)` | Message other scripts; they receive it next frame in `fn on_message(name, data, sender)` |
-| `action_pressed("Jump")`, `action_just_pressed("Jump")`, `action_just_released("Jump")` | Input actions (Unity's Input System), defined in Edit ▸ Project Settings ▸ Input: Move, Look, Attack, Jump, Interact, Crouch, Sprint, Previous, Next by default, each bound to keys, mouse and gamepad. Prefer them to keys: rebinding and gamepads need no script change. An unknown name is an error listing the project's actions |
+| `action_pressed("Jump")`, `action_just_pressed("Jump")`, `action_just_released("Jump")` | Input actions (Unity's Input System), defined in Edit ▸ Project Settings ▸ Input: Move, Look, Attack, Jump, Interact, Crouch, Sprint, Previous, Next by default, each bound to keys, mouse and gamepad. Prefer them to keys: rebinding and gamepads need no script change. A Button can also be one way of the mouse wheel (binding `MouseWheel(Down)`: pressed on the frame it turns), e.g. `action_just_pressed("NextWeapon")` for Q or the wheel. An unknown name is an error listing the project's actions |
 | `action_vector("Move")`, `action_value("Attack")` | A Vector2 action's direction as `vec3(x, y, 0)` (x right, y up, -1..1; WASD, arrows or the left stick; `"Look"` gives the mouse movement in pixels, y up, or the right stick); a Button's (0..1, triggers are analog) or Axis's (-1..1) value |
+| `action_performed("Sprint")`, `action_started("Charge")`, `action_canceled("Charge")`, `action_phase("Charge")`, `action_performed_by("Slash")` | Interactions (Unity's): an action's Press, Hold, Tap, Slow Tap or Multi Tap (Project Settings ▸ Input, on the action or one binding) decide when it is started / performed / canceled, true on that frame. Without interactions a button performs when pressed and cancels when let go. `action_phase` is `"Waiting"`, `"Started"` or `"Performed"`; `action_performed_by` names the interaction (`"Tap"`, `"Hold"`, `"MultiTap"`...; `""` when it didn't perform), so one action with Tap and Hold tells a click from a held press. See [INPUT_SYSTEM.md](INPUT_SYSTEM.md) |
+| `action_direction_just_pressed("Move", "left")`, `action_direction_pressed("Move", "up")`, `action_direction_just_released("Move", "right")` | One direction of a Vector2 (or Axis) action: `"up"`, `"down"`, `"left"`, `"right"` (an Axis: `"negative"`, `"positive"`). A of WASD just pressed while W stays held, a stick pushed past half way that side, the wheel |
 | `key_pressed("W")`, `key_just_pressed("Space")` | Keys: letters, digits, `Space`, `Enter`, `Escape`, `Up/Down/Left/Right`, `Shift`, `Ctrl`, `Alt`, or Bevy `KeyCode` names (`ArrowUp`, `F1`…) |
 | `axis("A", "D")` | -1 / 0 / +1 from two keys |
 | `mouse_pressed("Left")`, `mouse_just_pressed("Right")` | Mouse buttons |
@@ -359,5 +364,30 @@ With physics enabled (the default in this editor), scripts on entities with a
 the callbacks `fn on_collision(other)` / `fn on_trigger(other)`. See
 [PHYSICS.md](PHYSICS.md#scripting), `scripts/launcher.rhai` and
 `scripts/click_push.rhai` (click objects to push them: `mouse_ray()` + `raycast`).
+
+On a `CharacterController3d` (Unity's CharacterController):
+
+| | |
+|--|--|
+| `this.move(dir)`, `this.jump()` | Walk in a world direction at the controller's `speed` this frame; jump when grounded |
+| `this.move_velocity(v)` | Move at this world velocity this frame (Unity's `SimpleMove`: `y` is ignored, gravity and jumps still apply); replaces `move` and the built-in input |
+| `this.set_gravity_scale(s)` | Gravity multiplier, kept until changed (1 = normal, 0 = hang in the air) |
+| `this.apply_impulse(v)` | A push (knock-back): the sideways part slides the character and slows down at the controller's `push_deceleration`, stopping at walls; the upward part launches it |
+| `this.grounded`, `this.is_grounded()` | Standing on something after the last move |
+| `this.collision_flags()` | `#{ below, sides, above }`: where the last move touched something (Unity's `collisionFlags`) |
+| `this.velocity` | The last move's velocity (set it to change the vertical speed) |
+| `fn on_landed(fall_speed)` | The move touched down (`fall_speed` in units/second) |
+| `fn on_left_ground(jumped)` | The move left the ground; `jumped` is false when it walked off a ledge |
+| `fn on_controller_hit(hit)` | The move pushed into a collider (Unity's `OnControllerColliderHit`), every frame it does, the ground too: `hit.other`, `hit.point`, `hit.normal`, `hit.move_direction` |
+
+```rhai
+// A wall jump: jump off the wall the character is pressed against.
+fn on_controller_hit(hit) {
+    if !this.grounded && hit.normal.y.abs() < 0.3 && action_just_pressed("Jump") {
+        this.velocity = vec3(0, 7, 0);
+        this.apply_impulse(hit.normal * 6.0);
+    }
+}
+```
 
 Changes made while playing are discarded when you press Stop, like in Unity.

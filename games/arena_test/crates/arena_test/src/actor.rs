@@ -6,17 +6,19 @@
 //! - The world mover is the engine's `CharacterController3d` instead of the source's own
 //!   ellipsoid collide-and-slide: the state machine works out the velocity it wants (states
 //!   set the horizontal speed directly, as in the source: no carried momentum, no air drag) and
-//!   hands it to the controller's `CharacterState` (`move_input` as a share of the controller's
-//!   `speed`, the vertical speed in `velocity.y`); the controller applies its `gravity` and moves.
-//!   `after_move` reads back where it ended up (grounded, the speed left after collisions).
-//! - The wall a wall jump kicks off is found with a raycast ahead of the body (the controller
-//!   reports no wall contacts), see `wall_ahead`.
+//!   hands it to the controller's `CharacterState` (the horizontal velocity as `motion`, the
+//!   vertical speed in `velocity.y`, `gravity_scale` 0 while hanging); the controller applies its
+//!   `gravity` and moves. `after_move` reads back where it ended up (grounded, the speed left
+//!   after collisions) and the controller's `CharacterLanded` / `CharacterLeftGround` messages.
+//! - The wall a wall jump kicks off is found with a raycast ahead of the body, see `wall_ahead`:
+//!   the source accepts a wall up to `wall_reach` (0.35 m) in front, which the controller's side
+//!   hits (only walls it is pressed against) don't cover.
 //! - One weapon of each fire model: auto (the SMG), pellets (the Revolver), charge (the Rail
 //!   Gun) and one blade; no skills, guard stance, stun, emotes, sub-stepping or animation.
 
 use bevy::prelude::*;
 use editor_physics::avian3d::prelude::{Sensor, SpatialQuery, SpatialQueryFilter};
-use editor_physics::{CharacterController3d, CharacterState};
+use editor_physics::{CharacterController3d, CharacterLanded, CharacterLeftGround, CharacterState};
 
 use crate::combat::{Shot, Swing};
 use crate::guns;
@@ -854,19 +856,11 @@ pub fn actor_update(
                 a.push = None;
             }
         }
-        let horizontal = Vec3::new(a.vel.x, 0.0, a.vel.z);
-        let top = cc.speed.max(0.01);
-        if horizontal.length() > top * 1.001 {
-            warn_once!(
-                "Fighter {ent}: the game asks for {:.1} m/s but its CharacterController3d's speed is {:.1}; raise the speed to the fastest move (dodge, sprint, wall jump)",
-                horizontal.length(),
-                top
-            );
-        }
-        cs.move_input = horizontal / top;
-        // the controller subtracts its gravity x dt before moving: a hang (wall cling, a slam's
-        // wait) adds it back so the fighter stays put
-        cs.velocity.y = a.vel.y.max(-m.max_fall) + if hang { cc.gravity * dt } else { 0.0 };
+        // the controller moves at this velocity (its own `speed` is for its built-in input);
+        // a hang (wall cling, a slam's wait) turns its gravity off so the fighter stays put
+        cs.motion = Some(Vec3::new(a.vel.x, 0.0, a.vel.z));
+        cs.velocity.y = a.vel.y.max(-m.max_fall);
+        cs.gravity_scale = if hang { 0.0 } else { 1.0 };
         tf.rotation = Quat::from_rotation_y(a.yaw);
     }
 }
@@ -876,6 +870,8 @@ pub fn after_move(
     time: Res<Time>,
     rules_q: Query<&ArenaRules>,
     fallback: Local<ArenaRules>,
+    mut landed: MessageReader<CharacterLanded>,
+    mut left_ground: MessageReader<CharacterLeftGround>,
     mut q: Query<(&mut Actor, &Transform, &mut CharacterState)>,
 ) {
     let rules = rules_or(&rules_q, &fallback);
@@ -883,19 +879,23 @@ pub fn after_move(
     if dt <= 0.0 {
         return;
     }
-    for (mut a, tf, mut cs) in &mut q {
-        // `a.grounded` is still the state before this move: landing and walking off an edge are
-        // the changes between the two (the controller sends no landing event)
-        let was = a.grounded;
-        let grounded = cs.grounded;
+    for (mut a, _, cs) in &mut q {
         a.vel = cs.velocity;
-        a.grounded = grounded;
-        if grounded && !was {
+        a.grounded = cs.grounded;
+    }
+    // the controller tells which move landed or left the ground
+    for m in landed.read() {
+        if let Ok((mut a, _, _)) = q.get_mut(m.entity) {
             a.air_t = 0.0;
             // landing lag only after a jump
             a.land_t = if matches!(a.air, Air::Jump { .. }) { 0.0 } else { 10.0 };
             a.air = Air::Ground;
-        } else if was && !grounded && a.air == Air::Ground {
+        }
+    }
+    for m in left_ground.read() {
+        if let Ok((mut a, _, mut cs)) = q.get_mut(m.entity)
+            && a.air == Air::Ground
+        {
             // walked off a ledge: the fall starts at a tenth of the fastest fall
             a.air = Air::Fall;
             if a.vel.y <= 0.0 {
@@ -903,7 +903,9 @@ pub fn after_move(
                 cs.velocity.y = a.vel.y;
             }
         }
-        if !grounded {
+    }
+    for (mut a, tf, _) in &mut q {
+        if !a.grounded {
             a.air_t += dt;
         }
         if tf.translation.y < rules.kill_height && a.alive() {

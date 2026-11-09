@@ -859,8 +859,14 @@ pub static METHODS: &[MethodSpec] = &[
                Button|Axis|Vector2, bindings: [{\"Key\": \"Space\"}, {\"MouseButton\": \"Left\"}, \
                {\"GamepadButton\": \"South\"}, {\"GamepadAxis\": \"LeftStickX\"}, {\"Axis1d\": {negative, \
                positive}}, {\"Composite2d\": {up, down, left, right}}, {\"GamepadStick\": \"Left\"}, \
-               \"MouseDelta\", \"MouseScroll\"]}], dead_zone} (Unity's input actions: scripts read them with \
-               action_pressed / action_vector, game code with Res<InputActions>; keys are Bevy KeyCode names). \
+               \"MouseDelta\", \"MouseScroll\", {\"MouseWheel\": \"Down\"} (one way of the wheel as a button: Up, Down, \
+               Left, Right)], interactions (optional; Unity's Interactions on the action, in order): [{\"Press\": \
+               {press_point, behavior: PressOnly|ReleaseOnly|PressAndRelease}}, {\"Hold\": {duration, press_point}}, \
+               {\"Tap\": {duration, press_point}}, {\"SlowTap\": {duration, press_point}}, {\"MultiTap\": {tap_count, \
+               tap_time, tap_delay, press_point, hold_last_tap}}] (seconds; a missing parameter takes Unity's default), \
+               binding_interactions (optional; on one binding instead of the action's): [{binding: index, interactions: \
+               [...]}]}], dead_zone} (Unity's input actions: scripts read them with action_pressed / action_vector / \
+               action_performed, game code with Res<InputActions>; keys are Bevy KeyCode names). \
                Also returns the file path and the scenes to pick from.",
         params_schema: schema!(),
         mutates: false,
@@ -886,7 +892,7 @@ pub static METHODS: &[MethodSpec] = &[
             "audio": any!("{volume: 0..1 (default 1)}."),
             "build_scenes": any!("Array of scene paths after the startup scene: File > Build Settings' Scenes In Build (build index 1, 2, …; the startup scene is 0). Scripts load them with load_scene(index)."),
             "quality": any!("{shadow_resolution: Low | Medium | High | VeryHigh (512..4096, default High), shadow_distance: metres (default 150), shadow_cascades: 1..4 (default 4), soft_shadows: bool (default true)} (Unity's Quality page; anti-aliasing is per camera: CameraEffects)."),
-            "input": any!("{actions: [{name, kind, bindings}], dead_zone}: the whole input action list (see editor.project_settings)."),
+            "input": any!("{actions: [{name, kind, bindings, interactions, binding_interactions}], dead_zone}: the whole input action list (see editor.project_settings); interactions are checked (times and press points above 0, binding indexes that exist)."),
             "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag).")
         }),
         mutates: false,
@@ -894,7 +900,11 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.input_actions",
         help: "The project's input actions (Project Settings > Input; Unity's Input System) with their bindings and \
-               what each reads now: {actions: [{name, kind, bindings, pressed, value: [x, y]}], dead_zone, overrides \
+               what each reads now: {actions: [{name, kind, bindings, interactions, binding_interactions, pressed, value: \
+               [x, y], phase: Waiting|Started|Performed, performed_by (the interaction that performed this frame, or \
+               null), history: {started, performed, canceled, last_performed_by} (counts so far: check a Tap, Hold or \
+               Multi Tap without catching its frame), directions: [the directions of a Vector2 or Axis held now: Up, \
+               Down, Left, Right]}], dead_zone, overrides \
                (the player's rebound controls while playing: [{path: {action, index, part}, binding}]), rebinding \
                (the binding a script's start_rebind waits a press for, or null), devices (what the keyboard, mouse \
                and each gamepad report this frame, as Window > Input Debugger shows: {keyboard: [keys held], mouse: \

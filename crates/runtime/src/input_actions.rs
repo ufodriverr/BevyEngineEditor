@@ -5,7 +5,13 @@
 //! script change. Players can rebind keys and buttons while playing
 //! ([`InputActions::start_rebind`], scripts' `start_rebind`): the overrides
 //! are kept in the player prefs and applied over the project's bindings.
+//! Interactions (Press, Hold, Tap, Slow Tap, Multi Tap) on an action or a
+//! binding give its Started / Performed / Canceled phases ([`interactions`]);
+//! a Vector2 or Axis action also reports each direction's own press
+//! ([`InputActions::direction_just_pressed`]).
 //! See `docs/INPUT_SYSTEM.md`.
+
+pub mod interactions;
 
 use std::collections::HashMap;
 
@@ -18,6 +24,9 @@ use serde::{Deserialize, Serialize};
 use crate::play::SimulationState;
 use crate::player_prefs::{PlayerPrefs, PrefValue};
 use crate::project::GameSettings;
+
+pub use interactions::{ActionPhase, InputInteraction, InteractionKind, PressBehavior};
+use interactions::{InteractionProgress, PhaseFrame};
 
 /// What an action reports (Unity's Action Type / Control Type).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -49,8 +58,52 @@ pub enum Binding {
     GamepadStick(Stick),
     /// The mouse's movement this frame in pixels (y up).
     MouseDelta,
-    /// The mouse wheel this frame in lines (y up).
+    /// The mouse wheel this frame in lines (y up). An Axis action reads its
+    /// y (Unity's `<Mouse>/scroll/y`).
     MouseScroll,
+    /// One way of the mouse wheel as a button (Unity's `<Mouse>/scroll/up`,
+    /// `scroll/down`): pressed on a frame the wheel turns at least half a
+    /// line that way, e.g. the next weapon.
+    MouseWheel(InputDirection),
+}
+
+/// One of four directions: a Vector2 action's per-direction presses, a mouse
+/// wheel button. On an Axis action Left is its negative side, Right its positive.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InputDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl InputDirection {
+    pub const ALL: [InputDirection; 4] = [InputDirection::Up, InputDirection::Down, InputDirection::Left, InputDirection::Right];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// "up", "down", "left", "right" (an Axis's "negative" / "positive" are
+    /// left / right); any case.
+    pub fn parse(name: &str) -> Option<InputDirection> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "up" => InputDirection::Up,
+            "down" => InputDirection::Down,
+            "left" | "negative" => InputDirection::Left,
+            "right" | "positive" => InputDirection::Right,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            InputDirection::Up => "Up",
+            InputDirection::Down => "Down",
+            InputDirection::Left => "Left",
+            InputDirection::Right => "Right",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,11 +120,89 @@ pub struct InputAction {
     pub name: String,
     pub kind: ActionKind,
     pub bindings: Vec<Binding>,
+    /// The action's interactions (Unity's Interactions on an action), in
+    /// order: they read every binding that has none of its own. None: the
+    /// default interaction (a Button performs when pressed).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interactions: Vec<InputInteraction>,
+    /// Interactions on single bindings (Unity's Interactions on a binding):
+    /// they read only that binding, instead of the action's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub binding_interactions: Vec<BindingInteractions>,
+}
+
+/// The interactions of one binding (by its index in the action's bindings).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct BindingInteractions {
+    pub binding: usize,
+    pub interactions: Vec<InputInteraction>,
 }
 
 impl InputAction {
     pub fn new(name: &str, kind: ActionKind, bindings: impl IntoIterator<Item = Binding>) -> Self {
-        Self { name: name.into(), kind, bindings: bindings.into_iter().collect() }
+        Self { name: name.into(), kind, bindings: bindings.into_iter().collect(), interactions: Vec::new(), binding_interactions: Vec::new() }
+    }
+
+    /// With these interactions on the action.
+    pub fn with_interactions(mut self, interactions: impl IntoIterator<Item = InputInteraction>) -> Self {
+        self.interactions = interactions.into_iter().collect();
+        self
+    }
+
+    /// Binding `index`'s own interactions (empty: it uses the action's).
+    pub fn own_interactions(&self, index: usize) -> &[InputInteraction] {
+        self.binding_interactions.iter().find(|b| b.binding == index).map(|b| b.interactions.as_slice()).unwrap_or(&[])
+    }
+
+    /// Give binding `index` its own interactions (empty: the action's again).
+    pub fn set_own_interactions(&mut self, index: usize, interactions: Vec<InputInteraction>) {
+        self.binding_interactions.retain(|b| b.binding != index);
+        if !interactions.is_empty() {
+            self.binding_interactions.push(BindingInteractions { binding: index, interactions });
+            self.binding_interactions.sort_by_key(|b| b.binding);
+        }
+    }
+
+    /// Remove binding `index` and its own interactions (the later bindings'
+    /// interactions move with their bindings).
+    pub fn remove_binding(&mut self, index: usize) {
+        if index >= self.bindings.len() {
+            return;
+        }
+        self.bindings.remove(index);
+        self.binding_interactions.retain(|b| b.binding != index);
+        for b in &mut self.binding_interactions {
+            if b.binding > index {
+                b.binding -= 1;
+            }
+        }
+    }
+
+    /// Whether binding `index` has interactions of its own.
+    fn has_own(&self, index: usize) -> bool {
+        !self.own_interactions(index).is_empty()
+    }
+
+    /// Why the interactions can't work, if they can't (a parameter out of
+    /// range, a binding index past the bindings, a binding listed twice).
+    pub fn check(&self) -> Result<(), String> {
+        let name = &self.name;
+        for i in &self.interactions {
+            i.check().map_err(|e| format!("'{name}': {e}"))?;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for b in &self.binding_interactions {
+            if b.binding >= self.bindings.len() {
+                return Err(format!("'{name}': binding_interactions names binding {}, but it has {} binding(s)", b.binding, self.bindings.len()));
+            }
+            if !seen.insert(b.binding) {
+                return Err(format!("'{name}': binding {} is listed twice in binding_interactions", b.binding));
+            }
+            for i in &b.interactions {
+                i.check().map_err(|e| format!("'{name}' binding {}: {e}", b.binding))?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -140,6 +271,191 @@ pub struct ActionState {
     /// camera turns into a rate per second). Unity's `IsCurrentDeviceMouse`
     /// in its Starter Assets.
     pub from_pointer: bool,
+    /// The phase its interactions are in (Unity's `InputAction.phase`).
+    pub phase: ActionPhase,
+    /// This frame: an interaction started / performed / canceled (Unity's
+    /// `started`, `performed`, `canceled` callbacks; `WasPerformedThisFrame`).
+    pub started: bool,
+    pub performed: bool,
+    pub canceled: bool,
+    /// The interaction that performed this frame (Unity's `context.interaction`):
+    /// tells a Tap from a Hold on one action.
+    pub performed_by: Option<InteractionKind>,
+    /// A Vector2's or Axis's directions: which of its keys / stick sides are
+    /// pressed, and which went down or up this frame ("A just pressed" out of
+    /// Move). Indexed by [`InputDirection::index`].
+    pub directions: DirectionStates,
+    /// How often it started / performed / canceled so far, for checking a
+    /// game's controls from outside (`editor.input_actions`) without
+    /// catching the one frame.
+    pub history: PhaseHistory,
+}
+
+/// A Vector2's or Axis's four directions this frame (see [`ActionState::directions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct DirectionStates {
+    pub pressed: [bool; 4],
+    pub just_pressed: [bool; 4],
+    pub just_released: [bool; 4],
+}
+
+impl DirectionStates {
+    /// The directions pressed now, with their edges against these (the
+    /// action's own state, like its `just_pressed`). `hold_new`: a press
+    /// this frame doesn't count as just pressed (the press that ended a rebind).
+    fn next(self, now: [bool; 4], hold_new: bool) -> DirectionStates {
+        let mut out = DirectionStates { pressed: now, ..DirectionStates::default() };
+        for i in 0..4 {
+            out.just_pressed[i] = now[i] && !self.pressed[i] && !hold_new;
+            out.just_released[i] = !now[i] && self.pressed[i];
+        }
+        out
+    }
+}
+
+/// Counts of an action's phase events (see [`ActionState::history`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
+pub struct PhaseHistory {
+    pub started: u32,
+    pub performed: u32,
+    pub canceled: u32,
+    /// The interaction that performed it last.
+    pub last_performed_by: Option<InteractionKind>,
+}
+
+impl ActionState {
+    /// This frame's phase change from its interactions.
+    fn take_frame(&mut self, f: PhaseFrame) {
+        self.phase = f.phase;
+        self.started = f.started;
+        self.performed = f.performed;
+        self.canceled = f.canceled;
+        self.performed_by = f.performed_by;
+        let h = &mut self.history;
+        h.started = h.started.wrapping_add(f.started as u32);
+        h.performed = h.performed.wrapping_add(f.performed as u32);
+        h.canceled = h.canceled.wrapping_add(f.canceled as u32);
+        if f.performed_by.is_some() {
+            h.last_performed_by = f.performed_by;
+        }
+    }
+}
+
+/// One interaction running on an action.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slot {
+    rule: SlotRule,
+    /// The binding it reads (a binding's own interaction), or `None`: the
+    /// action's bindings without interactions of their own.
+    binding: Option<usize>,
+    progress: InteractionProgress,
+    /// What it read on the frame before (the default interaction of an Axis
+    /// or Vector2 performs when its value changes).
+    value: Vec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SlotRule {
+    /// The built-in interaction of an action or binding group without any.
+    Default,
+    Interaction(InputInteraction),
+}
+
+impl SlotRule {
+    fn kind(&self) -> InteractionKind {
+        match self {
+            SlotRule::Default => InteractionKind::Default,
+            SlotRule::Interaction(i) => i.kind(),
+        }
+    }
+}
+
+/// An action's running interactions: the action's own (or the default) on
+/// the bindings without their own first, then each binding's, in binding order.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct ActionSlots {
+    kind: ActionKind,
+    slots: Vec<Slot>,
+    /// Per binding: it has interactions of its own (the action's skip it).
+    own: Vec<bool>,
+}
+
+impl ActionSlots {
+    fn new(action: &InputAction) -> ActionSlots {
+        let own: Vec<bool> = (0..action.bindings.len()).map(|i| action.has_own(i)).collect();
+        let slot = |rule, binding| Slot { rule, binding, progress: InteractionProgress::Waiting, value: Vec2::ZERO };
+        let mut slots = Vec::new();
+        if own.iter().any(|o| !o) {
+            if action.interactions.is_empty() {
+                slots.push(slot(SlotRule::Default, None));
+            } else {
+                slots.extend(action.interactions.iter().map(|i| slot(SlotRule::Interaction(*i), None)));
+            }
+        }
+        for (b, &has) in own.iter().enumerate() {
+            if has {
+                slots.extend(action.own_interactions(b).iter().map(|i| slot(SlotRule::Interaction(*i), Some(b))));
+            }
+        }
+        ActionSlots { kind: action.kind, slots, own }
+    }
+
+    /// The same interactions on the same bindings (what they got to can carry over).
+    fn same_rules(&self, other: &ActionSlots) -> bool {
+        self.kind == other.kind
+            && self.own == other.own
+            && self.slots.len() == other.slots.len()
+            && self.slots.iter().zip(&other.slots).all(|(a, b)| a.rule == b.rule && a.binding == b.binding)
+    }
+
+    /// Step every interaction over this frame's binding values and combine
+    /// them into the action's phase. `hold_new`: nothing starts this frame
+    /// (the press that ended a rebind); a control already down then waits
+    /// for its release.
+    fn run(&mut self, values: &[Vec2], now: f64, before: ActionPhase, hold_new: bool) -> PhaseFrame {
+        let kind = self.kind;
+        let own = &self.own;
+        let group = strongest(values.iter().enumerate().filter(|(i, _)| !own.get(*i).copied().unwrap_or(false)).map(|(_, v)| *v));
+        let steps = self.slots.iter_mut().map(|s| {
+            let v = shaped(kind, s.binding.map_or(group, |i| values.get(i).copied().unwrap_or(Vec2::ZERO)));
+            let (mut p, mut e) = match &s.rule {
+                SlotRule::Default => interactions::step_default(kind != ActionKind::Button, s.progress, v, s.value),
+                SlotRule::Interaction(i) => interactions::step(i, s.progress, v.length(), now),
+            };
+            if hold_new && e.started && s.progress.phase() == ActionPhase::Waiting {
+                (p, e) = (InteractionProgress::AwaitRelease, interactions::PhaseEvents::default());
+            }
+            s.progress = p;
+            s.value = v;
+            (s.rule.kind(), p, e)
+        });
+        interactions::resolve(before, steps)
+    }
+
+    /// Everything back to waiting (the action stops reading: a rebind listens).
+    fn reset(&mut self) {
+        for s in &mut self.slots {
+            s.progress = InteractionProgress::Waiting;
+            s.value = Vec2::ZERO;
+        }
+    }
+}
+
+/// The strongest of some values (Unity's default for several bindings).
+fn strongest(values: impl Iterator<Item = Vec2>) -> Vec2 {
+    values.max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec2::ZERO)
+}
+
+/// A binding's value as an action of `kind` reads it: a Button its length
+/// (0..1), an Axis its x, a Vector2 both.
+fn shaped(kind: ActionKind, v: Vec2) -> Vec2 {
+    match kind {
+        // A direction bound to a Button gives its length (a stick or the
+        // mouse as a button).
+        ActionKind::Button => Vec2::new(v.length().min(1.0), 0.0),
+        ActionKind::Axis => Vec2::new(v.x, 0.0),
+        ActionKind::Vector2 => v,
+    }
 }
 
 /// The project's actions, updated in `PreUpdate` (after Bevy's input, in
@@ -164,6 +480,8 @@ pub struct InputActions {
     settings: InputSettings,
     /// One per action, in the settings' order (always rebuilt with them).
     states: Vec<ActionState>,
+    /// Each action's running interactions, in the settings' order (rebuilt with them).
+    slots: Vec<ActionSlots>,
     by_name: HashMap<String, usize>,
     rebinding: Rebinding,
 }
@@ -187,6 +505,7 @@ impl InputActions {
             overrides: Vec::new(),
             settings: empty,
             states: Vec::new(),
+            slots: Vec::new(),
             by_name: HashMap::new(),
             rebinding: Rebinding::Idle,
         };
@@ -223,7 +542,7 @@ impl InputActions {
         let fits = matches!(
             (rebindable(&self.base, &path)?, &binding),
             (Accepts::Key, Binding::Key(_))
-                | (Accepts::KeyOrMouse, Binding::Key(_) | Binding::MouseButton(_))
+                | (Accepts::KeyOrMouse, Binding::Key(_) | Binding::MouseButton(_) | Binding::MouseWheel(_))
                 | (Accepts::GamepadButton, Binding::GamepadButton(_))
         );
         if !fits {
@@ -283,16 +602,32 @@ impl InputActions {
         for o in &self.overrides {
             apply_override(&mut settings, o);
         }
+        let mut old_slots: HashMap<String, ActionSlots> =
+            self.states.iter().map(|s| s.name.clone()).zip(std::mem::take(&mut self.slots)).collect();
         let old: HashMap<String, ActionState> = self.states.drain(..).map(|s| (s.name.clone(), s)).collect();
-        self.states = settings
+        let (states, slots): (Vec<ActionState>, Vec<ActionSlots>) = settings
             .actions
             .iter()
-            .map(|a| ActionState {
-                name: a.name.clone(),
-                kind: a.kind,
-                ..old.get(&a.name).filter(|s| s.kind == a.kind).cloned().unwrap_or_default()
+            .map(|a| {
+                let mut state = ActionState {
+                    name: a.name.clone(),
+                    kind: a.kind,
+                    ..old.get(&a.name).filter(|s| s.kind == a.kind).cloned().unwrap_or_default()
+                };
+                // The same interactions keep what they got to; new ones start over.
+                let fresh = ActionSlots::new(a);
+                let slots = match old_slots.remove(&a.name) {
+                    Some(kept) if kept.same_rules(&fresh) => kept,
+                    _ => {
+                        state.phase = ActionPhase::Waiting;
+                        fresh
+                    }
+                };
+                (state, slots)
             })
-            .collect();
+            .unzip();
+        self.states = states;
+        self.slots = slots;
         self.by_name = self.states.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
         self.settings = settings;
     }
@@ -336,6 +671,50 @@ impl InputActions {
         self.get(name).map_or(Vec2::ZERO, |s| s.value)
     }
 
+    /// An interaction started this frame (Unity's `started`): a press began.
+    pub fn started(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|s| s.started)
+    }
+
+    /// An interaction performed this frame (Unity's `WasPerformedThisFrame`):
+    /// the tap, the hold's time, the double tap... Without interactions, a
+    /// Button performs when pressed.
+    pub fn performed(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|s| s.performed)
+    }
+
+    /// The action's interactions gave up this frame (Unity's `canceled`): a
+    /// hold let go early or after it performed, a tap held too long.
+    pub fn canceled(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|s| s.canceled)
+    }
+
+    /// Which interaction performed this frame (a Tap or a Hold on one action).
+    pub fn performed_by(&self, name: &str) -> Option<InteractionKind> {
+        self.get(name).and_then(|s| s.performed_by)
+    }
+
+    /// The action's phase (Unity's `InputAction.phase`).
+    pub fn phase(&self, name: &str) -> ActionPhase {
+        self.get(name).map_or(ActionPhase::Waiting, |s| s.phase)
+    }
+
+    /// A Vector2's or Axis's direction is held (W of WASD, the stick past
+    /// half way that side).
+    pub fn direction_pressed(&self, name: &str, dir: InputDirection) -> bool {
+        self.get(name).is_some_and(|s| s.directions.pressed[dir.index()])
+    }
+
+    /// A Vector2's or Axis's direction went down this frame: "A just
+    /// pressed" out of Move, while W may stay held.
+    pub fn direction_just_pressed(&self, name: &str, dir: InputDirection) -> bool {
+        self.get(name).is_some_and(|s| s.directions.just_pressed[dir.index()])
+    }
+
+    pub fn direction_just_released(&self, name: &str, dir: InputDirection) -> bool {
+        self.get(name).is_some_and(|s| s.directions.just_released[dir.index()])
+    }
+
     /// Set every action from this frame's devices; a rebind that finished
     /// this frame is returned. The action being rebound reads nothing, and
     /// the press that ends a rebind starts no action (Unity disables the
@@ -366,16 +745,25 @@ impl InputActions {
             Rebinding::Idle => None,
         };
         let dead_zone = self.settings.dead_zone as f32;
-        for (action, state) in self.settings.actions.iter().zip(self.states.iter_mut()) {
+        let hold_new = finished.is_some();
+        let mut values: Vec<Vec2> = Vec::new();
+        for ((action, state), slots) in self.settings.actions.iter().zip(self.states.iter_mut()).zip(self.slots.iter_mut()) {
             if listening.as_deref() == Some(action.name.as_str()) {
                 state.just_pressed = false;
                 state.just_released = state.pressed;
                 state.pressed = false;
                 state.value = Vec2::ZERO;
                 state.from_pointer = false;
+                state.directions = state.directions.next([false; 4], true);
+                // Unity disables the action while it listens: what was going cancels.
+                let was_going = state.phase != ActionPhase::Waiting;
+                slots.reset();
+                state.take_frame(PhaseFrame { canceled: was_going, ..PhaseFrame::default() });
                 continue;
             }
-            let (value, from_pointer) = action_value(action, devices, dead_zone);
+            values.clear();
+            values.extend(action.bindings.iter().map(|b| binding_value_for(action.kind, b, devices, dead_zone)));
+            let (value, from_pointer) = action_value(action, &values);
             let pressed = match action.kind {
                 ActionKind::Button => value.x >= PRESS_POINT,
                 ActionKind::Axis | ActionKind::Vector2 => value != Vec2::ZERO,
@@ -383,11 +771,22 @@ impl InputActions {
             // An action is a device of its own: like Bevy's ButtonInput, its
             // edges are where its own state changes this update. (Polled:
             // sticks and triggers report levels, not events.)
-            state.just_pressed = pressed && !state.pressed && finished.is_none();
+            state.just_pressed = pressed && !state.pressed && !hold_new;
             state.just_released = !pressed && state.pressed;
             state.pressed = pressed;
             state.value = value;
             state.from_pointer = from_pointer;
+            if action.kind != ActionKind::Button {
+                let mut dirs = [false; 4];
+                for (b, v) in action.bindings.iter().zip(&values) {
+                    for (d, on) in dirs.iter_mut().zip(binding_directions(b, *v, devices)) {
+                        *d |= on;
+                    }
+                }
+                state.directions = state.directions.next(dirs, hold_new);
+            }
+            let frame = slots.run(&values, devices.time, state.phase, hold_new);
+            state.take_frame(frame);
         }
         finished
     }
@@ -522,7 +921,7 @@ fn rebindable(settings: &InputSettings, path: &BindingPath) -> Result<Accepts, S
         .get(path.index)
         .ok_or_else(|| format!("'{}' has {} binding(s); index {} is past them", action.name, action.bindings.len(), path.index))?;
     match (binding, path.part) {
-        (Binding::Key(_) | Binding::MouseButton(_), None) => Ok(Accepts::KeyOrMouse),
+        (Binding::Key(_) | Binding::MouseButton(_) | Binding::MouseWheel(_), None) => Ok(Accepts::KeyOrMouse),
         (Binding::GamepadButton(_), None) => Ok(Accepts::GamepadButton),
         (Binding::Composite2d { .. }, Some(Part::Up | Part::Down | Part::Left | Part::Right)) => Ok(Accepts::Key),
         (Binding::Axis1d { .. }, Some(Part::Negative | Part::Positive)) => Ok(Accepts::Key),
@@ -551,7 +950,11 @@ fn apply_override(settings: &mut InputSettings, o: &BindingOverride) {
             Part::Positive => *positive = *k,
             _ => {}
         },
-        (b @ (Binding::Key(_) | Binding::MouseButton(_)), None, new @ (Binding::Key(_) | Binding::MouseButton(_))) => *b = new.clone(),
+        (
+            b @ (Binding::Key(_) | Binding::MouseButton(_) | Binding::MouseWheel(_)),
+            None,
+            new @ (Binding::Key(_) | Binding::MouseButton(_) | Binding::MouseWheel(_)),
+        ) => *b = new.clone(),
         (b @ Binding::GamepadButton(_), None, new @ Binding::GamepadButton(_)) => *b = new.clone(),
         _ => {}
     }
@@ -576,6 +979,7 @@ pub fn binding_label(b: &Binding) -> String {
         Binding::GamepadStick(s) => format!("Gamepad {s:?} Stick"),
         Binding::MouseDelta => "Mouse Movement".into(),
         Binding::MouseScroll => "Mouse Wheel".into(),
+        Binding::MouseWheel(dir) => format!("Wheel {}", dir.label()),
     }
 }
 
@@ -592,6 +996,15 @@ pub fn part_label(b: &Binding, part: Part) -> Option<String> {
     }
 }
 
+/// The way the wheel turned this frame (half a line at least), up / down first.
+fn wheel_turn(scroll: Vec2) -> Option<InputDirection> {
+    let p = PRESS_POINT;
+    [(scroll.y, InputDirection::Up), (-scroll.y, InputDirection::Down), (-scroll.x, InputDirection::Left), (scroll.x, InputDirection::Right)]
+        .into_iter()
+        .find(|(v, _)| *v >= p)
+        .map(|(_, d)| d)
+}
+
 /// The first control pressed this frame that `accepts` takes (Escape: cancel).
 fn first_press(d: &Devices, accepts: Accepts) -> Option<Option<Binding>> {
     if d.keys.just_pressed(KeyCode::Escape) {
@@ -604,7 +1017,8 @@ fn first_press(d: &Devices, accepts: Accepts) -> Option<Option<Binding>> {
             .get_just_pressed()
             .next()
             .map(|k| Some(Binding::Key(*k)))
-            .or_else(|| d.mouse.get_just_pressed().next().map(|m| Some(Binding::MouseButton(*m)))),
+            .or_else(|| d.mouse.get_just_pressed().next().map(|m| Some(Binding::MouseButton(*m))))
+            .or_else(|| wheel_turn(d.scroll_lines).map(|w| Some(Binding::MouseWheel(w)))),
         Accepts::GamepadButton => {
             d.gamepads.iter().find_map(|p| p.get_just_pressed().next().copied()).map(|g| Some(Binding::GamepadButton(g)))
         }
@@ -621,6 +1035,9 @@ pub struct Devices<'a> {
     /// Lines, y up.
     pub scroll_lines: Vec2,
     pub gamepads: Vec<&'a Gamepad>,
+    /// Seconds now (real time, like Unity's input: holds and taps time
+    /// against it, also while the game is paused or slowed).
+    pub time: f64,
 }
 
 fn dead_zoned(v: f32, dead_zone: f32) -> f32 {
@@ -631,6 +1048,35 @@ fn dead_zoned(v: f32, dead_zone: f32) -> f32 {
 fn dead_zoned_2d(v: Vec2, dead_zone: f32) -> Vec2 {
     let m = v.length();
     if m <= dead_zone { Vec2::ZERO } else { v / m * ((m - dead_zone) / (1.0 - dead_zone).max(1e-6)).min(1.0) }
+}
+
+/// One binding's value as an action of `kind` reads it before combining: an
+/// Axis bound to the mouse wheel takes its y (Unity's `<Mouse>/scroll/y`).
+fn binding_value_for(kind: ActionKind, b: &Binding, d: &Devices, dead_zone: f32) -> Vec2 {
+    let v = binding_value(b, d, dead_zone);
+    match (kind, b) {
+        (ActionKind::Axis, Binding::MouseScroll) => Vec2::new(v.y, 0.0),
+        _ => v,
+    }
+}
+
+/// Which of Up, Down, Left, Right a binding holds now (its value `v` as the
+/// action reads it): a composite's keys, a stick or axis past the press
+/// point that way, the wheel. Buttons and the mouse's movement have none.
+fn binding_directions(b: &Binding, v: Vec2, d: &Devices) -> [bool; 4] {
+    let key = |k: KeyCode| d.keys.pressed(k);
+    let p = PRESS_POINT;
+    match b {
+        Binding::Composite2d { up, down, left, right } => [key(*up), key(*down), key(*left), key(*right)],
+        Binding::Axis1d { negative, positive } => [false, false, key(*negative), key(*positive)],
+        Binding::MouseWheel(dir) => {
+            let mut out = [false; 4];
+            out[dir.index()] = v.x >= p;
+            out
+        }
+        Binding::GamepadStick(_) | Binding::GamepadAxis(_) | Binding::MouseScroll => [v.y >= p, v.y <= -p, v.x <= -p, v.x >= p],
+        Binding::Key(_) | Binding::MouseButton(_) | Binding::GamepadButton(_) | Binding::MouseDelta => [false; 4],
+    }
 }
 
 /// One binding's value: x for a single number, (x, y) for a direction.
@@ -664,26 +1110,32 @@ fn binding_value(b: &Binding, d: &Devices, dead_zone: f32) -> Vec2 {
         }
         Binding::MouseDelta => Vec2::new(d.mouse_motion.x, -d.mouse_motion.y),
         Binding::MouseScroll => d.scroll_lines,
+        // As a button: how far the wheel turned that way this frame (lines).
+        Binding::MouseWheel(dir) => {
+            let s = d.scroll_lines;
+            let amount = match dir {
+                InputDirection::Up => s.y,
+                InputDirection::Down => -s.y,
+                InputDirection::Left => -s.x,
+                InputDirection::Right => s.x,
+            };
+            Vec2::new(amount.max(0.0), 0.0)
+        }
     }
 }
 
 /// The strongest binding wins (Unity's default for several bindings), and
 /// whether that one is the mouse's movement or wheel ([`ActionState::from_pointer`]).
-fn action_value(action: &InputAction, d: &Devices, dead_zone: f32) -> (Vec2, bool) {
+/// `values`: each binding's ([`binding_value_for`]).
+fn action_value(action: &InputAction, values: &[Vec2]) -> (Vec2, bool) {
     let (strongest, pointer) = action
         .bindings
         .iter()
-        .map(|b| (binding_value(b, d, dead_zone), matches!(b, Binding::MouseDelta | Binding::MouseScroll)))
+        .zip(values)
+        .map(|(b, v)| (*v, matches!(b, Binding::MouseDelta | Binding::MouseScroll | Binding::MouseWheel(_))))
         .max_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()))
         .unwrap_or((Vec2::ZERO, false));
-    let value = match action.kind {
-        // A direction bound to a Button or Axis action gives its x (a stick
-        // or the mouse as a button gives its length).
-        ActionKind::Button => Vec2::new(strongest.length().min(1.0), 0.0),
-        ActionKind::Axis => Vec2::new(strongest.x, 0.0),
-        ActionKind::Vector2 => strongest,
-    };
-    (value, pointer && strongest != Vec2::ZERO)
+    (shaped(action.kind, strongest), pointer && strongest != Vec2::ZERO)
 }
 
 /// `PreUpdate`: take new bindings when the project's settings change, then
@@ -699,6 +1151,7 @@ pub fn update_input_actions(
     gamepads: Query<&Gamepad>,
     mut rebound: MessageWriter<ActionRebound>,
     prefs: Option<ResMut<PlayerPrefs>>,
+    real_time: Option<Res<Time<Real>>>,
 ) {
     if let Some(s) = settings
         && s.is_changed()
@@ -718,6 +1171,7 @@ pub fn update_input_actions(
         mouse_motion: motion.map_or(Vec2::ZERO, |m| m.delta),
         scroll_lines,
         gamepads: gamepads.iter().collect(),
+        time: real_time.map_or(0.0, |t| t.elapsed_secs_f64()),
     };
     if let Some(done) = actions.update(&devices) {
         if done.binding.is_some()
@@ -743,7 +1197,237 @@ mod tests {
     use super::*;
 
     fn devices<'a>(keys: &'a ButtonInput<KeyCode>, mouse: &'a ButtonInput<MouseButton>) -> Devices<'a> {
-        Devices { keys, mouse, mouse_motion: Vec2::new(3.0, 4.0), scroll_lines: Vec2::ZERO, gamepads: Vec::new() }
+        Devices { keys, mouse, mouse_motion: Vec2::new(3.0, 4.0), scroll_lines: Vec2::ZERO, gamepads: Vec::new(), time: 0.0 }
+    }
+
+    /// The devices at `time` seconds, the mouse still.
+    fn at<'a>(keys: &'a ButtonInput<KeyCode>, mouse: &'a ButtonInput<MouseButton>, time: f64) -> Devices<'a> {
+        Devices { keys, mouse, mouse_motion: Vec2::ZERO, scroll_lines: Vec2::ZERO, gamepads: Vec::new(), time }
+    }
+
+    #[test]
+    fn default_interaction_gives_phases_like_unity() {
+        let mut actions = InputActions::new(InputSettings::default());
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        keys.press(KeyCode::Space);
+        actions.update(&at(&keys, &mouse, 0.0));
+        assert!(actions.started("Jump") && actions.performed("Jump") && !actions.canceled("Jump"));
+        assert_eq!((actions.phase("Jump"), actions.performed_by("Jump")), (ActionPhase::Performed, Some(InteractionKind::Default)));
+        actions.update(&at(&keys, &mouse, 0.1));
+        assert!(!actions.started("Jump") && !actions.performed("Jump"), "held: nothing new");
+        keys.release(KeyCode::Space);
+        actions.update(&at(&keys, &mouse, 0.2));
+        assert!(actions.canceled("Jump") && actions.phase("Jump") == ActionPhase::Waiting);
+        let h = actions.get("Jump").unwrap().history;
+        assert_eq!((h.started, h.performed, h.canceled, h.last_performed_by), (1, 1, 1, Some(InteractionKind::Default)));
+        // A Vector2 performs whenever its value changes.
+        keys.press(KeyCode::KeyW);
+        actions.update(&at(&keys, &mouse, 0.3));
+        assert!(actions.performed("Move"));
+        actions.update(&at(&keys, &mouse, 0.4));
+        assert!(!actions.performed("Move"), "same value");
+        keys.press(KeyCode::KeyD);
+        actions.update(&at(&keys, &mouse, 0.5));
+        assert!(actions.performed("Move") && !actions.started("Move"), "a new direction");
+    }
+
+    /// Sprint as the arena game binds it: a double tap of W held (the W binding's own Multi
+    /// Tap), or Shift (the default interaction).
+    #[test]
+    fn binding_interactions_read_their_own_binding() {
+        let double_tap = InputInteraction::MultiTap { tap_count: 2, tap_time: 0.25, tap_delay: 0.3, press_point: 0.5, hold_last_tap: true };
+        let mut sprint = InputAction::new("Sprint", ActionKind::Button, [Binding::Key(KeyCode::ShiftLeft), Binding::Key(KeyCode::KeyW)]);
+        sprint.set_own_interactions(1, vec![double_tap]);
+        assert!(sprint.check().is_ok());
+        let mut actions = InputActions::new(InputSettings { actions: vec![sprint], dead_zone: 0.15 });
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        let mut frame = |keys: &ButtonInput<KeyCode>, t: f64| {
+            actions.update(&at(keys, &mouse, t));
+            (actions.started("Sprint"), actions.performed("Sprint"), actions.canceled("Sprint"))
+        };
+        // W once: started (the first tap), nothing performed.
+        keys.press(KeyCode::KeyW);
+        assert_eq!(frame(&keys, 0.0), (true, false, false));
+        keys.release(KeyCode::KeyW);
+        assert_eq!(frame(&keys, 0.1), (false, false, false));
+        // W again in time, held: performed (and pressed is about any binding, as before).
+        keys.press(KeyCode::KeyW);
+        assert_eq!(frame(&keys, 0.2), (false, true, false));
+        assert_eq!(frame(&keys, 1.0), (false, false, false));
+        keys.release(KeyCode::KeyW);
+        assert_eq!(frame(&keys, 1.1), (false, false, true));
+        // Shift performs at once (the default on the bindings without their own).
+        keys.press(KeyCode::ShiftLeft);
+        assert_eq!(frame(&keys, 2.0), (true, true, false));
+        keys.release(KeyCode::ShiftLeft);
+        assert_eq!(frame(&keys, 2.1), (false, false, true));
+        // A single W press held: never a sprint.
+        keys.press(KeyCode::KeyW);
+        assert_eq!(frame(&keys, 3.0), (true, false, false));
+        assert_eq!(frame(&keys, 3.5), (false, false, true), "the tap was held too long");
+        assert_eq!(actions.performed_by("Sprint"), None);
+        assert_eq!(actions.get("Sprint").unwrap().history.last_performed_by, Some(InteractionKind::Default));
+    }
+
+    #[test]
+    fn tap_and_hold_tell_a_click_from_a_held_press() {
+        let slash = InputAction::new("Slash", ActionKind::Button, [Binding::MouseButton(MouseButton::Left)]).with_interactions([
+            InputInteraction::Tap { duration: 0.2, press_point: 0.5 },
+            InputInteraction::Hold { duration: 0.2, press_point: 0.5 },
+        ]);
+        let mut actions = InputActions::new(InputSettings { actions: vec![slash], dead_zone: 0.15 });
+        let keys = ButtonInput::<KeyCode>::default();
+        let mut mouse = ButtonInput::<MouseButton>::default();
+        mouse.press(MouseButton::Left);
+        actions.update(&at(&keys, &mouse, 0.0));
+        assert!(actions.started("Slash") && !actions.performed("Slash"));
+        mouse.release(MouseButton::Left);
+        actions.update(&at(&keys, &mouse, 0.1));
+        assert_eq!(actions.performed_by("Slash"), Some(InteractionKind::Tap));
+        mouse.press(MouseButton::Left);
+        actions.update(&at(&keys, &mouse, 1.0));
+        actions.update(&at(&keys, &mouse, 1.1));
+        assert!(!actions.performed("Slash"));
+        actions.update(&at(&keys, &mouse, 1.25));
+        assert_eq!(actions.performed_by("Slash"), Some(InteractionKind::Hold), "held past 0.2 s: performed while still down");
+        assert_eq!(actions.phase("Slash"), ActionPhase::Performed);
+    }
+
+    #[test]
+    fn directions_of_a_composite_press_one_by_one() {
+        let mut actions = InputActions::new(InputSettings::default());
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        keys.press(KeyCode::KeyW);
+        actions.update(&at(&keys, &mouse, 0.0));
+        assert!(actions.direction_just_pressed("Move", InputDirection::Up));
+        keys.press(KeyCode::KeyA);
+        actions.update(&at(&keys, &mouse, 0.1));
+        assert!(actions.direction_just_pressed("Move", InputDirection::Left), "A just pressed out of Move");
+        assert!(!actions.direction_just_pressed("Move", InputDirection::Up) && actions.direction_pressed("Move", InputDirection::Up));
+        assert!(!actions.just_pressed("Move"), "the action itself was already pressed");
+        keys.release(KeyCode::KeyA);
+        actions.update(&at(&keys, &mouse, 0.2));
+        assert!(actions.direction_just_released("Move", InputDirection::Left) && !actions.direction_pressed("Move", InputDirection::Left));
+        // W and S together: both directions held though the value's y is 0.
+        keys.press(KeyCode::KeyS);
+        actions.update(&at(&keys, &mouse, 0.3));
+        assert!(actions.direction_pressed("Move", InputDirection::Up) && actions.direction_just_pressed("Move", InputDirection::Down));
+        assert_eq!(actions.vector("Move").y, 0.0);
+        // The wheel as a direction of a Vector2 (Zoom).
+        let mut d = at(&keys, &mouse, 0.4);
+        d.scroll_lines = Vec2::new(0.0, -1.0);
+        actions.update(&d);
+        assert!(actions.direction_just_pressed("Zoom", InputDirection::Down));
+        assert_eq!(InputDirection::parse("Negative"), Some(InputDirection::Left));
+        assert_eq!(InputDirection::parse("sideways"), None);
+    }
+
+    #[test]
+    fn the_wheel_is_a_button() {
+        let next = InputAction::new("NextWeapon", ActionKind::Button, [Binding::Key(KeyCode::KeyQ), Binding::MouseWheel(InputDirection::Down)]);
+        let zoom = InputAction::new("ZoomAxis", ActionKind::Axis, [Binding::MouseScroll]);
+        let mut actions = InputActions::new(InputSettings { actions: vec![next, zoom], dead_zone: 0.15 });
+        let keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        let mut d = at(&keys, &mouse, 0.0);
+        d.scroll_lines = Vec2::new(0.0, -1.0);
+        actions.update(&d);
+        assert!(actions.just_pressed("NextWeapon") && actions.performed("NextWeapon"), "one notch down");
+        assert!(actions.get("NextWeapon").unwrap().from_pointer);
+        assert_eq!(actions.value("ZoomAxis"), -1.0, "an Axis reads the wheel's y");
+        d.scroll_lines = Vec2::new(0.0, 1.0);
+        actions.update(&d);
+        assert!(actions.just_released("NextWeapon"), "the wheel turned the other way");
+        d.scroll_lines = Vec2::new(0.0, -0.2);
+        actions.update(&d);
+        assert!(!actions.pressed("NextWeapon"), "less than half a line");
+        assert_eq!(binding_label(&Binding::MouseWheel(InputDirection::Up)), "Wheel Up");
+        // Rebinding takes a wheel turn too.
+        actions.start_rebind(BindingPath { action: "NextWeapon".into(), index: 0, part: None }).unwrap();
+        d.scroll_lines = Vec2::new(0.0, 2.0);
+        let done = actions.update(&d).expect("the wheel finished the rebind");
+        assert_eq!(done.binding, Some(Binding::MouseWheel(InputDirection::Up)));
+    }
+
+    #[test]
+    fn interactions_carry_over_unchanged_rules_and_are_checked() {
+        let hold = InputInteraction::Hold { duration: 0.4, press_point: 0.5 };
+        let charge = InputAction::new("Charge", ActionKind::Button, [Binding::Key(KeyCode::KeyF)]).with_interactions([hold]);
+        let mut actions = InputActions::new(InputSettings { actions: vec![charge.clone()], dead_zone: 0.15 });
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        keys.press(KeyCode::KeyF);
+        actions.update(&at(&keys, &mouse, 0.0));
+        // Another action added: the hold in progress goes on.
+        actions.set_settings(InputSettings { actions: vec![charge.clone(), InputAction::new("Other", ActionKind::Button, [])], dead_zone: 0.15 });
+        actions.update(&at(&keys, &mouse, 0.5));
+        assert!(actions.performed("Charge"));
+        // Bad settings are refused by check().
+        let mut bad = charge.clone();
+        bad.set_own_interactions(0, vec![InputInteraction::Tap { duration: -1.0, press_point: 0.5 }]);
+        assert!(bad.check().unwrap_err().contains("duration"));
+        let mut past = charge.clone();
+        past.binding_interactions.push(BindingInteractions { binding: 3, interactions: vec![hold] });
+        assert!(past.check().unwrap_err().contains("binding 3"));
+        // Removing a binding moves the later bindings' interactions with them.
+        let mut a = InputAction::new("A", ActionKind::Button, [Binding::Key(KeyCode::KeyA), Binding::Key(KeyCode::KeyB), Binding::Key(KeyCode::KeyC)]);
+        a.set_own_interactions(2, vec![hold]);
+        a.set_own_interactions(0, vec![hold]);
+        a.remove_binding(0);
+        assert_eq!(a.binding_interactions, vec![BindingInteractions { binding: 1, interactions: vec![hold] }]);
+        assert_eq!(a.own_interactions(1), &[hold]);
+        assert!(a.own_interactions(0).is_empty());
+    }
+
+    #[test]
+    fn interactions_round_trip_and_old_files_still_load() {
+        let mut s = InputSettings::default();
+        s.actions[0] = s.actions[0].clone().with_interactions([InputInteraction::Tap { duration: 0.3, press_point: 0.5 }]);
+        s.actions[1].set_own_interactions(0, vec![InputInteraction::Press { press_point: 0.5, behavior: PressBehavior::ReleaseOnly }]);
+        let text = ron::ser::to_string(&s).unwrap();
+        let back: InputSettings = ron::from_str(&text).unwrap();
+        assert_eq!(back, s);
+        // An action without interactions writes no interaction fields, and a file without them loads.
+        let plain = ron::ser::to_string(&InputAction::new("Jump", ActionKind::Button, [Binding::Key(KeyCode::Space)])).unwrap();
+        assert!(!plain.contains("interactions"), "{plain}");
+        let old: InputAction = ron::from_str("(name: \"Jump\", kind: Button, bindings: [Key(Space), MouseWheel(Up)])").unwrap();
+        assert!(old.interactions.is_empty() && old.binding_interactions.is_empty());
+        // JSON (the editor's API) with Unity's defaults filled in.
+        let json: InputAction = serde_json::from_value(serde_json::json!({
+            "name": "Sprint", "kind": "Button", "bindings": [{"Key": "KeyW"}],
+            "binding_interactions": [{"binding": 0, "interactions": [{"MultiTap": {"hold_last_tap": true}}]}]
+        }))
+        .unwrap();
+        assert_eq!(
+            json.own_interactions(0),
+            &[InputInteraction::MultiTap { tap_count: 2, tap_time: 0.2, tap_delay: 0.75, press_point: 0.5, hold_last_tap: true }]
+        );
+    }
+
+    #[test]
+    fn a_rebind_cancels_what_was_going_and_its_press_starts_nothing() {
+        let mut actions = InputActions::new(InputSettings::default());
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mouse = ButtonInput::<MouseButton>::default();
+        keys.press(KeyCode::Space);
+        actions.update(&at(&keys, &mouse, 0.0));
+        actions.start_rebind(BindingPath { action: "Jump".into(), index: 0, part: None }).unwrap();
+        keys.clear();
+        actions.update(&at(&keys, &mouse, 0.1));
+        assert!(actions.canceled("Jump"), "listening disables the action");
+        keys.press(KeyCode::ShiftLeft);
+        actions.update(&at(&keys, &mouse, 0.2)).expect("Shift is Jump's key now");
+        assert!(!actions.performed("Sprint") && !actions.started("Sprint"), "the press that ended the rebind starts nothing");
+        keys.clear();
+        actions.update(&at(&keys, &mouse, 0.3));
+        keys.release(KeyCode::ShiftLeft);
+        actions.update(&at(&keys, &mouse, 0.4));
+        keys.press(KeyCode::ShiftLeft);
+        actions.update(&at(&keys, &mouse, 0.5));
+        assert!(actions.performed("Sprint") && actions.performed("Jump"), "a new press does");
     }
 
     #[test]

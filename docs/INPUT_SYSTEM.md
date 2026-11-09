@@ -6,8 +6,9 @@ Input, read by scripts and by the game's code by name. A script asks
 "is Jump pressed?" instead of "is Space or the gamepad's A pressed?", so
 rebinding and gamepads need no script changes.
 
-Status: phases 1–3 done (runtime, scripts, the Project Settings ▸ Input page
-with Listen and live values); `editor.input_actions` and phase 4 to do. Raw
+Status: phases 1–4 done (runtime, scripts, the Project Settings ▸ Input page
+with Listen and live values, rebinding), then interactions, the wheel as a
+button and per-direction presses (session 6). Raw
 keys and the mouse (`key_pressed`, `mouse_delta`, `mouse_ray`…) stay for
 quick scripts.
 
@@ -38,6 +39,69 @@ input: (
 | `Axis` | -1..1 (`Axis1d(negative, positive)` keys, a gamepad axis, a trigger) | Value (float) |
 | `Vector2` | x, y in -1..1 (`Composite2d` keys normalised, sticks with a dead zone, mouse delta in pixels) | Value (Vector2) |
 
+Bindings: `Key`, `MouseButton`, `GamepadButton`, `GamepadAxis`, `Axis1d` (two keys),
+`Composite2d` (four keys), `GamepadStick` (`Left`, `Right`, `DPad`), `MouseDelta`, `MouseScroll`
+(the wheel as a value: a Vector2 gets x and y, an Axis the y, like Unity's `<Mouse>/scroll/y`) and
+`MouseWheel(Up | Down | Left | Right)`: one way of the wheel as a **button** (Unity's
+`<Mouse>/scroll/up`), pressed on a frame the wheel turns at least half a line that way, so
+`NextWeapon` can be `[Key(KeyQ), MouseWheel(Down)]`. Players can rebind a key or mouse button to
+the wheel too.
+
+## Interactions (Unity's Input System Interactions)
+
+An action can have **interactions**: they decide when it is *started*, *performed* and
+*canceled*, Unity's three phases. `pressed` / `just_pressed` / `just_released` don't change
+(they follow the press point as before); the phases are new:
+
+| Interaction | Parameters (Unity's defaults) | Started | Performed | Canceled |
+|---|---|---|---|---|
+| (none: Default) | | pressed (a value: leaves 0) | pressed (a value: every change) | let go (back to 0) |
+| `Press` | `press_point` 0.5, `behavior` PressOnly / ReleaseOnly / PressAndRelease | pressed | pressed / let go / both | let go (PressOnly) |
+| `Hold` | `duration` 0.4 s, `press_point` | pressed | held for `duration` (stays performed while held) | let go (early, or after it performed) |
+| `Tap` | `duration` 0.2 s, `press_point` | pressed | let go within `duration` | held longer than `duration` |
+| `SlowTap` | `duration` 0.5 s, `press_point` | pressed | let go after at least `duration` | let go earlier |
+| `MultiTap` | `tap_count` 2, `tap_time` 0.2 s, `tap_delay` 0.75 s, `press_point`, `hold_last_tap` false | first press | the last tap's release (`hold_last_tap`: its press, kept while held) | a tap held too long, the next too late |
+
+`hold_last_tap` is ours, not Unity's: a double-tap-and-hold (double-tap W and keep it held to
+sprint). A press point is how far a control must go to count (keys are 1, triggers and sticks in
+between). A tap that runs out of time while still held waits for the release before it can start
+again.
+
+- **On the action** (`interactions: [...]`): they read every binding without its own, in order.
+- **On a binding** (`binding_interactions: [(binding: 1, interactions: [...])]`): they read that
+  binding only, instead of the action's (Unity's interactions on a binding). The arena game's
+  Sprint is Shift (no interaction: performed on the press) or W with a Multi Tap.
+- **Several on one action**: performed when any performs (`performed_by` names the first one, like
+  Unity's `context.interaction`), started when one starts while the action was waiting, canceled
+  when one cancels, none performed and none is still going. So `Tap` + `Hold` on one action tells
+  a click (performed by Tap on the release) from a held press (performed by Hold at its time, while
+  still held; canceled on the release).
+
+```ron
+(name: "Sprint", kind: Button, bindings: [Key(ShiftLeft), Key(KeyW)],
+ binding_interactions: [(binding: 1, interactions: [MultiTap(tap_count: 2, tap_time: 0.25, tap_delay: 0.3, hold_last_tap: true)])]),
+(name: "Slash", kind: Button, bindings: [MouseButton(Left)],
+ interactions: [Tap(duration: 0.2), Hold(duration: 0.2)]),
+(name: "NextWeapon", kind: Button, bindings: [Key(KeyQ), MouseWheel(Down)]),
+```
+
+Missing parameters take Unity's defaults (`{"Hold": {}}` through the API is a 0.4 s hold). Times are real seconds (they
+run while the game is paused or slowed, as Unity's input does). Each running interaction is one
+explicit state machine (`input_actions::interactions::InteractionProgress`: Waiting, Pressed,
+TapDown, TapUp, PerformedHeld, AwaitRelease) moved by one function (`interactions::step`) from
+the control's actuation and the time each frame; `interactions::resolve` combines an action's.
+Both are pure and unit-tested over (time, pressed) samples. A release that comes on the same frame
+as a hold's time is seen the frame after (performed, then canceled).
+
+## Per-direction presses
+
+A Vector2 (or Axis) action also reports each of its directions: `direction_pressed`,
+`direction_just_pressed`, `direction_just_released` with `Up`, `Down`, `Left`, `Right` (an Axis:
+Left is negative, Right positive). A composite's keys count one by one (W and S both held: Up and
+Down pressed though the value's y is 0), a stick or axis past half way that side, the wheel. So a
+game tells "A just pressed" from Move while W stays held: the arena game's dodge is A or D pressed
+just after Space.
+
 A project without an `input` section gets Unity's default "Player" actions:
 Move, Look, Zoom (a Vector2 whose y is the mouse wheel or the D-pad's up /
 down; the `ThirdPersonCamera` zooms with it), Attack, Jump, Interact,
@@ -66,7 +130,15 @@ add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
   `action_just_released("Jump")`, `action_value("Throttle")`,
   `action_vector("Move")` (a vec3 with z = 0). An unknown name is an error
   naming the defined actions.
-- Rust game code: `Res<InputActions>` with the same methods.
+- Interactions: `action_started("Sprint")`, `action_performed("Sprint")`,
+  `action_canceled("Sprint")` (this frame), `action_phase("Charge")` ("Waiting", "Started",
+  "Performed"), `action_performed_by("Slash")` ("Tap", "Hold", "Press", "SlowTap", "MultiTap",
+  "Default", or "" when it didn't perform).
+- Directions: `action_direction_pressed("Move", "left")`,
+  `action_direction_just_pressed("Move", "left")`, `action_direction_just_released(...)`
+  ("up", "down", "left", "right"; an Axis's "negative", "positive").
+- Rust game code: `Res<InputActions>` with the same methods (`performed`, `started`, `canceled`,
+  `phase`, `performed_by`, `direction_pressed(name, InputDirection::Left)`, ...).
 - Rebinding while playing (Unity's interactive rebinding and binding
   overrides): `start_rebind("Jump", 0)` waits for the next key or mouse
   button (for a gamepad binding: gamepad button; Escape cancels) and binds
@@ -90,7 +162,12 @@ add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
 - Project Settings ▸ Input: the actions as a list (name, kind, bindings),
   add / remove / reorder; a binding is a picker of key / mouse / gamepad
   controls, with "Listen" to take the next key or button pressed.
-- While playing, each action shows its live value.
+- Each action's **Interactions** list under its bindings ("+ Interaction": Press, Hold, Tap,
+  Slow Tap, Multi Tap, with Unity's parameter names: Hold Time, Max Tap Duration, Min Tap
+  Duration, Tap Count, Max Tap Spacing, Press Point, Trigger Behavior); a binding's own
+  interactions from its ☰ menu, listed under it.
+- While playing, each action shows its live value; the Input Debugger shows each action's phase
+  (hover it for its started / performed / canceled counts).
 - **Window ▸ Input Debugger** (Unity's Input Debugger; opens next to the
   Inspector): whether the game has the input, the keys held, the mouse's
   buttons, position, movement and wheel, each connected gamepad (name,
@@ -99,7 +176,12 @@ add them with Project Settings ▸ Input ▸ + Action, or Reset to Defaults.
   panel draws (`editor::input_debug`); nothing is collected while closed.
 - `editor.input_actions` (list with live values, the player's overrides,
   the rebind waiting for a press, the devices as the Input Debugger shows them), `editor.player_prefs` and the settings API
-  (`editor.set_project_settings {input: ...}`) for an LLM.
+  (`editor.set_project_settings {input: ...}`) for an LLM. `editor.input_actions` also gives each
+  action's interactions, `phase`, `performed_by`, `directions` held and `history` (how often it
+  started / performed / canceled, and by which interaction last), so a Tap, Hold or double tap
+  pressed with `editor.ui_key` can be checked without catching its frame.
+  `editor.set_project_settings` refuses interactions that can't work (a time or press point not
+  above 0, a binding index past the bindings).
 
 ## Phases
 

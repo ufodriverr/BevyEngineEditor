@@ -12,6 +12,10 @@
 //! for e in overlap_sphere(this.position, 3.0) { }      // colliders inside a sphere
 //! overlap_box(center, vec3(1, 2, 1)) / check_sphere(center, r) / ..._layers(.., ["Enemy"])
 //! this.move(dir); this.jump(); this.grounded            // CharacterController3d
+//! this.move_velocity(v); this.set_gravity_scale(0.0); this.apply_impulse(v)
+//! this.collision_flags().sides; this.is_grounded()
+//! fn on_landed(fall_speed) { } / fn on_left_ground(jumped) { }
+//! fn on_controller_hit(hit) { }  // hit.other, hit.point, hit.normal, hit.move_direction
 //! fn on_collision(other) { }   // a collision started
 //! fn on_trigger(other) { }     // a sensor overlap started
 //! fn on_collision_exit(other) { } / fn on_trigger_exit(other) { }  // ... ended
@@ -23,7 +27,7 @@ use avian3d::collision::collider::contact_query;
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
-use editor_physics::CharacterState;
+use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, CollisionFlags, ControllerColliderHit};
 use rhai::{Dynamic, Engine, Map};
 
 use crate::{ScriptEntity, Shared, lock};
@@ -32,7 +36,7 @@ use crate::{ScriptEntity, Shared, lock};
 pub(crate) const DOCS: &[(&str, &str)] = &[
     ("velocity", "Rigid body velocity (world space); get / set."),
     ("angular_velocity", "Rigid body spin (world space, radians per second); get / set."),
-    ("apply_impulse", "An instant change of a rigid body's momentum (world space)."),
+    ("apply_impulse", "An instant change of a rigid body's momentum (world space). On a character controller: a push (knock-back) of that velocity; sideways it slides and slows down, up it launches."),
     ("apply_angular_impulse", "An instant change of a rigid body's spin (world space)."),
     ("apply_force", "Push a rigid body for this frame (world space; call it every frame)."),
     ("apply_torque", "Turn a rigid body for this frame (world space; call it every frame)."),
@@ -47,6 +51,10 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("move", "Character controller: walk in a direction this frame (world space)."),
     ("jump", "Character controller: jump when standing on something."),
     ("grounded", "Character controller: true while standing on something."),
+    ("is_grounded", "Character controller: true while standing on something (Unity's isGrounded)."),
+    ("move_velocity", "Character controller: move at this world velocity this frame (Unity's SimpleMove; y is ignored, gravity and jumps still apply). Replaces move() and the built-in input."),
+    ("set_gravity_scale", "Character controller: gravity multiplier, kept until changed (1 = normal, 0 = hang in the air)."),
+    ("collision_flags", "Character controller: where the last move touched something: #{ below, sides, above } (Unity's collisionFlags)."),
 ];
 
 /// Argument names for the physics functions' signatures (see `api::PARAM_NAMES`).
@@ -56,6 +64,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("apply_torque", &["torque"]),
     ("apply_angular_impulse", &["impulse"]),
     ("move", &["direction"]),
+    ("move_velocity", &["velocity"]),
+    ("set_gravity_scale", &["scale"]),
     ("raycast", &["origin", "direction", "max_distance"]),
     ("raycast", &["origin", "direction", "max_distance", "ignore"]),
     ("raycast_layers", &["origin", "direction", "max_distance", "layers"]),
@@ -79,7 +89,12 @@ pub(crate) struct BodyData {
     pub force: Vec3,
     pub torque: Vec3,
     pub grounded: bool,
+    pub collision_flags: CollisionFlags,
     pub move_input: Option<Vec3>,
+    /// `move_velocity(v)` this frame (a character controller's `motion`).
+    pub motion: Option<Vec3>,
+    /// `set_gravity_scale(s)` this frame.
+    pub gravity_scale: Option<f32>,
     pub jump: bool,
 }
 
@@ -104,6 +119,43 @@ pub(crate) struct CollisionCursor {
     trigger_pairs: bevy::platform::collections::HashSet<(Entity, Entity)>,
 }
 
+/// Character controller messages not yet delivered to scripts.
+#[derive(Resource, Default)]
+pub(crate) struct ControllerCursor {
+    landed: MessageCursor<CharacterLanded>,
+    left_ground: MessageCursor<CharacterLeftGround>,
+    hits: MessageCursor<ControllerColliderHit>,
+}
+
+/// What a character controller's move did, for its script's callbacks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ControllerNews {
+    /// `on_landed(fall_speed)`
+    Landed { fall_speed: f32 },
+    /// `on_left_ground(jumped)`
+    LeftGround { jumped: bool },
+    /// `on_controller_hit(hit)`
+    Hit { other: Entity, point: Vec3, normal: Vec3, move_direction: Vec3 },
+}
+
+impl ControllerNews {
+    /// The script callback and its argument.
+    pub(crate) fn hook(&self) -> (&'static str, Dynamic) {
+        match *self {
+            ControllerNews::Landed { fall_speed } => ("on_landed", Dynamic::from(fall_speed as f64)),
+            ControllerNews::LeftGround { jumped } => ("on_left_ground", Dynamic::from(jumped)),
+            ControllerNews::Hit { other, point, normal, move_direction } => {
+                let mut m = Map::new();
+                m.insert("other".into(), Dynamic::from(ScriptEntity { id: other.to_bits() }));
+                m.insert("point".into(), Dynamic::from(point));
+                m.insert("normal".into(), Dynamic::from(normal));
+                m.insert("move_direction".into(), Dynamic::from(move_direction));
+                ("on_controller_hit", Dynamic::from(m))
+            }
+        }
+    }
+}
+
 /// One entity's collision news for its script.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Touch {
@@ -115,7 +167,7 @@ pub(crate) struct Touch {
 }
 
 pub(crate) fn build(app: &mut App) {
-    app.init_resource::<CollisionCursor>();
+    app.init_resource::<CollisionCursor>().init_resource::<ControllerCursor>();
 }
 
 fn body<'a>(g: &'a mut crate::Ctx, id: u64) -> &'a mut BodyData {
@@ -201,6 +253,43 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
         let c = c.clone();
         engine.register_get("grounded", move |e: &mut ScriptEntity| {
             lock(&c).phys.bodies.get(&e.id).is_some_and(|b| b.grounded)
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("is_grounded", move |e: &mut ScriptEntity| {
+            lock(&c).phys.bodies.get(&e.id).is_some_and(|b| b.grounded)
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("move_velocity", move |e: &mut ScriptEntity, v: Vec3| {
+            let mut g = lock(&c);
+            let b = body(&mut g, e.id);
+            b.motion = Some(b.motion.unwrap_or(Vec3::ZERO) + v);
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("set_gravity_scale", move |e: &mut ScriptEntity, s: f64| {
+            body(&mut lock(&c), e.id).gravity_scale = Some(s as f32);
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("set_gravity_scale", move |e: &mut ScriptEntity, s: i64| {
+            body(&mut lock(&c), e.id).gravity_scale = Some(s as f32);
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("collision_flags", move |e: &mut ScriptEntity| {
+            let f = lock(&c).phys.bodies.get(&e.id).map(|b| b.collision_flags).unwrap_or_default();
+            let mut m = Map::new();
+            m.insert("below".into(), Dynamic::from(f.below));
+            m.insert("sides".into(), Dynamic::from(f.sides));
+            m.insert("above".into(), Dynamic::from(f.above));
+            m
         });
     }
     // Raycasts.
@@ -373,6 +462,7 @@ pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: 
         let b = ctx.phys.bodies.entry(e.to_bits()).or_default();
         b.velocity = s.velocity;
         b.grounded = s.grounded;
+        b.collision_flags = s.collision_flags;
     }
     ctx.phys.colliders.clear();
     ctx.phys.bounds.clear();
@@ -405,11 +495,20 @@ pub(crate) fn apply(world: &mut World, ctx: &mut crate::Ctx, spawned: &HashMap<u
             if let Some(m) = b.move_input {
                 s.move_input = m;
             }
+            if let Some(m) = b.motion {
+                s.motion = Some(m);
+            }
+            if let Some(g) = b.gravity_scale {
+                s.gravity_scale = g;
+            }
             if b.jump {
                 s.jump = true;
             }
             if b.dirty_velocity {
                 s.velocity = b.velocity;
+            }
+            if b.impulse != Vec3::ZERO {
+                s.add_impulse(b.impulse);
             }
             continue;
         }
@@ -477,4 +576,52 @@ pub(crate) fn collect_collisions(world: &mut World) -> HashMap<Entity, Vec<Touch
         }
     });
     out
+}
+
+/// New character controller news (landed, left the ground, hit something):
+/// entity → what its controller's moves did since the scripts last ran.
+pub(crate) fn collect_controller_news(world: &mut World) -> HashMap<Entity, Vec<ControllerNews>> {
+    let mut out: HashMap<Entity, Vec<ControllerNews>> = HashMap::new();
+    world.resource_scope::<ControllerCursor, _>(|world, mut cursor| {
+        if let Some(messages) = world.get_resource::<Messages<CharacterLanded>>() {
+            for m in cursor.landed.read(messages) {
+                out.entry(m.entity).or_default().push(ControllerNews::Landed { fall_speed: m.fall_speed });
+            }
+        }
+        if let Some(messages) = world.get_resource::<Messages<CharacterLeftGround>>() {
+            for m in cursor.left_ground.read(messages) {
+                out.entry(m.entity).or_default().push(ControllerNews::LeftGround { jumped: m.jumped });
+            }
+        }
+        if let Some(messages) = world.get_resource::<Messages<ControllerColliderHit>>() {
+            for m in cursor.hits.read(messages) {
+                out.entry(m.entity).or_default().push(ControllerNews::Hit {
+                    other: m.other,
+                    point: m.point,
+                    normal: m.normal,
+                    move_direction: m.move_direction,
+                });
+            }
+        }
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controller_news_calls_its_hook() {
+        assert_eq!(ControllerNews::Landed { fall_speed: 7.0 }.hook().0, "on_landed");
+        let (f, arg) = ControllerNews::LeftGround { jumped: true }.hook();
+        assert_eq!(f, "on_left_ground");
+        assert!(arg.as_bool().unwrap());
+        let other = Entity::from_bits(7);
+        let (f, arg) = ControllerNews::Hit { other, point: Vec3::ONE, normal: Vec3::Y, move_direction: Vec3::X }.hook();
+        assert_eq!(f, "on_controller_hit");
+        let m = arg.cast::<Map>();
+        assert_eq!(m["normal"].clone().cast::<Vec3>(), Vec3::Y);
+        assert_eq!(m["other"].clone().cast::<ScriptEntity>().id, other.to_bits());
+    }
 }
