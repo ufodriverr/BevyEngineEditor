@@ -76,6 +76,38 @@ pub struct OneShotSound;
 #[derive(Component, Default)]
 pub struct GameplayListener;
 
+/// How far a sound at a point carries: world distances are multiplied by
+/// this before attenuation (the `AudioSource3d` default).
+pub const CLIP_AT_POINT_SPATIAL_SCALE: f32 = 0.25;
+
+/// Play a sound once at a point in the world (Unity's
+/// `AudioSource.PlayClipAtPoint(clip, position, volume)`): a temporary object
+/// with a positional sound, despawned when the sound ends (and when Play
+/// stops). Heard through the listener on the primary game camera, which is
+/// added when there is none. Returns the sound's object.
+///
+/// ```ignore
+/// fn explode(mut commands: Commands, assets: Res<AssetServer>) {
+///     play_clip_at_point(&mut commands, assets.load("audio/boom.ogg"), Vec3::new(0.0, 1.0, 5.0), 0.8);
+/// }
+/// ```
+pub fn play_clip_at_point(commands: &mut Commands, clip: Handle<AudioSource>, position: Vec3, volume: f32) -> Entity {
+    commands
+        .spawn((
+            Name::new("One shot audio"),
+            Transform::from_translation(position),
+            AudioPlayer::new(clip),
+            PlaybackSettings {
+                volume: Volume::Linear(volume.max(0.0)),
+                spatial: true,
+                spatial_scale: Some(SpatialScale::new(CLIP_AT_POINT_SPATIAL_SCALE)),
+                ..PlaybackSettings::DESPAWN
+            },
+            OneShotSound,
+        ))
+        .id()
+}
+
 pub(crate) fn build(app: &mut App) {
     app.add_systems(
         Update,
@@ -119,10 +151,12 @@ fn auto_start_sources(
 fn ensure_listener(
     mut commands: Commands,
     spatial: Query<&AudioSource3d>,
+    one_shots: Query<&PlaybackSettings, With<OneShotSound>>,
     listeners: Query<(), With<SpatialListener>>,
     cams: Query<(Entity, &GameCamera), With<Camera>>,
 ) {
-    if !listeners.is_empty() || !spatial.iter().any(|s| s.spatial) {
+    let wanted = spatial.iter().any(|s| s.spatial) || one_shots.iter().any(|s| s.spatial);
+    if !listeners.is_empty() || !wanted {
         return;
     }
     if let Some((cam, _)) = cams.iter().find(|(_, c)| c.primary) {
@@ -149,7 +183,8 @@ fn apply_source_edits(
     }
 }
 
-/// Script events: `play_sound(path)`, `emit("play_audio", "Name")`, `emit("stop_audio", "Name")`.
+/// Script events: `play_sound(path)`, `play_clip_at_point(path, position, volume)`,
+/// `emit("play_audio", "Name")`, `emit("stop_audio", "Name")`.
 fn handle_audio_events(
     mut commands: Commands,
     mut events: MessageReader<ScriptEvent>,
@@ -174,6 +209,16 @@ fn handle_audio_events(
                     OneShotSound,
                 ));
             }
+            "play_clip_at_point" => {
+                let path = event_str(&ev.data, "path").unwrap_or("").trim();
+                let position = ev.data.get("position").and_then(json_vec3);
+                let (false, Some(position)) = (path.is_empty(), position) else {
+                    warn_once!("play_clip_at_point needs a path and a position: {}", ev.data);
+                    continue;
+                };
+                let volume = event_f32(&ev.data, "volume").unwrap_or(1.0);
+                play_clip_at_point(&mut commands, asset_server.load(path.to_string()), position, volume);
+            }
             "play_audio" | "stop_audio" => {
                 let Some(target) = event_target(&ev.data) else { continue };
                 for (entity, _, src) in sources.iter().filter(|(e, n, _)| target.matches(*e, Some(*n))) {
@@ -189,6 +234,13 @@ fn handle_audio_events(
             _ => {}
         }
     }
+}
+
+/// `[x, y, z]` in event data.
+fn json_vec3(v: &serde_json::Value) -> Option<Vec3> {
+    let a = v.as_array()?;
+    let n = |i: usize| a.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+    Some(Vec3::new(n(0)?, n(1)?, n(2)?))
 }
 
 fn pause_all_audio(sinks: Query<&AudioSink>, spatial: Query<&SpatialAudioSink>) {
@@ -218,5 +270,33 @@ fn stop_all_audio(
     }
     for e in &listeners {
         commands.entity(e).remove::<(SpatialListener, GameplayListener)>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::world::CommandQueue;
+
+    #[test]
+    fn a_clip_at_a_point_is_a_spatial_one_shot_there() {
+        let mut world = World::new();
+        let mut queue = CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &world);
+        let e = play_clip_at_point(&mut commands, Handle::default(), Vec3::new(1.0, 2.0, 3.0), 0.5);
+        queue.apply(&mut world);
+        assert_eq!(world.get::<Transform>(e).map(|t| t.translation), Some(Vec3::new(1.0, 2.0, 3.0)));
+        let settings = world.get::<PlaybackSettings>(e).unwrap();
+        assert!(settings.spatial);
+        assert!(matches!(settings.mode, PlaybackMode::Despawn));
+        assert_eq!(settings.volume, Volume::Linear(0.5));
+        assert!(world.get::<OneShotSound>(e).is_some(), "despawned when Play stops");
+    }
+
+    #[test]
+    fn event_positions_are_three_numbers() {
+        assert_eq!(json_vec3(&serde_json::json!([1.0, 2, -3.5])), Some(Vec3::new(1.0, 2.0, -3.5)));
+        assert_eq!(json_vec3(&serde_json::json!([1.0, 2.0])), None);
+        assert_eq!(json_vec3(&serde_json::json!("x")), None);
     }
 }

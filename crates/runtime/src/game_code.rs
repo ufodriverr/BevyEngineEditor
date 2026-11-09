@@ -11,7 +11,10 @@
 //!   shows up in the Scene view, ready to edit;
 //! - registers the game's reflected component types as scene components
 //!   (category "Game"): Inspector, Add Component, saved with scenes, and put
-//!   back on Stop like every scene value;
+//!   back on Stop like every scene value. Runtime-only ones, marked
+//!   `#[reflect(Component, LiveState)]` (state the game adds while playing),
+//!   are not: the Inspector shows them read-only, never offers them in Add
+//!   Component, and scenes never save them;
 //! - marks the objects the game builds at start-up ([`GameSpawned`]); the
 //!   editor copies them and the game's resources at Play and puts them back
 //!   on Stop (`editor::game_state`, with each type's `Clone` or `Reflect`).
@@ -353,12 +356,14 @@ impl GameAppExt for App {
             .collect();
         game.resources.extend(new_resources);
 
-        // The game's reflected components: scene components ("Game").
+        // The game's reflected components: scene components ("Game"), except
+        // the runtime-only ones (LiveState).
         let new_components: Vec<(TypeId, String, String)> = {
             let registry = self.world().resource::<AppTypeRegistry>().read();
             registry
                 .iter()
                 .filter(|r| r.data::<ReflectComponent>().is_some() && !is_engine_or_editor_type(r.type_info().type_path()))
+                .filter(|r| r.data::<crate::components::ReflectLiveState>().is_none())
                 .map(|r| (r.type_id(), r.type_info().type_path().to_string(), r.type_info().type_path_table().short_path().to_string()))
                 .collect()
         };
@@ -389,6 +394,7 @@ impl GameAppExt for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::ReflectLiveState;
 
     /// A game's 2D camera (one unit per pixel) shows the area of the game's
     /// current screen: the project's window, then the aspect menu's size; an
@@ -430,15 +436,25 @@ mod tests {
     #[derive(Resource, Default)]
     struct Counter(u32);
 
+    // A game's types: their paths must not start with an engine or editor
+    // crate's name (these live in editor_runtime's tests).
     #[derive(Component, Reflect, Default)]
     #[reflect(Component, Default)]
+    #[type_path = "my_game"]
     struct Hp(i32);
+
+    /// What the game adds while playing (runtime only).
+    #[derive(Component, Reflect, Default)]
+    #[reflect(Component, Default, LiveState)]
+    #[type_path = "my_game"]
+    struct Status(i32);
 
     struct MyGame;
     impl Plugin for MyGame {
         fn build(&self, app: &mut App) {
             app.init_resource::<Counter>()
                 .register_type::<Hp>()
+                .register_type::<Status>()
                 .add_systems(Update, |mut c: ResMut<Counter>| c.0 += 1)
                 .add_systems(Startup, |mut c: ResMut<Counter>| c.0 += 100);
         }
@@ -520,6 +536,9 @@ mod tests {
         let game = app.world().resource::<GameResources>();
         assert!(game.resources.iter().any(|(_, _, n)| n.ends_with("Counter")));
         assert!(game.gated_systems >= 1);
+        let scene = app.world().resource::<SceneComponentRegistry>();
+        assert!(scene.contains(TypeId::of::<Hp>()), "a game component is saved with scenes");
+        assert!(!scene.contains(TypeId::of::<Status>()), "a runtime-only one is not");
     }
 
     #[test]

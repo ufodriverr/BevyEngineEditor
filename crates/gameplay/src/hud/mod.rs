@@ -1,13 +1,16 @@
 //! Screen-space HUD elements drawn with Bevy UI over the game camera's view:
-//! [`HudText`], [`HudBar`] and [`HudImage`]. Each one sits at a screen anchor,
-//! or follows a world object by name (`follow`: name plates, health bars over
-//! heads, damage numbers).
+//! [`HudText`], [`HudBar`], [`HudImage`] and [`HudHitMarker`]. Each one sits
+//! at a screen anchor, or follows a world object by name (`follow`: name
+//! plates, health bars over heads). [`FloatingText`] messages make damage
+//! numbers that rise and fade at a world point.
 //!
 //! The shared part lives here: where an element sits, which camera it draws
 //! on, hiding it with its entity, and building / removing its UI with Play.
 //! Each kind ([`HudElement`]) only builds and updates its own content node.
 
 mod bar;
+mod floating;
+mod hit_marker;
 mod image;
 mod text;
 
@@ -20,6 +23,8 @@ use editor_runtime::{GameCamera, SimulationState};
 use editor_scripting::ScriptEvent;
 
 pub use bar::HudBar;
+pub use floating::{FloatingText, FloatingTextUi};
+pub use hit_marker::{HudHitMarker, ShowHitMarker};
 pub use image::HudImage;
 pub use text::HudText;
 
@@ -60,13 +65,19 @@ impl HudAnchor {
 /// A kind of HUD element: its placement fields and its content node.
 pub trait HudElement: Component<Mutability = Mutable> + TypePath + Sized {
     fn anchor(&self) -> HudAnchor;
-    /// Anchored: pixels from the anchored screen edges. Following: pixels
-    /// from the followed object's point on screen (x right, y up).
+    /// Anchored: pixels from the anchored screen edges; on a centred axis,
+    /// from the centre (x right, y up: Unity's anchored position).
+    /// Following: pixels from the followed object's point on screen (x
+    /// right, y up).
     fn offset(&self) -> Vec2;
     /// `Name` of the game camera to draw on; empty = the primary one.
     fn camera(&self) -> &str;
     /// `Name` of the world object to follow; empty = anchored to the screen.
     fn follow(&self) -> &str;
+    /// Following: world units added to the followed object's position before
+    /// it is put on screen ((0, 2.2, 0): over the head of a character whose
+    /// origin is at its feet).
+    fn world_offset(&self) -> Vec3;
     /// Build the content node (it becomes the root's child).
     fn spawn_content(&self, commands: &mut Commands, assets: &AssetServer, label: &str) -> Entity;
     /// Bring the content up to date after the component changed.
@@ -105,6 +116,8 @@ pub struct HudRoot {
 pub struct HudFollow {
     pub target: String,
     pub offset: Vec2,
+    /// World units added to the target's position.
+    pub world_offset: Vec3,
     found: Option<Entity>,
 }
 
@@ -113,17 +126,22 @@ pub(crate) fn build(app: &mut App) {
     add_kind::<HudText>(app);
     add_kind::<HudBar>(app);
     add_kind::<HudImage>(app);
+    add_kind::<HudHitMarker>(app);
     app.add_systems(
         PostUpdate,
         follow_world_objects
             .after(bevy::transform::TransformSystems::Propagate)
-            // This frame's camera values (and the editor's Game view scale).
+            // This frame's camera values (and the editor's Game view scale),
+            // shaken by impulses: followers stay on their objects.
             .after(bevy::camera::CameraUpdateSystems)
+            .after(crate::camera_fx::apply_camera_shake)
             .before(bevy::ui::UiSystems::Layout)
             .run_if(not(in_state(SimulationState::Editing))),
     )
     .add_systems(Update, handle_hud_events.in_set(GameplaySystems::ScriptEvents).before(update_hud::<HudText>))
     .add_systems(OnEnter(SimulationState::Editing), clear_hud_roots);
+    hit_marker::build(app);
+    floating::build(app);
 }
 
 fn add_kind<T: HudElement>(app: &mut App) {
@@ -136,6 +154,29 @@ fn add_kind<T: HudElement>(app: &mut App) {
                 .run_if(not(in_state(SimulationState::Editing))),
         )
         .add_systems(OnEnter(SimulationState::Editing), clear_hud_ui::<T>);
+}
+
+/// Padding (left, right, top, bottom) of a full-screen box that puts its
+/// content at `anchor` moved by `offset`: from an edge on an anchored axis
+/// (x from left / right, y from top / bottom, inward), from the centre on a
+/// centred axis (x right, y up). A centred axis pads one side by twice the
+/// offset, which moves the centre of what is left by the offset.
+pub fn anchor_padding(anchor: HudAnchor, offset: Vec2) -> [f32; 4] {
+    let (h, v) = anchor.axes();
+    let (mut left, mut right, mut top, mut bottom) = (0.0, 0.0, 0.0, 0.0);
+    match h {
+        -1 => left = offset.x,
+        1 => right = offset.x,
+        _ if offset.x >= 0.0 => left = 2.0 * offset.x,
+        _ => right = -2.0 * offset.x,
+    }
+    match v {
+        -1 => top = offset.y,
+        1 => bottom = offset.y,
+        _ if offset.y >= 0.0 => bottom = 2.0 * offset.y,
+        _ => top = -2.0 * offset.y,
+    }
+    [left, right, top, bottom]
 }
 
 /// A full-screen node that puts its content at the anchor.
@@ -151,7 +192,7 @@ fn anchored_node(anchor: HudAnchor, offset: Vec2) -> Node {
         0 => AlignItems::Center,
         _ => AlignItems::FlexEnd,
     };
-    let (ox, oy) = (Val::Px(offset.x), Val::Px(offset.y));
+    let [left, right, top, bottom] = anchor_padding(anchor, offset);
     Node {
         position_type: PositionType::Absolute,
         width: Val::Percent(100.0),
@@ -159,12 +200,7 @@ fn anchored_node(anchor: HudAnchor, offset: Vec2) -> Node {
         flex_direction: FlexDirection::Row,
         justify_content: align(h),
         align_items: items(v),
-        padding: UiRect {
-            left: if h < 0 { ox } else { Val::Px(0.0) },
-            right: if h > 0 { ox } else { Val::Px(0.0) },
-            top: if v < 0 { oy } else { Val::Px(0.0) },
-            bottom: if v > 0 { oy } else { Val::Px(0.0) },
-        },
+        padding: UiRect { left: Val::Px(left), right: Val::Px(right), top: Val::Px(top), bottom: Val::Px(bottom) },
         ..default()
     }
 }
@@ -177,7 +213,7 @@ const FOLLOW_HALF: f32 = 2048.0;
 
 /// A box whose content is centred on its middle; [`follow_world_objects`]
 /// moves that middle to the followed object's point on screen.
-fn follow_node() -> Node {
+pub(crate) fn follow_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
         width: Val::Px(FOLLOW_HALF * 2.0),
@@ -190,7 +226,7 @@ fn follow_node() -> Node {
     }
 }
 
-fn find_camera(wanted: &str, cams: &Query<(Entity, &GameCamera, Option<&Name>), With<Camera>>) -> Option<Entity> {
+pub(crate) fn find_camera(wanted: &str, cams: &Query<(Entity, &GameCamera, Option<&Name>), With<Camera>>) -> Option<Entity> {
     let wanted = wanted.trim();
     if wanted.is_empty() {
         cams.iter().find(|(_, c, _)| c.primary).or_else(|| cams.iter().next()).map(|(e, _, _)| e)
@@ -207,7 +243,12 @@ fn place(commands: &mut Commands, root: Entity, node: &mut Node, el: &impl HudEl
         commands.entity(root).remove::<HudFollow>();
     } else {
         *node = follow_node();
-        commands.entity(root).insert(HudFollow { target: target.to_string(), offset: el.offset(), found: None });
+        commands.entity(root).insert(HudFollow {
+            target: target.to_string(),
+            offset: el.offset(),
+            world_offset: el.world_offset(),
+            found: None,
+        });
     }
 }
 
@@ -293,21 +334,34 @@ fn follow_world_objects(
         if follow.found != found {
             follow.found = found;
         }
-        let screen = found.and_then(|e| positions.get(e).ok()).zip(cams.get(target_cam.0).ok()).and_then(|(at, (cam, cam_t))| {
-            let p = cam.world_to_viewport(cam_t, at.translation()).ok()?;
-            // UI under a target camera is laid out in that camera's viewport.
-            let origin = cam.logical_viewport_rect()?.min;
-            Some((p - origin) / ui_scale.0.max(1e-3))
-        });
-        let (display, left, top) = match screen {
-            Some(p) => (Display::Flex, Val::Px(p.x + follow.offset.x - FOLLOW_HALF), Val::Px(p.y - follow.offset.y - FOLLOW_HALF)),
-            None => (Display::None, node.left, node.top),
-        };
-        if node.display != display || node.left != left || node.top != top {
-            node.display = display;
-            node.left = left;
-            node.top = top;
-        }
+        let screen = found
+            .and_then(|e| positions.get(e).ok())
+            .zip(cams.get(target_cam.0).ok())
+            .and_then(|(at, (cam, cam_t))| ui_point(cam, cam_t, at.translation() + follow.world_offset, ui_scale.0));
+        place_follow_node(&mut node, screen, follow.offset);
+    }
+}
+
+/// Where a world point is in the UI of `cam` (logical pixels from its
+/// viewport's top left), or `None` behind the camera.
+pub(crate) fn ui_point(cam: &Camera, cam_t: &GlobalTransform, world: Vec3, ui_scale: f32) -> Option<Vec2> {
+    let p = cam.world_to_viewport(cam_t, world).ok()?;
+    // UI under a target camera is laid out in that camera's viewport.
+    let origin = cam.logical_viewport_rect()?.min;
+    Some((p - origin) / ui_scale.max(1e-3))
+}
+
+/// Centre a [`follow_node`] on `screen` moved by `offset` (x right, y up),
+/// or hide it (`None`); writes only what changed.
+pub(crate) fn place_follow_node(node: &mut Node, screen: Option<Vec2>, offset: Vec2) {
+    let (display, left, top) = match screen {
+        Some(p) => (Display::Flex, Val::Px(p.x + offset.x - FOLLOW_HALF), Val::Px(p.y - offset.y - FOLLOW_HALF)),
+        None => (Display::None, node.left, node.top),
+    };
+    if node.display != display || node.left != left || node.top != top {
+        node.display = display;
+        node.left = left;
+        node.top = top;
     }
 }
 
@@ -374,5 +428,40 @@ fn handle_hud_events(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchors_place_by_edge_and_centres_move_by_offset() {
+        // Corner anchors: pixels in from the two edges (as before).
+        assert_eq!(anchor_padding(HudAnchor::TopLeft, Vec2::new(16.0, 8.0)), [16.0, 0.0, 8.0, 0.0]);
+        assert_eq!(anchor_padding(HudAnchor::BottomRight, Vec2::new(16.0, 8.0)), [0.0, 16.0, 0.0, 8.0]);
+        // Centre: x right, y up from the middle (twice the offset on one side).
+        assert_eq!(anchor_padding(HudAnchor::Center, Vec2::new(10.0, 20.0)), [20.0, 0.0, 0.0, 40.0]);
+        assert_eq!(anchor_padding(HudAnchor::Center, Vec2::new(-10.0, -20.0)), [0.0, 20.0, 40.0, 0.0]);
+        assert_eq!(anchor_padding(HudAnchor::Center, Vec2::ZERO), [0.0; 4]);
+        // Mixed: a centred x, an edge y.
+        assert_eq!(anchor_padding(HudAnchor::TopCenter, Vec2::new(0.0, 120.0)), [0.0, 0.0, 120.0, 0.0]);
+        assert_eq!(anchor_padding(HudAnchor::BottomCenter, Vec2::new(30.0, 46.0)), [60.0, 0.0, 0.0, 46.0]);
+        assert_eq!(anchor_padding(HudAnchor::CenterLeft, Vec2::new(12.0, -5.0)), [12.0, 0.0, 10.0, 0.0]);
+        // The middle of what the padding leaves is the centre moved by the offset.
+        let (w, h) = (1280.0, 720.0);
+        let [l, r, t, b] = anchor_padding(HudAnchor::Center, Vec2::new(0.0, -40.0));
+        let centre = Vec2::new(l + (w - l - r) / 2.0, t + (h - t - b) / 2.0);
+        assert_eq!(centre, Vec2::new(640.0, 400.0), "40 px under the crosshair");
+    }
+
+    #[test]
+    fn follow_nodes_centre_on_the_point_and_hide_behind_the_camera() {
+        let mut node = follow_node();
+        place_follow_node(&mut node, Some(Vec2::new(100.0, 50.0)), Vec2::new(0.0, 10.0));
+        assert_eq!(node.display, Display::Flex);
+        assert_eq!((node.left, node.top), (Val::Px(100.0 - FOLLOW_HALF), Val::Px(40.0 - FOLLOW_HALF)), "y up");
+        place_follow_node(&mut node, None, Vec2::ZERO);
+        assert_eq!(node.display, Display::None);
     }
 }

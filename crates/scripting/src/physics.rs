@@ -11,6 +11,9 @@
 //! if hit.hit { print(hit.entity.name + " at " + hit.distance); }
 //! for e in overlap_sphere(this.position, 3.0) { }      // colliders inside a sphere
 //! overlap_box(center, vec3(1, 2, 1)) / check_sphere(center, r) / ..._layers(.., ["Enemy"])
+//! let hit = sphere_cast(origin, 0.5, dir, 20.0, this);   // also capsule_cast(a, b, r, ..), box_cast(center, half, ..)
+//! for h in raycast_all(origin, dir, 50.0) { }            // every hit, nearest first
+//! overlap_capsule(a, b, r) / check_box(center, half) / check_capsule(a, b, r)
 //! this.move(dir); this.jump(); this.grounded            // CharacterController3d
 //! this.move_velocity(v); this.set_gravity_scale(0.0); this.apply_impulse(v)
 //! this.collision_flags().sides; this.is_grounded()
@@ -23,11 +26,11 @@
 
 use bevy::platform::collections::HashMap;
 
-use avian3d::collision::collider::contact_query;
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
-use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, CollisionFlags, ControllerColliderHit};
+use editor_physics::queries::{QueryFilter, QueryHit, QueryLayers, QueryShape};
+use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, ColliderSet, CollisionFlags, ControllerColliderHit};
 use rhai::{Dynamic, Engine, Map};
 
 use crate::{ScriptEntity, Shared, lock};
@@ -48,6 +51,17 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("overlap_box_layers", "overlap_box on these layers only."),
     ("check_sphere", "Whether any collider is inside a sphere (Unity's Physics.CheckSphere)."),
     ("check_sphere_layers", "check_sphere on these layers only."),
+    ("raycast_all", "Every collider along a ray, nearest first, as an array of raycast results (Unity's Physics.RaycastAll)."),
+    ("sphere_cast", "Move a sphere along a direction: the first collider it meets, as raycast's #{ hit, point, normal, distance, entity } (Unity's Physics.SphereCast); optionally an entity to ignore. A collider it starts inside is hit at distance 0."),
+    ("sphere_cast_layers", "sphere_cast that hits only colliders on these layers."),
+    ("capsule_cast", "Move a capsule (the centers of its two end spheres and its radius) along a direction: the first collider it meets (Unity's Physics.CapsuleCast); optionally an entity to ignore."),
+    ("capsule_cast_layers", "capsule_cast that hits only colliders on these layers."),
+    ("box_cast", "Move an axis-aligned box (center, half size) along a direction: the first collider it meets (Unity's Physics.BoxCast); optionally an entity to ignore."),
+    ("box_cast_layers", "box_cast that hits only colliders on these layers."),
+    ("overlap_capsule", "The colliders inside a capsule given by the centers of its end spheres and its radius (Unity's Physics.OverlapCapsule)."),
+    ("overlap_capsule_layers", "overlap_capsule on these layers only."),
+    ("check_box", "Whether any collider is inside an axis-aligned box (center, half size; Unity's Physics.CheckBox)."),
+    ("check_capsule", "Whether any collider is inside a capsule (Unity's Physics.CheckCapsule)."),
     ("move", "Character controller: walk in a direction this frame (world space)."),
     ("jump", "Character controller: jump when standing on something."),
     ("grounded", "Character controller: true while standing on something."),
@@ -76,6 +90,20 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("overlap_box_layers", &["center", "half_extents", "layers"]),
     ("check_sphere", &["center", "radius"]),
     ("check_sphere_layers", &["center", "radius", "layers"]),
+    ("raycast_all", &["origin", "direction", "max_distance"]),
+    ("sphere_cast", &["origin", "radius", "direction", "max_distance"]),
+    ("sphere_cast", &["origin", "radius", "direction", "max_distance", "ignore"]),
+    ("sphere_cast_layers", &["origin", "radius", "direction", "max_distance", "layers"]),
+    ("capsule_cast", &["point1", "point2", "radius", "direction", "max_distance"]),
+    ("capsule_cast", &["point1", "point2", "radius", "direction", "max_distance", "ignore"]),
+    ("capsule_cast_layers", &["point1", "point2", "radius", "direction", "max_distance", "layers"]),
+    ("box_cast", &["center", "half_extents", "direction", "max_distance"]),
+    ("box_cast", &["center", "half_extents", "direction", "max_distance", "ignore"]),
+    ("box_cast_layers", &["center", "half_extents", "direction", "max_distance", "layers"]),
+    ("overlap_capsule", &["point1", "point2", "radius"]),
+    ("overlap_capsule_layers", &["point1", "point2", "radius", "layers"]),
+    ("check_box", &["center", "half_extents"]),
+    ("check_capsule", &["point1", "point2", "radius"]),
 ];
 
 #[derive(Default, Clone, Debug)]
@@ -101,11 +129,9 @@ pub(crate) struct BodyData {
 #[derive(Default)]
 pub(crate) struct PhysCtx {
     pub bodies: HashMap<u64, BodyData>,
-    /// Snapshot of all colliders for `raycast` (only filled when a script
-    /// uses it), with their layer bits.
-    pub colliders: Vec<(u64, Collider, Position, Rotation, u32)>,
-    /// Their bounds, for the overlap queries' first test (same order).
-    pub bounds: Vec<ColliderAabb>,
+    /// This frame's colliders for `raycast`, the casts and the overlaps
+    /// (only filled when a script uses them).
+    pub colliders: ColliderSet,
     /// The project's layers (names → bits) and what `raycast` hits.
     pub layers: editor_runtime::project::PhysicsSettings,
 }
@@ -292,160 +318,193 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
             m
         });
     }
-    // Raycasts.
-    let cast = {
-        let c = c.clone();
-        move |origin: Vec3, dir: Vec3, max: f64, ignore: Option<u64>, mask: Option<u32>| -> Map {
-            let g = lock(&c);
-            let mut best: Option<(f32, Vec3, u64)> = None;
-            let dir = dir.normalize_or_zero();
-            let mask = mask.unwrap_or_else(|| g.phys.layers.raycast_mask());
-            if dir != Vec3::ZERO {
-                let max = (max as f32).max(0.0);
-                for (id, col, pos, rot, bits) in &g.phys.colliders {
-                    if Some(*id) == ignore || bits & mask == 0 {
-                        continue;
-                    }
-                    if let Some((dist, normal)) = col.cast_ray(*pos, *rot, origin, dir, max, true)
-                        && best.is_none_or(|b| dist < b.0)
-                    {
-                        best = Some((dist, normal, *id));
-                    }
-                }
-            }
-            let mut m = Map::new();
-            m.insert("hit".into(), Dynamic::from(best.is_some()));
-            match best {
-                Some((dist, normal, id)) => {
-                    m.insert("point".into(), Dynamic::from(origin + dir * dist));
-                    m.insert("normal".into(), Dynamic::from(normal));
-                    m.insert("distance".into(), Dynamic::from(dist as f64));
-                    m.insert("entity".into(), Dynamic::from(ScriptEntity { id }));
-                }
-                None => {
-                    m.insert("point".into(), Dynamic::from(Vec3::ZERO));
-                    m.insert("normal".into(), Dynamic::from(Vec3::ZERO));
-                    m.insert("distance".into(), Dynamic::from(-1.0f64));
-                    m.insert("entity".into(), Dynamic::UNIT);
-                }
-            }
-            m
-        }
-    };
-    let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64| c2(o, d, max, None, None));
-    let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64| c2(o, d, max as f64, None, None));
-    let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64, ignore: ScriptEntity| c2(o, d, max, Some(ignore.id), None));
-    let c2 = cast.clone();
-    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64, ignore: ScriptEntity| {
-        c2(o, d, max as f64, Some(ignore.id), None)
-    });
-    // Layers by name; an unknown one is an error naming the project's layers.
-    let mask_for = {
-        let c = c.clone();
-        move |names: &rhai::Array| -> Result<u32, Box<rhai::EvalAltResult>> {
-            let g = lock(&c);
-            let mut wanted = Vec::new();
-            for n in names {
-                let n = n.clone().into_string().map_err(|t| format!("raycast_layers: layer names are text, not {t}"))?;
-                if !g.phys.layers.is_layer(&n) {
-                    return Err(format!("no layer named '{n}'; the project's layers: {}", g.phys.layers.layers.join(", ")).into());
-                }
-                wanted.push(n);
-            }
-            Ok(g.phys.layers.mask_of(wanted.iter().map(String::as_str)))
-        }
-    };
-    let (c2, m2) = (cast.clone(), mask_for.clone());
-    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array| {
-        Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max, None, Some(m2(&layers)?)))
-    });
-    let (c2, m2) = (cast.clone(), mask_for.clone());
-    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array| {
-        Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max as f64, None, Some(m2(&layers)?)))
-    });
-    let (c2, m2) = (cast.clone(), mask_for.clone());
-    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array, ignore: ScriptEntity| {
-        Ok::<_, Box<rhai::EvalAltResult>>(c2(o, d, max, Some(ignore.id), Some(m2(&layers)?)))
-    });
-    let m2 = mask_for.clone();
-    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array, ignore: ScriptEntity| {
-        Ok::<_, Box<rhai::EvalAltResult>>(cast(o, d, max as f64, Some(ignore.id), Some(m2(&layers)?)))
-    });
-    register_overlaps(engine, &c, mask_for);
+    register_queries(engine, &c);
 }
 
-/// The colliders a shape at `center` overlaps (bounds first, then the exact
-/// test), on the layers in `mask` (default: all but Ignore Raycast), at most
-/// `limit` of them.
-fn overlapping(phys: &PhysCtx, shape: &Collider, center: Vec3, mask: Option<u32>, limit: usize) -> Vec<u64> {
-    let mask = mask.unwrap_or_else(|| phys.layers.raycast_mask());
-    let area = shape.aabb(center, Rotation::IDENTITY);
-    let mut out = Vec::new();
-    for ((id, col, pos, rot, bits), bounds) in phys.colliders.iter().zip(&phys.bounds) {
-        if bits & mask == 0 || !bounds.intersects(&area) {
-            continue;
+type R<T> = Result<T, Box<rhai::EvalAltResult>>;
+
+/// A number argument: an integer or a float.
+fn num(v: &Dynamic, what: &str) -> R<f32> {
+    if let Ok(f) = v.as_float() {
+        return Ok(f as f32);
+    }
+    if let Ok(i) = v.as_int() {
+        return Ok(i as f32);
+    }
+    Err(format!("{what} must be a number, not {}", v.type_name()).into())
+}
+
+/// Layer names (Project Settings > Physics > Layers); an unknown one is an
+/// error naming the project's layers.
+fn layers_of(phys: &PhysCtx, names: &rhai::Array) -> R<QueryLayers> {
+    let mut wanted = Vec::with_capacity(names.len());
+    for n in names {
+        wanted.push(n.clone().into_string().map_err(|t| format!("layer names are text, not {t}"))?);
+    }
+    Ok(QueryLayers::named(&phys.layers, &wanted)?)
+}
+
+/// What a query sees: these layers (default: all but Ignore Raycast), every
+/// collider of `ignore` (and of its body) passed through. Triggers count, as
+/// in Unity.
+fn filter(layers: Option<QueryLayers>, ignore: Option<u64>) -> QueryFilter {
+    let mut f = QueryFilter::new().with_layers(layers.unwrap_or_default());
+    if let Some(e) = ignore.and_then(Entity::try_from_bits) {
+        f = f.excluding([e]);
+    }
+    f
+}
+
+/// `#{ hit, point, normal, distance, entity }` (entity is () when nothing was hit).
+fn hit_map(hit: Option<QueryHit>) -> Map {
+    let mut m = Map::new();
+    m.insert("hit".into(), Dynamic::from(hit.is_some()));
+    match hit {
+        Some(h) => {
+            m.insert("point".into(), Dynamic::from(h.point));
+            m.insert("normal".into(), Dynamic::from(h.normal));
+            m.insert("distance".into(), Dynamic::from(h.distance as f64));
+            m.insert("entity".into(), Dynamic::from(ScriptEntity { id: h.entity.to_bits() }));
         }
-        if contact_query::intersection_test(shape, Position(center), Rotation::IDENTITY, col, *pos, *rot).unwrap_or(false) {
-            out.push(*id);
-            if out.len() == limit {
-                break;
-            }
+        None => {
+            m.insert("point".into(), Dynamic::from(Vec3::ZERO));
+            m.insert("normal".into(), Dynamic::from(Vec3::ZERO));
+            m.insert("distance".into(), Dynamic::from(-1.0f64));
+            m.insert("entity".into(), Dynamic::UNIT);
         }
     }
-    out
+    m
 }
 
-fn entities(ids: Vec<u64>) -> rhai::Array {
-    ids.into_iter().map(|id| Dynamic::from(ScriptEntity { id })).collect()
+fn entities(ids: Vec<Entity>) -> rhai::Array {
+    ids.into_iter().map(|e| Dynamic::from(ScriptEntity { id: e.to_bits() })).collect()
 }
 
-/// overlap_sphere / overlap_box / check_sphere and their `_layers` forms.
-fn register_overlaps(
-    engine: &mut Engine,
-    c: &Shared,
-    mask_for: impl Fn(&rhai::Array) -> Result<u32, Box<rhai::EvalAltResult>> + Clone + Send + Sync + 'static,
-) {
-    type R<T> = Result<T, Box<rhai::EvalAltResult>>;
-    let sphere = |r: f64| Collider::sphere((r as f32).max(0.0));
-    let cuboid = |h: Vec3| Collider::cuboid(h.x.abs() * 2.0, h.y.abs() * 2.0, h.z.abs() * 2.0);
-    let cc = c.clone();
-    engine.register_fn("overlap_sphere", move |p: Vec3, r: f64| entities(overlapping(&lock(&cc).phys, &sphere(r), p, None, usize::MAX)));
-    let cc = c.clone();
-    engine.register_fn("overlap_sphere", move |p: Vec3, r: i64| entities(overlapping(&lock(&cc).phys, &sphere(r as f64), p, None, usize::MAX)));
-    let (cc, m) = (c.clone(), mask_for.clone());
-    engine.register_fn("overlap_sphere_layers", move |p: Vec3, r: f64, layers: rhai::Array| -> R<rhai::Array> {
-        let mask = m(&layers)?;
-        Ok(entities(overlapping(&lock(&cc).phys, &sphere(r), p, Some(mask), usize::MAX)))
+/// raycast / raycast_layers / raycast_all, the casts (sphere, capsule, box),
+/// the overlaps and the checks. They all run `editor_physics::ColliderSet`'s
+/// queries on this frame's colliders, with `QueryFilter`'s rules (the same as
+/// Rust games' `PhysicsQueries` and the editor's `editor.raycast`).
+fn register_queries(engine: &mut Engine, c: &Shared) {
+    // Raycasts (the original signatures: a float or an integer distance).
+    let ray = {
+        let c = c.clone();
+        move |o: Vec3, d: Vec3, max: f64, layers: Option<&rhai::Array>, ignore: Option<u64>| -> R<Map> {
+            let g = lock(&c);
+            let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
+            Ok(hit_map(g.phys.colliders.raycast(o, d, max as f32, &filter(layers, ignore))))
+        }
+    };
+    let r = ray.clone();
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64| r(o, d, max, None, None));
+    let r = ray.clone();
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64| r(o, d, max as f64, None, None));
+    let r = ray.clone();
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: f64, ignore: ScriptEntity| r(o, d, max, None, Some(ignore.id)));
+    let r = ray.clone();
+    engine.register_fn("raycast", move |o: Vec3, d: Vec3, max: i64, ignore: ScriptEntity| r(o, d, max as f64, None, Some(ignore.id)));
+    let r = ray.clone();
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array| r(o, d, max, Some(&layers), None));
+    let r = ray.clone();
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array| r(o, d, max as f64, Some(&layers), None));
+    let r = ray.clone();
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: f64, layers: rhai::Array, ignore: ScriptEntity| {
+        r(o, d, max, Some(&layers), Some(ignore.id))
     });
-    let (cc, m) = (c.clone(), mask_for.clone());
-    engine.register_fn("overlap_sphere_layers", move |p: Vec3, r: i64, layers: rhai::Array| -> R<rhai::Array> {
-        let mask = m(&layers)?;
-        Ok(entities(overlapping(&lock(&cc).phys, &sphere(r as f64), p, Some(mask), usize::MAX)))
+    let r = ray;
+    engine.register_fn("raycast_layers", move |o: Vec3, d: Vec3, max: i64, layers: rhai::Array, ignore: ScriptEntity| {
+        r(o, d, max as f64, Some(&layers), Some(ignore.id))
     });
     let cc = c.clone();
-    engine.register_fn("overlap_box", move |p: Vec3, half: Vec3| entities(overlapping(&lock(&cc).phys, &cuboid(half), p, None, usize::MAX)));
-    let (cc, m) = (c.clone(), mask_for.clone());
-    engine.register_fn("overlap_box_layers", move |p: Vec3, half: Vec3, layers: rhai::Array| -> R<rhai::Array> {
-        let mask = m(&layers)?;
-        Ok(entities(overlapping(&lock(&cc).phys, &cuboid(half), p, Some(mask), usize::MAX)))
+    engine.register_fn("raycast_all", move |o: Vec3, d: Vec3, max: Dynamic| -> R<rhai::Array> {
+        let max = num(&max, "max_distance")?;
+        let hits = lock(&cc).phys.colliders.raycast_all(o, d, max, &filter(None, None));
+        Ok(hits.into_iter().map(|h| Dynamic::from(hit_map(Some(h)))).collect())
     });
-    let cc = c.clone();
-    engine.register_fn("check_sphere", move |p: Vec3, r: f64| !overlapping(&lock(&cc).phys, &sphere(r), p, None, 1).is_empty());
-    let cc = c.clone();
-    engine.register_fn("check_sphere", move |p: Vec3, r: i64| !overlapping(&lock(&cc).phys, &sphere(r as f64), p, None, 1).is_empty());
-    let (cc, m) = (c.clone(), mask_for.clone());
-    engine.register_fn("check_sphere_layers", move |p: Vec3, r: f64, layers: rhai::Array| -> R<bool> {
-        let mask = m(&layers)?;
-        Ok(!overlapping(&lock(&cc).phys, &sphere(r), p, Some(mask), 1).is_empty())
+
+    // Shape casts (Unity's SphereCast, CapsuleCast, BoxCast): the first
+    // collider the shape meets moving along the direction.
+    let cast = {
+        let c = c.clone();
+        move |shape: QueryShape, d: Vec3, max: &Dynamic, layers: Option<&rhai::Array>, ignore: Option<u64>| -> R<Map> {
+            let max = num(max, "max_distance")?;
+            let g = lock(&c);
+            let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
+            Ok(hit_map(g.phys.colliders.shape_cast(&shape, d, max, &filter(layers, ignore))))
+        }
+    };
+    let sphere = |center: Vec3, r: &Dynamic| -> R<QueryShape> { Ok(QueryShape::Sphere { center, radius: num(r, "radius")? }) };
+    let capsule = |a: Vec3, b: Vec3, r: &Dynamic| -> R<QueryShape> { Ok(QueryShape::Capsule { a, b, radius: num(r, "radius")? }) };
+    let cuboid = |center: Vec3, half: Vec3| QueryShape::Box { center, half_extents: half, rotation: Quat::IDENTITY };
+    let k = cast.clone();
+    engine.register_fn("sphere_cast", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<Map> { k(sphere(o, &r)?, d, &max, None, None) });
+    let k = cast.clone();
+    engine.register_fn("sphere_cast", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
+        k(sphere(o, &r)?, d, &max, None, Some(ignore.id))
     });
-    let (cc, m) = (c.clone(), mask_for);
-    engine.register_fn("check_sphere_layers", move |p: Vec3, r: i64, layers: rhai::Array| -> R<bool> {
-        let mask = m(&layers)?;
-        Ok(!overlapping(&lock(&cc).phys, &sphere(r as f64), p, Some(mask), 1).is_empty())
+    let k = cast.clone();
+    engine.register_fn("sphere_cast_layers", move |o: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(sphere(o, &r)?, d, &max, Some(&layers), None)
     });
+    let k = cast.clone();
+    engine.register_fn("capsule_cast", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic| -> R<Map> { k(capsule(a, b, &r)?, d, &max, None, None) });
+    let k = cast.clone();
+    engine.register_fn("capsule_cast", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
+        k(capsule(a, b, &r)?, d, &max, None, Some(ignore.id))
+    });
+    let k = cast.clone();
+    engine.register_fn("capsule_cast_layers", move |a: Vec3, b: Vec3, r: Dynamic, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(capsule(a, b, &r)?, d, &max, Some(&layers), None)
+    });
+    let k = cast.clone();
+    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic| -> R<Map> { k(cuboid(center, half), d, &max, None, None) });
+    let k = cast.clone();
+    engine.register_fn("box_cast", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic, ignore: ScriptEntity| -> R<Map> {
+        k(cuboid(center, half), d, &max, None, Some(ignore.id))
+    });
+    let k = cast;
+    engine.register_fn("box_cast_layers", move |center: Vec3, half: Vec3, d: Vec3, max: Dynamic, layers: rhai::Array| -> R<Map> {
+        k(cuboid(center, half), d, &max, Some(&layers), None)
+    });
+
+    // Overlaps and checks (Unity's OverlapSphere / OverlapBox / OverlapCapsule, CheckSphere / CheckBox / CheckCapsule).
+    let over = {
+        let c = c.clone();
+        move |shape: QueryShape, layers: Option<&rhai::Array>, limit: usize| -> R<Vec<Entity>> {
+            let g = lock(&c);
+            let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
+            Ok(g.phys.colliders.overlap(&shape, &filter(layers, None), limit))
+        }
+    };
+    let o = over.clone();
+    engine.register_fn("overlap_sphere", move |p: Vec3, r: Dynamic| Ok::<_, Box<rhai::EvalAltResult>>(entities(o(sphere(p, &r)?, None, usize::MAX)?)));
+    let o = over.clone();
+    engine.register_fn("overlap_sphere_layers", move |p: Vec3, r: Dynamic, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(entities(o(sphere(p, &r)?, Some(&layers), usize::MAX)?))
+    });
+    let o = over.clone();
+    engine.register_fn("overlap_box", move |p: Vec3, half: Vec3| Ok::<_, Box<rhai::EvalAltResult>>(entities(o(cuboid(p, half), None, usize::MAX)?)));
+    let o = over.clone();
+    engine.register_fn("overlap_box_layers", move |p: Vec3, half: Vec3, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(entities(o(cuboid(p, half), Some(&layers), usize::MAX)?))
+    });
+    let o = over.clone();
+    engine.register_fn("overlap_capsule", move |a: Vec3, b: Vec3, r: Dynamic| {
+        Ok::<_, Box<rhai::EvalAltResult>>(entities(o(capsule(a, b, &r)?, None, usize::MAX)?))
+    });
+    let o = over.clone();
+    engine.register_fn("overlap_capsule_layers", move |a: Vec3, b: Vec3, r: Dynamic, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(entities(o(capsule(a, b, &r)?, Some(&layers), usize::MAX)?))
+    });
+    let o = over.clone();
+    engine.register_fn("check_sphere", move |p: Vec3, r: Dynamic| Ok::<_, Box<rhai::EvalAltResult>>(!o(sphere(p, &r)?, None, 1)?.is_empty()));
+    let o = over.clone();
+    engine.register_fn("check_sphere_layers", move |p: Vec3, r: Dynamic, layers: rhai::Array| {
+        Ok::<_, Box<rhai::EvalAltResult>>(!o(sphere(p, &r)?, Some(&layers), 1)?.is_empty())
+    });
+    let o = over.clone();
+    engine.register_fn("check_box", move |p: Vec3, half: Vec3| Ok::<_, Box<rhai::EvalAltResult>>(!o(cuboid(p, half), None, 1)?.is_empty()));
+    let o = over;
+    engine.register_fn("check_capsule", move |a: Vec3, b: Vec3, r: Dynamic| Ok::<_, Box<rhai::EvalAltResult>>(!o(capsule(a, b, &r)?, None, 1)?.is_empty()));
 }
 
 /// Fill the physics part of the script context.
@@ -464,16 +523,8 @@ pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: 
         b.grounded = s.grounded;
         b.collision_flags = s.collision_flags;
     }
-    ctx.phys.colliders.clear();
-    ctx.phys.bounds.clear();
-    if with_colliders {
-        // A collider without CollisionLayers is on the first layer (avian's default too).
-        let mut q = world.query::<(Entity, &Collider, &Position, &Rotation, Option<&CollisionLayers>, &ColliderAabb)>();
-        for (e, c, p, r, l, aabb) in q.iter(world) {
-            ctx.phys.colliders.push((e.to_bits(), c.clone(), *p, *r, l.map_or(1, |l| l.memberships.0)));
-            ctx.phys.bounds.push(*aabb);
-        }
-    }
+    // This frame's colliders for the queries (only when a script uses them).
+    ctx.phys.colliders = if with_colliders { ColliderSet::from_physics(world) } else { ColliderSet::default() };
 }
 
 /// Write velocities / forces / character input back.

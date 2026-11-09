@@ -18,6 +18,9 @@
 //! (`Entity` always) and the usual text box otherwise. What a field asks
 //! for (ping, open, picker) is collected and done after the Inspector drew
 //! ([`process`]), where the whole world is available.
+//!
+//! A `DataRef<T>` (`editor_runtime::data_asset`) is drawn as one such field
+//! that only takes data asset files holding a `T` (drops, the picker).
 
 use std::any::{Any, TypeId};
 use std::path::{Path, PathBuf};
@@ -33,6 +36,7 @@ use bevy_inspector_egui::inspector_options::{InspectorOptions, ReflectInspectorO
 use bevy_inspector_egui::reflect_inspector::{InspectorUi, ProjectorReflect};
 use bevy_inspector_egui::restricted_world_view::ReflectBorrow;
 use editor_runtime::asset_field::InspectorLayout;
+use editor_runtime::data_asset::ReflectDataRef;
 use editor_runtime::{AssetField, EditorOnly};
 
 use super::EditorUiState;
@@ -55,7 +59,8 @@ enum Target2 {
 enum Action {
     Ping(Target2),
     Open(Target2),
-    Pick { field: egui::Id, kind: PickKind, current: String },
+    /// `data_type`: only data assets of this type (a `DataRef<T>` field).
+    Pick { field: egui::Id, kind: PickKind, current: String, data_type: Option<String> },
     /// A function dropdown opened: list the functions of `target`'s script
     /// (empty: the inspected object) into egui memory at `key`.
     ScriptFunctions { key: egui::Id, target: String },
@@ -103,6 +108,8 @@ pub struct Picker {
     scene: Option<Vec<(String, String, &'static str)>>,
     /// The entity being inspected when it opened (it closes when that changes).
     inspected: Option<Entity>,
+    /// A `DataRef<T>` field: only data assets holding this type (`T`'s path).
+    data_type: Option<String>,
 }
 
 const ROOT_ID: &str = "object_field_assets_root";
@@ -164,6 +171,13 @@ pub fn install_in(registry: &mut TypeRegistry) {
             reg.insert(InspectorEguiImpl::new(event_row_mut, event_row_readonly, event_row_many));
         }
     }
+    // DataRef<T>: one object field taking data assets of T.
+    let refs: Vec<TypeId> = registry.iter().filter(|r| r.data::<ReflectDataRef>().is_some()).map(|r| r.type_id()).collect();
+    for t in refs {
+        if let Some(reg) = registry.get_mut(t) {
+            reg.insert(InspectorEguiImpl::new(data_ref_mut, data_ref_readonly, data_ref_many));
+        }
+    }
     if let Some(reg) = registry.get_mut(TypeId::of::<String>()) {
         reg.insert(InspectorEguiImpl::new(string_mut, string_readonly, string_many));
     }
@@ -182,7 +196,7 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
         Some(o) if o.0 == AssetField::ScriptFunction => function_field(ui, value, id, "", 160.0),
         Some(o) if o.0 == AssetField::AnimationClip => super::clip_field::reflected_field(ui, value, id),
         Some(o) if o.0 == AssetField::Bone => super::ik_fields::bone_field(ui, value, id),
-        Some(o) => asset_field(ui, value, o.0, id, env),
+        Some(o) => asset_field(ui, value, o.0, None, id, env),
         None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
         None => ui.text_edit_singleline(value).changed(),
     }
@@ -198,7 +212,7 @@ fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, _: egu
             ui.label(super::ik_fields::bone_text(value)).on_hover_text(value.as_str());
         }
         Some(o) => {
-            let (text, _) = asset_label(value, o.0, None, None);
+            let (text, _) = asset_label(value, o.0, o.0.label(), None, None);
             ui.label(text);
         }
         None => {
@@ -230,10 +244,63 @@ fn string_many(
     true
 }
 
+/// A `DataRef<T>`: an object field taking data asset files of `T`.
+fn data_ref_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id, env: InspectorUi<'_, '_>) -> bool {
+    let Some(info) = env.type_registry.get_type_data::<ReflectDataRef>(<dyn Any>::type_id(&*value)).cloned() else { return false };
+    let Some(path) = info.path_mut(value) else { return false };
+    asset_field(ui, path, AssetField::DataAsset, Some(info.data_type), id, env)
+}
+
+fn data_ref_readonly(value: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, env: InspectorUi<'_, '_>) {
+    let Some(info) = env.type_registry.get_type_data::<ReflectDataRef>(<dyn Any>::type_id(value)) else { return };
+    let path = info.path(value).cloned().unwrap_or_default();
+    let (text, _) = asset_label(&path, AssetField::DataAsset, editor_runtime::scene_format::short_path(info.data_type), None, None);
+    ui.label(text);
+}
+
+/// Several objects selected: one field for all of them when they agree.
+fn data_ref_many(
+    ui: &mut egui::Ui,
+    _: &dyn Any,
+    id: egui::Id,
+    env: InspectorUi<'_, '_>,
+    values: &mut [&mut dyn PartialReflect],
+    projector: &dyn ProjectorReflect,
+) -> bool {
+    let mut info: Option<ReflectDataRef> = None;
+    let mut paths: Vec<String> = Vec::new();
+    for v in values.iter_mut() {
+        let Some(r) = projector(&mut **v).try_as_reflect_mut() else { return false };
+        let any = r.as_any_mut();
+        if info.is_none() {
+            info = env.type_registry.get_type_data::<ReflectDataRef>(<dyn Any>::type_id(&*any)).cloned();
+        }
+        paths.push(info.as_ref().and_then(|i| i.path(any)).cloned().unwrap_or_default());
+    }
+    let Some(info) = info else { return false };
+    let mut temp = if paths.iter().all(|p| *p == paths[0]) { paths.first().cloned().unwrap_or_default() } else { String::new() };
+    if !asset_field(ui, &mut temp, AssetField::DataAsset, Some(info.data_type), id, env) {
+        return false;
+    }
+    for v in values.iter_mut() {
+        if let Some(r) = projector(&mut **v).try_as_reflect_mut()
+            && let Some(p) = info.path_mut(r.as_any_mut())
+        {
+            *p = temp.clone();
+        }
+    }
+    true
+}
+
+/// The type a data asset file holds (its first key), read from the file.
+fn data_type_of_file(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok().and_then(|t| editor_runtime::data_asset::type_of_text(&t))
+}
+
 /// "trigger_zone" for "scripts/trigger_zone.rhai" (known double extensions too).
 fn file_title(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    for ext in [".material.ron", ".scn.ron"] {
+    for ext in [".material.ron", ".scn.ron", ".asset.ron"] {
         if let Some(stem) = name.strip_suffix(ext) {
             return stem;
         }
@@ -243,8 +310,8 @@ fn file_title(path: &str) -> &str {
 
 /// The field's text and whether it points at nothing that exists.
 /// `fbx`: the FBX an imported model's GLB came from (its name is shown).
-fn asset_label(value: &str, kind: AssetField, root: Option<&Path>, fbx: Option<&str>) -> (egui::RichText, bool) {
-    let type_name = kind.label();
+/// `type_name`: what the field takes ("Script"; a data type's name for a `DataRef<T>`).
+fn asset_label(value: &str, kind: AssetField, type_name: &str, root: Option<&Path>, fbx: Option<&str>) -> (egui::RichText, bool) {
     if value.trim().is_empty() {
         return (egui::RichText::new(format!("None ({type_name})")).weak(), false);
     }
@@ -304,9 +371,11 @@ fn fbx_to_generated(file: String, kind: AssetField, root: Option<&Path>) -> Stri
     }
 }
 
-fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
+/// `data_type`: a `DataRef<T>` field, which only takes data assets holding `T` (its type path).
+fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, data_type: Option<&str>, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
     let mut changed = false;
     let root = ui.ctx().data(|d| d.get_temp::<PathBuf>(egui::Id::new(ROOT_ID)));
+    let type_name = data_type.map(editor_runtime::scene_format::short_path).unwrap_or(kind.label());
     if let Some(Picked::Text(picked)) = ui.ctx().data_mut(|d| d.remove_temp::<Picked>(id.with("picked"))) {
         let picked = fbx_to_generated(picked, kind, root.as_deref());
         changed |= *value != picked;
@@ -314,12 +383,15 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui
     }
     let sources = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<std::collections::HashMap<String, String>>>(egui::Id::new(FBX_SOURCES_ID)));
     let fbx = sources.as_ref().and_then(|s| s.get(value.as_str())).map(String::as_str);
-    let (text, missing) = asset_label(value, kind, root.as_deref(), fbx);
+    let (text, missing) = asset_label(value, kind, type_name, root.as_deref(), fbx);
     ui.horizontal(|ui| {
         // What hovers: a file (Assets panel) or an object (Hierarchy).
         let file = egui::DragAndDrop::payload::<AssetPayload>(ui.ctx());
         let object = egui::DragAndDrop::payload::<super::hierarchy::DragEntity>(ui.ctx());
-        let fits = |p: &str| kind.accepts(p);
+        let fits = |p: &str| {
+            kind.accepts(p)
+                && data_type.is_none_or(|t| root.as_deref().and_then(|r| data_type_of_file(&r.join(p))).as_deref() == Some(t))
+        };
         let pointer_over = ui.rect_contains_pointer(ui.available_rect_before_wrap());
         let accept = if !pointer_over {
             None
@@ -388,8 +460,8 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui
                 }
             }
         });
-        if ui.small_button("☉").on_hover_text(format!("Select {}…", kind.label())).clicked() {
-            push(ui, Action::Pick { field: id, kind: PickKind::Asset(kind), current: value.clone() });
+        if ui.small_button("☉").on_hover_text(format!("Select {type_name}…")).clicked() {
+            push(ui, Action::Pick { field: id, kind: PickKind::Asset(kind), current: value.clone(), data_type: data_type.map(str::to_string) });
         }
     });
     changed
@@ -438,7 +510,7 @@ fn entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id,
             }
         }
         if ui.small_button("☉").on_hover_text("Select an object…").clicked() {
-            push(ui, Action::Pick { field: id, kind: PickKind::Entity, current: value.to_bits().to_string() });
+            push(ui, Action::Pick { field: id, kind: PickKind::Entity, current: value.to_bits().to_string(), data_type: None });
         }
     });
     changed
@@ -767,7 +839,7 @@ pub fn process(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
                 // The open dropdown shows it (and sizes to it) on the next frame.
                 ctx.request_repaint();
             }
-            Action::Pick { field, kind, current } => {
+            Action::Pick { field, kind, current, data_type } => {
                 let inspected = world.resource::<crate::state::Selection>().primary();
                 s.picker = Some(Picker {
                     field,
@@ -780,6 +852,7 @@ pub fn process(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
                     files: None,
                     scene: None,
                     inspected,
+                    data_type,
                 });
             }
         }
@@ -839,8 +912,9 @@ fn open_file(world: &mut World, s: &mut EditorUiState, path: &str, now: f64) {
 
 // ---- the picker ---------------------------------------------------------------
 
-/// Every file under `root` that `kind` takes (relative, forward slashes).
-fn matching_files(root: &Path, kind: AssetField) -> Vec<String> {
+/// Every file under `root` that `kind` takes (relative, forward slashes);
+/// with `data_type`, only data assets holding that type.
+fn matching_files(root: &Path, kind: AssetField, data_type: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -859,6 +933,11 @@ fn matching_files(root: &Path, kind: AssetField) -> Vec<String> {
             let Ok(rel) = path.strip_prefix(root) else { continue };
             let rel = rel.to_string_lossy().replace('\\', "/");
             if !kind.accepts(&rel) {
+                continue;
+            }
+            if let Some(t) = data_type
+                && data_type_of_file(&path).as_deref() != Some(t)
+            {
                 continue;
             }
             // Object shaders and full-screen effects are both .wgsl.
@@ -949,7 +1028,7 @@ pub fn picker_window(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSta
     let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
     if !picker.scene_tab && picker.files.is_none() {
         picker.files = Some(match (picker.kind, &root) {
-            (PickKind::Asset(kind), Some(root)) if kind != AssetField::Object => matching_files(root, kind),
+            (PickKind::Asset(kind), Some(root)) if kind != AssetField::Object => matching_files(root, kind, picker.data_type.as_deref()),
             _ => Vec::new(),
         });
     }
@@ -957,7 +1036,9 @@ pub fn picker_window(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSta
         picker.scene = Some(scene_entries(world, picker.kind));
     }
     let title = match picker.kind {
-        PickKind::Asset(kind) => format!("Select {}", kind.label()),
+        PickKind::Asset(kind) => {
+            format!("Select {}", picker.data_type.as_deref().map(editor_runtime::scene_format::short_path).unwrap_or(kind.label()))
+        }
         PickKind::Entity => "Select Object".to_string(),
     };
     let only_scene = matches!(picker.kind, PickKind::Entity | PickKind::Asset(AssetField::Object));
@@ -1073,6 +1154,7 @@ mod tests {
         assert_eq!(file_title("scripts/trigger_zone.rhai"), "trigger_zone");
         assert_eq!(file_title("materials/gold.material.ron"), "gold");
         assert_eq!(file_title("prefabs/lamp.scn.ron"), "lamp");
+        assert_eq!(file_title("data/arena_tuning.asset.ron"), "arena_tuning");
         assert_eq!(file_title("noext"), "noext");
     }
 
@@ -1087,5 +1169,11 @@ mod tests {
         let field = options.0.get(Target::Field(0)).and_then(|o| o.downcast_ref::<ObjectFieldOptions>()).expect("field 0");
         assert_eq!(field.0, AssetField::Prefab);
         assert!(registry.get_type_data::<InspectorEguiImpl>(TypeId::of::<String>()).is_some());
+        // A DataRef<T> is drawn as one field.
+        type Ref = editor_runtime::DataRef<editor_runtime::physics_material::PhysicsMaterial>;
+        let mut registry = TypeRegistry::default();
+        registry.register::<Ref>();
+        install_in(&mut registry);
+        assert!(registry.get_type_data::<InspectorEguiImpl>(TypeId::of::<Ref>()).is_some());
     }
 }

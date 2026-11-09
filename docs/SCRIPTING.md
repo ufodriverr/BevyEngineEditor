@@ -220,7 +220,7 @@ spawned this frame gets its real id there too.
 | `find_with_tag("Enemy")`, `this.tag`, `other.tag == "Player"` | Tags (Unity's): the Inspector's Tag under an object's name, from the project's list (Edit ▸ Project Settings ▸ Tags). `find_with_tag` is an array (Unity's FindGameObjectsWithTag); `tag` reads `"Untagged"` without one and can be set |
 | `find("Name")` | The entity with that name nearest the top of the hierarchy, or `()`. For a prefab instance it is the prefab's own root (where its scripts run), not the instance wrapper of the same name |
 | `find_all("Prefix")` | Array of entities whose name starts with the prefix (each prefab instance once, as its prefab's root) |
-| `instantiate("cube", pos)` | Create (Unity's Instantiate; `spawn` is a reserved word in Rhai) a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`) |
+| `instantiate("cube", pos)` | Create (Unity's Instantiate; `spawn` is a reserved word in Rhai) a primitive (`cube sphere plane cylinder capsule cone torus`), a model (`"models/tree.glb"`) or a prefab (`"prefabs/Lamp.scn.ron"`). A prefab is copied, as Unity's Instantiate does while playing: the result is the copy of the file's root object (its scripts start next frame), at `pos`, with its own rotation and scale. The same code as Rust games' `commands.instantiate` and the `Spawner` ([EFFECTS.md](EFFECTS.md#instantiate-from-rust-and-scripts)) |
 | `load_scene(1)`, `scene_count()`, `scene_index()` | Scenes by their index in File ▸ Build Settings (Unity's build index): 0 is the startup scene, then the Scenes In Build list; `scene_index()` is -1 for a scene not listed. A wrong index is an error naming the list |
 | `load_scene("scenes/level2.scn.ron")`, `reload_scene()`, `current_scene()` | Switch scenes like Unity's `SceneManager.LoadScene`: the new scene replaces the current one at the start of the next frame (once its file is loaded). `reload_scene()` starts the current scene over; in the editor that is the scene as it was when you pressed Play, unsaved edits included. Stop returns to the scene you were editing; `editor.info` shows `running_scene` while playing |
 | `quit()` | Quit the game at the end of the frame (Unity's `Application.Quit`). In the editor it stops Play instead, as any game quitting does |
@@ -326,6 +326,40 @@ fn update(dt) {
 }
 ```
 
+## Lines, trails, pools and sounds at a point
+
+`LineRenderer`, `TrailRenderer` and `ObjectPool` objects, and one-shot
+sounds (see [EFFECTS.md](EFFECTS.md)). An object without the component is an
+error naming it.
+
+| Function | |
+|----------|--|
+| `e.set_line_points([a, b, c])` | Replace a LineRenderer's points (world or local positions, as its `use_world_space` says) |
+| `e.set_line_point(i, p)` | Move one point (Unity's `SetPosition`); an index past the end is an error |
+| `e.trail_clear()` | Forget a TrailRenderer's trail (Unity's `Clear`), e.g. after a teleport |
+| `e.set_trail_emitting(on)` | Add to the trail while moving (`true`), or stop and let it fade (`false`) |
+| `pool.pool_get(pos)` | An object from an ObjectPool at `pos`: the last released one, or a new one (Unity's `ObjectPool.Get`). Its rotation is reset |
+| `e.pool_release()` | Give it back: hidden and kept for reuse (Unity's `ObjectPool.Release`); twice is an error. A `Lifetime` on the pool's objects releases them by itself |
+| `play_clip_at_point(path, pos)`, `play_clip_at_point(path, pos, volume)` | Play a sound file once at a point in the world (Unity's `AudioSource.PlayClipAtPoint`) |
+
+The requests take effect at the end of the frame, after the scripts ran; an
+object made this frame (`instantiate`, `pool_get`) is known to these
+functions from the next frame, except that `pool_release()` works on a
+`pool_get` result at once.
+
+```rhai
+// A laser from this object to whatever is in front of it, and a shot from a pool.
+fn update(dt) {
+    let ahead = this.position + this.forward * 20.0;
+    find("Laser").set_line_points([this.position, ahead]);
+    if action_just_pressed("Attack") {
+        let b = find("Bullet Pool").pool_get(this.position + this.forward);
+        b.rotation = this.rotation;
+        play_clip_at_point("audio/shot.ogg", this.position, 0.7);
+    }
+}
+```
+
 ## IK (Animation Rigging)
 
 Scripts set an IK constraint's weight and target (Unity's
@@ -356,12 +390,57 @@ fn update(dt) {
 
 The constraints themselves: [ANIMATION_RIGGING.md](ANIMATION_RIGGING.md).
 
+## Camera
+
+The `ThirdPersonCamera` (aim mode, turning it) and camera shake (Cinemachine
+Impulse). The camera calls steer every `ThirdPersonCamera` in the scene; they
+take effect when the camera next updates (this frame or the next).
+
+| Function | |
+|----------|--|
+| `camera_aim(true)`, `camera_aim(false)` | Aim mode on / off: the camera blends to its `aim_fov_degrees`, `aim_distance`, `aim_shoulder_offset` and `aim_mouse_sensitivity` over `aim_blend_seconds` |
+| `camera_look(dir)` | Look along a world direction (yaw and pitch, within the pitch limits), e.g. `camera_look(this.forward)` |
+| `camera_face(dir)` | Face a world direction on the ground (yaw only; the pitch stays): after a respawn, `camera_face(find("Spawn").forward)` |
+| `camera_reset()` | Back to how Play started it: behind its target, start pitch and distance, no aim, no glide |
+| `camera_impulse(strength, seconds)` | Shake the game camera: 1.0 is a firm hit. The camera needs `CameraEffects` (its `impulse_gain` scales the shake) |
+| `camera_impulse(strength, seconds, position)` | A shake from a point: full within 4 units, fading to nothing 20 units further |
+| `generate_impulse(this)`, `generate_impulse("Name")` | Fire the `CameraImpulseSource` on that object (its strength, duration and radii) at its position |
+
+The HUD's hit feedback:
+
+| Function | |
+|----------|--|
+| `floating_text(position, text)` | A damage number: text at a world point that rises and fades (0.8 s), e.g. `floating_text(other.position + vec3(0.0, 2.0, 0.0), 25)` |
+| `floating_text(position, text, #{ color: vec3(1.0, 0.4, 0.1), size: 32.0, duration: 0.8, rise: 50.0 })` | The same with options (any of them; `rise` is in pixels) |
+| `hit_marker()`, `hit_marker("Name")`, `hit_marker(entity)` | Flash the `HudHitMarker`s (every one, or the one on that object) |
+
+```rhai
+fn on_message(name, data, sender) {
+    if name == "hit" {
+        floating_text(this.position + vec3(0.0, 2.2, 0.0), data.damage);
+        hit_marker();
+        if data.crit { camera_impulse(0.6, 0.2); }
+    }
+}
+```
+
+Game code (Rust) has the same as messages: `CameraRigRequest`
+([PHYSICS.md](PHYSICS.md)), `CameraImpulse`, `FloatingText` and
+`ShowHitMarker` ([COMPONENTS.md](COMPONENTS.md#hud)).
+
 ## Physics
 
 With physics enabled (the default in this editor), scripts on entities with a
 `RigidBody3d` / `Collider3d` can use `this.velocity`, `this.angular_velocity`,
 `this.apply_impulse(v)`, `this.apply_force(v)`, `raycast(origin, dir, max)` and
-the callbacks `fn on_collision(other)` / `fn on_trigger(other)`. See
+the callbacks `fn on_collision(other)` / `fn on_trigger(other)`. The queries are
+Unity's: `raycast` / `raycast_all`, `sphere_cast(origin, radius, dir, max)`,
+`capsule_cast(p1, p2, radius, dir, max)`, `box_cast(center, half_extents, dir, max)`
+(each with an optional last argument: an object to ignore, e.g. `this`),
+`overlap_sphere` / `overlap_box` / `overlap_capsule`, `check_sphere` /
+`check_box` / `check_capsule`, and `_layers` forms that take layer names. They
+skip the Ignore Raycast layer and hit triggers, as Unity's do; the same rules
+as Rust games' `PhysicsQueries` ([PHYSICS.md](PHYSICS.md#queries-unitys-physicsraycast-spherecast-overlapsphere)). See
 [PHYSICS.md](PHYSICS.md#scripting), `scripts/launcher.rhai` and
 `scripts/click_push.rhai` (click objects to push them: `mouse_ray()` + `raycast`).
 

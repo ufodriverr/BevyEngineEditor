@@ -214,7 +214,9 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.entity",
         help: "Everything about one entity: id, name, parent, children and its components as [{type, short, reflected, \
                value}]. value is the component in Bevy reflect JSON, the same format editor.set_component accepts \
-               (null if the type is not reflected).",
+               (null if the type is not reflected). An object loaded from a file with components this editor can't make \
+               (a game's types, from a scene made in that game's editor) also lists them in missing: [{type, short, reason, \
+               note, ron}]; they are kept and saved back unchanged.",
         params_schema: schema!({ "entity": entity!("The entity to inspect.") }, required: ["entity"]),
         mutates: false,
     },
@@ -229,7 +231,11 @@ pub static METHODS: &[MethodSpec] = &[
                are tracked; see editor.prefab_overrides). UI kinds (GameObject ▸ UI) make ready-made UI objects: \
                ui_canvas, ui_panel, ui_image, ui_text, ui_button, ui_toggle, ui_slider, ui_input_field, ui_scroll_view, ui_dropdown; they go under parent when it \
                is a canvas or inside one, else under the first canvas (one is made when there is none). \
-               Returns {id, name}.",
+               components ({ComponentName: value}, short names or type paths, values as editor.set_component takes \
+               them) are added or set in the same undo step, so one call makes a whole object (a fighter: controller, \
+               brain, collider...). from and to (points or objects) stretch the new object between them like \
+               editor.place_between (with thickness, width, anchor). When a component or the placement fails, the new \
+               object is removed again and the call fails. Returns {id, name} (plus components and placed when given).",
         params_schema: schema!({
             "kind": enumeration!("What to spawn.", [
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
@@ -246,6 +252,12 @@ pub static METHODS: &[MethodSpec] = &[
             "path": string!("kind=model: glTF/GLB/FBX path relative to the project's assets/ folder, e.g. 'models/tree.glb' (an FBX is imported to a generated GLB first, like a drop in the Scene view); kind=sprite: its image, e.g. 'sprites/ship.png'; kind=prefab: the prefab file, e.g. 'prefabs/Lamp.scn.ron'."),
             "size": vec2!("kind=sprite: size in world units [w, h] (default: the image's size in pixels, or a square a fifth of the 2D view)."),
             "select": boolean!("Select the new entity (default true)."),
+            "components": r#"{"type":"object","description":"Components to add or set on the new object: {name: value}, name a short name ('Collider3d') or type path, value as editor.set_component takes it (fields you leave out keep their defaults)."}"#,
+            "from": vec3_or_entity!("Stretch the object from this point (or object) ... (see editor.place_between)."),
+            "to": vec3_or_entity!("... to this point (or object)."),
+            "thickness": number!("With from/to: its size along its up axis, world units (default: as it is)."),
+            "width": number!("With from/to: its size across, world units (default: as it is)."),
+            "anchor": enumeration!("With from/to: center puts its middle on the line (a beam), top its top face (a ramp you walk up). Default center.", ["center", "top"]),
         }, required: ["kind"]),
         mutates: true,
     },
@@ -936,6 +948,35 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: false,
     },
     MethodSpec {
+        name: "editor.create_asset",
+        help: "Create a data asset file (Unity's ScriptableObject): a value of a game's own Rust type (registered with \
+               app.register_data_asset::<T>()) saved at path (relative to assets/; '.asset.ron' is added when missing). \
+               type is the type's short name or full path (editor.data_asset without a path lists the types and their \
+               defaults); value (reflect JSON, as editor.set_component takes) is merged into the type's default. \
+               Components point at the file with a DataRef<T> field: set it with editor.set_component, e.g. value \
+               {\"tuning\": {\"path\": \"data/arena_tuning.asset.ron\"}}. Fails when the file exists. Returns {path, type, value}.",
+        params_schema: schema!({
+            "type": string!("The data asset type: short name (e.g. 'ArenaTuning') or full type path."),
+            "path": string!("The new file, relative to assets/ (e.g. 'data/weapons.asset.ron')."),
+            "value": any!("Fields to set (reflect JSON, merged into the type's default)."),
+        }, required: ["type", "path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.data_asset",
+        help: "Read or change a data asset file (*.asset.ron, Unity's ScriptableObject). With path: {path, type, value \
+               (reflect JSON), notes (fields the file lacked or no longer has)}. With value too: it is merged into the \
+               file's value (as editor.set_component merges), the file is written at once and every component pointing at \
+               it gets the new values, also while playing (a file edit, not an undo step). Without path: {types: [{name, \
+               type_path, default}]}, the data asset types this editor knows (a game registers its own with \
+               app.register_data_asset::<T>()).",
+        params_schema: schema!({
+            "path": string!("The file, relative to assets/ (e.g. 'data/arena_tuning.asset.ron'). Leave out to list the types."),
+            "value": any!("Fields to change (reflect JSON, merged into the file's value)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.preview_state",
         help: "What the Inspector's model preview shows: {shown (rendering this frame), inspected (the model file the \
                Inspector shows), model (the model in the preview: the inspected one or one dropped on the clip preview), \
@@ -1125,6 +1166,97 @@ pub static METHODS: &[MethodSpec] = &[
             "point": vec3_or_entity!("A point (or object) to test against the mesh.")
         }),
         mutates: false,
+    },
+    // --- Scene queries (building a level) ------------------------------------------
+    MethodSpec {
+        name: "editor.raycast",
+        help: "What a ray hits in the scene (Unity's Physics.Raycast, for placing things: where is the floor under x, z?). \
+               Colliders (Collider3d, character controllers; in Edit mode built from their components, in Play the live \
+               ones) and, with meshes (default true), the render meshes of objects without a collider (their layer counts \
+               as Default). Respects the project's layers: by default every layer but Ignore Raycast; triggers are passed \
+               through unless include_triggers. exclude passes through objects and everything below them. Returns {hit, \
+               entity {id, name}, body (its rigid body or null), point, normal, distance, source: collider or mesh}, or \
+               {hit: false}. An object moved in the same editor.batch is seen by its collider at once, by its mesh from \
+               the next frame.",
+        params_schema: schema!({
+            "origin": vec3_or_entity!("Start: [x, y, z] or an object (its position)."),
+            "direction": vec3!("Direction (any length; default [0, -1, 0], straight down)."),
+            "max_distance": number!("How far (default 1000)."),
+            "layers": r#"{"type":["array","string"],"items":{"type":"string"},"description":"Only these layers (names from Project Settings > Physics), or 'all' to include Ignore Raycast too."}"#,
+            "include_triggers": boolean!("Hit trigger colliders too (default false)."),
+            "exclude": entities!("Objects to pass through (with their children)."),
+            "meshes": boolean!("Also hit render meshes of objects without a collider (default true).")
+        }, required: ["origin"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.overlap",
+        help: "What is inside a shape (Unity's Physics.OverlapSphere / OverlapBox / OverlapCapsule): is this spawn point \
+               inside a wall, does this crate touch the ramp? shape sphere (center, radius), box (center, half_extents or \
+               size, rotation in Euler degrees) or capsule (point1, point2: its end spheres' centers, radius). Colliders \
+               are tested exactly; with meshes (default true) objects without a collider count when their mesh bounds \
+               touch the shape's bounds. Layers, include_triggers (default false) and exclude as editor.raycast. Returns \
+               {count, entities: [{id, name, by: collider or bounds}]}.",
+        params_schema: schema!({
+            "shape": enumeration!("The shape (default sphere).", ["sphere", "box", "capsule"]),
+            "center": vec3!("Sphere or box center."),
+            "radius": number!("Sphere or capsule radius."),
+            "half_extents": vec3!("Box half size."),
+            "size": vec3!("Box full size (instead of half_extents)."),
+            "rotation": vec3!("Box rotation, Euler degrees [pitch, yaw, roll] (default none)."),
+            "point1": vec3!("Capsule: center of one end sphere."),
+            "point2": vec3!("Capsule: center of the other end sphere."),
+            "layers": r#"{"type":["array","string"],"items":{"type":"string"},"description":"Only these layers, or 'all' to include Ignore Raycast too."}"#,
+            "include_triggers": boolean!("Count trigger colliders too (default false)."),
+            "exclude": entities!("Objects to leave out (with their children)."),
+            "meshes": boolean!("Also objects without a collider, by their mesh bounds (default true).")
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.bounds",
+        help: "An object's world-space bounding box with everything below it (Unity's Renderer.bounds and \
+               Collider.bounds together): {min, max, center, size, renderers {min, max, count} or null, colliders \
+               {min, max, count} or null}; {empty: true, position} when it has no mesh or collider. Worked out from the \
+               transforms as they are now (a move in the same editor.batch counts).",
+        params_schema: schema!({
+            "entity": entity!("The object to measure.")
+        }, required: ["entity"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.drop_to_ground",
+        help: "Move objects down (or up, when sunk in) onto the surface below them, like the Scene view's End key (Move \
+               To Ground in the Ctrl+K command list): the bottom of each object's bounds lands on the highest collider or \
+               mesh under its footprint; it passes through itself, its children and triggers. align_to_normal also tilts \
+               it so its up follows the surface (a crate on a ramp). Default: the selected objects. One undo step. \
+               Returns {moved, objects: [{entity, from, to, moved, ground, point, normal} or {..., reason}]}; it fails \
+               when nothing could move.",
+        params_schema: schema!({
+            "entities": entities!("The objects (default: the selection)."),
+            "entity": entity!("One object (instead of entities)."),
+            "align_to_normal": boolean!("Tilt each object to the surface it lands on (default false)."),
+            "max_distance": number!("How far below to look (default 1000).")
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.place_between",
+        help: "Stretch an object between two points (beams, ramps, rails, bridges): its forward (-Z) runs from from to \
+               to, its up stays as close to world up as the slope allows, and its Z scale makes it exactly as long (from \
+               its mesh's own size, so a 1 m cube gets scale.z = the distance). thickness / width set its size along its \
+               up / across in world units. anchor center puts its middle on the line, top its top face (walk up a ramp \
+               from from to to). Works for children too. Returns {entity, position, rotation, scale, length} (world \
+               space). editor.spawn takes the same from / to.",
+        params_schema: schema!({
+            "entity": entity!("The object to place."),
+            "from": vec3_or_entity!("One end: [x, y, z] or an object."),
+            "to": vec3_or_entity!("The other end."),
+            "thickness": number!("Size along its up axis, world units (default: as it is)."),
+            "width": number!("Size across, world units (default: as it is)."),
+            "anchor": enumeration!("center (default) or top.", ["center", "top"])
+        }, required: ["entity", "from", "to"]),
+        mutates: true,
     },
     MethodSpec {
         name: "editor.show_tab",

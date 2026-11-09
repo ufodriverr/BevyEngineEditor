@@ -168,8 +168,43 @@ fn pick_emitters(world: &mut World, ray: Ray3d) -> Option<(Entity, f32)> {
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+// ---- GameObject > Effects (in Unity's order) ------------------------------
+
+fn effects_menu(app: &mut App) {
+    use editor_runtime::create_menu::{CreateMenuAppExt, CreateMenuItem};
+    app.add_create_menu_item(CreateMenuItem { menu: "Effects", label: "Particle System", kind: "particle_system", spawn: spawn_particle_system })
+        .add_create_menu_item(CreateMenuItem { menu: "Effects", label: "Trail", kind: "trail_renderer", spawn: spawn_trail })
+        .add_create_menu_item(CreateMenuItem { menu: "Effects", label: "Line", kind: "line_renderer", spawn: spawn_line });
+}
+
+/// A new effect object at the origin of the selected (or right-clicked)
+/// object, as its child (Unity's GameObject menu does the same).
+fn spawn_effect(world: &mut World, context: Option<Entity>, name: &str, bundle: impl Bundle) -> Entity {
+    let e = world.spawn((Name::new(name.to_string()), Transform::default(), Visibility::default(), bundle)).id();
+    if let Some(parent) = context.filter(|c| world.get_entity(*c).is_ok()) {
+        world.entity_mut(e).insert(ChildOf(parent));
+    }
+    e
+}
+
+fn spawn_particle_system(world: &mut World, context: Option<Entity>) -> Entity {
+    // Running in the Scene view at once, as Unity's selected particle systems do.
+    spawn_effect(world, context, "Particle System", ParticleEmitter { preview: true, ..default() })
+}
+
+fn spawn_trail(world: &mut World, context: Option<Entity>) -> Entity {
+    spawn_effect(world, context, "Trail", editor_runtime::effects::TrailRenderer::default())
+}
+
+fn spawn_line(world: &mut World, context: Option<Entity>) -> Entity {
+    // Points relative to the object, so the line sits where the object is.
+    let line = editor_runtime::effects::LineRenderer { use_world_space: false, ..default() };
+    spawn_effect(world, context, "Line", line)
+}
+
 pub(crate) fn build(app: &mut App) {
     editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "particle emitters", pick_emitters);
+    effects_menu(app);
     app.add_observer(despawn_particle_mesh)
         .add_systems(Startup, create_particle_texture)
         .add_systems(

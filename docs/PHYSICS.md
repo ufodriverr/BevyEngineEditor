@@ -138,17 +138,21 @@ Assets panel) on a child. The child follows and turns with the parent; its
 bottom should sit at the parent's origin (the capsule's bottom). Don't give
 the model child a `Collider3d`.
 
-### `ThirdPersonCamera` (Cinemachine FreeLook, lite)
+### `ThirdPersonCamera` (Cinemachine FreeLook and 3rd Person Follow, lite)
 
 Type path `editor_physics::third_person::ThirdPersonCamera` (Add Component ▸
 Behaviour). Put it on the `GameCamera`. While playing it orbits the object
-named in `target` and always looks at the pivot (`pivot_offset` above the
-target's origin, about shoulder height):
+named in `target` and looks along its orbit through the pivot
+(`pivot_offset` above the target's origin, about shoulder height), or past
+it over a shoulder:
 
 | Field | |
 |-------|--|
 | `target` | The object to orbit, by name |
 | `pivot_offset` | The point it orbits and looks at, from the target's origin (0, 1.4, 0) |
+| `shoulder_offset` | Cinemachine's Shoulder Offset: from the pivot in the orbit's own turned axes (x right, y up, z back). (0.6, 0, 0) sits over the right shoulder so the screen centre clears the character; 0 (the default) orbits the pivot itself |
+| `camera_side` | 0..1: 1 = the shoulder offset as it is (right), 0 = mirrored (left), 0.5 = centred; blend it to swap shoulders (1) |
+| `vertical_arm_length` | Cinemachine's Vertical Arm Length: from the shoulder up along the camera's own up, so looking up and down swings round a point above the shoulder (0) |
 | `distance`, `min_distance`, `max_distance` | Start distance and the zoom range (4, 1.5 – 8) |
 | `zoom_per_wheel_line`, `zoom_speed` | Units per mouse-wheel line; units per second for a held D-pad |
 | `start_pitch_degrees`, `min_pitch_degrees`, `max_pitch_degrees` | How far it looks down at the start (15°) and the up / down limits (-40° – 70°) |
@@ -157,8 +161,11 @@ target's origin, about shoulder height):
 | `invert_y` | Mouse up looks down |
 | `look_action`, `zoom_action` | The input actions it reads ("Look": mouse movement + right stick; "Zoom": its y, mouse wheel + D-pad up / down) |
 | `follow_damping` | Seconds to make up most of the gap to a moving target or a new zoom (0.05; 0 = sticks to it) |
-| `avoid_walls`, `collision_radius` | Sphere-cast from the pivot to the camera and pull in in front of what it hits (every layer but Ignore Raycast; sensors and the target with its children are left out). It snaps in and eases back out |
+| `avoid_walls`, `collision_radius` | Sphere-casts from the pivot out to the shoulder (so the shoulder never goes into a wall beside the player), then from there back to the camera, and pulls in in front of what they hit (every layer but Ignore Raycast; sensors and the target with its children are left out). It snaps in and eases back out |
 | `lock_cursor` | Lock and hide the cursor when the camera starts and on each click in the game (in the editor Esc frees it; click the Game view to take it again) |
+| `aim_action` | A Button input action that aims while held (e.g. "Aim" on the right mouse button). Empty (the default): only game code and scripts aim it |
+| `aim_fov_degrees`, `aim_distance`, `aim_shoulder_offset`, `aim_mouse_sensitivity` | What aim mode blends to: the field of view (40; the `GameCamera`'s own otherwise), the camera distance (2), the shoulder offset ((0.6, 0.1, 0)) and the mouse sensitivity (0.05) |
+| `aim_blend_seconds` | Seconds to blend into aim mode and back out (0.15; 0 = at once) |
 
 Play starts it behind the target (facing the way the target faces), at
 `distance` and `start_pitch_degrees`; Stop puts the camera back where it was.
@@ -166,7 +173,38 @@ The mouse counts per pixel and the stick per second (the input action tells
 which one moved it: `ActionState::from_pointer`, Unity's
 `IsCurrentDeviceMouse`). A project.ron written before the Zoom action
 existed has no zoom until you add it (Project Settings ▸ Input ▸ + Action,
-or Reset to Defaults).
+or Reset to Defaults). Scenes saved before the shoulder and aim fields
+existed load with the defaults above (the same framing as before).
+
+**Steering it from code.** Game code sends an
+`editor_runtime::camera_rig::CameraRigRequest` (also re-exported as
+`editor_physics::third_person::CameraRigRequest`) to one camera
+(`CameraRigRequest::on(camera, action)`) or to every one
+(`CameraRigRequest::all(action)`); the camera handles it the next time it
+updates. The actions (`CameraRigAction`):
+
+| Action | |
+|--------|--|
+| `Aim(bool)` | Aim mode on / off (blends over `aim_blend_seconds`). Send it when aiming starts and stops, or every frame with the current value; the latest request (or aim action press / release) wins |
+| `Look(direction)` | Look along a world direction: yaw and pitch (within the limits) |
+| `Face(direction)` | Face a world direction on the ground: yaw only, the pitch stays (a respawn: the spawn point's forward) |
+| `Reset` | Back to how Play started it: behind the target, start pitch and distance, no aim, no glide |
+| `Cut` | The target was teleported: jump to it this frame instead of easing across (Cinemachine's `OnTargetObjectWarped`) |
+
+```rust
+fn after_respawn(mut rig: MessageWriter<CameraRigRequest>, cam: Entity, spawn: Transform) {
+    rig.write(CameraRigRequest::on(cam, CameraRigAction::Cut));
+    rig.write(CameraRigRequest::on(cam, CameraRigAction::Face(spawn.forward().as_vec3())));
+}
+```
+
+Read the angles from `ThirdPersonCameraState` (`yaw`, `pitch`, `aiming`,
+`aim_blend`); don't write it. Scripts: `camera_aim(true)`,
+`camera_look(dir)`, `camera_face(dir)`, `camera_reset()` (see
+[SCRIPTING.md](SCRIPTING.md#camera)). Camera shake is
+`editor_gameplay::CameraImpulse` (a `CameraEffects` on the camera listens;
+see [COMPONENTS.md](COMPONENTS.md#camera-shake-cameraimpulse-cinemachine-impulse)):
+it goes on top of where this camera puts itself.
 
 **GameObject ▸ Character ▸ Third Person Player** (`editor.spawn` kind
 `third_person_player`) builds the Starter Assets setup: a "Player" with a
@@ -247,9 +285,11 @@ name). A `Collider3d` or `CharacterController3d` names its `layer`; a name
 that isn't a layer counts as the first one (the Inspector shows it in red).
 While playing each collider gets avian `CollisionLayers` (its layer's bit;
 the bits of the layers it collides with), again for all of them when the
-settings change. Scripts' `raycast` skips the Ignore Raycast layer, as
-Unity's does; `raycast_layers(origin, dir, max, ["Enemy", "Default"])` hits
-only the layers named (the overlap queries likewise). A character
+settings change. Queries (scripts' `raycast`, Rust's `PhysicsQueries`, the
+editor's `editor.raycast`) skip the Ignore Raycast layer, as Unity's do;
+`raycast_layers(origin, dir, max, ["Enemy", "Default"])` hits only the
+layers named (the casts and overlap queries likewise; see
+[Queries](#queries-unitys-physicsraycast-spherecast-overlapsphere)). A character
 controller moves only against the layers its layer collides with. Renaming a layer in the settings updates the matrix,
 not the colliders that named the old name (they fall back to the first
 layer until set again).
@@ -320,6 +360,9 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `overlap_sphere(center, radius)`, `overlap_box(center, half_extents)` | The colliders inside (an array of objects; Unity's `Physics.OverlapSphere` / `OverlapBox`, the box axis-aligned); all layers but Ignore Raycast, triggers included |
 | `check_sphere(center, radius)` | Whether anything is inside (Unity's `Physics.CheckSphere`) |
 | `overlap_sphere_layers(c, r, ["Enemy"])`, `overlap_box_layers(..)`, `check_sphere_layers(..)` | The same on those layers only |
+| `raycast_all(origin, dir, max)` | Every hit along the ray, nearest first (Unity's `Physics.RaycastAll`) |
+| `sphere_cast(origin, radius, dir, max)`, `capsule_cast(p1, p2, radius, dir, max)`, `box_cast(center, half_extents, dir, max)` | The first collider the shape meets moving along `dir`, as a `raycast` map (Unity's `SphereCast` / `CapsuleCast` / `BoxCast`); an extra last argument is an object to ignore; `..._layers(.., ["Enemy"])` forms |
+| `overlap_capsule(p1, p2, radius)`, `check_box(center, half_extents)`, `check_capsule(p1, p2, radius)` | Unity's `OverlapCapsule`, `CheckBox`, `CheckCapsule`; `overlap_capsule_layers(..)` |
 | `this.move(dir)`, `this.jump()`, `this.grounded` | Character controller |
 | `this.move_velocity(v)`, `this.set_gravity_scale(s)`, `this.is_grounded()`, `this.collision_flags()` | Character controller: move at a velocity this frame (`y` ignored), gravity on / off, `#{below, sides, above}`; `this.apply_impulse(v)` pushes it (a knock-back) |
 | `fn on_landed(fall_speed)`, `fn on_left_ground(jumped)`, `fn on_controller_hit(hit)` | Character controller: its move touched down / left the ground / pushed into a collider (`hit.other`, `hit.point`, `hit.normal`, `hit.move_direction`) |
@@ -329,6 +372,74 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 
 Colliders are created on the first frame of play and get their first position
 in the next physics step, so raycasts done in `start()` hit nothing.
+
+## Queries (Unity's `Physics.Raycast`, `SphereCast`, `OverlapSphere`...)
+
+One set of rules for every caller (`editor_runtime::physics_query`):
+
+- **Layers** (`QueryLayers`): `Default` is every layer but Ignore Raycast
+  (Unity's `DefaultRaycastLayers`), `All`, or `Mask(bits)`;
+  `QueryLayers::named(settings, &["Enemy"])` turns names into bits (an
+  unknown name is an error listing the project's layers).
+- **Triggers** (`QueryTriggers`): `Hit` (Unity's default) or `Ignore`
+  (`QueryTriggerInteraction.Ignore`).
+- **Exclusions**: the entities in `QueryFilter::exclude` are passed through,
+  and so are the child colliders of an excluded rigid body.
+- **Results** (`QueryHit`): `entity` (the collider), `body` (its
+  `RigidBody3d` or character controller; `None` for a static collider),
+  `point`, `normal`, `distance` (along the unit direction). A ray that
+  starts inside a collider hits it at distance 0; so does a shape cast that
+  starts overlapping one.
+
+### Rust games: `PhysicsQueries`
+
+A system parameter in `editor_physics` over avian's `SpatialQuery` (its
+bounding volume tree), for Play mode:
+
+```rust
+use editor_physics::{PhysicsQueries, QueryFilter};
+
+fn aim(q: PhysicsQueries, me: Query<(Entity, &GlobalTransform), With<Player>>) {
+    let Ok((e, at)) = me.single() else { return };
+    // Not myself (nor my weapon models), and not through triggers.
+    let filter = QueryFilter::new().excluding(q.hierarchy(e)).ignore_triggers();
+    if let Some(hit) = q.raycast(at.translation(), at.forward().into(), 100.0, &filter) {
+        info!("{} at {} (normal {})", hit.entity, hit.point, hit.normal);
+    }
+    let enemies = q.layers(&["Enemy"]).unwrap();
+    let near = q.overlap_sphere(at.translation(), 5.0, &QueryFilter::new().with_layers(enemies));
+}
+```
+
+| Method | Unity |
+|--|--|
+| `raycast(origin, dir, max, &filter)`, `raycast_where(.., keep)` | `Physics.Raycast` (`keep(entity)` false passes through, e.g. dead characters) |
+| `raycast_all(origin, dir, max, &filter)` | `Physics.RaycastAll`, nearest first |
+| `sphere_cast(origin, radius, dir, max, &filter)` | `Physics.SphereCast` |
+| `capsule_cast(p1, p2, radius, dir, max, &filter)` | `Physics.CapsuleCast` (the end spheres' centers) |
+| `box_cast(center, half_extents, rotation, dir, max, &filter)` | `Physics.BoxCast` |
+| `shape_cast(&QueryShape, ..)`, `shape_cast_where(.., keep)` | any of them |
+| `overlap_sphere`, `overlap_box`, `overlap_capsule`, `overlap(&QueryShape, &filter)` | `Physics.OverlapSphere` / `OverlapBox` / `OverlapCapsule` |
+| `check_sphere`, `check_box`, `check_capsule`, `check(&QueryShape, &filter)` | `Physics.CheckSphere` / `CheckBox` / `CheckCapsule` |
+| `layers(&["Enemy"])`, `hierarchy(root)`, `body_of(collider)` | layer masks, "ignore myself and my children", `hit.rigidbody` |
+
+The arena test's bot and its gun / blade hit checks use it
+(`games/arena_test`).
+
+### Scripts and the editor: `ColliderSet`
+
+Scripts run on a copy of the world, so their queries (`raycast`,
+`sphere_cast`, `overlap_sphere`... above) run on `editor_physics::ColliderSet`:
+a snapshot of this frame's colliders with the same queries and the same
+filter. The editor's level-building queries (`editor.raycast`,
+`editor.overlap`, `editor.bounds`, `editor.drop_to_ground`, the End key's
+Move To Ground; see [LLM_CONTROL.md](LLM_CONTROL.md)) use it through
+`editor_runtime::physics_query::PhysicsQueryHooks` (the editor doesn't
+depend on this crate): in Edit mode the set is built from the
+`Collider3d` / `CharacterController3d` components, with transforms worked out
+from the hierarchy, so an object placed a moment ago counts; in Play it is
+avian's live colliders. The editor's calls also see render meshes of objects
+without a collider (their layer counts as Default).
 
 ## Dependency notes
 

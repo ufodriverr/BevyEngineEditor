@@ -25,6 +25,7 @@ pub mod rules;
 
 use bevy::prelude::*;
 use editor_physics::PhysicsSetupSystems;
+use editor_runtime::DataAssetAppExt;
 
 /// The game's system steps, in order, around the engine's character move.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,12 +59,17 @@ impl Plugin for ArenaTestPlugin {
             .register_type::<rules::FighterVisual>()
             .register_type::<rules::WeaponModel>()
             .register_type::<rules::FighterStatus>()
+            // The tuning file (`assets/data/arena_tuning.asset.ron`) the Game Rules point at, copied
+            // into them when it loads or changes (observers: they also run while editing).
+            .register_data_asset::<rules::ArenaTuning>()
+            .add_observer(rules::on_rules_inserted)
+            .add_observer(rules::on_tuning_changed)
             .add_message::<combat::Shot>()
             .add_message::<combat::Swing>()
             .add_message::<combat::Hit>()
             .add_message::<combat::Fx>()
             .add_message::<combat::PlayerHitSomeone>()
-            .init_resource::<hud::HitMarker>();
+            .add_message::<combat::Respawned>();
 
         app.configure_sets(
             Update,
@@ -74,7 +80,15 @@ impl Plugin for ArenaTestPlugin {
             (ArenaSystems::AfterMove, ArenaSystems::Combat, ArenaSystems::Present).chain().after(PhysicsSetupSystems::Characters),
         );
 
-        app.add_systems(Update, (actor::init_fighters, bot::init_bots).in_set(ArenaSystems::Spawn))
+        app.add_systems(Update, (rules::retune_changed_rules, (actor::init_fighters, bot::init_bots)).chain().in_set(ArenaSystems::Spawn))
+            // A NavMesh for the bot when the scene's surface was never baked (once per Play).
+            .add_systems(
+                Update,
+                bot::bake_missing_navmesh
+                    .in_set(ArenaSystems::Spawn)
+                    .before(bot::init_bots)
+                    .run_if(any_match_filter::<(With<rules::BotBrain>, Without<bot::BotMind>)>),
+            )
             .add_systems(Update, (input::player_input, bot::bot_think).in_set(ArenaSystems::Think))
             .add_systems(Update, actor::actor_update.in_set(ArenaSystems::Act))
             .add_systems(Update, actor::after_move.in_set(ArenaSystems::AfterMove))
@@ -84,7 +98,16 @@ impl Plugin for ArenaTestPlugin {
             )
             .add_systems(
                 Update,
-                (hud::update_hud, actor::present_fighters, actor::write_status, input::aim_zoom, fx::spawn_fx).in_set(ArenaSystems::Present),
+                (
+                    hud::update_hud,
+                    hud::hit_feedback,
+                    actor::present_fighters,
+                    actor::write_status,
+                    input::aim_zoom,
+                    input::face_spawn,
+                    fx::spawn_fx,
+                )
+                    .in_set(ArenaSystems::Present),
             );
     }
 }

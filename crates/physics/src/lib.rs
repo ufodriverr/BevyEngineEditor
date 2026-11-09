@@ -23,6 +23,7 @@ mod gizmos;
 mod ik_ground;
 mod joints;
 mod navigation;
+pub mod queries;
 mod shape_edit;
 mod shapes;
 mod spline_collider;
@@ -50,6 +51,7 @@ pub use character::{
 };
 pub use third_person::{ThirdPersonCamera, ThirdPersonCameraState};
 pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
+pub use queries::{ColliderSet, PhysicsQueries, QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
 
 /// Render layer of the editor's own helpers (`editor::helpers::EDITOR_LAYER`):
 /// only the editor camera renders it, so collider wireframes never show up in a game.
@@ -247,6 +249,8 @@ impl Plugin for PhysicsPlugin {
         third_person::build(app);
         // NavMesh bake hooks (colliders, moving bodies) and the NavMeshAgent system.
         navigation::build(app);
+        // Raycasts, shape casts and overlaps (games, scripts, the editor's queries).
+        queries::build(app);
         // Foot placement's ground rays (Animation Rigging).
         ik_ground::build(app);
         editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);

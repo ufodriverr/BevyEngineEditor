@@ -55,155 +55,9 @@
     4294966998: (
       components: {
         "arena_test::rules::ArenaRules": (
-          movement: (
-            hp_max: 100.0,
-            sp_max: 100.0,
-            sp_regen: 0.3,
-            max_fall: 40.0,
-            move_speed: 6.5,
-            front_rate: 1.0,
-            side_rate: 0.9,
-            back_rate: 0.75,
-            jump_speed: 8.5,
-            air_move_rate: 0.9,
-            land_move_rate: 0.5,
-            land_delay: 0.15,
-            sprint_rate: 1.6,
-            sprint_required: 20.0,
-            sprint_drain: 8.0,
-            sprint_drain_period: 0.5,
-            dodge_required: 15.0,
-            dodge_speed: 13.0,
-            dodge_time: 0.25,
-            dodge_decel: 45.0,
-            dodge_delay: 0.2,
-            walljump_required: 20.0,
-            walljump_force: 10.0,
-            walljump_cling: 0.2,
-            walljump_rise: 0.35,
-            walljump_landing: 0.15,
-            wall_reach: 0.35,
-            jump_buffer: 0.15,
-            coyote_time: 0.1,
+          tuning: (
+            path: "data/arena_tuning.asset.ron",
           ),
-          weapons: [
-            (
-              name: "Rifle",
-              kind: Auto,
-              power: 7.0,
-              rate_of_fire: 10.0,
-              magazine: 30,
-              reserve: 150,
-              reload_time: 1.6,
-              reload_per_round: false,
-              falloff_near: 25.0,
-              falloff_far: 50.0,
-              falloff_min: 0.3,
-              crit: 2.0,
-              move_rate: 1.0,
-              attack_move_rate: 0.8,
-              spread: 0.012,
-              pellets: 1,
-              push_speed: 0.0,
-              charge_time: 0.0,
-              charge_power: 1.0,
-              zoom_fov: 0.0,
-              range: 120.0,
-              tracer_color: Srgba((
-                red: 1.0,
-                green: 0.85,
-                blue: 0.4,
-                alpha: 1.0,
-              )),
-            ),
-            (
-              name: "Scatter",
-              kind: Pellets,
-              power: 9.0,
-              rate_of_fire: 1.6,
-              magazine: 6,
-              reserve: 36,
-              reload_time: 1.8,
-              reload_per_round: false,
-              falloff_near: 10.0,
-              falloff_far: 25.0,
-              falloff_min: 0.2,
-              crit: 1.5,
-              move_rate: 1.0,
-              attack_move_rate: 0.85,
-              spread: 0.045,
-              pellets: 5,
-              push_speed: 9.0,
-              charge_time: 0.0,
-              charge_power: 1.0,
-              zoom_fov: 0.0,
-              range: 60.0,
-              tracer_color: Srgba((
-                red: 1.0,
-                green: 0.6,
-                blue: 0.3,
-                alpha: 1.0,
-              )),
-            ),
-            (
-              name: "Rail",
-              kind: Charge,
-              power: 30.0,
-              rate_of_fire: 1.2,
-              magazine: 4,
-              reserve: 16,
-              reload_time: 0.9,
-              reload_per_round: true,
-              falloff_near: 200.0,
-              falloff_far: 300.0,
-              falloff_min: 1.0,
-              crit: 1.5,
-              move_rate: 0.9,
-              attack_move_rate: 0.5,
-              spread: 0.0,
-              pellets: 1,
-              push_speed: 0.0,
-              charge_time: 1.5,
-              charge_power: 2.5,
-              zoom_fov: 25.0,
-              range: 250.0,
-              tracer_color: Srgba((
-                red: 0.4,
-                green: 0.8,
-                blue: 1.0,
-                alpha: 1.0,
-              )),
-            ),
-            (
-              name: "Blade",
-              kind: Blade,
-              power: 12.0,
-              rate_of_fire: 0.0,
-              magazine: 0,
-              reserve: 0,
-              reload_time: 0.0,
-              reload_per_round: false,
-              falloff_near: 25.0,
-              falloff_far: 50.0,
-              falloff_min: 0.3,
-              crit: 1.0,
-              move_rate: 1.1,
-              attack_move_rate: 0.3,
-              spread: 0.0,
-              pellets: 1,
-              push_speed: 0.0,
-              charge_time: 0.0,
-              charge_power: 1.0,
-              zoom_fov: 0.0,
-              range: 0.0,
-              tracer_color: Srgba((
-                red: 0.9,
-                green: 0.95,
-                blue: 1.0,
-                alpha: 1.0,
-              )),
-            ),
-          ],
           respawn_delay: 3.0,
           spawn_protect: 2.0,
           kill_height: -20.0,
@@ -2084,28 +1938,44 @@
     4294966930: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966937),
-        "bevy_ecs::name::Name": "Bot Head",
-        "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 2.3, 0.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 1.0, 1.0),
-        ),
-      },
-    ),
-    4294966929: (
-      components: {
-        "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
         "bevy_transform::components::transform::Transform": (
           translation: (-12.0, 2.6, -13.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "editor_gameplay::camera_fx::CameraEffects": (
+          hdr: false,
+          bloom_intensity: 0.0,
+          tonemapping: TonyMcMapface,
+          exposure_ev100: 9.7,
+          msaa: Sample4,
+          fog: Off,
+          fog_color: LinearRgba((
+            red: 0.35,
+            green: 0.42,
+            blue: 0.52,
+            alpha: 1.0,
+          )),
+          fog_start: 10.0,
+          fog_end: 60.0,
+          fog_density: 0.05,
+          fog_sun_color: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 0.0,
+          )),
+          editor_camera: false,
+          impulse_gain: 1.0,
+        ),
         "editor_physics::third_person::ThirdPersonCamera": (
           target: "Player",
-          pivot_offset: (0.0, 2.0, 0.0),
-          distance: 3.6,
+          pivot_offset: (0.0, 1.55, 0.0),
+          shoulder_offset: (0.55, 0.1, 0.0),
+          camera_side: 1.0,
+          vertical_arm_length: 0.25,
+          distance: 3.2,
           min_distance: 1.5,
           max_distance: 6.0,
           zoom_per_wheel_line: 0.5,
@@ -2122,6 +1992,12 @@
           avoid_walls: true,
           collision_radius: 0.2,
           lock_cursor: true,
+          aim_action: "",
+          aim_fov_degrees: 30.0,
+          aim_distance: 1.6,
+          aim_shoulder_offset: (0.6, 0.15, 0.0),
+          aim_mouse_sensitivity: 0.04,
+          aim_blend_seconds: 0.12,
         ),
         "editor_runtime::components::GameCamera": (
           primary: true,
@@ -2135,7 +2011,7 @@
         ),
       },
     ),
-    4294966928: (
+    4294966929: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "HUD",
@@ -2146,13 +2022,13 @@
         ),
       },
     ),
-    4294966927: (
+    4294966928: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: PlayerHp,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "HP Bar",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2181,13 +2057,13 @@
         ),
       },
     ),
-    4294966926: (
+    4294966927: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: PlayerSp,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "SP Bar",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2216,13 +2092,13 @@
         ),
       },
     ),
-    4294966925: (
+    4294966926: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: Charge,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Charge Bar",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2244,20 +2120,21 @@
             blue: 0.0,
             alpha: 0.6,
           )),
-          anchor: BottomCenter,
-          offset: (0.0, 110.0),
+          anchor: Center,
+          offset: (0.0, -40.0),
           camera: "",
           follow: "",
+          world_offset: (0.0, 0.0, 0.0),
         ),
       },
     ),
-    4294966924: (
+    4294966925: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: Ammo,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Ammo Text",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2281,13 +2158,13 @@
         ),
       },
     ),
-    4294966923: (
+    4294966924: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: Score,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Score Text",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2311,13 +2188,13 @@
         ),
       },
     ),
-    4294966922: (
+    4294966923: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: Message,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Message Text",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2341,13 +2218,13 @@
         ),
       },
     ),
-    4294966921: (
+    4294966922: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: Crosshair,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Crosshair",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2370,13 +2247,13 @@
         ),
       },
     ),
-    4294966920: (
+    4294966921: (
       components: {
         "arena_test::rules::HudSlot": (
           kind: BotHp,
         ),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Bot HP Bar",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2401,14 +2278,15 @@
           anchor: TopLeft,
           offset: (0.0, 0.0),
           camera: "",
-          follow: "Bot Head",
+          follow: "Bot",
+          world_offset: (0.0, 2.3, 0.0),
         ),
       },
     ),
-    4294966919: (
+    4294966920: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (4294966928),
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
         "bevy_ecs::name::Name": "Controls Text",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -2429,6 +2307,59 @@
           shadow: true,
           camera: "",
           follow: "",
+        ),
+      },
+    ),
+    4294966919: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966929),
+        "bevy_ecs::name::Name": "Hit Marker",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_gameplay::hud::HudHitMarker": (
+          size: 9.0,
+          thickness: 2.0,
+          gap: 6.0,
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 0.95,
+          )),
+          duration: 0.25,
+          anchor: Center,
+          offset: (0.0, 0.0),
+          camera: "",
+          follow: "",
+          world_offset: (0.0, 0.0, 0.0),
+        ),
+      },
+    ),
+    4294966918: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "NavMesh Surface",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "editor_runtime::navmesh::NavMeshSurface": (
+          agent_radius: 0.4,
+          agent_height: 1.8,
+          max_slope: 45.0,
+          step_height: 0.4,
+          cell_size: 0.2,
+          cell_height: 0.1,
+          min_region_area: 2.0,
+          collect: All,
+          use_geometry: PhysicsColliders,
+          include_layers: [],
+          data: "",
         ),
       },
     ),

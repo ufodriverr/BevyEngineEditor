@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bevy = { workspace = true, features = ["3d", "bevy_sprite", "serialize"] }
+# bevy_ui: game_code marks the default UI camera (IsDefaultUiCamera).
+bevy = { workspace = true, features = ["3d", "bevy_sprite", "serialize", "bevy_ui"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ron = { workspace = true }

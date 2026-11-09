@@ -18,7 +18,9 @@ use crate::state::{EditorState, Selection};
 mod rect_card;
 pub(crate) mod animator_view;
 mod asset_view;
+mod data_asset_view;
 mod drop_target;
+mod missing_card;
 mod model_view;
 mod model_rig;
 mod texture_view;
@@ -56,6 +58,8 @@ fn is_hidden_component(type_id: Option<TypeId>) -> bool {
         || t == TypeId::of::<editor_runtime::EditorOnly>()
         || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabOverrides>()
         || t == TypeId::of::<editor_runtime::prefab_overrides::PrefabAttach>()
+        // Drawn as one warning card per kept component (missing_card.rs).
+        || t == TypeId::of::<editor_runtime::scene_format::MissingComponents>()
 }
 
 /// Short names of the overridden components of `object` (inside an instance).
@@ -529,6 +533,10 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             });
 
         let mut remove: Option<TypeId> = None;
+        // Components of types this program doesn't know, kept from the file (Unity's Missing Script).
+        if others.is_empty() {
+            missing_card::missing_cards(ui, world, s, e);
+        }
         for row in &primary_rows {
             component_card(ui, world, s, e, &others, row, true, &mut remove);
         }
@@ -669,6 +677,10 @@ fn component_card(
         // Splines: the knot list and Edit Spline; SplineAnimate's preview.
         if super::scene_tools::spline::inspector_card(ui, world, s, e, t) {
             return;
+        }
+        // A LineRenderer: Edit Points in the Scene view, above its fields.
+        if t == TypeId::of::<editor_runtime::effects::LineRenderer>() {
+            super::scene_tools::line_points::inspector_button(ui, s, e);
         }
         // A ProBuilder mesh: counts, Edit Mesh, material slots, export (not its long arrays).
         if t == TypeId::of::<editor_runtime::pro_mesh::ProMesh>() {

@@ -110,7 +110,13 @@ this binary, the game's player binary, this build's profile). Then:
   `register_type` call. Field types need `Reflect` too; a crate without
   Bevy can derive it from `bevy_reflect` behind a feature (Capture Kit's
   `ck_core`), and fields that can't be reflected (function pointers) take
-  `#[reflect(ignore)]`.
+  `#[reflect(ignore)]`. State the game only adds while playing takes
+  `#[reflect(Component, LiveState)]` instead: the Inspector shows it
+  read-only, but it is not a scene component (never saved, not in Add
+  Component). Tables shared by several scenes go into data assets
+  (`app.register_data_asset::<T>()`, [DATA_ASSETS.md](DATA_ASSETS.md)). A
+  scene made with the game's components still opens in the stock editor: they
+  show as Missing cards and are saved back unchanged.
 - **Scene gizmos** (Unity's `OnDrawGizmos`). The game's per-frame systems
   wait for Play, but drawing helpers for the Scene view should run while
   editing: add them with `app.add_scene_gizmos(my_system)` (also from inside
@@ -158,6 +164,62 @@ this binary, the game's player binary, this build's profile). Then:
   makes the player's window transparent. The editor's window never is (a
   transparent clear color shows black in the Game view), and a game can't
   make it click-through (`CursorOptions::hit_test` stays on).
+
+## Instantiate, object pools, lines and sounds from Rust
+
+What Unity games do with `Instantiate`, `ObjectPool<T>`, `LineRenderer` and
+`AudioSource.PlayClipAtPoint` (details in [EFFECTS.md](EFFECTS.md)):
+
+```rust
+use editor_runtime::instantiate::{Instantiate, InstantiateCommandsExt, Instantiated, ObjectPool, ObjectPools, PoolFactory};
+use editor_runtime::effects::{LineColor, LineRenderer, LineWidth};
+
+// Instantiate: a primitive, a model or a prefab (copied whole; the result is
+// the file's root object, components and children included). The entity is
+// returned now and filled when the commands apply, this frame.
+fn spawn_crate(mut commands: Commands) -> Result {
+    let req = Instantiate::parse("prefabs/crate.scn.ron")?.at(Vec3::new(0.0, 1.0, 0.0));
+    let root = commands.instantiate(req);
+    Ok(())
+}
+
+// A model's parts load in the background: wait for its message.
+fn on_ready(mut done: MessageReader<Instantiated>) {
+    for m in done.read() { info!("{} is complete", m.root); }
+}
+
+// A pool of bullets: an `ObjectPool` on an object (in the scene, or spawned by
+// code; it fills up to `prewarm` when Play starts or when it is added while
+// playing). `get` takes a released object or makes one; `release` hides it
+// (`InPool`). A `Lifetime` on the pooled objects releases them by itself.
+fn fire(mut pools: ObjectPools, pool: Single<Entity, With<BulletPool>>) -> Result {
+    let bullet = pools.get(*pool, Transform::from_xyz(0.0, 1.5, 0.0))?;
+    // ... later
+    pools.release(bullet)?;
+    Ok(())
+}
+
+// Objects built in code instead of a prefab (Unity's createFunc).
+fn make_pool(mut commands: Commands) {
+    commands.spawn((
+        Name::new("Tracer Pool"),
+        ObjectPool { prefab: String::new(), prewarm: 16, max_size: 64 },
+        PoolFactory::new(|world, e| {
+            world.entity_mut(e).insert(LineRenderer { width: LineWidth::constant(0.02), ..default() });
+        }),
+    ));
+}
+```
+
+- `World` functions for exclusive systems and commands:
+  `editor_runtime::instantiate::{instantiate, pool_get, pool_release, pool_prewarm}`
+  act at once (`games/arena_test`'s `fx.rs` uses them).
+- Lines: change `LineRenderer::points` (or `color`, `width`); the mesh is
+  rebuilt because the component changed. Trails: `TrailRendererState::clear()`.
+- A one-shot sound at a point:
+  `editor_gameplay::play_clip_at_point(&mut commands, assets.load("audio/boom.ogg"), position, 0.8)`.
+- Released objects are hidden, not stopped: filter your systems
+  `Without<InPool>` where a released object must not act.
 
 ## Porting checklist
 

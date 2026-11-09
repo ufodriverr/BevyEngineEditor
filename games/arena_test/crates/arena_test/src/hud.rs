@@ -1,23 +1,18 @@
-//! The HUD: the scene's `HudBar` / `HudText` / `HudImage` objects (the engine's HUD components)
-//! marked with a `HudSlot` show the player's HP, SP, ammo, charge, score, messages, the bot's
-//! HP over its head and the crosshair's hit marker. (The source's own HUD is not ported: it
-//! drew the original game's interface.)
+//! The HUD: the scene's `HudBar` / `HudText` objects (the engine's HUD components) marked with a
+//! `HudSlot` show the player's HP, SP, ammo, charge, score, messages and the bot's HP over its
+//! head; the engine's `HudHitMarker` flashes on the player's hits, `FloatingText` shows the
+//! damage numbers and `CameraImpulse` shakes the camera when the player is hit or fires the
+//! Rail. (The source's own HUD is not ported: it drew the original game's interface.)
 
 use bevy::prelude::*;
-use editor_gameplay::{HudBar, HudImage, HudText};
+use editor_gameplay::{CameraImpulse, FloatingText, HudBar, HudText, ShowHitMarker};
 
 use crate::actor::{rules_or, Actor, St, UNLIMITED};
-use crate::combat::PlayerHitSomeone;
+use crate::combat::{Hit, PlayerHitSomeone, Shot};
 use crate::rules::{ArenaRules, BotBrain, HudKind, HudSlot, PlayerControlled, WeaponKind};
 
-/// Seconds the crosshair stays red after the player hits someone.
-const MARKER_TIME: f32 = 0.15;
-
-/// The hit marker's time left (set by a `PlayerHitSomeone`, runs out by itself).
-#[derive(Resource, Default, Clone, Debug)]
-pub struct HitMarker {
-    pub t: f32,
-}
+/// The hit marker's colour for a critical (upper-body) hit; plain hits use the marker's own.
+const CRIT_MARKER: Color = Color::srgb(1.0, 0.25, 0.2);
 
 /// The message line for the player's state.
 pub fn message(a: &Actor, respawn_delay: f32) -> String {
@@ -29,26 +24,33 @@ pub fn message(a: &Actor, respawn_delay: f32) -> String {
     }
 }
 
+/// How hard the camera shakes when the player takes `damage`: a light knock for chip damage,
+/// capped for the big hits.
+pub fn hurt_shake(damage: f32) -> f32 {
+    (0.3 + damage / 60.0).min(1.4)
+}
+
+/// A damage number: the hit's damage at the hit point, larger and orange-red for a crit.
+pub fn damage_number(h: &Hit) -> FloatingText {
+    let text = FloatingText::new(h.point + Vec3::Y * 0.3, format!("{:.0}", h.damage.max(0.0)));
+    if h.crit {
+        text.with_color(Color::srgb(1.0, 0.45, 0.15)).with_font_size(32.0)
+    } else {
+        text.with_color(Color::srgb(1.0, 0.95, 0.8))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn update_hud(
-    time: Res<Time>,
     rules_q: Query<&ArenaRules>,
     fallback: Local<ArenaRules>,
     players: Query<&Actor, With<PlayerControlled>>,
     bots: Query<&Actor, With<BotBrain>>,
-    mut hit_msgs: MessageReader<PlayerHitSomeone>,
-    mut marker: ResMut<HitMarker>,
     mut bars: Query<(&HudSlot, &mut HudBar)>,
     mut texts: Query<(&HudSlot, &mut HudText)>,
-    mut images: Query<(&HudSlot, &mut HudImage)>,
 ) {
     let rules = rules_or(&rules_q, &fallback);
     let m = &rules.movement;
-    if hit_msgs.read().count() > 0 {
-        marker.t = MARKER_TIME;
-    } else if marker.t > 0.0 {
-        marker.t = (marker.t - time.delta_secs()).max(0.0);
-    }
     let Some(a) = players.iter().next() else { return };
     let spec = a.spec(rules);
     let ammo = a.ammo.get(a.weapon).copied().unwrap_or_default();
@@ -89,14 +91,43 @@ pub fn update_hud(
             text.text = s;
         }
     }
-    for (slot, mut img) in &mut images {
-        if slot.kind != HudKind::Crosshair {
-            continue;
+}
+
+/// Hits and shots → the hit marker, damage numbers and camera shake (the engine's HUD and camera
+/// impulse messages).
+#[allow(clippy::too_many_arguments)]
+pub fn hit_feedback(
+    rules_q: Query<&ArenaRules>,
+    fallback: Local<ArenaRules>,
+    players: Query<(Entity, &Actor), With<PlayerControlled>>,
+    mut player_hits: MessageReader<PlayerHitSomeone>,
+    mut hits: MessageReader<Hit>,
+    mut shots: MessageReader<Shot>,
+    mut marker: MessageWriter<ShowHitMarker>,
+    mut numbers: MessageWriter<FloatingText>,
+    mut shake: MessageWriter<CameraImpulse>,
+) {
+    let rules = rules_or(&rules_q, &fallback);
+    let player = players.iter().next();
+    let player_e = player.map(|(e, _)| e);
+    let mut crit = false;
+    for h in hits.read() {
+        if Some(h.attacker) == player_e && h.target != h.attacker {
+            crit |= h.crit;
+            numbers.write(damage_number(h));
         }
-        let want = if marker.t > 0.0 { Color::srgb(1.0, 0.2, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.85) };
-        if img.color != want {
-            img.color = want;
+        if Some(h.target) == player_e {
+            shake.write(CameraImpulse::global(hurt_shake(h.damage), 0.25));
         }
+    }
+    if player_hits.read().count() > 0 {
+        marker.write(if crit { ShowHitMarker::all().with_color(CRIT_MARKER) } else { ShowHitMarker::all() });
+    }
+    // The Rail's shot kicks the camera (one shake per trigger pull, not per ray).
+    let rail = player.is_some_and(|(_, a)| a.spec(rules).is_some_and(|w| w.kind == WeaponKind::Charge));
+    let fired = shots.read().filter(|s| Some(s.shooter) == player_e).count() > 0;
+    if rail && fired {
+        shake.write(CameraImpulse::global(0.9, 0.3));
     }
 }
 
@@ -116,5 +147,12 @@ mod tests {
         assert_eq!(message(&a, 3.0), "Down! Back in 3");
         a.dead_t = 2.2;
         assert_eq!(message(&a, 3.0), "Down! Back in 1");
+    }
+
+    #[test]
+    fn harder_hits_shake_more_up_to_a_cap() {
+        assert!(hurt_shake(10.0) < hurt_shake(40.0));
+        assert_eq!(hurt_shake(1000.0), 1.4);
+        assert!(hurt_shake(0.0) > 0.0);
     }
 }

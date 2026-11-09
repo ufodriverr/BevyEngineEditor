@@ -24,13 +24,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use bevy::prelude::*;
 use editor_runtime::scene::SceneAppExt;
 use editor_runtime::script_debug::{ScriptBreakpoints, ScriptDebugSession, ScriptFrameTimes, ScriptTrace};
-use editor_runtime::{EditorOnly, MaterialSpec, MeshPrimitive, ReflectLiveState, SimulationState};
+use editor_runtime::{EditorOnly, MaterialSpec, ReflectLiveState, SimulationState};
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Scope};
 
 mod animator;
 mod ik;
 mod components;
 mod nav;
+mod effects;
 mod debug;
 pub mod params;
 mod player;
@@ -276,6 +277,8 @@ fn from_euler_degrees(v: Vec3) -> Quat {
 struct SpawnRequest {
     pending_id: u64,
     kind: String,
+    /// `pool.pool_get(..)`: take the object from this pool instead (`kind` unused).
+    pool: Option<u64>,
 }
 
 #[derive(Default)]
@@ -303,6 +306,8 @@ struct Ctx {
     nav: nav::NavCtx,
     /// The scripts' requests to IK constraints (`ik_weight`, `ik_target`).
     ik: ik::IkCtx,
+    /// Lines, trails and pools, and the scripts' requests (`set_line_points`, `pool_release`).
+    effects: effects::EffectsCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -499,6 +504,8 @@ impl ScriptHost {
         names.extend_from_slice(nav::PARAM_NAMES);
         docs.extend_from_slice(nav::DOCS);
         docs.extend_from_slice(ik::DOCS);
+        names.extend_from_slice(effects::PARAM_NAMES);
+        docs.extend_from_slice(effects::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -582,7 +589,7 @@ impl ScriptHost {
             warn!(target: "script", "{path}:{}:{}: {}", l.line, l.column, l.message);
         }
         #[cfg(feature = "physics")]
-        if ["raycast", "overlap_", "check_sphere"].iter().any(|f| source.contains(f)) {
+        if ["raycast", "overlap_", "check_", "_cast"].iter().any(|f| source.contains(f)) {
             self.collider_query_paths.insert(path.to_string());
         } else {
             self.collider_query_paths.remove(path);
@@ -826,6 +833,7 @@ mod api_tests {
         names.extend_from_slice(spline::PARAM_NAMES);
         names.extend_from_slice(nav::PARAM_NAMES);
         names.extend_from_slice(ik::PARAM_NAMES);
+        names.extend_from_slice(effects::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -848,6 +856,7 @@ mod api_tests {
         docs.extend_from_slice(spline::DOCS);
         docs.extend_from_slice(nav::DOCS);
         docs.extend_from_slice(ik::DOCS);
+        docs.extend_from_slice(effects::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

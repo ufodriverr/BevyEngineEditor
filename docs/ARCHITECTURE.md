@@ -92,6 +92,23 @@ top or bottom edge of a row).
 Children of a `GltfModel` or `Prefab` entity are generated from their file and
 never saved with the containing scene (`runtime::is_instance_root`).
 
+### Reading and writing scene files
+
+`runtime::scene_format` reads and writes the `.scn.ron` text (scene files,
+prefab files through `LenientWorldLoader`, the undo and Play snapshots, which
+are the same text). It reads the file's layout with each component's value kept
+as RON text, then reads every component on its own: the strict way first
+(exactly Bevy's reader, so scenes that loaded before load the same), and on a
+failure with the fields the type no longer has dropped (a warning) and the
+missing ones filled with their defaults. A component whose type isn't
+registered, or whose value still can't be read, is kept as text in
+`MissingComponents` (Unity's "Missing (Mono Script)": an Inspector warning
+card, `missing` in `editor.entity`), and `write_world` writes it back under
+its own type path, byte for byte, sorted among the others as Bevy sorts them.
+So a scene made in a game's editor opens and saves safely in the stock editor.
+Details and the data asset files (`*.asset.ron`, `runtime::data_asset`,
+Unity's ScriptableObject) are in [DATA_ASSETS.md](DATA_ASSETS.md).
+
 ### Live state in the Inspector
 
 The Inspector puts a component in its main list when it is saved with the scene
@@ -100,7 +117,10 @@ The Inspector puts a component in its main list when it is saved with the scene
 `editor_runtime::ReflectLiveState`). Live-state components are drawn read-only
 (multi-line strings as monospace text). `editor_scripting::ScriptState` uses
 this to show a running script's variables, last error and cost, without the
-editor depending on the scripting crate. Script parameters work the same way:
+editor depending on the scripting crate. A game marks its runtime-only state
+the same way (`#[reflect(Component, LiveState)]`): `add_game_plugins` doesn't
+make such types scene components, so they are never saved and never offered in
+Add Component. Script parameters work the same way:
 the data types (`ScriptParams`) live in `editor_runtime`, the scripting crate
 fills them from the script source, and the editor registers a widget for the type.
 The script API itself is data too: the scripting plugin turns its Rhai engine's

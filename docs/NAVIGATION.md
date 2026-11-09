@@ -32,6 +32,12 @@ stays in the assets folder until you delete it.
 Bake in Edit mode (the button asks you to stop Play otherwise). Bake again
 after moving level geometry: nothing re-bakes on its own.
 
+A game can also bake while it runs: `editor_runtime::navmesh::collect::collect_geometry(world, surface)`
+then `bake::bake(&collected.input, &surface.build_settings())`, and put the result in
+`NavMeshes::insert(surface, path, Arc::new(data))`. The arena test does this when Play starts with a
+surface that was never baked (`games/arena_test`, `bot::bake_missing_navmesh`); its bot then walks
+the paths from `NavMeshes::find_path`.
+
 ### Surface settings
 
 | Field | Default | |

@@ -31,6 +31,7 @@ pub enum Cmd {
     Frame,
     AlignWithView,
     MoveToView,
+    MoveToGround,
     SelectAll,
     ClearSelection,
     Rename,
@@ -118,6 +119,8 @@ pub const COMMANDS: &[Command] = &[
     // Unity's GameObject > Align With View / Move To View.
     c(Cmd::AlignWithView, "Align With View", &[k(CTRL_SHIFT, Key::F)], Editing),
     c(Cmd::MoveToView, "Move To View", &[k(CTRL_ALT, Key::F)], Editing),
+    // The End key of Unreal / Unity's Scene view snapping: drop onto the surface below.
+    c(Cmd::MoveToGround, "Move To Ground", &[k(NONE, Key::End)], Plain),
     c(Cmd::SelectAll, "Select All", &[k(CTRL, Key::A)], Editing),
     hidden(Cmd::ClearSelection, "Clear selection", &[k(NONE, Key::Escape)], Plain),
     c(Cmd::Rename, "Rename", &[k(NONE, Key::F2)], Plain),
@@ -200,7 +203,7 @@ pub fn enabled(world: &World, cmd: Cmd) -> bool {
     match cmd {
         Cmd::Undo => editing && world.resource::<History>().can_undo(),
         Cmd::Redo => editing && world.resource::<History>().can_redo(),
-        Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::AlignWithView | Cmd::MoveToView => selection,
+        Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::AlignWithView | Cmd::MoveToView | Cmd::MoveToGround => selection,
         Cmd::Rename => selection || world.resource::<super::inspector::InspectedAsset>().0.is_some(),
         Cmd::Pause => !standalone(world) || playmode::sim_state(world) != SimulationState::Editing,
         Cmd::Step => {
@@ -289,6 +292,7 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::Frame => s.queue(super::frame_selection),
         Cmd::AlignWithView => s.queue(|w| align_selection(w, crate::ops::ViewAlign::AlignWithView)),
         Cmd::MoveToView => s.queue(|w| align_selection(w, crate::ops::ViewAlign::MoveToView)),
+        Cmd::MoveToGround => s.queue(crate::scene_queries::move_selection_to_ground),
         Cmd::SelectAll => s.queue(super::select_all),
         Cmd::ClearSelection => world.resource_mut::<Selection>().clear(),
         // Like Unity, in the panel last clicked: the Assets panel's selected

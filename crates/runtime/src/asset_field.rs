@@ -55,6 +55,9 @@ pub enum AssetField {
     /// ("Armature/Hips/Spine"; see `ik::bones`). The editor lists the
     /// model's bones to pick from.
     Bone,
+    /// A data asset file (`*.asset.ron`, see `data_asset`). The field of a
+    /// `DataRef<T>`: the editor only offers files holding a `T`.
+    DataAsset,
 }
 
 /// How the editor's Inspector lays out a struct (a type-level attribute:
@@ -78,6 +81,8 @@ pub enum FileKind {
     PhysicsMaterial,
     /// An Animator Controller (`*.animator.ron`).
     AnimatorController,
+    /// A data asset: a game type's value (`*.asset.ron`, see `data_asset`).
+    DataAsset,
     /// A component's saved values (the editor's Presets).
     Preset,
     Model,
@@ -110,6 +115,9 @@ pub fn file_kind(path: &str) -> FileKind {
     }
     if lower.ends_with(".animator.ron") {
         return FileKind::AnimatorController;
+    }
+    if lower.ends_with(".asset.ron") {
+        return FileKind::DataAsset;
     }
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     match ext {
@@ -147,6 +155,7 @@ impl AssetField {
             AssetField::ScriptFunction => "Function",
             AssetField::AnimationClip => "Animation Clip",
             AssetField::Bone => "Bone",
+            AssetField::DataAsset => "Data Asset",
         }
     }
 
@@ -168,6 +177,7 @@ impl AssetField {
             AssetField::ScriptFunction => "ƒ",
             AssetField::AnimationClip => "▶",
             AssetField::Bone => "▣",
+            AssetField::DataAsset => "📄",
         }
     }
 
@@ -187,6 +197,7 @@ impl AssetField {
             AssetField::Font => kind == FileKind::Font,
             AssetField::PhysicsMaterial => kind == FileKind::PhysicsMaterial,
             AssetField::AnimatorController => kind == FileKind::AnimatorController,
+            AssetField::DataAsset => kind == FileKind::DataAsset,
             // A model dropped on a clip field gives its first clip.
             AssetField::AnimationClip => kind == FileKind::Model,
             AssetField::Object | AssetField::Layer | AssetField::ScriptFunction | AssetField::Bone => false,
@@ -234,5 +245,8 @@ mod tests {
         assert!(AssetField::AnimatorController.accepts("animators/hero.animator.ron"));
         assert!(!AssetField::AnimatorController.accepts("materials/gold.material.ron"));
         assert_eq!(file_kind("animators/Hero.ANIMATOR.RON"), FileKind::AnimatorController);
+        assert!(AssetField::DataAsset.accepts("data/weapons.asset.ron"));
+        assert!(!AssetField::DataAsset.accepts("data/notes.ron"));
+        assert_eq!(file_kind("data/notes.ron"), FileKind::Data);
     }
 }
