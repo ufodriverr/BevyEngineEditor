@@ -88,6 +88,18 @@ Child colliders under a character would join its kinematic body and change how i
 there is no "hitbox" layer convention. Wanted: hit-box colliders that ride on a character (or its
 bones) without taking part in its movement (Unity: child colliders on a Hitbox layer excluded from
 the controller by the collision matrix). Needs rigged models first.
+*Now (session 7):* the engine has them (docs/PHYSICS.md, Hitboxes and Ragdoll). A model's
+Inspector card (or `editor.create_hitboxes`) puts a `Hitbox` + `Collider3d` under each main bone
+(a humanoid's avatar bones, else the bones named like head / spine / hips / arms / legs), on a
+"Hitbox" layer; in Play each is its own kinematic body following the animated pose (after the IK),
+never part of the character's body and never blocking a controller (move-and-slide skips hitboxes,
+collision hooks drop their contacts with capsules). Queries report the hitbox (`PhysicsQueries::
+hitbox`, `hit.hitbox` in scripts: name, multiplier, bone, character; `QueryHit::body` is the
+character). `create_ragdoll` / `this.ragdoll(true)` adds Unity's ragdoll. The arena's fighters are
+still capsules with no rig, so `combat::upper_body` stays. A rigged fighter would: put its controller
+on a "Character" layer, create hitboxes on its model, shoot with `layers ["Default", "Hitbox"]`
+excluding the shooter, take `hit.body` as the target and `hitbox.damage_multiplier` as the crit
+(head 2x), and call the ragdoll on death.
 
 ## B. AI
 

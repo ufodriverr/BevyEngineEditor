@@ -2298,6 +2298,82 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 call("delete_asset", {"path": "_smoke_data"})
     step("data_asset", missing_and_data)
 
+    # --- Hitboxes and a ragdoll on the Fox (Unity's Ragdoll Wizard) ------------------------
+    def hitboxes():
+        settings_path = os.path.join(project_dir, "project.ron")
+        original = open(settings_path, encoding="utf-8", newline="").read()
+        fox = None
+        try:
+            fox = call("spawn", {"kind": "model", "path": "models/Fox.glb", "name": "SmokeHitboxFox", "position": [-60, 0, 60], "select": False})["id"]
+            picked = ["b_Head_05", "b_Spine01_02", "b_Hip_01", "b_LeftLeg01_015", "b_LeftLeg02_016",
+                      {"bone": "b_RightLeg01_019", "name": "leg", "multiplier": 0.5}]
+            # The model spawns its skeleton a few frames later: 'still loading' until then.
+            end = time.time() + 20.0
+            while True:
+                try:
+                    r = call("create_hitboxes", {"entity": fox, "bones": picked})
+                    break
+                except RpcError as e:
+                    if "loading" not in str(e) or time.time() > end:
+                        raise
+                    time.sleep(0.25)
+            ok("create_hitboxes", r["count"] == 6 and r["humanoid"] is False and r["layer"] == "Hitbox" and r["model"]["id"] == fox,
+               f"{ {k: r.get(k) for k in ('count', 'humanoid', 'layer', 'layer_added', 'model')} }")
+            by_bone = {h["bone"].split("/")[-1]: h for h in r["hitboxes"]}
+            head = by_bone["b_Head_05"]
+            ok("create_hitboxes", head["name"] == "head" and head["damage_multiplier"] == 2.0, f"the head: {head}")
+            ok("create_hitboxes", by_bone["b_Spine01_02"]["name"] == "torso" and by_bone["b_LeftLeg02_016"]["name"] == "limb",
+               f"roles from the bone names: {by_bone}")
+            ok("create_hitboxes", by_bone["b_RightLeg01_019"]["name"] == "leg" and by_bone["b_RightLeg01_019"]["damage_multiplier"] == 0.5,
+               f"a bone object's name and multiplier: {by_bone['b_RightLeg01_019']}")
+            col = comp(entity(head["entity"]["id"]), "Collider3d")
+            ok("create_hitboxes", col is not None and "Hitbox" in json.dumps(col) and "Capsule" in json.dumps(col), f"a capsule on the Hitbox layer: {col}")
+            ok("create_hitboxes", "Hitbox" in call("project_settings")["settings"]["physics"]["layers"], "the Hitbox layer exists")
+            # A ray down onto the head's hitbox reports it, its bone and the Fox.
+            at = head["position"]
+            hit = call("raycast", {"origin": [at[0], at[1] + 200, at[2]], "max_distance": 400, "layers": ["Hitbox"], "meshes": False})
+            hb = hit.get("hitbox") or {}
+            ok("raycast", hit["hit"] and hit["entity"]["id"] == head["entity"]["id"] and hb.get("name") == "head"
+               and (hb.get("bone_path") or "").endswith("b_Head_05") and hb.get("character", {}).get("id") == fox, f"{hit}")
+            miss = call("raycast", {"origin": [at[0], at[1] + 200, at[2]], "max_distance": 400, "layers": ["Hitbox"], "meshes": False, "exclude": [fox]})
+            ok("raycast", miss["hit"] is False, f"excluding the Fox passes its hitboxes: {miss}")
+            # Again without bones: the bones named like a head, spine, hips, arms and legs, replacing these.
+            r = call("create_hitboxes", {"entity": fox})
+            names = sorted(h["bone"].split("/")[-1] for h in r["hitboxes"])
+            ok("create_hitboxes", r["replaced"] == 6 and r["count"] >= 8 and "b_Head_05" in names and "b_LeftFoot01_017" not in names
+               and "b_Tail01_012" not in names, f"{r['replaced']} replaced, {names}")
+            # The ragdoll from them.
+            rd = call("create_ragdoll", {"entity": fox, "total_mass": 20})
+            ok("create_ragdoll", len(rd["parts"]) == r["count"] and abs(sum(x["mass"] for x in rd["parts"]) - 20) < 0.05, f"{rd['parts']}")
+            roots = [x for x in rd["parts"] if x["parent"] is None]
+            ok("create_ragdoll", len(roots) == 1 and roots[0]["bone"].endswith("b_Hip_01") and roots[0]["joint"]["kind"] == "none", f"{roots}")
+            knee = [x for x in rd["parts"] if x["bone"].endswith("b_LeftLeg02_016")]
+            ok("create_ragdoll", knee and knee[0]["joint"]["kind"] == "hinge" and knee[0]["parent"].endswith("b_LeftLeg01_015"), f"{knee}")
+            st = call("ragdoll", {"entity": fox})
+            ok("ragdoll", st["state"] is None and st["playing"] is False and len(st["parts"]) == len(rd["parts"]), f"editing: {st['state']}")
+            ok("ragdoll", "only while playing" in call_err("ragdoll", {"entity": fox, "on": True}), "turning it on needs Play")
+            # Play: animated until asked, on, off.
+            call("play")
+            ok("ragdoll", wait_for(lambda: call("info")["simulation"] == "Playing"), "playing")
+            ok("ragdoll", wait_for(lambda: call("ragdoll", {"entity": fox})["state"] == "Animated", 5), "a ragdoll starts animated")
+            r = call("ragdoll", {"entity": fox, "on": True, "impulse": [0, 0, 40], "point": at})
+            ok("ragdoll", r["requested"] == "on", f"{r['requested']}")
+            ok("ragdoll", wait_for(lambda: call("ragdoll", {"entity": fox})["state"] == "Ragdoll", 5), "turned on")
+            call("ragdoll", {"entity": fox, "on": False})
+            ok("ragdoll", wait_for(lambda: call("ragdoll", {"entity": fox})["state"] == "Animated", 5), "turned off")
+            call("stop")
+            ok("ragdoll", wait_for(lambda: call("info")["simulation"] == "Editing"), "stopped")
+        finally:
+            if call("info")["simulation"] != "Editing":
+                call("stop")
+                wait_for(lambda: call("info")["simulation"] == "Editing")
+            if find_one("SmokeHitboxFox") is not None:
+                call("delete", {"entity": "SmokeHitboxFox"})
+            with open(settings_path, "w", encoding="utf-8", newline="") as f:
+                f.write(original)
+            call("refresh")
+    step("create_hitboxes", hitboxes)
+
     def build():
         if args.skip_build:
             print("  (editor.build skipped: --skip-build)")

@@ -41,9 +41,12 @@ pub(crate) fn build(app: &mut App) {
 // Bake hooks
 // ---------------------------------------------------------------------------
 
-/// A dynamic or kinematic body, or a character: it moves in Play, so it is not baked.
+/// A dynamic or kinematic body, a character or a hitbox (it rides on a
+/// bone): it moves in Play, so it is not baked.
 fn body_moves(world: &World, e: Entity) -> bool {
-    world.get::<RigidBody3d>(e).is_some_and(|b| b.kind != BodyKind::Static) || world.get::<CharacterController3d>(e).is_some()
+    world.get::<RigidBody3d>(e).is_some_and(|b| b.kind != BodyKind::Static)
+        || world.get::<CharacterController3d>(e).is_some()
+        || world.get::<editor_runtime::hitbox::Hitbox>(e).is_some()
 }
 
 fn collider_layer(world: &World, e: Entity) -> Option<String> {

@@ -20,6 +20,7 @@
 mod character;
 mod debug;
 mod gizmos;
+pub mod hitbox;
 mod ik_ground;
 mod joints;
 mod navigation;
@@ -52,6 +53,7 @@ pub use character::{
 pub use third_person::{ThirdPersonCamera, ThirdPersonCameraState};
 pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
 pub use queries::{ColliderSet, PhysicsQueries, QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
+pub use editor_runtime::hitbox::{Hitbox, HitboxHit, Ragdoll, RagdollCommand, RagdollRequest, RagdollState};
 
 /// Render layer of the editor's own helpers (`editor::helpers::EDITOR_LAYER`):
 /// only the editor camera renders it, so collider wireframes never show up in a game.
@@ -223,7 +225,8 @@ pub struct PhysicsPlugin;
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         // No PhysicsDebugPlugin: the editor draws colliders itself (gizmos.rs).
-        app.add_plugins(PhysicsPlugins::default());
+        // The collision hooks keep hitboxes off character controllers (hitbox.rs).
+        app.add_plugins(PhysicsPlugins::default().with_collision_hooks::<hitbox::HitboxPairs>());
         app.add_systems(PreUpdate, apply_gravity);
         editor_runtime::play::StopCleanup::add(app, remove_play_colliders);
         editor_runtime::play::StopCleanup::add(app, joints::remove_play_joints);
@@ -253,6 +256,8 @@ impl Plugin for PhysicsPlugin {
         queries::build(app);
         // Foot placement's ground rays (Animation Rigging).
         ik_ground::build(app);
+        // Hitboxes on bones and ragdolls.
+        hitbox::build(app);
         editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);
         editor_runtime::shape_edit::ShapeEditorAppExt::add_shape_editor::<Collider3d>(app, shape_edit::EDITOR);
 
@@ -407,6 +412,7 @@ fn apply_colliders(
             Has<editor_runtime::SpriteRenderer>,
             Option<Ref<bevy::camera::primitives::Aabb>>,
             Option<Ref<editor_runtime::terrain::Terrain>>,
+            Has<Hitbox>,
         ),
         Without<EditorOnly>,
     >,
@@ -426,7 +432,7 @@ fn apply_colliders(
         })
         .map(|m| editor_runtime::terrain::data_key(&m.data))
         .collect();
-    for (e, col, prim, pro, is_model, rb, applied, is_sprite, aabb, terrain) in &q {
+    for (e, col, prim, pro, is_model, rb, applied, is_sprite, aabb, terrain, is_hitbox) in &q {
         // A terrain's Auto collider is its heightfield.
         let terrain = terrain.filter(|_| col.shape == ColliderShape::Auto);
         // A sprite's Auto box follows its drawn rectangle (Bevy's Aabb: size,
@@ -447,7 +453,8 @@ fn apply_colliders(
         }
         let dynamic = rb.is_some_and(|rb| rb.kind == BodyKind::Dynamic);
         // Unity semantics: a collider without a body (here or on an ancestor) is static.
-        let implicit_static = rb.is_none() && !children_of_body(e, &parts, &authored_bodies);
+        // A hitbox is its own kinematic body instead (hitbox.rs), never part of one above it.
+        let implicit_static = rb.is_none() && !is_hitbox && !children_of_body(e, &parts, &authored_bodies);
         let built = if let Some(t) = terrain.as_deref() {
             let store = terrains.as_deref();
             match (store.and_then(|s| s.get(&t.data)), store.and_then(|s| s.error(&t.data))) {

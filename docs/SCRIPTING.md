@@ -444,6 +444,20 @@ as Rust games' `PhysicsQueries` ([PHYSICS.md](PHYSICS.md#queries-unitys-physicsr
 [PHYSICS.md](PHYSICS.md#scripting), `scripts/launcher.rhai` and
 `scripts/click_push.rhai` (click objects to push them: `mouse_ray()` + `raycast`).
 
+A hit on a hitbox (a collider on a bone, [PHYSICS.md](PHYSICS.md#hitboxes-unitys-child-colliders-on-bones))
+has `hit.hitbox`: `#{ name, multiplier, bone, character }` (else `()`), e.g.
+
+```rhai
+let hit = raycast_layers(eye, aim, 100.0, ["Default", "Hitbox"], this);
+if hit.hit && hit.hitbox != () {
+    send(hit.hitbox.character, "damage", 10.0 * hit.hitbox.multiplier);
+}
+```
+
+`this.ragdoll(true)` turns the ragdoll of this character's model on (its
+`Ragdoll`, made by Create Ragdoll), `this.ragdoll(true, impulse, point)` with
+a hit, `this.ragdoll(false)` off ([PHYSICS.md](PHYSICS.md#ragdoll-unitys-ragdoll-wizard)).
+
 On a `CharacterController3d` (Unity's CharacterController):
 
 | | |

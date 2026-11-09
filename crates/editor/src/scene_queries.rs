@@ -144,6 +144,7 @@ fn hit_json(world: &World, hit: &QueryHit, source: &str) -> Value {
         "normal": vec3_json(hit.normal),
         "distance": (hit.distance as f64 * 10000.0).round() / 10000.0,
         "source": source,
+        "hitbox": crate::hitbox_ops::hitbox_json(world, hit.entity),
     })
 }
 

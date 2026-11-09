@@ -280,8 +280,11 @@ pub fn run_character_controllers(
     mut landed: MessageWriter<CharacterLanded>,
     mut left_ground: MessageWriter<CharacterLeftGround>,
     mut collider_hits: MessageWriter<ControllerColliderHit>,
+    hitboxes: Query<Entity, With<crate::hitbox::HitboxBody>>,
 ) {
     let dt = time.delta_secs();
+    // Hitboxes (its own and other characters') never block a controller.
+    let hitboxes: Vec<Entity> = hitboxes.iter().collect();
     for (e, cc, mut transform, state, child_of, layers) in &mut q {
         let radius = cc.radius.max(0.01);
         let length = (cc.height - 2.0 * radius).max(0.0);
@@ -350,8 +353,9 @@ pub fn run_character_controllers(
         let rising = velocity.y > 0.0;
 
         // Only what its layer collides with (the Layer Collision Matrix);
-        // the layers are set by `sync_collision_layers`.
-        let filter = SpatialQueryFilter::from_mask(layers.map_or(LayerMask::ALL, |l| l.filters)).with_excluded_entities([e]);
+        // the layers are set by `sync_collision_layers`. Not itself, no hitbox.
+        let filter = SpatialQueryFilter::from_mask(layers.map_or(LayerMask::ALL, |l| l.filters))
+            .with_excluded_entities(std::iter::once(e).chain(hitboxes.iter().copied()));
         // The cast runs in world space; a controller under a moved or turned
         // parent (a prefab instance) converts through the parent's transform.
         let parent = child_of.and_then(|c| parents.get(c.parent()).ok()).map(|g| g.compute_transform()).unwrap_or_default();

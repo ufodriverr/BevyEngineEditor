@@ -19,6 +19,8 @@ const CHARACTER_COLOR: Color = Color::srgb(0.3, 0.75, 1.0);
 const MESH_COLOR: Color = Color::srgba(0.35, 0.95, 0.45, 0.6);
 const SLEEPING_COLOR: Color = Color::srgb(0.22, 0.6, 0.3);
 const KINEMATIC_COLOR: Color = Color::srgb(0.5, 0.62, 1.0);
+/// Hitboxes (colliders on bones, `editor_runtime::hitbox`).
+const HITBOX_COLOR: Color = Color::srgb(1.0, 0.45, 0.35);
 
 /// While playing, colliders farther than this from the Scene camera are not drawn.
 const DRAW_DISTANCE: f32 = 150.0;
@@ -64,6 +66,7 @@ pub fn draw_authoring_colliders(
             Has<editor_runtime::SpriteRenderer>,
             Has<editor_runtime::terrain::Terrain>,
             Has<editor_runtime::pro_mesh::ProMesh>,
+            Has<editor_runtime::hitbox::Hitbox>,
         ),
         Without<EditorOnly>,
     >,
@@ -74,7 +77,7 @@ pub fn draw_authoring_colliders(
     if !settings.show_colliders || *state.get() != SimulationState::Editing || !editor_camera_present(&cameras) {
         return;
     }
-    for (e, col, gt, prim, is_model, rb, aabb, is_sprite, is_terrain, pro) in &q {
+    for (e, col, gt, prim, is_model, rb, aabb, is_sprite, is_terrain, pro, is_hitbox) in &q {
         // A terrain's Auto collider is its heightfield: the terrain itself shows it.
         if is_terrain && col.shape == crate::ColliderShape::Auto {
             continue;
@@ -84,6 +87,8 @@ pub fn draw_authoring_colliders(
         let kind = match rb.map(|r| r.kind) {
             Some(BodyKind::Dynamic) => DebugBodyKind::Dynamic,
             Some(BodyKind::Kinematic) => DebugBodyKind::Kinematic,
+            // A hitbox is its own kinematic body in Play.
+            _ if is_hitbox => DebugBodyKind::Kinematic,
             _ => DebugBodyKind::Static,
         };
         if !settings.shows(kind, col.sensor, false) {
@@ -93,6 +98,8 @@ pub fn draw_authoring_colliders(
         let (desc, center) = describe(col, prim, sprite, is_model, dynamic);
         let color = if col.sensor {
             SENSOR_COLOR
+        } else if is_hitbox {
+            HITBOX_COLOR
         } else if kind == DebugBodyKind::Kinematic {
             KINEMATIC_COLOR
         } else {
