@@ -58,6 +58,15 @@ pub struct SceneView<'a> {
     pub pointer_ray: Option<Ray3d>,
 }
 
+/// A tool's text in the Scene view (a hint line, a label at the cursor), on
+/// a dark backdrop so it reads over bright ground as well as the sky.
+pub fn label(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, text: impl ToString, size: f32, color: egui::Color32) {
+    let galley = painter.layout_no_wrap(text.to_string(), egui::FontId::proportional(size), color);
+    let rect = align.anchor_size(pos, galley.size());
+    painter.rect_filled(rect.expand2(egui::vec2(6.0, 3.0)), 4.0, egui::Color32::from_black_alpha(160));
+    painter.galley(rect.min, galley, color);
+}
+
 /// The world ray from the Scene camera through the cursor, as click-picking
 /// casts it (window cursor in logical pixels; synthetic input included).
 fn pointer_ray(world: &mut World, camera: &Camera, cam_t: &GlobalTransform) -> Option<Ray3d> {

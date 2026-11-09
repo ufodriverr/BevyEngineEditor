@@ -307,6 +307,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<ui::UiRequests>()
             .register_type::<camera::EditorCamera>()
             .init_gizmo_group::<helpers::EditorGizmos>()
+            .init_gizmo_group::<helpers::EditorOverlayGizmos>()
             .init_gizmo_group::<editor_runtime::game_code::SceneGizmos>();
 
         app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid, ui::object_field::install, ui::adopt_create_items));

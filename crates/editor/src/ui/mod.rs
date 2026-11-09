@@ -279,8 +279,12 @@ impl EditorUiState {
                 EditorTab::Animator => self.dock.find_tab(&EditorTab::Scene),
                 _ => None,
             };
-            match near.and_then(|p| self.dock.leaf_mut(p.node_path()).ok()) {
-                Some(leaf) => leaf.append_tab(tab),
+            // Right after the tab it opens beside, not at the end of the row:
+            // egui_dock doesn't scroll a tab bar to its active tab, so a
+            // panel appended past the edge of a narrow group showed without
+            // its title.
+            match near.and_then(|p| Some((p.tab.0 + 1, self.dock.leaf_mut(p.node_path()).ok()?))) {
+                Some((index, leaf)) => leaf.insert_tab(index, tab),
                 None => self.dock.push_to_focused_leaf(tab),
             }
         }

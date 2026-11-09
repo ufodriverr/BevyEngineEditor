@@ -15,10 +15,20 @@ pub const EDITOR_LAYER: usize = 31;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorGizmos;
 
+/// Editor lines drawn over the scene's geometry (depth bias -1): what is
+/// selected or being edited stays visible behind walls and terrain, drawn
+/// faint next to its depth-tested line, like Unity's occluded handles.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct EditorOverlayGizmos;
+
 pub fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<EditorGizmos>();
     config.render_layers = RenderLayers::layer(EDITOR_LAYER);
     config.line.width = 1.5;
+    let (config, _) = store.config_mut::<EditorOverlayGizmos>();
+    config.render_layers = RenderLayers::layer(EDITOR_LAYER);
+    config.line.width = 1.5;
+    config.depth_bias = -1.0;
     // A game's Scene-view gizmos (add_scene_gizmos): on, on the editor's camera only.
     let (config, _) = store.config_mut::<editor_runtime::game_code::SceneGizmos>();
     config.enabled = true;
