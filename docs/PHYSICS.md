@@ -250,6 +250,118 @@ removes them (`runtime::play::StopCleanup`). The Scene view draws joints with
 the collider wireframes, in front of meshes: the anchor, the axis (a ring
 around a hinge's) and a line to the connected body.
 
+## Hitboxes (Unity's child colliders on bones)
+
+A shot should hit the head, not the movement capsule. A **hitbox** is an
+object under a model's bone with a `Collider3d` and a `Hitbox` component
+(`editor_runtime::hitbox`): `name` is what hits report (`head`, `torso`,
+`limb` or any name), `damage_multiplier` what the game multiplies damage by
+(head 2, torso 1, limb 0.75 to start).
+
+**Create Hitboxes** (a model's Inspector card, section "Hitboxes & Ragdoll";
+`editor.create_hitboxes`; Unity's Ragdoll Wizard bone mapping) puts one
+under each main bone, sized from the bone lengths and the mesh bounds:
+
+- a **humanoid** (its rig settings' avatar, else one found from the bone
+  names: Mixamo, Rigify, Unreal, Biped): the wizard's 11 parts, a box on the
+  pelvis (hip joints to spine, as wide as the hips) and the chest (spine to
+  neck, as wide as the shoulders), a capsule on the head (to its end bone)
+  and on each upper / lower arm and leg (to the elbow / hand, knee / foot);
+- any other model (a creature like the Fox): the bones **named** like a head,
+  spine, hips, pelvis, chest, arms and legs (not hands, feet, toes, fingers,
+  tails, ends or helpers), or the bones you tick in the card's bone list
+  (`bones` in the API). Each is a capsule from the bone to the next ticked
+  bone of the same kind below it (hips to spine, thigh to shin), else to its
+  child most in line with it, else on along the bone; its radius a share of
+  its length (head 0.5, torso 0.45, limb 0.22), at most half the body's
+  narrowest width (the mesh bounds).
+
+The hitboxes go on the **Hitbox** layer (added to Project Settings ▸ Physics
+when the project lacks it) and replace the model's earlier ones; one undo
+step. They are added objects of the model instance, so the scene saves them
+and they come back under their bones whenever the model respawns. The Scene
+view draws them with the collider wireframes, in red, following the bones
+(an animation preview moves them too).
+
+**In Play** each hitbox is its own kinematic body (`editor_physics::hitbox`):
+
+- It **follows the pose that is drawn**: in `PostUpdate`, after the
+  animation, the IK and transform propagation, its physics pose is copied
+  from its world transform (only hitboxes that moved; nothing runs without
+  hitboxes), so the next physics step and every query after it see it.
+- It **never joins the character's body** (a collider under a character
+  controller or rigid body would otherwise become part of it) and **never
+  touches character controllers**: a controller's move-and-slide passes
+  through every hitbox, its own and other characters', and avian's collision
+  hooks drop contacts between hitboxes and controller capsules. No layer
+  setup is needed for that.
+- **Queries report it**: `QueryHit::body` of a hitbox is its *character*
+  (the nearest object above it with a `CharacterController3d` or
+  `RigidBody3d`, else its model), so `QueryFilter::excluding([me])` passes
+  through my own hitboxes. `PhysicsQueries::hitbox(hit.entity)` (Rust),
+  `hit.hitbox` (scripts: `#{ name, multiplier, bone, character }` or `()`)
+  and `editor.raycast`'s `hitbox` (`{name, damage_multiplier, bone,
+  bone_path, character}`) tell which part of which character was hit.
+- A character's movement capsule is in front of its hitboxes, so shoot on
+  the layers that matter: put characters' controllers on their own layer
+  (e.g. "Character") and cast on `["Default", "Hitbox"]`, as in Unity.
+
+```rust
+let shots = q.layers(&["Default", "Hitbox"]).unwrap();
+let filter = QueryFilter::new().with_layers(shots).excluding([shooter]);
+if let Some(hit) = q.raycast(from, dir, 100.0, &filter) {
+    let mult = q.hitbox(hit.entity).map_or(1.0, |h| h.damage_multiplier);
+    // hit.body is the character that was hit
+}
+```
+
+A `Collider3d` you put on a bone yourself (without `Hitbox`) follows the
+bone too, one physics step behind and without the IK: under a character
+controller it is a static collider of its own, under a `RigidBody3d` it is
+part of that body (as in Unity). Add a `Hitbox` to make it a hitbox.
+
+## Ragdoll (Unity's Ragdoll Wizard)
+
+**Create Ragdoll** (the same card, after Create Hitboxes;
+`editor.create_ragdoll {entity, total_mass}`) puts a `Ragdoll` on the model:
+each hitbox is a part, hanging from the nearest hitbox above it (the hips'
+is the root), with its mass (`total_mass`, default 70 kg, shared by the
+parts' volumes) and its joint, Unity's Character Joint mapped to avian's:
+
+| Part | Joint |
+|--|--|
+| root (pelvis) | none: it carries the others |
+| head | ball: swing 40 degrees, twist 30 |
+| chest, spine | ball: swing 25, twist 20 |
+| upper arm, thigh (hangs from the torso) | ball: swing 70, twist 35 |
+| lower arm, shin (hangs from a limb) | hinge: from straight to 140 degrees |
+
+A ball is avian's `SphericalJoint` (twist about the bone, a swing cone); a
+hinge is a `RevoluteJoint` about the axis the limb is bent about when the
+ragdoll turns on (straight: the model's sideways axis, either way). Edit the
+parts in the `Ragdoll` card (bone paths, masses, limits).
+
+**One explicit state** (`RagdollState`, set when Play starts): `Animated`,
+the parts are kinematic hitboxes following the animation; `Ragdoll`, they
+are dynamic bodies. Only a `RagdollRequest` changes it:
+
+- `Enable { impulse, point }` (scripts: `this.ragdoll(true)` or
+  `this.ragdoll(true, impulse, point)`; `editor.ragdoll {on: true}`; the
+  card's "Ragdoll on" while playing): the joints are built from the pose at
+  that moment (limits are measured from it), the parts become dynamic
+  (their mass by collider density), the Animator stops moving their bones
+  (`AnimatedBy` comes off them), and the part nearest `point` gets the
+  impulse. From then on the bones follow the bodies (after each physics step,
+  and again after the animation in `PostUpdate`). On a ragdoll that is on
+  already, only the impulse is applied.
+- `Disable` (`this.ragdoll(false)`): the parts are kinematic again, the
+  animation gets the bones back, the joints go. The pose snaps to the
+  animation (no blend).
+
+A ragdoll never pushes against its own character controller (see
+Hitboxes), so it can lie where the character stood; stop moving the
+character (it is dead) while the ragdoll is on. Stop puts everything back.
+
 ## Physics materials (Unity's Physic Material)
 
 A `*.physics.ron` file (Assets ▸ Create ▸ Physics Material) holds how a
@@ -421,7 +533,8 @@ fn aim(q: PhysicsQueries, me: Query<(Entity, &GlobalTransform), With<Player>>) {
 | `shape_cast(&QueryShape, ..)`, `shape_cast_where(.., keep)` | any of them |
 | `overlap_sphere`, `overlap_box`, `overlap_capsule`, `overlap(&QueryShape, &filter)` | `Physics.OverlapSphere` / `OverlapBox` / `OverlapCapsule` |
 | `check_sphere`, `check_box`, `check_capsule`, `check(&QueryShape, &filter)` | `Physics.CheckSphere` / `CheckBox` / `CheckCapsule` |
-| `layers(&["Enemy"])`, `hierarchy(root)`, `body_of(collider)` | layer masks, "ignore myself and my children", `hit.rigidbody` |
+| `layers(&["Enemy"])`, `hierarchy(root)`, `body_of(collider)` | layer masks, "ignore myself and my children", `hit.rigidbody` (a hitbox's: its character) |
+| `hitbox(collider)` | which hitbox was hit: name, damage multiplier, bone, character ([Hitboxes](#hitboxes-unitys-child-colliders-on-bones)) |
 
 The arena test's bot and its gun / blade hit checks use it
 (`games/arena_test`).

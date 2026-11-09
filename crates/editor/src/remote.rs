@@ -493,6 +493,9 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.mesh_boolean", crate::mesh_boolean::m_mesh_boolean),
     ("editor.ik_add", crate::ik_editor::m_ik_add),
     ("editor.ik_info", crate::ik_editor::m_ik_info),
+    ("editor.create_hitboxes", crate::hitbox_ops::m_create_hitboxes),
+    ("editor.create_ragdoll", crate::hitbox_ops::m_create_ragdoll),
+    ("editor.ragdoll", crate::hitbox_ops::m_ragdoll),
 ];
 
 #[cfg(test)]

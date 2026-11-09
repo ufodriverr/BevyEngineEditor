@@ -1960,6 +1960,37 @@ pub static METHODS: &[MethodSpec] = &[
         }, required: ["entity"]),
         mutates: false,
     },
+    // --- Hitboxes and ragdolls (Unity's Ragdoll Wizard) --------------------------
+    MethodSpec {
+        name: "editor.create_hitboxes",
+        help: "Hitboxes on a model's bones (Unity's Ragdoll Wizard bone mapping; Edit mode, one undo step): an object under each main bone with a Hitbox (name head, torso or limb that hits report, damage multiplier 2, 1 or 0.75) and a Collider3d (capsule, or box for a humanoid's pelvis and chest) sized from the bone lengths and the mesh bounds, on layer (default Hitbox, added to Project Settings > Physics when missing). Without bones: a humanoid's 11 wizard bones from its avatar (pelvis, chest, head, upper and lower arms and legs), else the bones named like a head, spine, hips, arms and legs. bones lists bone names or paths (or {bone, name, multiplier} objects); each runs to the next listed bone below it, else its child in line. In Play hitboxes follow the animated pose (after the IK), are their own kinematic bodies and never block or push character controllers; raycasts report them (hitbox {name, damage_multiplier, bone, bone_path, character}). Replaces the model's hitboxes. The model must have spawned: right after spawning it answers 'still loading', call again. Returns {model, humanoid, replaced, layer, layer_added, count, hitboxes: [{entity, bone, name, damage_multiplier, position}]}.",
+        params_schema: schema!({
+            "entity": entity!("The model object (or the character object above it)."),
+            "bones": r#"{"type":"array","items":{"type":["string","object"]},"description":"The bones to put hitboxes on: names or paths ('b_Head_05', 'Armature/Hips/Spine'), or {bone, name, multiplier} objects to set what hits report. Default: the humanoid avatar's bones, else the bones named like a head, spine, hips, arms and legs."}"#,
+            "layer": string!("The collision layer of the hitboxes (default 'Hitbox', added to the project when missing)."),
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.create_ragdoll",
+        help: "A ragdoll from a model's hitboxes (Unity's Ragdoll Wizard; Edit mode, one undo step): a Ragdoll component on the model listing each hitbox as a part with its parent part (the nearest hitbox above it), its mass (total_mass, default 70 kg, split by the parts' volumes) and its joint (ball with swing and twist limits for shoulders, hips, neck and spine; hinge for elbows and knees; none for the root). In Play it is off (the parts follow the animation) until a script calls this.ragdoll(true) or editor.ragdoll {on: true}. Needs editor.create_hitboxes first. Returns {model, total_mass, parts: [{bone, parent, mass, joint {kind, swing, twist or max_bend}}]}.",
+        params_schema: schema!({
+            "entity": entity!("The model object (or the character object above it)."),
+            "total_mass": number!("The mass the parts share, in kg (default 70)."),
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.ragdoll",
+        help: "A model's ragdoll: its parts and state (Animated or Ragdoll while playing, null while editing). While playing, on true turns it on (the parts become dynamic bodies tied by joints, the animation lets go of their bones; impulse hits the part nearest point) and on false off (the animation takes the bones back); the state changes on the next frame. Returns {model, total_mass, parts, state, playing, requested: on, off or null}.",
+        params_schema: schema!({
+            "entity": entity!("The model object with the Ragdoll (or the character object above it)."),
+            "on": boolean!("Play mode: turn the ragdoll on (true) or off (false). Leave out to only read the state."),
+            "impulse": vec3!("With on true: an impulse (N s, world space) on the part nearest point (the root part without one)."),
+            "point": vec3!("With on true: where the impulse hits (world space)."),
+        }, required: ["entity"]),
+        mutates: false,
+    },
 ];
 
 #[cfg(test)]

@@ -13,6 +13,8 @@
 //! overlap_box(center, vec3(1, 2, 1)) / check_sphere(center, r) / ..._layers(.., ["Enemy"])
 //! let hit = sphere_cast(origin, 0.5, dir, 20.0, this);   // also capsule_cast(a, b, r, ..), box_cast(center, half, ..)
 //! for h in raycast_all(origin, dir, 50.0) { }            // every hit, nearest first
+//! if hit.hitbox != () { damage *= hit.hitbox.multiplier; }  // a hitbox: name, multiplier, bone, character
+//! this.ragdoll(true); this.ragdoll(true, impulse, point); this.ragdoll(false)  // Ragdoll on / off
 //! overlap_capsule(a, b, r) / check_box(center, half) / check_capsule(a, b, r)
 //! this.move(dir); this.jump(); this.grounded            // CharacterController3d
 //! this.move_velocity(v); this.set_gravity_scale(0.0); this.apply_impulse(v)
@@ -31,6 +33,7 @@ use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use editor_physics::queries::{QueryFilter, QueryHit, QueryLayers, QueryShape};
 use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, ColliderSet, CollisionFlags, ControllerColliderHit};
+use editor_runtime::hitbox::{RagdollCommand, RagdollRequest};
 use rhai::{Dynamic, Engine, Map};
 
 use crate::{ScriptEntity, Shared, lock};
@@ -43,7 +46,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("apply_angular_impulse", "An instant change of a rigid body's spin (world space)."),
     ("apply_force", "Push a rigid body for this frame (world space; call it every frame)."),
     ("apply_torque", "Turn a rigid body for this frame (world space; call it every frame)."),
-    ("raycast", "Cast a ray: #{ hit, point, normal, distance, entity } (entity is () when nothing was hit); optionally an entity to ignore. Hits every layer but Ignore Raycast (Unity's default)."),
+    ("raycast", "Cast a ray: #{ hit, point, normal, distance, entity, hitbox } (entity is () when nothing was hit); optionally an entity to ignore (its hitboxes too). Hits every layer but Ignore Raycast (Unity's default). hitbox is #{ name, multiplier, bone, character } when the collider is a hitbox (a collider on a bone: head 2x, torso 1x, limb 0.75x), else ()."),
     ("raycast_layers", "raycast that hits only colliders on these layers (Project Settings > Physics > Layers), e.g. raycast_layers(origin, dir, 50.0, [\"Enemy\"]); optionally an entity to ignore."),
     ("overlap_sphere", "The colliders inside a sphere, as an array of objects (Unity's Physics.OverlapSphere); every layer but Ignore Raycast, triggers included."),
     ("overlap_sphere_layers", "overlap_sphere on these layers only, e.g. overlap_sphere_layers(this.position, 5.0, [\"Enemy\"])."),
@@ -69,6 +72,7 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("move_velocity", "Character controller: move at this world velocity this frame (Unity's SimpleMove; y is ignored, gravity and jumps still apply). Replaces move() and the built-in input."),
     ("set_gravity_scale", "Character controller: gravity multiplier, kept until changed (1 = normal, 0 = hang in the air)."),
     ("collision_flags", "Character controller: where the last move touched something: #{ below, sides, above } (Unity's collisionFlags)."),
+    ("ragdoll", "Ragdoll on (true) or off (false) for this character's model (its Ragdoll component, made by Create Ragdoll): on, its hitboxes become bodies tied by joints and the animation lets go of their bones; off, the animation takes them back. ragdoll(true, impulse, point) also hits the part nearest the point with the impulse (world space), e.g. ragdoll(true, hit_dir * 40.0, hit.point)."),
 ];
 
 /// Argument names for the physics functions' signatures (see `api::PARAM_NAMES`).
@@ -104,6 +108,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("overlap_capsule_layers", &["point1", "point2", "radius", "layers"]),
     ("check_box", &["center", "half_extents"]),
     ("check_capsule", &["point1", "point2", "radius"]),
+    ("ragdoll", &["on"]),
+    ("ragdoll", &["on", "impulse", "point"]),
 ];
 
 #[derive(Default, Clone, Debug)]
@@ -134,6 +140,8 @@ pub(crate) struct PhysCtx {
     pub colliders: ColliderSet,
     /// The project's layers (names → bits) and what `raycast` hits.
     pub layers: editor_runtime::project::PhysicsSettings,
+    /// `ragdoll(on)` calls this frame: (entity, what), sent as `RagdollRequest`s.
+    pub ragdoll: Vec<(u64, RagdollCommand)>,
 }
 
 /// Collision messages not yet delivered to scripts, and the touching pairs
@@ -318,6 +326,21 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
             m
         });
     }
+    // Ragdoll (editor_runtime::hitbox).
+    {
+        let c = c.clone();
+        engine.register_fn("ragdoll", move |e: &mut ScriptEntity, on: bool| {
+            let command = if on { RagdollCommand::Enable { impulse: Vec3::ZERO, point: None } } else { RagdollCommand::Disable };
+            lock(&c).phys.ragdoll.push((e.id, command));
+        });
+    }
+    {
+        let c = c.clone();
+        engine.register_fn("ragdoll", move |e: &mut ScriptEntity, on: bool, impulse: Vec3, point: Vec3| {
+            let command = if on { RagdollCommand::Enable { impulse, point: Some(point) } } else { RagdollCommand::Disable };
+            lock(&c).phys.ragdoll.push((e.id, command));
+        });
+    }
     register_queries(engine, &c);
 }
 
@@ -355,8 +378,10 @@ fn filter(layers: Option<QueryLayers>, ignore: Option<u64>) -> QueryFilter {
     f
 }
 
-/// `#{ hit, point, normal, distance, entity }` (entity is () when nothing was hit).
-fn hit_map(hit: Option<QueryHit>) -> Map {
+/// `#{ hit, point, normal, distance, entity, hitbox }` (entity is () when
+/// nothing was hit; hitbox is `#{ name, multiplier, bone, character }` when
+/// the collider is a hitbox, else ()).
+fn hit_map(hit: Option<QueryHit>, set: &ColliderSet) -> Map {
     let mut m = Map::new();
     m.insert("hit".into(), Dynamic::from(hit.is_some()));
     match hit {
@@ -365,14 +390,26 @@ fn hit_map(hit: Option<QueryHit>) -> Map {
             m.insert("normal".into(), Dynamic::from(h.normal));
             m.insert("distance".into(), Dynamic::from(h.distance as f64));
             m.insert("entity".into(), Dynamic::from(ScriptEntity { id: h.entity.to_bits() }));
+            m.insert("hitbox".into(), set.hitbox(h.entity).map_or(Dynamic::UNIT, |b| Dynamic::from(hitbox_map(b))));
         }
         None => {
             m.insert("point".into(), Dynamic::from(Vec3::ZERO));
             m.insert("normal".into(), Dynamic::from(Vec3::ZERO));
             m.insert("distance".into(), Dynamic::from(-1.0f64));
             m.insert("entity".into(), Dynamic::UNIT);
+            m.insert("hitbox".into(), Dynamic::UNIT);
         }
     }
+    m
+}
+
+/// A hit hitbox for scripts: `#{ name, multiplier, bone, character }`.
+fn hitbox_map(h: &editor_runtime::hitbox::HitboxHit) -> Map {
+    let mut m = Map::new();
+    m.insert("name".into(), Dynamic::from(h.name.clone()));
+    m.insert("multiplier".into(), Dynamic::from(h.damage_multiplier as f64));
+    m.insert("bone".into(), h.bone.map_or(Dynamic::UNIT, |b| Dynamic::from(ScriptEntity { id: b.to_bits() })));
+    m.insert("character".into(), Dynamic::from(ScriptEntity { id: h.character.to_bits() }));
     m
 }
 
@@ -391,7 +428,7 @@ fn register_queries(engine: &mut Engine, c: &Shared) {
         move |o: Vec3, d: Vec3, max: f64, layers: Option<&rhai::Array>, ignore: Option<u64>| -> R<Map> {
             let g = lock(&c);
             let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
-            Ok(hit_map(g.phys.colliders.raycast(o, d, max as f32, &filter(layers, ignore))))
+            Ok(hit_map(g.phys.colliders.raycast(o, d, max as f32, &filter(layers, ignore)), &g.phys.colliders))
         }
     };
     let r = ray.clone();
@@ -417,8 +454,9 @@ fn register_queries(engine: &mut Engine, c: &Shared) {
     let cc = c.clone();
     engine.register_fn("raycast_all", move |o: Vec3, d: Vec3, max: Dynamic| -> R<rhai::Array> {
         let max = num(&max, "max_distance")?;
-        let hits = lock(&cc).phys.colliders.raycast_all(o, d, max, &filter(None, None));
-        Ok(hits.into_iter().map(|h| Dynamic::from(hit_map(Some(h)))).collect())
+        let g = lock(&cc);
+        let hits = g.phys.colliders.raycast_all(o, d, max, &filter(None, None));
+        Ok(hits.into_iter().map(|h| Dynamic::from(hit_map(Some(h), &g.phys.colliders))).collect())
     });
 
     // Shape casts (Unity's SphereCast, CapsuleCast, BoxCast): the first
@@ -429,7 +467,7 @@ fn register_queries(engine: &mut Engine, c: &Shared) {
             let max = num(max, "max_distance")?;
             let g = lock(&c);
             let layers = layers.map(|l| layers_of(&g.phys, l)).transpose()?;
-            Ok(hit_map(g.phys.colliders.shape_cast(&shape, d, max, &filter(layers, ignore))))
+            Ok(hit_map(g.phys.colliders.shape_cast(&shape, d, max, &filter(layers, ignore)), &g.phys.colliders))
         }
     };
     let sphere = |center: Vec3, r: &Dynamic| -> R<QueryShape> { Ok(QueryShape::Sphere { center, radius: num(r, "radius")? }) };
@@ -527,8 +565,18 @@ pub(crate) fn snapshot(world: &mut World, ctx: &mut crate::Ctx, with_colliders: 
     ctx.phys.colliders = if with_colliders { ColliderSet::from_physics(world) } else { ColliderSet::default() };
 }
 
-/// Write velocities / forces / character input back.
+/// Write velocities / forces / character input back, and send the ragdoll requests.
 pub(crate) fn apply(world: &mut World, ctx: &mut crate::Ctx, spawned: &HashMap<u64, Entity>) {
+    let ragdolls = std::mem::take(&mut ctx.phys.ragdoll);
+    if !ragdolls.is_empty()
+        && let Some(mut queue) = world.get_resource_mut::<Messages<RagdollRequest>>()
+    {
+        for (id, command) in ragdolls {
+            if let Some(entity) = spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id)) {
+                queue.write(RagdollRequest { entity, command });
+            }
+        }
+    }
     let bodies = std::mem::take(&mut ctx.phys.bodies);
     let mut forces = world.query::<Forces>();
     for (id, b) in bodies {

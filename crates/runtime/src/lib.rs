@@ -22,6 +22,7 @@ pub mod effects;
 pub mod ui_rect;
 pub mod components;
 pub mod game_code;
+pub mod hitbox;
 pub mod ik;
 pub mod input_actions;
 pub mod instantiate;

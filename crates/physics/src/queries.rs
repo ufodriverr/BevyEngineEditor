@@ -21,6 +21,7 @@ use editor_runtime::project::{GameSettings, PhysicsSettings};
 use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive};
 
 pub use editor_runtime::physics_query::{QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
+use editor_runtime::hitbox::HitboxHit;
 
 use crate::shapes::{self, Built};
 use crate::{BodyKind, CharacterController3d, Collider3d, PhysicsColliderApplied, RigidBody3d};
@@ -85,6 +86,7 @@ pub struct PhysicsQueries<'w, 's> {
     collider_of: Query<'w, 's, &'static ColliderOf>,
     applied: Query<'w, 's, &'static PhysicsColliderApplied>,
     children: Query<'w, 's, &'static Children>,
+    hitboxes: crate::hitbox::HitboxLookup<'w, 's>,
 }
 
 impl PhysicsQueries<'_, '_> {
@@ -107,11 +109,22 @@ impl PhysicsQueries<'_, '_> {
     }
 
     /// The rigid body a collider belongs to (None for a static collider
-    /// without a `RigidBody3d`).
+    /// without a `RigidBody3d`). A hitbox's is its character (the object with
+    /// the character controller or rigid body above it, else its model), so
+    /// excluding a character passes through its hitboxes too.
     pub fn body_of(&self, collider: Entity) -> Option<Entity> {
+        if let Some(character) = self.hitboxes.character(collider) {
+            return Some(character);
+        }
         let body = self.collider_of.get(collider).ok()?.body;
         let implicit_static = self.applied.get(body).is_ok_and(|a| a.implicit_static);
         (!implicit_static).then_some(body)
+    }
+
+    /// The hitbox a hit collider is: its name, damage multiplier, bone and
+    /// character (None: not a hitbox).
+    pub fn hitbox(&self, collider: Entity) -> Option<HitboxHit> {
+        self.hitboxes.hit(collider)
     }
 
     fn spatial_filter(&self, filter: &QueryFilter) -> SpatialQueryFilter {
@@ -257,6 +270,8 @@ pub struct ColliderSet {
     pub colliders: Vec<SnapshotCollider>,
     /// What [`QueryLayers::Default`] means in this project.
     pub default_mask: u32,
+    /// The colliders that are hitboxes, and what they are.
+    pub hitboxes: std::collections::HashMap<Entity, HitboxHit>,
 }
 
 /// An object's world transform from the `Transform`s up its hierarchy (right
@@ -369,7 +384,13 @@ impl ColliderSet {
                 }
             };
             let Built::Ready(collider) = built else { continue };
-            set.push(world, e, collider, authored_body(world, e), layer_bits(&col.layer), col.sensor);
+            // A hitbox's body is its character.
+            let hitbox = crate::hitbox::hitbox_hit(world, e);
+            let body = hitbox.as_ref().map(|h| h.character).or_else(|| authored_body(world, e));
+            set.push(world, e, collider, body, layer_bits(&col.layer), col.sensor);
+            if let Some(h) = hitbox {
+                set.hitboxes.insert(e, h);
+            }
         }
         for e in controllers {
             let Some(cc) = world.get::<CharacterController3d>(e) else { continue };
@@ -400,8 +421,19 @@ impl ColliderSet {
         for (mut c, body) in found {
             // A collider Play made static (no RigidBody3d) has no body, as in Edit mode.
             c.body = body.filter(|b| world.get::<PhysicsColliderApplied>(*b).is_none_or(|a| !a.implicit_static));
+            // A hitbox's body is its character.
+            if let Some(h) = crate::hitbox::hitbox_hit(world, c.entity) {
+                c.body = Some(h.character);
+                self.hitboxes.insert(c.entity, h);
+            }
             self.colliders.push(c);
         }
+    }
+
+    /// The hitbox a collider of the set is (its name, damage multiplier, bone
+    /// and character), None when it is not one.
+    pub fn hitbox(&self, collider: Entity) -> Option<&HitboxHit> {
+        self.hitboxes.get(&collider)
     }
 
     fn seen<'a>(&'a self, filter: &'a QueryFilter) -> impl Iterator<Item = &'a SnapshotCollider> + 'a {

@@ -711,6 +711,10 @@ fn component_card(
             }
             world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
         }
+        // A model: Create Hitboxes / Create Ragdoll (Unity's Ragdoll Wizard).
+        if t == TypeId::of::<editor_runtime::GltfModel>() && editable && others.is_empty() {
+            crate::hitbox_ops::model_card(ui, world, s, e);
+        }
         // A shared material: edit the file right here (like Unity's material
         // section at the bottom of a GameObject's Inspector).
         if t == TypeId::of::<editor_runtime::SharedMaterial>()

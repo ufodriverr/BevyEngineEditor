@@ -22,6 +22,7 @@ pub mod game_build;
 pub mod game_screen;
 pub mod game_state;
 pub mod history;
+pub mod hitbox_ops;
 pub mod ik_editor;
 pub mod import;
 pub mod input_debug;

@@ -247,6 +247,17 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   draws its chains, targets and foot rays in the Scene view. Scripts blend
   them (`ik_weight("LookAt", 0.5)`); `editor.ik_add` / `editor.ik_info` set
   them up over the API. See [docs/ANIMATION_RIGGING.md](docs/ANIMATION_RIGGING.md).
+* **Hitboxes and ragdolls like Unity's Ragdoll Wizard** – Create Hitboxes on
+  a model's Inspector card puts a capsule or box collider under each main
+  bone (a humanoid's avatar bones, else the bones named like a head, spine,
+  hips, arms and legs, or the ones you tick), sized from the bones and the
+  mesh, with a name and damage multiplier that hits report (head 2x, torso,
+  limb). In Play they follow the animated pose, never push the character
+  controller, and raycasts report the hitbox, its bone and its character.
+  Create Ragdoll ties them with joints (ball, hinge for elbows and knees, the
+  mass shared out); `this.ragdoll(true)` turns it on. `editor.create_hitboxes`
+  / `create_ragdoll` / `ragdoll` over the API. See
+  [docs/PHYSICS.md](docs/PHYSICS.md#hitboxes-unitys-child-colliders-on-bones).
 * **Clip fields like Unity's** – a state's Motion and `ModelAnimation.clip`
   are object fields for an animation clip: "idle  (creature_wolf.fbx)", drop a
   clip (or a model) from the Assets panel on it, or ☉ for a searchable picker
