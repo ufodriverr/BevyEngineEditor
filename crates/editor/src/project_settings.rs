@@ -154,6 +154,11 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
     }
     // Navigation areas (the built-in three first, costs at least 1).
     problems.extend(config.navigation.problems());
+    for f in &config.build.always_include {
+        if f.trim().is_empty() || f.split(['/', '\\']).any(|c| c == "..") || f.contains(':') || f.starts_with('/') {
+            problems.push(format!("build.always_include: '{f}' is not a folder inside assets/"));
+        }
+    }
     problems
 }
 
@@ -187,6 +192,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("input", a.input != b.input);
     diff("tags", a.tags != b.tags);
     diff("navigation", a.navigation != b.navigation);
+    diff("build", a.build != b.build);
     out
 }
 
@@ -270,6 +276,18 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
             config.input.actions.len()
         ));
     }
+    if changed.contains(&"build") {
+        let b = &config.build;
+        out.push(if b.strip_unused_assets {
+            let always: Vec<String> = b.always_include.iter().map(|f| format!("{f}/")).collect();
+            format!(
+                "Builds ship only the assets the Scenes In Build use{} (editor.build_dependencies lists them).",
+                if always.is_empty() { String::new() } else { format!(", plus everything in {}", always.join(", ")) }
+            )
+        } else {
+            "Builds ship the whole assets folder.".to_string()
+        });
+    }
     if changed.contains(&"navigation") {
         let list: Vec<String> = config.navigation.areas.iter().enumerate().map(|(i, a)| format!("{i} {} (cost {})", a.name, a.cost)).collect();
         out.push(format!("Navigation areas: {}. Paths use the new costs at once; agents plan again.", list.join(", ")));
@@ -283,6 +301,7 @@ fn normalized(mut config: ProjectConfig) -> ProjectConfig {
     config.name = config.name.trim().to_string();
     config.startup_scene = config.startup_scene.trim().replace('\\', "/");
     config.build_scenes = config.build_scenes.iter().map(|s| s.trim().replace('\\', "/")).collect();
+    config.build.always_include = config.build.always_include.iter().map(|f| f.trim().replace('\\', "/").trim_matches('/').to_string()).collect();
     let mut dirs: Vec<String> = Vec::new();
     for d in config.source_dirs.iter().map(|d| d.trim().replace('\\', "/")) {
         if !d.is_empty() && !dirs.contains(&d) {

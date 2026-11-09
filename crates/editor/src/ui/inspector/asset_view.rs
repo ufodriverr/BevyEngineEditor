@@ -158,6 +158,12 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             } else {
                 ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");
             }
+        } else if editor_runtime::audio_mixer::is_mixer_file(&name) {
+            ui.weak("An Audio Mixer: groups, snapshots and exposed parameters. An AudioSource3d's Output plays through one of its groups.");
+            if ui.button("Open Audio Mixer").clicked() {
+                let r = rel.to_string();
+                s.queue(move |w| crate::ui::audio_mixer_window::open(w, &r));
+            }
         }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {

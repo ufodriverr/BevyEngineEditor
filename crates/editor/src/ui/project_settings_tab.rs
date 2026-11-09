@@ -528,6 +528,9 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ui.label("Global Volume").on_hover_text("Every sound's volume (sounds take it when they start)");
             done |= finished(&ui.add(egui::Slider::new(&mut c.audio.volume, 0.0..=1.0).max_decimals(2)));
             ui.end_row();
+            ui.label("Mixers").on_hover_text("Groups with volumes, snapshots and exposed parameters (Unity's Audio Mixer); an AudioSource3d's Output picks a group");
+            ui.weak("Window > Audio > Audio Mixer");
+            ui.end_row();
         }
         // Their own pages (input_settings.rs, script_order_ui, world_panels.rs).
         SettingsCategory::Input | SettingsCategory::ScriptOrder | SettingsCategory::Resources | SettingsCategory::Navigation => {}

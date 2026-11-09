@@ -12,8 +12,8 @@ While the game is playing (▶ Play in the editor, or in a built game):
   `on_trigger` and their `_exit` versions run when those happen,
 * on a UI object (GameObject ▸ UI): `fn on_click()` when its button is
   clicked, `fn on_value_changed(value)` when its toggle (true / false),
-  slider (a number), input field (the text) or dropdown (the option's
-  index) changes, `fn on_end_edit(text)`
+  slider or scrollbar (a number), input field (the text) or dropdown (the
+  option's index) changes, `fn on_end_edit(text)`
   when its input field loses the focus (an On Click / On Value Changed list in the
   Inspector can also call any function of a script by name),
 * `fn on_joint_break(force)` when the object's `Joint3d` breaks, and
@@ -296,6 +296,21 @@ fn update(dt) {
 That is `scripts/character_animator.rhai` in the sample project; the
 controller is [COMPONENTS.md](COMPONENTS.md#animator--editor_gameplayanimatoranimator).
 
+**The Animation component** (property clips made in the Animation window,
+`*.anim.ron`; Unity's legacy `Animation`), on the script's own object or as
+a method on another one:
+
+| Function | |
+|----------|--|
+| `anim_clip_play("door_open")`, `anim_clip_play()` | Play a clip of the object's Animation from its start (its name, file name or path; no name: the default clip) |
+| `anim_clip_stop()` | Stop it; the animated values stay where they are |
+| `anim_clip_sample(0.5)` | Jump the playing clip to 0.5 s; a stopped Animation shows its default clip at that time once |
+| `anim_clip_is_playing()` | Whether it plays a clip now |
+
+A clip's events reach the object's `fn on_anim_event(name, arg)` like the
+Animator's. See [ANIMATION_RIGGING.md](ANIMATION_RIGGING.md#property-clips-and-the-animation-window);
+`scripts/door_demo.rhai` in the sample project.
+
 ## Splines
 
 Scripts read any object's `Spline` and drive its `SplineAnimate` (Unity's
@@ -383,6 +398,8 @@ error naming it.
 | `pool.pool_get(pos)` | An object from an ObjectPool at `pos`: the last released one, or a new one (Unity's `ObjectPool.Get`). Its rotation is reset |
 | `e.pool_release()` | Give it back: hidden and kept for reuse (Unity's `ObjectPool.Release`); twice is an error. A `Lifetime` on the pool's objects releases them by itself |
 | `play_clip_at_point(path, pos)`, `play_clip_at_point(path, pos, volume)` | Play a sound file once at a point in the world (Unity's `AudioSource.PlayClipAtPoint`) |
+| `mixer_set(name, db)`, `mixer_get(name)`, `mixer_clear(name)` | An Audio Mixer's exposed parameter (a group's volume) in dB, -80 (silent) to 20: set it, read it, let the snapshots drive it again (Unity's `SetFloat` / `GetFloat` / `ClearFloat`; see [AUDIO.md](AUDIO.md)) |
+| `mixer_transition(snapshot, seconds)` | Blend the Audio Mixer to a snapshot (Unity's `TransitionTo`) |
 
 The requests take effect at the end of the frame, after the scripts ran; an
 object made this frame (`instantiate`, `pool_get`) is known to these
@@ -515,6 +532,11 @@ take effect when the camera next updates (this frame or the next).
 | `camera_impulse(strength, seconds)` | Shake the game camera: 1.0 is a firm hit. The camera needs `CameraEffects` (its `impulse_gain` scales the shake) |
 | `camera_impulse(strength, seconds, position)` | A shake from a point: full within 4 units, fading to nothing 20 units further |
 | `generate_impulse(this)`, `generate_impulse("Name")` | Fire the `CameraImpulseSource` on that object (its strength, duration and radii) at its position |
+| `probe_render("Name")`, `probe_render(entity)` | Render a Realtime `ReflectionProbe` now (Refresh Mode Via Scripting; [LIGHTING.md](LIGHTING.md)) |
+
+A time of day needs no function: turn the sun (`find("Sun").rotate_x(..)`)
+and the procedural sky and its light follow (they are made again when the sun
+moves, on a worker thread).
 
 The HUD's hit feedback:
 

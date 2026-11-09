@@ -94,6 +94,17 @@ fn game_view_chrome(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState,
             ui.toggle_value(&mut maximize_on_play, "Maximize On Play")
                 .on_hover_text("Maximize this view when ▶ Play starts, restore the panels on Stop");
             ui.toggle_value(&mut stats, "Stats").on_hover_text("FPS, visible meshes, triangles and lights");
+            let mut visualize = super::ui_edit::UiEditSettings::visualize(world);
+            if ui
+                .toggle_value(&mut visualize, "Visualize")
+                .on_hover_text(
+                    "Show where keys and a gamepad move the focus between UI controls: an arrow for each of Up, Down, \
+                     Left and Right (Unity's Navigation: Visualize)",
+                )
+                .changed()
+            {
+                super::ui_edit::UiEditSettings::set_visualize(world, visualize);
+            }
         },
     );
     let hovered = ui.rect_contains_pointer(game);
@@ -219,6 +230,15 @@ fn scene_view_bar(ui: &mut egui::Ui, world: &mut World, bar: egui::Rect, label: 
                 "Show the game's UI over the Scene view while editing, in the Game view's frame: click a UI object to select it, \
                  drag to move it, its handles resize it. Turn it off to work on the 3D scene under it.",
             );
+            // Unity's Scene view effects: the sky behind the scene (its light stays).
+            let mut sky = crate::lighting_ops::scene_view_skybox(world);
+            if ui
+                .toggle_value(&mut sky, "Skybox")
+                .on_hover_text("Draw the scene's sky behind the Scene view (Window > Rendering > Lighting sets it up)")
+                .changed()
+            {
+                crate::lighting_ops::set_scene_view_skybox(world, sky);
+            }
             if !label.is_empty() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak(label);
@@ -547,6 +567,8 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         } else {
             s.ui_drag = None;
         }
+        // Visualize: the navigation arrows, editing or playing.
+        super::ui_edit::draw_navigation(ui, world, game);
         // Make the game camera (even while editing) preview into the viewport.
         return;
     }
@@ -561,9 +583,13 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         .entities
         .iter()
         .copied()
-        // UI objects (Bevy UI nodes) live on the screen, not in 3D.
+        // UI objects (Bevy UI nodes) live on the screen, not in 3D; a
+        // world-space canvas is in 3D.
         .filter(|e| {
-            world.get::<Transform>(*e).is_some() && world.get::<EditorOnly>(*e).is_none() && world.get::<bevy::ui::Node>(*e).is_none()
+            world.get::<Transform>(*e).is_some()
+                && world.get::<EditorOnly>(*e).is_none()
+                && (world.get::<bevy::ui::Node>(*e).is_none()
+                    || world.get::<editor_runtime::ui_rect::WorldSpaceCanvas>(*e).is_some())
         })
         .collect();
     let cam = world
@@ -693,6 +719,7 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         let frame = egui::Rect::from_min_max(egui::pos2(frame.min.x, frame.min.y), egui::pos2(frame.max.x, frame.max.y));
         ui.painter_at(rect).rect_stroke(frame, 0.0f32, egui::Stroke::new(1.0f32, egui::Color32::from_white_alpha(90)), egui::StrokeKind::Outside);
         super::ui_edit::game_view_ui_edit(ui, world, frame, &mut s.ui_drag, true);
+        super::ui_edit::draw_navigation(ui, world, frame);
     }
 
     // ---- drag to select (marquee) -----------------------------------------

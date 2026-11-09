@@ -40,10 +40,17 @@ Inertia Tensor (principal moments) and its rotation, Local and World Center
 of Mass, Mass, Sleeping; and an **Apply** foldout: a force vector with a
 ForceMode (Force, Acceleration, Impulse, VelocityChange), Relative (the
 body's own space), At point (a world point: it also turns the body) and
-Apply, and a torque with its own mode and Apply Torque. Force and
-Acceleration act for one physics step, Impulse and VelocityChange at once.
-The API has the same: `editor.body_info {entity}` and `editor.physics_apply
-{entity, mode, force?, torque?, relative?, at_point?, explosion?}`.
+Apply, a torque with its own mode and Apply Torque, and a **Duration**
+(seconds, default 1): Force and Acceleration act that long (0: one physics
+step, like one `AddForce` call; At point: one step, avian has no constant
+force at a point), Impulse and VelocityChange at once. A held push is one
+of avian's constant-force components (`ConstantForce`,
+`ConstantLocalForce`, `ConstantLinearAcceleration`, `ConstantTorque`…)
+plus a `HeldPushes` timer on the body that counts physics time down after
+each step and takes it off when the time is up (and on Stop). The API has
+the same: `editor.body_info {entity}` and `editor.physics_apply {entity,
+mode, force?, torque?, relative?, at_point?, explosion?, duration?}`
+(duration default 1 s).
 
 ### Forces (Unity's `Rigidbody.AddForce` and friends)
 
@@ -56,7 +63,8 @@ crate):
 |--|--|
 | `Force { vector, mode, relative, at_point }` | `AddForce`, `AddRelativeForce` (`relative`), `AddForceAtPosition` (`at_point`, world space) |
 | `Torque { vector, mode, relative }` | `AddTorque`, `AddRelativeTorque` |
-| `Explosion { force, center, radius, upwards_modifier, mode }` | `AddExplosionForce`: away from `center` with `force × (1 − distance / radius)` (radius 0: the full force anywhere, outside it nothing); for the direction only the center seems `upwards_modifier` lower, which lifts things. Applied at the center of mass |
+| `Explosion { force, center, radius, upwards_modifier, mode }` | `AddExplosionForce`, as Unity's docs describe it: it acts at the point of the body's colliders closest to `center` (triggers left out; the center of mass when `center` is inside the body or it has no collider), so a blast off to one side also turns the body; away from `center` with `force × (1 − distance / radius)`, the distance measured to that point (radius 0: the full force anywhere, outside it nothing); for the direction only the center seems `upwards_modifier` lower, which lifts things |
+| `Held { vector, torque, mode, relative, seconds }` | The Inspector's Duration: a Force / Acceleration (or torque) held for `seconds` of physics time on avian's constant-force components; an instant mode or 0 s acts as the plain push |
 
 `ForceMode` (`ForceMode::velocity_change` gives the velocity change of each
 over a step `dt`): `Force` = `v·dt/m` (avian's `apply_force`), `Acceleration` =

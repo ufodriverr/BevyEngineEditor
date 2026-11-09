@@ -1,7 +1,8 @@
 //! The simulation of one [`ParticleSystem`], without the ECS: playback (an
 //! explicit state machine), emission (rate, distance, bursts), the shapes,
-//! the over-lifetime modules, plane and world collisions, and the events
-//! sub emitters and scripts react to. The ECS systems in `mod.rs` feed it the
+//! the over-lifetime modules, inherited velocity, force fields, plane and
+//! world collisions, trails' points, and the events sub emitters and scripts
+//! react to. The ECS systems in `mod.rs` feed it the
 //! object's transform and the frame's time; unit tests drive it directly.
 //!
 //! Cost (release build, one core): a particle with no optional module costs
@@ -14,8 +15,10 @@ use std::f32::consts::{PI, TAU};
 use bevy::math::{Affine3A, Mat3};
 use bevy::prelude::*;
 
+use super::force_field::{ForceFieldSample, MAX_FORCE_FIELDS, field_velocity_change, lets_in};
 use super::modules::*;
 use super::noise;
+use super::trails::{ParticleTrails, dying_look, trail_space};
 use crate::curves::{MinMaxGradientLut, mul_rgba};
 
 // ---- random numbers ------------------------------------------------------------
@@ -106,6 +109,18 @@ pub(crate) const SALT_SHEET_START: u32 = 32;
 const SALT_BOUNCE: u32 = 33;
 const SALT_DAMPEN: u32 = 34;
 const SALT_LIFE_LOSS: u32 = 35;
+const SALT_ROTATION_X: u32 = 36;
+const SALT_ROTATION_Y: u32 = 37;
+const SALT_SPIN_X: u32 = 38;
+const SALT_SPIN_Y: u32 = 39;
+// 40..53: force fields and trails (force_field.rs, trails.rs).
+const SALT_INHERIT: u32 = 54;
+/// A Birth sub emitter's offset along its parent (one per sub emitter: + its index).
+pub(crate) const SALT_BIRTH_PHASE: u32 = 60;
+/// A Birth sub emitter's Emit Probability roll for a parent (+ its index).
+pub(crate) const SALT_BIRTH_ROLL: u32 = 80;
+/// The Lights module's choice of particles and its curves (100..102).
+pub(crate) const SALT_LIGHT: u32 = 100;
 
 // ---- particles ---------------------------------------------------------------------
 
@@ -126,8 +141,9 @@ pub struct Particle {
     /// World units (X, Y, Z).
     pub start_size: Vec3,
     pub start_color: LinearRgba,
-    /// Radians, around the view direction.
-    pub rotation: f32,
+    /// Radians around X / Y / Z; a billboard turns by Z (around the view
+    /// direction), a mesh by all three.
+    pub rotation: Vec3,
     /// Its random numbers come from this.
     pub seed: u32,
 }
@@ -213,7 +229,6 @@ pub enum ParticleAction {
 /// What happened to a particle this frame, for sub emitters and collision messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParticleEventKind {
-    Birth,
     Collision,
     Death,
 }
@@ -232,6 +247,10 @@ pub struct ParticleEvent {
     pub color: LinearRgba,
     /// The particle's size (largest of X and Y).
     pub size: f32,
+    /// The particle's rotation (radians, X / Y / Z).
+    pub rotation: Vec3,
+    /// The particle's lifetime (seconds).
+    pub lifetime: f32,
 }
 
 /// A collision plane as it is this frame (world space).
@@ -271,6 +290,9 @@ pub struct StepContext<'a> {
     /// The project's gravity, in simulation space.
     pub gravity: Vec3,
     pub planes: &'a [WorldPlane],
+    /// The scene's Particle System Force Fields (External Forces picks the
+    /// ones that act on this system).
+    pub force_fields: &'a [ForceFieldSample<'a>],
 }
 
 impl<'a> StepContext<'a> {
@@ -298,6 +320,7 @@ impl<'a> StepContext<'a> {
             size_scale,
             gravity: world_dir_to_sim * gravity,
             planes,
+            force_fields: &[],
         }
     }
 
@@ -316,6 +339,8 @@ pub struct ParticleLuts {
     pub start_color: MinMaxGradientLut,
     pub color_over_lifetime: MinMaxGradientLut,
     pub color_by_speed: MinMaxGradientLut,
+    pub trail_color_over_lifetime: MinMaxGradientLut,
+    pub trail_color_over_trail: MinMaxGradientLut,
 }
 
 impl ParticleLuts {
@@ -324,6 +349,8 @@ impl ParticleLuts {
             start_color: MinMaxGradientLut::new(&ps.main.start_color),
             color_over_lifetime: MinMaxGradientLut::new(&ps.color_over_lifetime.color),
             color_by_speed: MinMaxGradientLut::new(&ps.color_by_speed.color),
+            trail_color_over_lifetime: MinMaxGradientLut::new(&ps.trails.color_over_lifetime),
+            trail_color_over_trail: MinMaxGradientLut::new(&ps.trails.color_over_trail),
         }
     }
 }
@@ -421,6 +448,67 @@ pub fn emission_count(em: &EmissionModule, main: &MainModule, t0: f32, t1: f32, 
     total.saturating_add(whole as u32)
 }
 
+/// One parent particle's step, for a Birth sub emitter's system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BirthSpan {
+    /// The parent's age before and after this step (seconds).
+    pub age0: f32,
+    pub age1: f32,
+    /// The parent's lifetime (seconds; Inherit Duration runs the emission over it).
+    pub life: f32,
+    pub inherit_duration: bool,
+    /// 0..1, the parent's own: where its rate's whole particles fall.
+    pub phase: f32,
+    /// Units the parent moved this step (Rate over Distance).
+    pub moved: f32,
+}
+
+/// Particles a Birth sub emitter's system emits along one parent particle
+/// during `span`, by its own Emission module: Rate over Time (spread evenly
+/// along the parent: `phase` offsets them, so nothing is kept per parent;
+/// a rate that changes along the curve is taken at the step's start), Rate
+/// over Distance (rounded at random, right on average) and Bursts, over its
+/// own duration (looping or not) or, with Inherit Duration, over the parent's life.
+pub fn birth_emission_count(em: &EmissionModule, main: &MainModule, span: &BirthSpan, rng: &mut ParticleRng) -> u32 {
+    if !em.enabled || span.age1 <= span.age0 {
+        return 0;
+    }
+    let (duration, looping) = if span.inherit_duration { (span.life.max(0.05), false) } else { (main.duration.max(0.05), main.looping) };
+    let start = span.age0.max(0.0);
+    let end = if looping { span.age1 } else { span.age1.min(duration) };
+    let mut total = 0u32;
+    if end > start {
+        let norm = if looping { (start % duration) / duration } else { start / duration };
+        let rate = em.rate_over_time.evaluate(norm.clamp(0.0, 1.0), span.phase).max(0.0);
+        let whole = (rate * end + span.phase).floor() - (rate * start + span.phase).floor();
+        total = total.saturating_add(whole.clamp(0.0, 1_000_000.0) as u32);
+        let mut cycle = (start / duration).floor();
+        for _ in 0..1000 {
+            let cycle_start = cycle * duration;
+            let a = (start - cycle_start).max(0.0);
+            let b = (end - cycle_start).min(duration);
+            if b > a {
+                for burst in &em.bursts {
+                    for _ in 0..burst_fires(burst, a, b) {
+                        if rng.f32() < burst.probability {
+                            total = total.saturating_add(burst.count.evaluate(a / duration, rng.f32()).max(0.0).round() as u32);
+                        }
+                    }
+                }
+            }
+            if cycle_start + duration >= end {
+                break;
+            }
+            cycle += 1.0;
+        }
+    }
+    let per_unit = em.rate_over_distance.evaluate(0.0, span.phase).max(0.0);
+    if per_unit > 0.0 && span.moved > 0.0 {
+        total = total.saturating_add((per_unit * span.moved + rng.f32()).floor() as u32);
+    }
+    total
+}
+
 // ---- shapes ----------------------------------------------------------------------------------------
 
 /// A radius fraction uniform over a shell from `1 - thickness` to 1, in 2 or 3 dimensions.
@@ -493,6 +581,7 @@ pub fn sample_shape(shape: &ShapeModule, rng: &mut ParticleRng) -> (Vec3, Vec3) 
             (d * radius * shell_fraction(rng.f32(), thickness, 2), d)
         }
         ParticleShape::Edge => (Vec3::new(rng.signed() * radius, 0.0, 0.0), Vec3::Y),
+        ParticleShape::Rectangle => (Vec3::new(rng.signed() * 0.5, 0.0, rng.signed() * 0.5), Vec3::Y),
     };
     let rot = Quat::from_euler(EulerRot::YXZ, shape.rotation.y.to_radians(), shape.rotation.x.to_radians(), shape.rotation.z.to_radians());
     let pos = rot * (pos * shape.scale) + shape.position;
@@ -519,6 +608,10 @@ pub struct SubEmit {
     pub count: u32,
     pub color: Option<LinearRgba>,
     pub size: Option<f32>,
+    /// Inherit Rotation: added to its particles' start rotation (radians).
+    pub rotation: Option<Vec3>,
+    /// Inherit Lifetime: its particles' lifetime is times this (seconds).
+    pub lifetime: Option<f32>,
 }
 
 /// One system's particles and playback.
@@ -544,6 +637,16 @@ pub struct ParticleSim {
     just_stopped: bool,
     sim_to_world: Affine3A,
     world_to_sim: Affine3A,
+    /// Seconds simulated since it was made (trail points are stamped with it).
+    clock: f32,
+    /// The time of the last step (seconds, simulation speed applied).
+    last_dt: f32,
+    /// The object's velocity in the last step (world).
+    emitter_velocity: Vec3,
+    /// The particles' trails (Trails module, Particles mode), in their order.
+    trails: ParticleTrails,
+    /// Force fields acting on it in the last step.
+    force_fields_in_use: usize,
 }
 
 impl ParticleSim {
@@ -564,6 +667,15 @@ impl ParticleSim {
             just_stopped: false,
             sim_to_world: Affine3A::IDENTITY,
             world_to_sim: Affine3A::IDENTITY,
+            clock: 0.0,
+            last_dt: 0.0,
+            emitter_velocity: Vec3::ZERO,
+            trails: {
+                let mut t = ParticleTrails::default();
+                t.reset(ps, &[], Affine3A::IDENTITY, 0.0);
+                t
+            },
+            force_fields_in_use: 0,
         }
     }
 
@@ -605,6 +717,31 @@ impl ParticleSim {
         self.sim_to_world
     }
 
+    /// Seconds simulated since it was made (the clock trail points are stamped with).
+    pub fn clock(&self) -> f32 {
+        self.clock
+    }
+
+    /// The time of the last step (seconds, simulation speed applied).
+    pub fn last_dt(&self) -> f32 {
+        self.last_dt
+    }
+
+    /// The object's velocity in the last step (world units per second).
+    pub fn emitter_velocity(&self) -> Vec3 {
+        self.emitter_velocity
+    }
+
+    /// The particles' trails (Trails module, Particles mode).
+    pub fn trails(&self) -> &ParticleTrails {
+        &self.trails
+    }
+
+    /// Force fields that acted on it in the last step.
+    pub fn force_fields_in_use(&self) -> usize {
+        self.force_fields_in_use
+    }
+
     /// The system stopped since this was last asked (its stop action is due).
     pub fn take_stopped(&mut self) -> bool {
         std::mem::take(&mut self.just_stopped)
@@ -621,9 +758,33 @@ impl ParticleSim {
 
     // -- control --------------------------------------------------------------------------------------
 
-    /// The component changed: rebuild the colour tables.
+    /// The component changed: rebuild the colour tables; trails start over
+    /// when where they keep their points changed (the module turned on or
+    /// off, its mode or World Space changed).
     pub fn refresh(&mut self, ps: &ParticleSystem) {
         self.luts = ParticleLuts::new(ps);
+        if trail_space(ps) != self.trails.tracking() {
+            self.trails.reset(ps, &self.particles, self.sim_to_world, self.clock);
+        }
+    }
+
+    /// A new particle (its trail too).
+    fn push_particle(&mut self, ps: &ParticleSystem, p: Particle) {
+        self.trails.push(&ps.trails, &p, self.sim_to_world, self.clock);
+        self.particles.push(p);
+    }
+
+    /// The dead particles go (their trails with them, or fading on their own).
+    fn retain_alive(&mut self, ps: &ParticleSystem) {
+        let Self { trails, particles, luts, .. } = self;
+        let luts: &ParticleLuts = luts;
+        trails.retain_alive(particles, ps.trails.die_with_particles, |p| dying_look(p, ps, luts));
+    }
+
+    /// Every particle and trail goes.
+    fn clear_particles(&mut self) {
+        self.particles.clear();
+        self.trails.clear();
     }
 
     /// Playback's one state machine.
@@ -631,7 +792,7 @@ impl ParticleSim {
         use ParticlePlayback as P;
         let next = match (self.playback, event) {
             (_, PlaybackEvent::Restart) => {
-                self.particles.clear();
+                self.clear_particles();
                 self.start(ps);
                 P::Playing
             }
@@ -645,12 +806,12 @@ impl ParticleSim {
             (P::Stopping, PlaybackEvent::Pause) => P::Paused { emitting: false },
             (P::Stopped, PlaybackEvent::Stop { clear }) => {
                 if clear {
-                    self.particles.clear();
+                    self.clear_particles();
                 }
                 P::Stopped
             }
             (_, PlaybackEvent::Stop { clear: true }) => {
-                self.particles.clear();
+                self.clear_particles();
                 self.just_stopped = true;
                 P::Stopped
             }
@@ -681,7 +842,7 @@ impl ParticleSim {
             ParticleAction::Stop { clear } => self.transition(ps, PlaybackEvent::Stop { clear }),
             ParticleAction::Restart => self.transition(ps, PlaybackEvent::Restart),
             ParticleAction::Emit(n) => self.pending_emit = self.pending_emit.saturating_add(n),
-            ParticleAction::Clear => self.particles.clear(),
+            ParticleAction::Clear => self.clear_particles(),
         }
     }
 
@@ -694,6 +855,8 @@ impl ParticleSim {
         self.events.clear();
         self.sim_to_world = cx.sim_to_world;
         self.world_to_sim = cx.world_to_sim;
+        // No time passes unless this step advances (paused: Birth sub emitters wait too).
+        self.last_dt = 0.0;
         if matches!(self.playback, ParticlePlayback::Paused { .. }) {
             self.last_emitter_position = Some(cx.emitter_position);
             return;
@@ -704,7 +867,7 @@ impl ParticleSim {
             let steps = (d * 30.0).ceil().clamp(1.0, 600.0) as usize;
             for _ in 0..steps {
                 self.advance(ps, cx, d / steps as f32);
-                self.particles.retain(Particle::alive);
+                self.retain_alive(ps);
             }
             self.events.clear();
         }
@@ -715,6 +878,15 @@ impl ParticleSim {
 
     fn advance(&mut self, ps: &ParticleSystem, cx: &StepContext, dt: f32) {
         let m = &ps.main;
+        self.clock += dt;
+        self.last_dt = dt;
+        // The object's velocity: how far it moved over this step's time. A
+        // physical derivative of its position (Inherit Velocity needs it),
+        // not a remembered value compared to guess that something happened.
+        self.emitter_velocity = match self.last_emitter_position {
+            Some(last) if dt > 0.0 => (cx.emitter_position - last) / dt,
+            _ => Vec3::ZERO,
+        };
         // Emission.
         let mut count = std::mem::take(&mut self.pending_emit);
         let mut along_path = 0u32;
@@ -747,7 +919,6 @@ impl ParticleSim {
         let sys_t = self.cycle_t(m);
         let births = (count as usize).min(room);
         let path_births = (along_path as usize).min(room - births);
-        let record = ps.sub_emitters.enabled && ps.sub_emitters.emitters.iter().any(|s| s.trigger == SubEmitterTrigger::Birth);
         for i in 0..births + path_births {
             let mut p = self.spawn(ps, cx, sys_t);
             if i >= births && m.simulation_space == SimulationSpace::World {
@@ -757,20 +928,9 @@ impl ParticleSim {
                 p.position += shift;
                 p.previous = p.position;
             }
-            if record {
-                let (color, size) = appearance(&p, ps, &self.luts);
-                self.events.push(ParticleEvent {
-                    kind: ParticleEventKind::Birth,
-                    position: cx.sim_to_world.transform_point3(p.position),
-                    velocity: cx.sim_to_world.transform_vector3(p.velocity),
-                    normal: Vec3::ZERO,
-                    other: None,
-                    color,
-                    size: size.x.max(size.y),
-                });
-            }
-            self.particles.push(p);
+            self.push_particle(ps, p);
         }
+        self.trails.record(&self.particles, &ps.trails, cx.sim_to_world, self.clock);
     }
 
     /// A new particle (start values from the Main module, place and
@@ -789,13 +949,26 @@ impl ParticleSim {
         } else {
             Vec3::splat(m.start_size.evaluate(sys_t, hash01(seed, SALT_SIZE)))
         }) * cx.size_scale;
-        let rotation = m.start_rotation.evaluate(sys_t, hash01(seed, SALT_ROTATION)).to_radians();
+        let z = m.start_rotation.evaluate(sys_t, hash01(seed, SALT_ROTATION)).to_radians();
+        let rotation = if m.start_rotation_3d {
+            Vec3::new(
+                m.start_rotation_x.evaluate(sys_t, hash01(seed, SALT_ROTATION_X)).to_radians(),
+                m.start_rotation_y.evaluate(sys_t, hash01(seed, SALT_ROTATION_Y)).to_radians(),
+                z,
+            )
+        } else {
+            Vec3::new(0.0, 0.0, z)
+        };
         let color = self.luts.start_color.sample(sys_t, hash01(seed, SALT_COLOR));
         let (local_pos, local_dir) = sample_shape(&ps.shape, &mut self.rng);
-        let (position, velocity) = match m.simulation_space {
+        let (position, mut velocity) = match m.simulation_space {
             SimulationSpace::Local => (local_pos, local_dir * speed),
             SimulationSpace::World => (cx.emitter.transform_point3(local_pos), cx.emitter_rotation * local_dir * speed),
         };
+        let iv = &ps.inherit_velocity;
+        if iv.enabled && iv.mode == InheritVelocityMode::Initial && m.simulation_space == SimulationSpace::World {
+            velocity += self.emitter_velocity * iv.multiplier.evaluate(0.0, hash01(seed, SALT_INHERIT));
+        }
         Particle {
             position,
             previous: position,
@@ -842,6 +1015,20 @@ impl ParticleSim {
         let collision_events = col.enabled
             && (col.send_collision_messages
                 || ps.sub_emitters.enabled && ps.sub_emitters.emitters.iter().any(|s| s.trigger == SubEmitterTrigger::Collision));
+        let iv = &ps.inherit_velocity;
+        let inherit_current = iv.enabled && iv.mode == InheritVelocityMode::Current && m.simulation_space == SimulationSpace::World;
+        let emitter_velocity = self.emitter_velocity;
+        // The force fields External Forces lets in (one bit each).
+        let ext = &ps.external_forces;
+        let mut field_mask = 0u64;
+        if ext.enabled {
+            for (i, f) in cx.force_fields.iter().take(MAX_FORCE_FIELDS).enumerate() {
+                if lets_in(ext, &f.field.layer, f.name) {
+                    field_mask |= 1u64 << i;
+                }
+            }
+        }
+        self.force_fields_in_use = field_mask.count_ones() as usize;
         let Self { particles, events, luts, .. } = self;
         for p in particles.iter_mut() {
             if !p.alive() {
@@ -876,7 +1063,22 @@ impl ParticleSim {
                     p.velocity *= (1.0 - drag * dt).max(0.0);
                 }
             }
+            if field_mask != 0 {
+                let world_position = cx.sim_to_world.transform_point3(p.position);
+                let world_velocity = cx.sim_to_world.transform_vector3(p.velocity);
+                let size = p.start_size.x.max(p.start_size.y);
+                let mut change = Vec3::ZERO;
+                for (i, f) in cx.force_fields.iter().take(MAX_FORCE_FIELDS).enumerate() {
+                    if field_mask & (1u64 << i) != 0 {
+                        change += field_velocity_change(f, world_position, world_velocity, size, t, seed, dt);
+                    }
+                }
+                p.velocity += cx.world_dir_to_sim * change * ext.multiplier;
+            }
             let mut extra = Vec3::ZERO;
+            if inherit_current {
+                extra += emitter_velocity * iv.multiplier.evaluate(t, hash01(seed, SALT_INHERIT));
+            }
             let mut speed_modifier = 1.0;
             if vol.enabled {
                 extra += vol_to_sim * vol.linear.evaluate(t, hash3(seed, SALT_VELOCITY));
@@ -903,7 +1105,13 @@ impl ParticleSim {
             p.position += total * dt;
             p.total_velocity = total;
             if spin.enabled {
-                p.rotation += spin.angular_velocity.evaluate(t, hash01(seed, SALT_SPIN)).to_radians() * dt;
+                let z = spin.angular_velocity.evaluate(t, hash01(seed, SALT_SPIN));
+                let (x, y) = if spin.separate_axes {
+                    (spin.x.evaluate(t, hash01(seed, SALT_SPIN_X)), spin.y.evaluate(t, hash01(seed, SALT_SPIN_Y)))
+                } else {
+                    (0.0, 0.0)
+                };
+                p.rotation += Vec3::new(x, y, z) * (dt * PI / 180.0);
             }
             if planes_on {
                 for plane in cx.planes {
@@ -930,6 +1138,8 @@ impl ParticleSim {
                             other: Some(plane.entity),
                             color,
                             size: size.x.max(size.y),
+                            rotation: p.rotation,
+                            lifetime: p.lifetime,
                         });
                     }
                     break;
@@ -981,6 +1191,8 @@ impl ParticleSim {
                     other: Some(hit.entity),
                     color,
                     size: size.x.max(size.y),
+                    rotation: p.rotation,
+                    lifetime: p.lifetime,
                 });
             }
         }
@@ -1002,10 +1214,12 @@ impl ParticleSim {
                     other: None,
                     color,
                     size: size.x.max(size.y),
+                    rotation: p.rotation,
+                    lifetime: p.lifetime,
                 });
             }
         }
-        self.particles.retain(Particle::alive);
+        self.retain_alive(ps);
         if self.playback == ParticlePlayback::Stopping && self.particles.is_empty() && self.pending_emit == 0 {
             self.transition(ps, PlaybackEvent::AllDead);
         }
@@ -1034,7 +1248,23 @@ impl ParticleSim {
             if let Some(s) = emit.size {
                 p.start_size *= s;
             }
-            self.particles.push(p);
+            if let Some(r) = emit.rotation {
+                p.rotation += r;
+            }
+            if let Some(l) = emit.lifetime {
+                p.lifetime = (p.lifetime * l).max(0.001);
+            }
+            self.push_particle(ps, p);
+        }
+    }
+
+    /// A Birth sub emitter: this system follows a parent particle of another
+    /// system for one step and emits by its own Emission module (`span`),
+    /// at the parent's position, with what it inherits (`emit.count` is not used).
+    pub fn emit_along(&mut self, ps: &ParticleSystem, cx: &StepContext, emit: &SubEmit, span: &BirthSpan, inherit_velocity: f32) {
+        let count = birth_emission_count(&ps.emission, &ps.main, span, &mut self.rng);
+        if count > 0 {
+            self.emit_at(ps, cx, &SubEmit { count, ..*emit }, inherit_velocity);
         }
     }
 }
@@ -1161,7 +1391,7 @@ mod tests {
     fn shapes_stay_inside_their_volume_and_arc() {
         let mut rng = ParticleRng::new(9);
         let base = ShapeModule { radius: 2.0, ..default() };
-        for shape in [ParticleShape::Sphere, ParticleShape::Hemisphere, ParticleShape::Cone, ParticleShape::Box, ParticleShape::Circle, ParticleShape::Edge] {
+        for shape in [ParticleShape::Sphere, ParticleShape::Hemisphere, ParticleShape::Cone, ParticleShape::Box, ParticleShape::Circle, ParticleShape::Edge, ParticleShape::Rectangle] {
             let s = ShapeModule { shape, ..base.clone() };
             for _ in 0..500 {
                 let (p, d) = sample_shape(&s, &mut rng);
@@ -1176,6 +1406,7 @@ mod tests {
                     ParticleShape::Box => assert!(p.abs().max_element() <= 0.5 + 1e-5 && d == Vec3::Y, "{p}"),
                     ParticleShape::Circle => assert!(p.y.abs() < 1e-5 && p.length() <= 2.0 + 1e-4, "{p}"),
                     ParticleShape::Edge => assert!(p.y == 0.0 && p.z == 0.0 && p.x.abs() <= 2.0, "{p}"),
+                    ParticleShape::Rectangle => assert!(p.y == 0.0 && p.x.abs() <= 0.5 && p.z.abs() <= 0.5 && d == Vec3::Y, "{p}"),
                 }
             }
         }
@@ -1334,7 +1565,7 @@ mod tests {
     }
 
     #[test]
-    fn deaths_and_births_are_recorded_for_sub_emitters() {
+    fn deaths_are_recorded_for_sub_emitters() {
         let mut ps = system();
         ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
         ps.main.start_lifetime = MinMaxCurve::Constant(0.1);
@@ -1349,7 +1580,7 @@ mod tests {
         sim.apply(&ps, ParticleAction::Play);
         sim.apply(&ps, ParticleAction::Emit(3));
         sim.step(&ps, &cx, 0.05);
-        assert_eq!(sim.events().iter().filter(|e| e.kind == ParticleEventKind::Birth).count(), 3);
+        assert!(sim.events().is_empty(), "births make no events: Birth sub emitters follow the live particles");
         sim.finish(&ps);
         let mut deaths = 0;
         for _ in 0..4 {
@@ -1367,13 +1598,154 @@ mod tests {
         let at = Vec3::new(3.0, 2.0, 1.0);
         let ccx = StepContext::at_origin(&child);
         sub.step(&child, &ccx, 0.01);
-        sub.emit_at(&child, &ccx, &SubEmit { position: at, velocity: Vec3::ZERO, count: 4, color: Some(LinearRgba::RED), size: Some(0.5) }, 0.0);
+        let emit = SubEmit {
+            position: at,
+            velocity: Vec3::ZERO,
+            count: 4,
+            color: Some(LinearRgba::RED),
+            size: Some(0.5),
+            rotation: Some(Vec3::new(0.0, 0.0, 1.0)),
+            lifetime: Some(2.0),
+        };
+        sub.emit_at(&child, &ccx, &emit, 0.0);
         assert_eq!(sub.alive(), 4);
         for p in sub.particles() {
             assert!(p.position.distance(at) <= 1.0 + 1e-4, "around the point (cone radius 1): {}", p.position);
             assert_eq!(p.start_color, LinearRgba::RED);
             assert!((p.start_size.x - 0.5).abs() < 1e-6);
+            assert!((p.rotation.z - 1.0).abs() < 1e-6, "inherits the rotation");
+            assert!((p.lifetime - 10.0).abs() < 1e-4, "5 s times the parent's 2 s");
         }
+    }
+
+    #[test]
+    fn a_birth_sub_emitter_emits_by_its_own_rate_along_the_parent() {
+        let mut child = system();
+        child.emission.rate_over_time = MinMaxCurve::Constant(20.0);
+        let mut rng = ParticleRng::new(1);
+        // A parent living 2 s, stepped at 60 fps: 20 a second, 40 in all.
+        let mut n = 0;
+        let dt = 1.0 / 60.0;
+        for k in 0..120 {
+            let span = BirthSpan { age0: k as f32 * dt, age1: (k + 1) as f32 * dt, life: 2.0, inherit_duration: false, phase: 0.37, moved: 0.0 };
+            n += birth_emission_count(&child.emission, &child.main, &span, &mut rng);
+        }
+        assert!((39..=41).contains(&n), "{n}");
+        // Bursts fire at their time along the parent; a non-looping child stops after its duration.
+        child.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+        child.emission.bursts = vec![Burst { time: 0.5, count: MinMaxCurve::Constant(5.0), cycles: 1, interval: 0.1, probability: 1.0 }];
+        child.main.looping = false;
+        child.main.duration = 1.0;
+        let span = |a: f32, b: f32| BirthSpan { age0: a, age1: b, life: 4.0, inherit_duration: false, phase: 0.0, moved: 0.0 };
+        assert_eq!(birth_emission_count(&child.emission, &child.main, &span(0.0, 0.4), &mut rng), 0);
+        assert_eq!(birth_emission_count(&child.emission, &child.main, &span(0.4, 0.6), &mut rng), 5);
+        // Inherit Duration: the cycle is the parent's life (the burst at 0.5 s of a 4 s life).
+        let long = BirthSpan { inherit_duration: true, ..span(0.45, 0.55) };
+        assert_eq!(birth_emission_count(&child.emission, &child.main, &long, &mut rng), 5);
+        // Rate over Distance: per unit moved, right on average.
+        child.emission.bursts.clear();
+        child.emission.rate_over_distance = MinMaxCurve::Constant(4.0);
+        let total: u32 = (0..100).map(|_| birth_emission_count(&child.emission, &child.main, &BirthSpan { moved: 0.1, ..span(0.0, 0.01) }, &mut rng)).sum();
+        assert!((25..=55).contains(&total), "0.4 a step over 100 steps: {total}");
+        // Off: nothing.
+        child.emission.enabled = false;
+        assert_eq!(birth_emission_count(&child.emission, &child.main, &span(0.0, 1.0), &mut rng), 0);
+    }
+
+    #[test]
+    fn particles_inherit_the_emitters_velocity() {
+        let mut ps = system();
+        ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+        ps.shape.enabled = false;
+        ps.main.start_speed = MinMaxCurve::Constant(0.0);
+        ps.main.simulation_space = SimulationSpace::World;
+        ps.inherit_velocity.enabled = true;
+        ps.inherit_velocity.multiplier = MinMaxCurve::Constant(0.5);
+        let mut sim = ParticleSim::new(&ps, 3);
+        sim.apply(&ps, ParticleAction::Play);
+        // The object moves 1 unit along X every 0.1 s: 10 units/s.
+        fn at(ps: &ParticleSystem, x: f32) -> StepContext<'static> {
+            StepContext::new(ps, Affine3A::from_translation(Vec3::new(x, 0.0, 0.0)), Vec3::ONE, Vec3::ZERO, &[])
+        }
+        sim.step(&ps, &at(&ps, 0.0), 0.1);
+        sim.step(&ps, &at(&ps, 1.0), 0.1);
+        assert!((sim.emitter_velocity() - Vec3::new(10.0, 0.0, 0.0)).length() < 1e-3, "{}", sim.emitter_velocity());
+        sim.apply(&ps, ParticleAction::Emit(1));
+        sim.step(&ps, &at(&ps, 2.0), 0.1);
+        assert!((sim.particles()[0].velocity - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-3, "Initial: half of it once");
+        // Current: every frame, not kept.
+        ps.inherit_velocity.mode = InheritVelocityMode::Current;
+        let mut sim = ParticleSim::new(&ps, 3);
+        sim.step(&ps, &at(&ps, 0.0), 0.1);
+        sim.apply(&ps, ParticleAction::Emit(1));
+        sim.step(&ps, &at(&ps, 1.0), 0.1);
+        sim.step(&ps, &at(&ps, 2.0), 0.1);
+        let p = sim.particles()[0];
+        assert_eq!(p.velocity, Vec3::ZERO, "its own velocity stays");
+        assert!((p.total_velocity - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-3, "it moves with half the emitter's: {}", p.total_velocity);
+        // Local space: no effect (the particles move with the object already).
+        ps.main.simulation_space = SimulationSpace::Local;
+        ps.inherit_velocity.mode = InheritVelocityMode::Initial;
+        let mut sim = ParticleSim::new(&ps, 3);
+        sim.step(&ps, &at(&ps, 0.0), 0.1);
+        sim.apply(&ps, ParticleAction::Emit(1));
+        sim.step(&ps, &at(&ps, 1.0), 0.1);
+        assert_eq!(sim.particles()[0].velocity, Vec3::ZERO);
+    }
+
+    #[test]
+    fn three_d_rotation_starts_and_spins_per_axis() {
+        let mut ps = system();
+        ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+        ps.main.start_rotation_3d = true;
+        ps.main.start_rotation_x = MinMaxCurve::Constant(90.0);
+        ps.main.start_rotation = MinMaxCurve::Constant(45.0);
+        ps.rotation_over_lifetime.enabled = true;
+        ps.rotation_over_lifetime.separate_axes = true;
+        ps.rotation_over_lifetime.angular_velocity = MinMaxCurve::Constant(0.0);
+        ps.rotation_over_lifetime.y = MinMaxCurve::Constant(180.0);
+        let mut sim = ParticleSim::new(&ps, 1);
+        sim.apply(&ps, ParticleAction::Emit(1));
+        let cx = StepContext::at_origin(&ps);
+        sim.step(&ps, &cx, 0.01);
+        let r0 = sim.particles()[0].rotation;
+        assert!((r0 - Vec3::new(PI / 2.0, 0.0, PI / 4.0)).length() < 1e-4, "{r0}");
+        sim.step(&ps, &cx, 0.5);
+        let r1 = sim.particles()[0].rotation;
+        assert!((r1.y - PI / 2.0).abs() < 1e-4 && (r1.x - r0.x).abs() < 1e-6, "{r1}");
+    }
+
+    #[test]
+    fn force_fields_act_on_systems_with_external_forces() {
+        use crate::particles::force_field::{ForceFieldSample, ParticleSystemForceField};
+        let mut ps = system();
+        ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+        ps.shape.enabled = false;
+        ps.main.start_speed = MinMaxCurve::Constant(0.0);
+        let field = ParticleSystemForceField { direction: MinMaxCurve3::constant(Vec3::new(4.0, 0.0, 0.0)), ..default() };
+        let fields = [ForceFieldSample {
+            entity: Entity::PLACEHOLDER,
+            name: Some("Wind"),
+            field: &field,
+            world_to_local: Affine3A::IDENTITY,
+            rotation: Quat::IDENTITY,
+        }];
+        let cx = StepContext { force_fields: &fields, ..StepContext::new(&ps, Affine3A::IDENTITY, Vec3::ONE, Vec3::ZERO, &[]) };
+        let mut sim = ParticleSim::new(&ps, 2);
+        sim.apply(&ps, ParticleAction::Emit(1));
+        sim.step(&ps, &cx, 0.1);
+        sim.step(&ps, &cx, 0.5);
+        assert_eq!(sim.particles()[0].velocity, Vec3::ZERO, "External Forces off: no effect");
+        assert_eq!(sim.force_fields_in_use(), 0);
+        ps.external_forces.enabled = true;
+        ps.external_forces.multiplier = 0.5;
+        sim.step(&ps, &cx, 0.5);
+        assert!((sim.particles()[0].velocity - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-4, "4 x 0.5 x 0.5 s: {}", sim.particles()[0].velocity);
+        assert_eq!(sim.force_fields_in_use(), 1);
+        // The filter: not on the listed layer.
+        ps.external_forces.influence_mask = vec!["Water".into()];
+        sim.step(&ps, &cx, 0.5);
+        assert_eq!(sim.force_fields_in_use(), 0);
     }
 
     #[test]
@@ -1392,7 +1764,7 @@ mod tests {
             lifetime: 1.0,
             start_size: Vec3::splat(2.0),
             start_color: LinearRgba::WHITE,
-            rotation: 0.0,
+            rotation: Vec3::ZERO,
             seed: 1,
         };
         let (c, s) = appearance(&p, &ps, &luts);

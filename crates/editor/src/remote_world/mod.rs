@@ -192,8 +192,13 @@ pub fn m_build(world: &mut World, params: Option<Value>) -> Result<Value, String
     require_project(world)?;
     let run = p_bool(&params, "run").unwrap_or(false);
     let dir = crate::project_ops::default_build_dir(world);
-    let exe = crate::project_ops::build_game(world, &dir)?;
-    let mut out = json!({ "exe": exe.display().to_string(), "dir": dir.display().to_string(), "running": false });
+    let built = crate::project_ops::build_game(world, &dir)?;
+    let exe = built.exe.clone();
+    let mut report = built.plan.summary_json();
+    report["file"] = json!(built.report.display().to_string());
+    report["summary"] = json!(built.plan.summary());
+    report["removed_from_earlier_build"] = json!(built.removed);
+    let mut out = json!({ "exe": exe.display().to_string(), "dir": dir.display().to_string(), "running": false, "report": report });
     if run {
         match std::process::Command::new(&exe).current_dir(&dir).spawn() {
             Ok(child) => {
@@ -204,6 +209,25 @@ pub fn m_build(world: &mut World, params: Option<Value>) -> Result<Value, String
             Err(e) => return Err(format!("built {}, but could not start it: {e}", exe.display())),
         }
     }
+    Ok(out)
+}
+
+/// `editor.build_dependencies`: what a build would ship, without building.
+pub fn m_build_dependencies(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    let scene = p_str(&params, "scene").filter(|s| !s.trim().is_empty());
+    let (plan, scenes) = crate::project_ops::build_plan(world, scene.as_deref())?;
+    let files: Vec<Value> = plan
+        .included
+        .iter()
+        .map(|(rel, i)| json!({ "path": rel, "bytes": i.bytes, "reason": i.reason.text(), "referrer": i.reason.referrer() }))
+        .collect();
+    let excluded: Vec<Value> = plan.excluded.iter().map(|(rel, bytes)| json!({ "path": rel, "bytes": bytes })).collect();
+    let mut out = plan.summary_json();
+    out["summary"] = json!(plan.summary());
+    out["scenes"] = json!(scenes);
+    out["files"] = json!(files);
+    out["excluded_files"] = json!(excluded);
     Ok(out)
 }
 

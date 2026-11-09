@@ -215,8 +215,21 @@ pub fn m_create_prefab(world: &mut World, params: Option<Value>) -> Result<Value
 pub fn m_unpack_prefab(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
     let e = resolve_entity(world, &v)?;
+    if p_bool(&params, "completely").unwrap_or(false) {
+        let (e, n) = crate::prefab_ops::unpack_completely(world, e)?;
+        return Ok(json!({ "unpacked": entity_ref_json(world, e), "instances": n }));
+    }
     let e = crate::prefab_ops::unpack(world, e)?;
-    Ok(json!({ "unpacked": entity_ref_json(world, e) }))
+    Ok(json!({ "unpacked": entity_ref_json(world, e), "instances": 1 }))
+}
+
+/// `editor.prefab_replace {entity, path}`: Unity's Replace Prefab Asset.
+pub fn m_prefab_replace(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let v = p(&params, "entity").cloned().ok_or("missing 'entity'")?;
+    let e = resolve_entity(world, &v)?;
+    let path = p_str(&params, "path").ok_or("missing 'path' (the prefab file to use, relative to assets/)")?;
+    let rel = crate::prefab_ops::replace_prefab_asset(world, e, &path)?;
+    Ok(json!({ "instance": entity_ref_json(world, e), "prefab": rel }))
 }
 
 /// A scene component's type path from its short name or type path.
@@ -248,6 +261,17 @@ pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Va
         "list" => {}
         // One component of one part: `object` (a part's path, or the part
         // given as `entity`) and `component`.
+        // A deleted object of the prefab comes back.
+        "revert"
+            if p_str(&params, "component").is_none()
+                && p_str(&params, "object").is_some_and(|o| {
+                    world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(e).is_some_and(|x| x.removed.contains(&o))
+                }) =>
+        {
+            let path = p_str(&params, "object").unwrap_or_default();
+            crate::prefab_ops::restore_removed_object(world, e, &path)?;
+            out["reverted"] = json!(1);
+        }
         "revert" if p_str(&params, "component").is_some() => {
             let component = p_str(&params, "component").unwrap_or_default();
             let object = match p_str(&params, "object") {
@@ -257,7 +281,10 @@ pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Va
                 None => return Err("pass 'object' (the part's path, e.g. 'Armature/Hips') or a part as 'entity'".into()),
             };
             let type_path = component_type_path(world, &component)?;
-            crate::prefab_ops::revert_component_override(world, object, &type_path)?;
+            match p_str(&params, "field").filter(|f| !f.trim().is_empty()) {
+                Some(field) => crate::prefab_ops::revert_property_override(world, object, &type_path, &field)?,
+                None => crate::prefab_ops::revert_component_override(world, object, &type_path)?,
+            }
             out["reverted"] = json!(1);
         }
         "revert" => {
@@ -273,17 +300,30 @@ pub fn m_prefab_overrides(world: &mut World, params: Option<Value>) -> Result<Va
     }
     let prefab = world.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()).unwrap_or_default();
     let model = world.get::<editor_runtime::GltfModel>(e).map(|m| m.path.clone()).unwrap_or_default();
-    let entries = world.get::<editor_runtime::prefab_overrides::PrefabOverrides>(e).map(|o| o.entries.clone()).unwrap_or_default();
     out["prefab"] = json!(prefab);
     out["model"] = json!(model);
-    out["overrides"] = json!(entries
+    // One row per overridden property (or whole component), with the
+    // prefab's value next to the instance's (Unity's Overrides diff).
+    out["overrides"] = json!(crate::prefab_ops::override_rows(world, e)
         .iter()
         .map(|o| json!({
             "object": o.object,
             "component": o.component.rsplit("::").next().unwrap_or(&o.component),
             "type_path": o.component,
-            "removed": o.value.is_empty(),
+            "field": o.field.trim_start_matches('.'),
+            "kind": o.kind.name(),
+            "removed": o.kind == crate::prefab_ops::RowKind::RemovedComponent,
+            "value": o.value,
+            "prefab_value": o.prefab_value,
         }))
+        .collect::<Vec<_>>());
+    // Where Apply can write the overrides of this instance's parts.
+    let part = if picked != e { Some(picked) } else { crate::prefab_ops::any_part(world, e) };
+    out["apply_targets"] = json!(part
+        .map(|x| crate::prefab_variants::apply_targets(world, x))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(t, file, label)| json!({ "target": t.name(), "file": file, "label": label }))
         .collect::<Vec<_>>());
     out["removed_objects"] = json!(world
         .get::<editor_runtime::prefab_overrides::PrefabOverrides>(e)
@@ -503,8 +543,11 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "code_map" => EditorTab::CodeMap,
         "project_settings" => EditorTab::ProjectSettings,
         "animator" => EditorTab::Animator,
+        "animation" => EditorTab::Animation,
         "scatter_brush" => EditorTab::ScatterBrush,
         "shader_graph" => EditorTab::ShaderGraph,
+        "audio_mixer" => EditorTab::AudioMixer,
+        "lighting" => EditorTab::Lighting,
         other =>return Err(format!("unknown tab '{other}'")),
     };
     world.resource_mut::<crate::ui::EditorUiState>().open_tab(tab);

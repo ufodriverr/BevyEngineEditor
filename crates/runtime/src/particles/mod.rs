@@ -17,17 +17,24 @@
 //!   `on_particle_collision(other, point)` and `on_particle_system_stopped()`.
 //! - World collisions need the physics crate: it adds its ray casts in
 //!   [`ParticleSystems::Collide`] (`editor_physics::particle_collision`).
+//! - Trails (one more mesh per system, `trails.rs`), mesh particles
+//!   (`mesh_particles.rs`), Lights (pooled point lights, `lights.rs`) and
+//!   [`ParticleSystemForceField`]s for External Forces (`force_field.rs`).
 //!
 //! The frame (PostUpdate, after transforms): `Simulate` (new states,
 //! component changes, control messages, emission and motion), `Collide`
 //! (world collisions), `Finish` (deaths, sub emitters, messages, stop
-//! actions), `Render` (the meshes).
+//! actions), `Render` (the meshes and lights).
 
+pub mod force_field;
+pub mod lights;
+pub mod mesh_particles;
 pub mod modules;
 pub mod noise;
 pub mod presets;
 pub mod render;
 pub mod sim;
+pub mod trails;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, VisibilitySystems};
@@ -36,19 +43,25 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
+pub use force_field::{ForceFieldSample, ForceFieldShape, ParticleSystemForceField};
+pub use lights::{ParticleLight, ParticleLightSlot};
+pub use mesh_particles::ParticleMeshSource;
 pub use modules::*;
 pub use render::{ParticleCamera, build_particle_mesh};
 pub use sim::{
-    ParticleAction, ParticleEvent, ParticleEventKind, ParticlePlayback, ParticleSim, PlaybackEvent, StepContext, SubEmit, WorldHit,
-    WorldPlane,
+    BirthSpan, ParticleAction, ParticleEvent, ParticleEventKind, ParticlePlayback, ParticleSim, PlaybackEvent, StepContext, SubEmit,
+    WorldHit, WorldPlane,
 };
 
 use crate::components::EditorOnly;
-use crate::effects::{RibbonBuffers, empty_ribbon_mesh, show_ribbon, write_ribbon_mesh};
+use crate::effects::{RibbonBuffers, RibbonPoint, empty_ribbon_mesh, show_ribbon, write_ribbon_mesh};
 use crate::instantiate::InPool;
 use crate::play::SimulationState;
 use crate::project::GameSettings;
 use crate::scene::SceneAppExt;
+use lights::{particle_lights, show_light, spawn_light};
+use mesh_particles::{build_mesh_particles, mesh_asset_path};
+use trails::{TrailDrawContext, build_trail_mesh};
 
 /// The steps of a frame of particles (PostUpdate), in this order.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -117,19 +130,61 @@ pub struct ParticleRenderMesh {
     pub emitter: Entity,
 }
 
+/// What a system's material is made from (it is remade when this changes).
+#[derive(Clone, Debug, PartialEq)]
+struct MaterialKey {
+    blend: ParticleBlend,
+    texture: String,
+    /// Render Mode Mesh: lit, no default dot texture.
+    mesh: bool,
+}
+
+impl MaterialKey {
+    fn of(r: &RendererModule) -> Self {
+        Self { blend: r.blend, texture: r.texture.trim().to_string(), mesh: r.render_mode == RenderMode::Mesh }
+    }
+}
+
+/// The Trails module's mesh: a second helper entity, made when the module
+/// is first turned on.
+struct TrailDraw {
+    render: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    /// (blend, texture) the material was made from.
+    material_key: (ParticleBlend, String),
+    buffers: RibbonBuffers,
+    scratch: Vec<RibbonPoint>,
+    /// Vertices drawn this frame.
+    vertices: usize,
+}
+
 /// Runtime state of a [`ParticleSystem`] (not saved): its particles and
-/// playback, and the entity drawing them. Removing it despawns that entity.
+/// playback, and the entities drawing them (particles, trails, lights).
+/// Removing it despawns those entities.
 #[derive(Component)]
 pub struct ParticleSystemState {
     /// The particles and playback (play, pause, emit… through its `apply`).
     pub sim: ParticleSim,
-    /// The entity drawing the particles.
+    /// The entity drawing the particles (the lights are its children).
     pub render: Entity,
     mesh: Handle<Mesh>,
     material: Handle<StandardMaterial>,
-    material_key: (ParticleBlend, String),
+    material_key: MaterialKey,
     buffers: RibbonBuffers,
     order: Vec<(f32, u32)>,
+    /// Vertices of the particles' mesh drawn this frame.
+    vertices: usize,
+    trail: Option<TrailDraw>,
+    /// Render Mode Mesh: the mesh it was read from (kind, path); None in the other modes.
+    mesh_key: Option<(ParticleMeshKind, String)>,
+    /// That mesh's vertices (None while a model's mesh loads, or when it can't be used).
+    mesh_source: Option<ParticleMeshSource>,
+    /// A model's mesh being loaded (or watched for changes).
+    mesh_handle: Option<Handle<Mesh>>,
+    /// The pooled point lights (Lights module) and how many show now.
+    lights: Vec<Entity>,
+    lights_active: usize,
     /// The sub emitters' and collision planes' objects (by name; refreshed when the component changes).
     sub_targets: Vec<Option<Entity>>,
     plane_targets: Vec<Option<Entity>>,
@@ -143,13 +198,41 @@ impl ParticleSystemState {
             render,
             mesh,
             material,
-            material_key: (ps.renderer.blend, ps.renderer.texture.trim().to_string()),
+            material_key: MaterialKey::of(&ps.renderer),
             buffers: RibbonBuffers::default(),
             order: Vec::new(),
+            vertices: 0,
+            trail: None,
+            mesh_key: None,
+            mesh_source: None,
+            mesh_handle: None,
+            lights: Vec::new(),
+            lights_active: 0,
             sub_targets: Vec::new(),
             plane_targets: Vec::new(),
             planes: Vec::new(),
         }
+    }
+
+    /// Vertices of the particles' mesh this frame (4 a billboard, the mesh's
+    /// count a mesh particle).
+    pub fn vertex_count(&self) -> usize {
+        self.vertices
+    }
+
+    /// Vertices of the trails' mesh this frame.
+    pub fn trail_vertex_count(&self) -> usize {
+        self.trail.as_ref().map_or(0, |t| t.vertices)
+    }
+
+    /// Point lights showing now (Lights module).
+    pub fn lights_active(&self) -> usize {
+        self.lights_active
+    }
+
+    /// Render Mode Mesh: the mesh is read and particles draw as it.
+    pub fn mesh_ready(&self) -> bool {
+        self.mesh_source.is_some()
     }
 
     pub fn alive(&self) -> usize {
@@ -222,14 +305,18 @@ pub(crate) fn build(app: &mut App) {
                 .after(VisibilitySystems::VisibilityPropagate)
                 .before(VisibilitySystems::CheckVisibility),
         )
-        .add_systems(PostUpdate, (create_states, refresh_changed, apply_controls, simulate).chain().in_set(ParticleSystems::Simulate))
+        .add_systems(
+            PostUpdate,
+            (create_states, refresh_changed, load_particle_meshes, apply_controls, simulate).chain().in_set(ParticleSystems::Simulate),
+        )
         .add_systems(PostUpdate, finish_frame.in_set(ParticleSystems::Finish))
-        .add_systems(PostUpdate, draw_particles.in_set(ParticleSystems::Render))
+        .add_systems(PostUpdate, (draw_particles, update_particle_lights).chain().in_set(ParticleSystems::Render))
         // Systems start afresh when Play starts and when it stops (Unity too).
         .add_systems(OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing }, reset_states)
         .add_systems(OnEnter(SimulationState::Editing), reset_states);
     crate::scene_pick::VolumePickerAppExt::add_volume_picker(app, "particle systems", pick_particle_systems);
     presets::build(app);
+    force_field::build(app);
 }
 
 fn create_particle_texture(mut commands: Commands, images: Option<ResMut<Assets<Image>>>) {
@@ -257,30 +344,58 @@ fn create_particle_texture(mut commands: Commands, images: Option<ResMut<Assets<
     commands.insert_resource(ParticleTexture(images.add(image)));
 }
 
-fn particle_material(blend: ParticleBlend, texture: Handle<Image>) -> StandardMaterial {
+fn alpha_mode(blend: ParticleBlend) -> AlphaMode {
+    match blend {
+        ParticleBlend::Additive => AlphaMode::Add,
+        ParticleBlend::Alpha => AlphaMode::Blend,
+        ParticleBlend::Premultiplied => AlphaMode::Premultiplied,
+    }
+}
+
+/// The particles' material: unlit with the texture (or the soft dot), or,
+/// for Render Mode Mesh, lit with the texture (or none).
+fn particle_material(r: &RendererModule, server: &AssetServer, dot: &Handle<Image>) -> StandardMaterial {
+    let mesh = r.render_mode == RenderMode::Mesh;
+    let path = r.texture.trim();
+    let texture = if !path.is_empty() {
+        Some(server.load(path.to_string()))
+    } else if mesh {
+        None
+    } else {
+        Some(dot.clone())
+    };
     StandardMaterial {
         base_color: Color::WHITE,
-        base_color_texture: Some(texture),
-        unlit: true,
+        base_color_texture: texture,
+        unlit: !mesh,
         double_sided: true,
         cull_mode: None,
-        alpha_mode: match blend {
-            ParticleBlend::Additive => AlphaMode::Add,
-            ParticleBlend::Alpha => AlphaMode::Blend,
-            ParticleBlend::Premultiplied => AlphaMode::Premultiplied,
-        },
+        alpha_mode: alpha_mode(r.blend),
         ..default()
     }
 }
 
-fn texture_for(r: &RendererModule, server: &AssetServer, default: &Handle<Image>) -> Handle<Image> {
-    let path = r.texture.trim();
-    if path.is_empty() { default.clone() } else { server.load(path.to_string()) }
+/// The trails' material: unlit, the Renderer's blend, the Trails module's texture (or none).
+fn trail_material(blend: ParticleBlend, texture: &str, server: &AssetServer) -> StandardMaterial {
+    let texture = texture.trim();
+    StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: (!texture.is_empty()).then(|| server.load(texture.to_string())),
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        alpha_mode: alpha_mode(blend),
+        ..default()
+    }
 }
 
-fn render_bundle(label: Option<&str>, emitter: Entity, mesh: Handle<Mesh>, material: Handle<StandardMaterial>) -> impl Bundle {
+fn render_name(label: Option<&str>, what: &str) -> Name {
+    Name::new(format!("{} ({what})", label.unwrap_or("Particle System")))
+}
+
+fn render_bundle(name: Name, emitter: Entity, mesh: Handle<Mesh>, material: Handle<StandardMaterial>) -> impl Bundle {
     (
-        Name::new(format!("{} (particles)", label.unwrap_or("Particle System"))),
+        name,
         Mesh3d(mesh),
         MeshMaterial3d(material),
         Transform::IDENTITY,
@@ -317,8 +432,8 @@ fn create_states(
             continue;
         }
         let mesh = assets.meshes.add(empty_ribbon_mesh());
-        let material = assets.materials.add(particle_material(ps.renderer.blend, texture_for(&ps.renderer, &assets.server, &texture)));
-        let render = commands.spawn(render_bundle(name.map(|n| n.as_str()), entity, mesh.clone(), material.clone())).id();
+        let material = assets.materials.add(particle_material(&ps.renderer, &assets.server, &texture));
+        let render = commands.spawn(render_bundle(render_name(name.map(|n| n.as_str()), "particles"), entity, mesh.clone(), material.clone())).id();
         let seed = assets.seeds.next(ps, entity);
         let mut state = ParticleSystemState::new(ps, seed, render, mesh, material);
         // A previewed system plays at once (Unity's Scene view); in a game, if it plays on awake.
@@ -342,10 +457,12 @@ fn find_named(name: &str, from: Entity, children: &Query<&Children>, names: &Que
 }
 
 /// A component changed (or a state is new): colour tables, the objects its
-/// sub emitters and planes name, its material; which systems are sub
-/// emitters (driven by another).
+/// sub emitters and planes name, its material, the mesh of Render Mode
+/// Mesh, the trails' mesh entity (made when Trails is first on); which
+/// systems are sub emitters (driven by another).
 #[allow(clippy::too_many_arguments)]
 fn refresh_changed(
+    mut commands: Commands,
     mut systems: Query<(Entity, Ref<ParticleSystem>, &mut ParticleSystemState)>,
     names: Query<(Entity, &Name)>,
     children: Query<&Children>,
@@ -366,13 +483,41 @@ fn refresh_changed(
             state.sim.refresh(&ps);
             state.sub_targets = ps.sub_emitters.emitters.iter().map(|s| find_named(&s.emitter, entity, &children, &names)).collect();
             state.plane_targets = ps.collision.planes.iter().map(|p| find_named(&p.object, entity, &children, &names)).collect();
-            let key = (ps.renderer.blend, ps.renderer.texture.trim().to_string());
+            let key = MaterialKey::of(&ps.renderer);
             if key != state.material_key {
-                let image = texture_for(&ps.renderer, &assets.server, &texture);
                 if let Some(mut m) = assets.materials.get_mut(&state.material) {
-                    *m = particle_material(ps.renderer.blend, image);
+                    *m = particle_material(&ps.renderer, &assets.server, &texture);
                 }
                 state.material_key = key;
+            }
+            let mesh_key = (ps.renderer.render_mode == RenderMode::Mesh).then(|| (ps.renderer.mesh, ps.renderer.mesh_path.trim().to_string()));
+            if mesh_key != state.mesh_key {
+                resolve_mesh(state, mesh_key.as_ref(), &assets.server, &assets.meshes);
+                state.mesh_key = mesh_key;
+            }
+            if ps.trails.enabled && state.trail.is_none() {
+                let mesh = assets.meshes.add(empty_ribbon_mesh());
+                let material = assets.materials.add(trail_material(ps.renderer.blend, &ps.trails.texture, &assets.server));
+                let label = names.get(entity).ok().map(|(_, n)| n.as_str());
+                let render = commands.spawn(render_bundle(render_name(label, "trails"), entity, mesh.clone(), material.clone())).id();
+                state.trail = Some(TrailDraw {
+                    render,
+                    mesh,
+                    material,
+                    material_key: (ps.renderer.blend, ps.trails.texture.trim().to_string()),
+                    buffers: RibbonBuffers::default(),
+                    scratch: Vec::new(),
+                    vertices: 0,
+                });
+            }
+            if let Some(trail) = &mut state.trail {
+                let key = (ps.renderer.blend, ps.trails.texture.trim().to_string());
+                if key != trail.material_key {
+                    if let Some(mut m) = assets.materials.get_mut(&trail.material) {
+                        *m = trail_material(ps.renderer.blend, &ps.trails.texture, &assets.server);
+                    }
+                    trail.material_key = key;
+                }
             }
         }
         if ps.sub_emitters.enabled {
@@ -383,6 +528,53 @@ fn refresh_changed(
         let driven = targets.contains(&entity);
         if state.sim.driven != driven {
             state.sim.driven = driven;
+        }
+    }
+}
+
+/// Render Mode Mesh's mesh changed: read a primitive now, or load a model's
+/// mesh (read now when it is already loaded, else when it arrives:
+/// [`load_particle_meshes`]).
+fn resolve_mesh(state: &mut ParticleSystemState, key: Option<&(ParticleMeshKind, String)>, server: &AssetServer, meshes: &Assets<Mesh>) {
+    state.mesh_source = None;
+    state.mesh_handle = None;
+    match key {
+        None => {}
+        Some((ParticleMeshKind::Asset, path)) => {
+            if path.is_empty() {
+                return;
+            }
+            let handle: Handle<Mesh> = server.load(mesh_asset_path(path));
+            if let Some(mesh) = meshes.get(&handle) {
+                state.mesh_source = read_mesh(mesh, path);
+            }
+            state.mesh_handle = Some(handle);
+        }
+        Some((kind, _)) => state.mesh_source = ParticleMeshSource::primitive(*kind),
+    }
+}
+
+fn read_mesh(mesh: &Mesh, path: &str) -> Option<ParticleMeshSource> {
+    ParticleMeshSource::from_mesh(mesh).map_err(|e| warn!("particle system: can't use the mesh '{path}' for mesh particles: {e}")).ok()
+}
+
+/// A model's mesh for mesh particles finished loading (or changed on disk):
+/// read its vertices (Bevy's asset events, nothing polled).
+fn load_particle_meshes(mut events: MessageReader<AssetEvent<Mesh>>, meshes: Res<Assets<Mesh>>, mut systems: Query<&mut ParticleSystemState>) {
+    if systems.iter().all(|s| s.mesh_handle.is_none()) {
+        events.clear();
+        return;
+    }
+    for event in events.read() {
+        let (AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::LoadedWithDependencies { id }) = event else { continue };
+        for mut state in &mut systems {
+            if !state.mesh_handle.as_ref().is_some_and(|h| h.id() == *id) {
+                continue;
+            }
+            let path = state.mesh_key.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+            if let Some(mesh) = meshes.get(*id) {
+                state.mesh_source = read_mesh(mesh, &path);
+            }
         }
     }
 }
@@ -407,10 +599,27 @@ fn simulate(
     settings: Option<Res<GameSettings>>,
     mut systems: Query<(&ParticleSystem, &GlobalTransform, &Transform, &mut ParticleSystemState, Option<&ParticlePreview>, Has<InPool>)>,
     transforms: Query<&GlobalTransform>,
+    fields: Query<(Entity, &ParticleSystemForceField, &GlobalTransform, Option<&Name>), Without<EditorOnly>>,
 ) {
     let state = *sim_state.get();
     let dt = if state == SimulationState::Paused { 0.0 } else { time.delta_secs().min(0.1) };
     let gravity = world_gravity(settings.as_deref());
+    // The force fields as they are this frame, when a system takes them (a
+    // small list, made only then).
+    let samples: Vec<ForceFieldSample> = if systems.iter().any(|(ps, ..)| ps.external_forces.enabled) {
+        fields
+            .iter()
+            .map(|(entity, field, gt, name)| ForceFieldSample {
+                entity,
+                name: name.map(|n| n.as_str()),
+                field,
+                world_to_local: gt.affine().inverse(),
+                rotation: gt.rotation(),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for (ps, gt, tf, mut st, preview, in_pool) in &mut systems {
         if in_pool {
             continue;
@@ -425,35 +634,34 @@ fn simulate(
                 }
             }
         }
-        let cx = StepContext::new(ps, gt.affine(), tf.scale, gravity, &st.planes);
+        let cx = StepContext { force_fields: &samples, ..StepContext::new(ps, gt.affine(), tf.scale, gravity, &st.planes) };
         st.sim.step(ps, &cx, dt * ps.main.simulation_speed.max(0.0) * speed);
     }
 }
 
 #[inline]
 fn trigger_matches(trigger: SubEmitterTrigger, kind: ParticleEventKind) -> bool {
-    matches!(
-        (trigger, kind),
-        (SubEmitterTrigger::Birth, ParticleEventKind::Birth)
-            | (SubEmitterTrigger::Collision, ParticleEventKind::Collision)
-            | (SubEmitterTrigger::Death, ParticleEventKind::Death)
-    )
+    // (Birth sub emitters follow the live particles instead: `finish_frame`.)
+    matches!((trigger, kind), (SubEmitterTrigger::Collision, ParticleEventKind::Collision) | (SubEmitterTrigger::Death, ParticleEventKind::Death))
 }
 
 /// Deaths; then what the frame's events cause: collision messages, sub
-/// emitters firing, stop actions.
-#[allow(clippy::too_many_arguments)]
+/// emitters firing, stop actions; and Birth sub emitters emitting along
+/// the live particles.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn finish_frame(
     mut commands: Commands,
     sim_state: Res<State<SimulationState>>,
     mut systems: Query<(Entity, &ParticleSystem, &GlobalTransform, &Transform, &mut ParticleSystemState)>,
     mut requests: Local<Vec<(Entity, SubEmit, f32)>>,
+    mut births: Local<Vec<(Entity, SubEmit, f32, BirthSpan)>>,
     mut counter: Local<u32>,
     mut collisions: MessageWriter<ParticleCollision>,
     mut stopped: MessageWriter<ParticleSystemStopped>,
 ) {
     let playing = *sim_state.get() != SimulationState::Editing;
     requests.clear();
+    births.clear();
     for (entity, ps, _, _, mut st) in &mut systems {
         let st = &mut *st;
         st.sim.finish(ps);
@@ -488,9 +696,14 @@ fn finish_frame(
                     count: sub.emit_count,
                     color: sub.inherit_color.then_some(ev.color),
                     size: sub.inherit_size.then_some(ev.size),
+                    rotation: sub.inherit_rotation.then_some(ev.rotation),
+                    lifetime: sub.inherit_lifetime.then_some(ev.lifetime),
                 };
                 requests.push((target, emit, sub.inherit_velocity));
             }
+        }
+        if ps.sub_emitters.enabled {
+            birth_requests(ps, &st.sim, &st.sub_targets, entity, &mut births);
         }
         if st.sim.take_stopped() && playing {
             stopped.write(ParticleSystemStopped { entity, action: ps.main.stop_action });
@@ -509,6 +722,54 @@ fn finish_frame(
         let Ok((_, ps, gt, tf, mut st)) = systems.get_mut(target) else { continue };
         let cx = StepContext::new(ps, gt.affine(), tf.scale, Vec3::ZERO, &[]);
         st.sim.emit_at(ps, &cx, &emit, inherit);
+    }
+    for (target, emit, inherit, span) in births.drain(..) {
+        let Ok((_, ps, gt, tf, mut st)) = systems.get_mut(target) else { continue };
+        let cx = StepContext::new(ps, gt.affine(), tf.scale, Vec3::ZERO, &[]);
+        st.sim.emit_along(ps, &cx, &emit, &span, inherit);
+    }
+}
+
+/// A system's Birth sub emitters: one request per live particle (that
+/// passes Emit Probability, rolled once per particle) for this step.
+fn birth_requests(ps: &ParticleSystem, sim: &ParticleSim, targets: &[Option<Entity>], me: Entity, out: &mut Vec<(Entity, SubEmit, f32, BirthSpan)>) {
+    let dt = sim.last_dt();
+    if dt <= 0.0 {
+        // Paused, or nothing simulated this frame.
+        return;
+    }
+    let s2w = sim.sim_to_world();
+    for (k, (sub, target)) in ps.sub_emitters.emitters.iter().zip(targets).enumerate() {
+        let Some(target) = *target else { continue };
+        if sub.trigger != SubEmitterTrigger::Birth || target == me {
+            continue;
+        }
+        let k = k as u32;
+        for p in sim.particles() {
+            if !p.alive() || (sub.probability < 1.0 && sim::hash01(p.seed, sim::SALT_BIRTH_ROLL + k) >= sub.probability) {
+                continue;
+            }
+            let look = (sub.inherit_color || sub.inherit_size).then(|| sim::appearance(p, ps, sim.luts()));
+            let position = s2w.transform_point3(p.position);
+            let emit = SubEmit {
+                position,
+                velocity: s2w.transform_vector3(p.total_velocity),
+                count: 0,
+                color: look.filter(|_| sub.inherit_color).map(|(c, _)| c),
+                size: look.filter(|_| sub.inherit_size).map(|(_, s)| s.x.max(s.y)),
+                rotation: sub.inherit_rotation.then_some(p.rotation),
+                lifetime: sub.inherit_lifetime.then_some(p.lifetime),
+            };
+            let span = BirthSpan {
+                age0: (p.age - dt).max(0.0),
+                age1: p.age,
+                life: p.lifetime,
+                inherit_duration: sub.inherit_duration,
+                phase: sim::hash01(p.seed, sim::SALT_BIRTH_PHASE + k),
+                moved: position.distance(s2w.transform_point3(p.previous)),
+            };
+            out.push((target, emit, sub.inherit_velocity, span));
+        }
     }
 }
 
@@ -533,16 +794,91 @@ fn draw_particles(
     });
     for (ps, inherited, mut st, in_pool) in &mut systems {
         let st = &mut *st;
-        let Ok((mut visibility, mut render_inherited)) = renders.get_mut(st.render) else { continue };
-        let mut show = !in_pool && inherited.get() && !st.sim.particles().is_empty();
-        if show && let Some(camera) = &camera {
-            let quads = build_particle_mesh(&st.sim, ps, camera, &mut st.order, &mut st.buffers);
-            show = quads > 0;
-            if show && let Some(mut mesh) = meshes.get_mut(&st.mesh) {
-                write_ribbon_mesh(&mut mesh, &mut st.buffers);
+        let visible = !in_pool && inherited.get();
+        if let Ok((mut visibility, mut render_inherited)) = renders.get_mut(st.render) {
+            let mut show = visible && !st.sim.particles().is_empty();
+            st.vertices = 0;
+            if show && let Some(camera) = &camera {
+                match (&st.mesh_source, ps.renderer.render_mode) {
+                    (Some(source), RenderMode::Mesh) => build_mesh_particles(&st.sim, ps, source, camera, &mut st.order, &mut st.buffers),
+                    // (A model's mesh still loading shows billboards meanwhile.)
+                    _ => build_particle_mesh(&st.sim, ps, camera, &mut st.order, &mut st.buffers),
+                };
+                st.vertices = st.buffers.positions.len();
+                show = st.vertices > 0;
+                if show && let Some(mut mesh) = meshes.get_mut(&st.mesh) {
+                    write_ribbon_mesh(&mut mesh, &mut st.buffers);
+                }
+            }
+            show_ribbon(&mut visibility, &mut render_inherited, show);
+        }
+        // Trails: their own mesh (they may outlive the particles).
+        if let Some(trail) = st.trail.as_mut()
+            && let Ok((mut visibility, mut render_inherited)) = renders.get_mut(trail.render)
+        {
+            trail.vertices = 0;
+            if visible && ps.trails.enabled && let Some(camera) = &camera {
+                let cx = TrailDrawContext {
+                    ps,
+                    luts: st.sim.luts(),
+                    sim_to_world: st.sim.sim_to_world(),
+                    clock: st.sim.clock(),
+                    eye: camera.position,
+                };
+                trail.vertices = build_trail_mesh(&cx, st.sim.particles(), st.sim.trails(), &mut trail.scratch, &mut trail.buffers);
+                if trail.vertices > 0
+                    && let Some(mut mesh) = meshes.get_mut(&trail.mesh)
+                {
+                    write_ribbon_mesh(&mut mesh, &mut trail.buffers);
+                }
+            }
+            show_ribbon(&mut visibility, &mut render_inherited, trail.vertices > 0);
+        }
+    }
+}
+
+/// The Lights module: the pooled point lights follow the particles chosen
+/// this frame; the rest of the pool hides.
+#[allow(clippy::type_complexity)]
+fn update_particle_lights(
+    mut commands: Commands,
+    mut systems: Query<(Entity, &ParticleSystem, &InheritedVisibility, &mut ParticleSystemState, Has<InPool>)>,
+    mut lights: Query<(&mut PointLight, &mut Transform, &mut GlobalTransform, &mut Visibility), With<ParticleLight>>,
+    mut slots: Local<Vec<ParticleLightSlot>>,
+) {
+    for (entity, ps, inherited, mut st, in_pool) in &mut systems {
+        let wanted = ps.lights.enabled && !in_pool && inherited.get();
+        if !wanted && st.lights_active == 0 {
+            continue;
+        }
+        let st = &mut *st;
+        if wanted {
+            particle_lights(&st.sim, ps, &mut slots);
+        } else {
+            slots.clear();
+        }
+        let shadows = ps.lights.light_shadows;
+        for (k, slot) in slots.iter().enumerate() {
+            match st.lights.get(k) {
+                Some(&light) => {
+                    if let Ok((mut l, mut tf, mut gt, mut vis)) = lights.get_mut(light) {
+                        show_light(&mut l, &mut tf, &mut vis, slot, shadows);
+                        // (Transforms were propagated this frame already: placed now, not a frame late.)
+                        *gt = GlobalTransform::from_translation(slot.position);
+                    }
+                }
+                None => {
+                    let light = spawn_light(&mut commands, st.render, entity, slot, shadows);
+                    st.lights.push(light);
+                }
             }
         }
-        show_ribbon(&mut visibility, &mut render_inherited, show);
+        for &light in st.lights.iter().take(st.lights_active).skip(slots.len()) {
+            if let Ok((_, _, _, mut vis)) = lights.get_mut(light) {
+                *vis = Visibility::Hidden;
+            }
+        }
+        st.lights_active = slots.len();
     }
 }
 
@@ -554,7 +890,11 @@ fn remove_state_with_component(ev: On<Remove, ParticleSystem>, mut commands: Com
 
 fn despawn_particle_mesh(ev: On<Remove, ParticleSystemState>, q: Query<&ParticleSystemState>, mut commands: Commands) {
     if let Ok(state) = q.get(ev.entity) {
+        // (The pooled lights are its children: they go with it.)
         commands.entity(state.render).try_despawn();
+        if let Some(trail) = &state.trail {
+            commands.entity(trail.render).try_despawn();
+        }
     }
 }
 
@@ -661,11 +1001,11 @@ pub fn ensure_state(world: &mut World, entity: Entity) -> Result<(), String> {
         return Ok(());
     }
     let texture = world.get_resource::<ParticleTexture>().map(|t| t.0.clone()).ok_or("particles can't be drawn in this app (no renderer)")?;
-    let image = texture_for(&ps.renderer, world.resource::<AssetServer>(), &texture);
+    let material = particle_material(&ps.renderer, world.resource::<AssetServer>(), &texture);
     let mesh = world.resource_mut::<Assets<Mesh>>().add(empty_ribbon_mesh());
-    let material = world.resource_mut::<Assets<StandardMaterial>>().add(particle_material(ps.renderer.blend, image));
+    let material = world.resource_mut::<Assets<StandardMaterial>>().add(material);
     let label = world.get::<Name>(entity).map(|n| n.as_str().to_string());
-    let render = world.spawn(render_bundle(label.as_deref(), entity, mesh.clone(), material.clone())).id();
+    let render = world.spawn(render_bundle(render_name(label.as_deref(), "particles"), entity, mesh.clone(), material.clone())).id();
     let seed = world.get_resource_or_init::<ParticleSeeds>().next(&ps, entity);
     world.entity_mut(entity).insert(ParticleSystemState::new(&ps, seed, render, mesh, material));
     Ok(())

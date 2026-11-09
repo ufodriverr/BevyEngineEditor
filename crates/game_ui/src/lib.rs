@@ -19,7 +19,11 @@
 //! - [`controls`]: buttons, toggles, sliders on `bevy_ui_widgets`; while
 //!   playing they send [`UiEvent`]s.
 //! - [`input`]: input fields on Bevy's `EditableText`.
-//! - [`scroll`]: scroll views (wheel and drag).
+//! - [`scroll`]: scroll views (wheel and drag, Unity's movement types and
+//!   inertia) and [`scrollbar`]: scrollbars (theirs or on their own).
+//! - [`mask`]: masks (clip what is under an object to its rectangle).
+//! - [`world_canvas`]: world-space canvases (UI on a rectangle in 3D,
+//!   clickable through a virtual pointer).
 //! - [`dropdown`]: dropdowns (a list that opens over everything).
 //! - [`events`]: their `on_click` / `on_value_changed` lists (Unity's
 //!   UnityEvent): call a script function, show / hide, load a scene.
@@ -38,26 +42,31 @@ pub mod graphic;
 pub mod input;
 pub mod navigation;
 pub mod layout;
+pub mod mask;
 pub mod rect;
 pub mod scroll;
+pub mod scrollbar;
 mod sync;
 mod templates;
+pub mod world_canvas;
 
 use bevy::camera::CameraUpdateSystems;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use editor_runtime::scene::SceneAppExt;
 
-pub use canvas::{CanvasScale, CanvasScaleMode, UiCanvas};
+pub use canvas::{CanvasRenderMode, CanvasScale, CanvasScaleMode, UiCanvas};
 pub use controls::{UiButton, UiEvent, UiSlider, UiToggle};
 pub use events::{UiAction, UiActionKind, UiCall, UiValue};
 pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
 pub use dropdown::UiDropdown;
 pub use input::{InputContentType, UiInputField};
 pub use layout::{LayoutKind, UiLayoutGroup, UiPadding};
+pub use mask::UiMask;
 pub use navigation::{NavHold, UiNavigation, UiNavigationMode};
 pub use rect::{RectTransform, UiAlignment};
-pub use scroll::UiScrollView;
+pub use scroll::{UiMovementType, UiScrollState, UiScrollView, UiScrollbarVisibility};
+pub use scrollbar::{UiScrollbar, UiScrollbarDirection};
 
 /// Where the UI systems run in `PostUpdate`.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,10 +100,16 @@ impl Plugin for GameUiPlugin {
             .register_scene_component::<UiSlider>(CATEGORY)
             .register_scene_component::<UiInputField>(CATEGORY)
             .register_scene_component::<UiScrollView>(CATEGORY)
+            .register_scene_component::<UiScrollbar>(CATEGORY)
+            .register_scene_component::<UiMask>(CATEGORY)
             .register_scene_component::<UiDropdown>(CATEGORY)
             .register_scene_component::<UiLayoutGroup>(CATEGORY)
             .register_scene_component::<UiNavigation>(CATEGORY)
             .register_type::<UiNavigationMode>()
+            .register_type::<CanvasRenderMode>()
+            .register_type::<UiMovementType>()
+            .register_type::<UiScrollbarVisibility>()
+            .register_type::<UiScrollbarDirection>()
             .register_type::<CanvasScale>()
             .register_type::<UiAction>()
             .register_type::<UiActionKind>()
@@ -106,6 +121,8 @@ impl Plugin for GameUiPlugin {
         controls::build(app);
         input::build(app);
         scroll::build(app);
+        scrollbar::build(app);
+        world_canvas::build(app);
         dropdown::build(app);
         navigation::build(app);
         templates::build(app);
@@ -118,14 +135,21 @@ impl Plugin for GameUiPlugin {
         )
         .add_systems(
             PostUpdate,
-            (sync::ghost_ui_prefab_instances, canvas::sync_canvases).chain().in_set(GameUiSystems::Canvas),
+            (sync::ghost_ui_prefab_instances, world_canvas::sync_world_canvases, canvas::sync_canvases)
+                .chain()
+                .in_set(GameUiSystems::Canvas),
         )
         .add_systems(
             PostUpdate,
             (
                 canvas::update_canvas_scale,
                 controls::sync_controls,
+                scroll::scroll_by_scrollbars,
+                scroll::move_scroll_views,
+                scroll::sync_scroll_bars,
+                scrollbar::sync_scrollbars,
                 sync::sync_nodes,
+                scroll::apply_scroll_offsets,
                 input::sync_inputs,
                 dropdown::sync_dropdowns,
                 dropdown::highlight_items,

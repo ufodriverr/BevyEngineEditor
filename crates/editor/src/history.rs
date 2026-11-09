@@ -162,8 +162,14 @@ pub fn mark_saved_as(world: &mut World, snap: Snapshot) {
     h.update_dirty();
 }
 
-/// Take a snapshot now; pushes an undo step if the scene changed.
+/// Take a snapshot now; pushes an undo step if the scene changed. While the
+/// Animation window previews a clip, the step is made without the preview's
+/// values (and, recording, the change becomes keys: `anim_preview::commit`).
 pub fn commit(world: &mut World, label: &str) {
+    crate::anim_preview::commit(world, label, commit_scene);
+}
+
+fn commit_scene(world: &mut World, label: &str) {
     world.resource_mut::<History>().pending = None;
     if !editing(world) {
         return;
@@ -234,6 +240,8 @@ fn write_asset_file(world: &mut World, rel: &str, text: &str) -> Result<(), Stri
     std::fs::write(root.join(rel), text).map_err(|e| format!("could not write {rel}: {e}"))?;
     crate::material_ops::file_restored(world, rel, text);
     crate::animator_ops::file_restored(world, rel, text);
+    crate::mixer_ops::file_restored(world, rel, text);
+    crate::anim_clip_ops::file_restored(world, rel, text);
     Ok(())
 }
 
@@ -269,6 +277,10 @@ pub fn absorb_derived_changes(world: &mut World, mut seen: Local<u64>) {
 /// unmodified scene stays unmodified: derived data was filled in, or Stop
 /// re-created objects the game despawned (the same scene, with new ids).
 pub fn rebase(world: &mut World) {
+    crate::anim_preview::around(world, rebase_scene);
+}
+
+fn rebase_scene(world: &mut World) {
     let Ok(snap) = snapshot(world) else { return };
     let mut h = world.resource_mut::<History>();
     if snap == h.current {
@@ -319,7 +331,13 @@ pub fn apply_external(world: &mut World, text: &str, label: &str) -> Result<(), 
     Ok(())
 }
 
+/// Undo the last step (a clip being previewed is taken off the scene first
+/// and sampled again after).
 pub fn undo(world: &mut World) -> Result<String, String> {
+    crate::anim_preview::around(world, undo_step)
+}
+
+fn undo_step(world: &mut World) -> Result<String, String> {
     if !editing(world) {
         return Err("undo is only available while editing".into());
     }
@@ -329,6 +347,7 @@ pub fn undo(world: &mut World) -> Result<String, String> {
     }
     crate::material_ops::flush_now(world);
     crate::animator_ops::flush_now(world);
+    crate::mixer_ops::flush_now(world);
     let Some(step) = world.resource_mut::<History>().undo.pop() else {
         return Err("nothing to undo".into());
     };
@@ -365,6 +384,10 @@ pub fn undo(world: &mut World) -> Result<String, String> {
 }
 
 pub fn redo(world: &mut World) -> Result<String, String> {
+    crate::anim_preview::around(world, redo_step)
+}
+
+fn redo_step(world: &mut World) -> Result<String, String> {
     if !editing(world) {
         return Err("redo is only available while editing".into());
     }

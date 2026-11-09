@@ -199,7 +199,8 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
         Some(o) if o.0 == AssetField::ScriptFunction => function_field(ui, value, id, "", 160.0),
         Some(o) if o.0 == AssetField::AnimationClip => super::clip_field::reflected_field(ui, value, id),
         Some(o) if o.0 == AssetField::Bone => super::ik_fields::bone_field(ui, value, id),
-        Some(o) => asset_field(ui, value, o.0, None, id, env),
+        Some(o) if o.0 == AssetField::MixerGroup => super::audio_mixer_window::output_field(ui, value, id),
+        Some(o) => asset_field(ui, value, o.0, None, id, Some(env)),
         None if value.contains('\n') => ui.text_edit_multiline(value).changed(),
         None => ui.text_edit_singleline(value).changed(),
     }
@@ -213,6 +214,9 @@ fn string_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, _: egu
         }
         Some(o) if o.0 == AssetField::Bone => {
             ui.label(super::ik_fields::bone_text(value)).on_hover_text(value.as_str());
+        }
+        Some(o) if o.0 == AssetField::MixerGroup => {
+            ui.label(super::audio_mixer_window::output_text(value)).on_hover_text(value.as_str());
         }
         Some(o) => {
             let (text, _) = asset_label(value, o.0, o.0.label(), None, None);
@@ -251,7 +255,7 @@ fn string_many(
 fn data_ref_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id, env: InspectorUi<'_, '_>) -> bool {
     let Some(info) = env.type_registry.get_type_data::<ReflectDataRef>(<dyn Any>::type_id(&*value)).cloned() else { return false };
     let Some(path) = info.path_mut(value) else { return false };
-    asset_field(ui, path, AssetField::DataAsset, Some(info.data_type), id, env)
+    asset_field(ui, path, AssetField::DataAsset, Some(info.data_type), id, Some(env))
 }
 
 fn data_ref_readonly(value: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, env: InspectorUi<'_, '_>) {
@@ -282,7 +286,7 @@ fn data_ref_many(
     }
     let Some(info) = info else { return false };
     let mut temp = if paths.iter().all(|p| *p == paths[0]) { paths.first().cloned().unwrap_or_default() } else { String::new() };
-    if !asset_field(ui, &mut temp, AssetField::DataAsset, Some(info.data_type), id, env) {
+    if !asset_field(ui, &mut temp, AssetField::DataAsset, Some(info.data_type), id, Some(env)) {
         return false;
     }
     for v in values.iter_mut() {
@@ -375,7 +379,22 @@ fn fbx_to_generated(file: String, kind: AssetField, root: Option<&Path>) -> Stri
 }
 
 /// `data_type`: a `DataRef<T>` field, which only takes data assets holding `T` (its type path).
-fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, data_type: Option<&str>, id: egui::Id, mut env: InspectorUi<'_, '_>) -> bool {
+/// An asset path field outside a reflected component (no inspector world
+/// view: not for `AssetField::Object`), e.g. a Shader Graph's Texture2D
+/// property row on a ShaderMaterial. Drops, ☉ picker, ping and open work as
+/// in a component field.
+pub fn path_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, id: egui::Id) -> bool {
+    asset_field(ui, value, kind, None, id, None)
+}
+
+fn asset_field(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    kind: AssetField,
+    data_type: Option<&str>,
+    id: egui::Id,
+    mut env: Option<InspectorUi<'_, '_>>,
+) -> bool {
     let mut changed = false;
     let root = ui.ctx().data(|d| d.get_temp::<PathBuf>(egui::Id::new(ROOT_ID)));
     let type_name = data_type.map(editor_runtime::scene_format::short_path).unwrap_or(kind.label());
@@ -415,7 +434,7 @@ fn asset_field(ui: &mut egui::Ui, value: &mut String, kind: AssetField, data_typ
         }
         if kind == AssetField::Object
             && let Some(o) = resp.dnd_release_payload::<super::hierarchy::DragEntity>()
-            && let Some(name) = entity_name(&mut env, o.0)
+            && let Some(name) = env.as_mut().and_then(|env| entity_name(env, o.0))
         {
             changed |= *value != name;
             *value = name;
@@ -764,7 +783,7 @@ fn function_field(ui: &mut egui::Ui, value: &mut String, id: egui::Id, target: &
 }
 
 /// `fn name(args)` lines of a Rhai script: (name, "name(args)").
-fn rhai_functions(text: &str) -> Vec<(String, String)> {
+pub(crate) fn rhai_functions(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|line| {
             let l = line.trim_start();
@@ -826,6 +845,7 @@ pub(super) fn ping_later(ui: &egui::Ui, path: &str) {
 pub fn begin(ctx: &egui::Context, world: &mut World) {
     super::clip_field::begin(ctx, world);
     super::ik_fields::begin(ctx, world);
+    super::audio_mixer_window::begin_inspector(ctx, world);
     let layers = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.physics.layers.clone()).unwrap_or_default();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAYERS_ID), layers));
     let areas: Vec<String> = world

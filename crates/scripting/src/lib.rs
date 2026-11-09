@@ -32,6 +32,7 @@ mod ik;
 mod components;
 mod nav;
 mod effects;
+mod mixer;
 mod particles;
 mod debug;
 pub mod params;
@@ -314,6 +315,8 @@ struct Ctx {
     promesh: promesh::ProMeshCtx,
     /// Particle systems and the scripts' requests (`particles_play`, `particles_emit`).
     particles: particles::ParticlesCtx,
+    /// Audio Mixer parameters and snapshots, and the scripts' requests (`mixer_set`, `mixer_transition`).
+    mixer: mixer::MixerCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -516,6 +519,8 @@ impl ScriptHost {
         docs.extend_from_slice(promesh::DOCS);
         names.extend_from_slice(particles::PARAM_NAMES);
         docs.extend_from_slice(particles::DOCS);
+        names.extend_from_slice(mixer::PARAM_NAMES);
+        docs.extend_from_slice(mixer::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -846,6 +851,7 @@ mod api_tests {
         names.extend_from_slice(effects::PARAM_NAMES);
         names.extend_from_slice(promesh::PARAM_NAMES);
         names.extend_from_slice(particles::PARAM_NAMES);
+        names.extend_from_slice(mixer::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -871,6 +877,7 @@ mod api_tests {
         docs.extend_from_slice(effects::DOCS);
         docs.extend_from_slice(promesh::DOCS);
         docs.extend_from_slice(particles::DOCS);
+        docs.extend_from_slice(mixer::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

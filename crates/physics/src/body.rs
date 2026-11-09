@@ -8,9 +8,17 @@
 //! The plain parts (`ForceMode`, `BodyPush`, `explosion_force`) live in
 //! `editor_runtime::physics_debug`, so the editor can name them without this
 //! crate.
+//!
+//! Unity's explosion acts at the point of the body's colliders closest to
+//! it (so it turns an off-centre body too) and its falloff is measured from
+//! that point ([`closest_surface_point`]). A force held for a while (the
+//! Apply row's Duration, `BodyPush::Held`) is one of avian's constant-force
+//! components plus a [`HeldPushes`] timer that takes it off again.
 
+use avian3d::dynamics::rigid_body::forces::{ConstantLocalAngularAcceleration, ConstantLocalTorque};
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use editor_runtime::SimulationState;
 use editor_runtime::physics_debug::{BodyPush, ForceMode, explosion_force};
 
 pub(crate) fn build(app: &mut App) {
@@ -19,8 +27,11 @@ pub(crate) fn build(app: &mut App) {
         (
             start_kinematic_moves.after(PhysicsSystems::Prepare).before(PhysicsSystems::StepSimulation),
             finish_kinematic_moves.after(PhysicsSystems::StepSimulation),
+            tick_held_pushes.after(PhysicsSystems::StepSimulation),
         ),
-    );
+    )
+    // Stop: nothing held stays on a body.
+    .add_systems(OnEnter(SimulationState::Editing), end_held_pushes);
 }
 
 /// The simulated body of `e`: `e` itself, or the body its collider belongs to.
@@ -42,6 +53,19 @@ pub fn push_body(world: &mut World, e: Entity, push: &BodyPush) -> Result<(), St
         Some(other) => return Err(format!("its body is {other:?}: only Dynamic bodies are moved by forces")),
         None => return Err("it has no simulated body".into()),
     }
+    if let BodyPush::Held { vector, torque, mode, relative, seconds } = *push
+        && let Some(kind) = ConstantKind::of(torque, mode, relative)
+        && seconds > 0.0
+    {
+        // A sleeping body skips the constant forces: wake it.
+        WakeBody(body).apply(world).map_err(|e| e.to_string())?;
+        start_held(world, body, HeldPush { kind, value: vector, remaining: seconds });
+        return Ok(());
+    }
+    let surface = match push {
+        BodyPush::Explosion { center, .. } => closest_surface_point(world, body, *center),
+        _ => None,
+    };
     let mass = world.get::<ComputedMass>(body).map_or(0.0, |m| m.value());
     let rotation = world.get::<Rotation>(body).map_or(Quat::IDENTITY, |r| r.0);
     let position = world.get::<Position>(body).map_or(Vec3::ZERO, |p| p.0);
@@ -49,8 +73,35 @@ pub fn push_body(world: &mut World, e: Entity, push: &BodyPush) -> Result<(), St
     let inertia = world.get::<ComputedAngularInertia>(body).map(|i| i.principal_angular_inertia_with_local_frame());
     let mut q = world.query::<Forces>();
     let mut forces = q.get_mut(world, body).map_err(|e| format!("its body can't take forces ({e})"))?;
-    apply(&mut forces, push, &BodyFrame { mass, rotation, center_of_mass, inertia });
+    apply(&mut forces, push, &BodyFrame { mass, rotation, center_of_mass, inertia, surface });
     Ok(())
+}
+
+/// The point of `body`'s colliders closest to `point` (world space), where
+/// Unity's explosion acts; `None` when `point` is inside one of them or the
+/// body has no collider (Unity then uses the center of mass). Triggers
+/// (sensors) don't count.
+pub fn closest_surface_point(world: &World, body: Entity, point: Vec3) -> Option<Vec3> {
+    let colliders: Vec<Entity> = world.get::<RigidBodyColliders>(body).map(|c| c.iter().collect()).unwrap_or_default();
+    let mut best: Option<(f32, Vec3)> = None;
+    for c in colliders {
+        if world.get::<Sensor>(c).is_some() {
+            continue;
+        }
+        let (Some(collider), Some(position), Some(rotation)) = (world.get::<Collider>(c), world.get::<Position>(c), world.get::<Rotation>(c))
+        else {
+            continue;
+        };
+        let (on, inside) = collider.project_point(*position, *rotation, point, true);
+        if inside {
+            return None;
+        }
+        let d = on.distance_squared(point);
+        if best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, on));
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 /// What a push needs to know about the body.
@@ -61,6 +112,9 @@ struct BodyFrame {
     center_of_mass: Vec3,
     /// The principal moments of inertia and their axes in the body's space.
     inertia: Option<(Vec3, Quat)>,
+    /// For an explosion: where it acts ([`closest_surface_point`]); `None`:
+    /// at the center of mass.
+    surface: Option<Vec3>,
 }
 
 impl BodyFrame {
@@ -89,11 +143,145 @@ fn apply<F: WriteRigidBodyForces>(f: &mut F, push: &BodyPush, body: &BodyFrame) 
             }
         }
         BodyPush::Explosion { force, center, radius, upwards_modifier, mode } => {
-            let v = explosion_force(body.center_of_mass, center, force, radius, upwards_modifier);
+            let at = body.surface.unwrap_or(body.center_of_mass);
+            let v = explosion_force(at, center, force, radius, upwards_modifier);
             if v != Vec3::ZERO {
-                linear(f, mode, v, None, body.mass);
+                linear(f, mode, v, body.surface, body.mass);
             }
         }
+        // Held for a while: started in `push_body`; here only what acts as
+        // the plain push (an instant mode, no time).
+        BodyPush::Held { vector, torque: false, mode, relative, .. } => {
+            apply(f, &BodyPush::Force { vector, mode, relative, at_point: None }, body);
+        }
+        BodyPush::Held { vector, torque: true, mode, relative, .. } => {
+            apply(f, &BodyPush::Torque { vector, mode, relative }, body);
+        }
+    }
+}
+
+/// Which of avian's constant-force components holds a [`HeldPush`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstantKind {
+    Force,
+    LocalForce,
+    Acceleration,
+    LocalAcceleration,
+    Torque,
+    LocalTorque,
+    AngularAcceleration,
+    LocalAngularAcceleration,
+}
+
+/// Add `$v` to the body's `$ty` (inserted when missing, removed when it is
+/// back to nothing).
+macro_rules! add_constant {
+    ($world:expr, $body:expr, $ty:ident, $v:expr) => {{
+        let mut e = $world.entity_mut($body);
+        let sum = e.get::<$ty>().map_or(Vec3::ZERO, |c| c.0) + $v;
+        if sum.length_squared() < 1e-12 {
+            e.remove::<$ty>();
+        } else {
+            e.insert($ty(sum));
+        }
+    }};
+}
+
+impl ConstantKind {
+    /// The component for a held push of `mode` (Force and Acceleration only:
+    /// the instant modes have nothing to hold).
+    pub fn of(torque: bool, mode: ForceMode, relative: bool) -> Option<Self> {
+        Some(match (torque, mode, relative) {
+            (false, ForceMode::Force, false) => Self::Force,
+            (false, ForceMode::Force, true) => Self::LocalForce,
+            (false, ForceMode::Acceleration, false) => Self::Acceleration,
+            (false, ForceMode::Acceleration, true) => Self::LocalAcceleration,
+            (true, ForceMode::Force, false) => Self::Torque,
+            (true, ForceMode::Force, true) => Self::LocalTorque,
+            (true, ForceMode::Acceleration, false) => Self::AngularAcceleration,
+            (true, ForceMode::Acceleration, true) => Self::LocalAngularAcceleration,
+            (_, ForceMode::Impulse | ForceMode::VelocityChange, _) => return None,
+        })
+    }
+
+    /// Add `v` to `body`'s component of this kind (a negative `v` takes a
+    /// held push off again; a constant the game set itself stays).
+    fn add(self, world: &mut World, body: Entity, v: Vec3) {
+        match self {
+            Self::Force => add_constant!(world, body, ConstantForce, v),
+            Self::LocalForce => add_constant!(world, body, ConstantLocalForce, v),
+            Self::Acceleration => add_constant!(world, body, ConstantLinearAcceleration, v),
+            Self::LocalAcceleration => add_constant!(world, body, ConstantLocalLinearAcceleration, v),
+            Self::Torque => add_constant!(world, body, ConstantTorque, v),
+            Self::LocalTorque => add_constant!(world, body, ConstantLocalTorque, v),
+            Self::AngularAcceleration => add_constant!(world, body, ConstantAngularAcceleration, v),
+            Self::LocalAngularAcceleration => add_constant!(world, body, ConstantLocalAngularAcceleration, v),
+        }
+    }
+}
+
+/// One held push: `value` on the body's [`ConstantKind`] component for
+/// `remaining` more seconds of physics time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldPush {
+    pub kind: ConstantKind,
+    pub value: Vec3,
+    pub remaining: f32,
+}
+
+/// The pushes held on a body (`BodyPush::Held`); [`tick_held_pushes`]
+/// counts their time down after each physics step and takes each off when
+/// its time is up.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct HeldPushes(pub Vec<HeldPush>);
+
+fn start_held(world: &mut World, body: Entity, push: HeldPush) {
+    push.kind.add(world, body, push.value);
+    match world.get_mut::<HeldPushes>(body) {
+        Some(mut held) => held.0.push(push),
+        None => {
+            world.entity_mut(body).insert(HeldPushes(vec![push]));
+        }
+    }
+}
+
+/// After each physics step: the held pushes' time counts down; the ones
+/// whose time is up come off their bodies.
+fn tick_held_pushes(world: &mut World) {
+    let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+    let mut ended: Vec<(Entity, HeldPush)> = Vec::new();
+    let mut emptied: Vec<Entity> = Vec::new();
+    let mut held = world.query::<(Entity, &mut HeldPushes)>();
+    for (e, mut pushes) in held.iter_mut(world) {
+        pushes.0.retain_mut(|p| {
+            p.remaining -= dt;
+            let done = p.remaining <= 1e-6;
+            if done {
+                ended.push((e, *p));
+            }
+            !done
+        });
+        if pushes.0.is_empty() {
+            emptied.push(e);
+        }
+    }
+    for (e, p) in ended {
+        p.kind.add(world, e, -p.value);
+    }
+    for e in emptied {
+        world.entity_mut(e).remove::<HeldPushes>();
+    }
+}
+
+/// Stop: every held push comes off.
+fn end_held_pushes(world: &mut World) {
+    let mut held = world.query::<(Entity, &HeldPushes)>();
+    let all: Vec<(Entity, Vec<HeldPush>)> = held.iter(world).map(|(e, h)| (e, h.0.clone())).collect();
+    for (e, pushes) in all {
+        for p in pushes {
+            p.kind.add(world, e, -p.value);
+        }
+        world.entity_mut(e).remove::<HeldPushes>();
     }
 }
 
@@ -291,6 +479,57 @@ mod tests {
         // Halfway to the edge: 50 N·s on 2 kg, away from the center.
         assert!(velocity(&app, near).distance(Vec3::new(25.0, 0.0, 0.0)) < 1e-3, "{}", velocity(&app, near));
         assert_eq!(velocity(&app, far), Vec3::ZERO, "outside the radius");
+    }
+
+    /// Unity's explosion acts at the closest point of the body's colliders:
+    /// the falloff counts from there, and a blast level with the box's upper
+    /// half turns it.
+    #[test]
+    fn an_explosion_acts_at_the_closest_point_and_turns_the_body() {
+        let mut app = app();
+        let crate_box = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::cuboid(2.0, 2.0, 2.0),
+                Mass(2.0),
+                AngularInertia::new(Vec3::splat(1.0)),
+                Transform::from_translation(Vec3::new(5.0, 0.0, 0.0)),
+            ))
+            .id();
+        app.update();
+        let center = Vec3::new(0.0, 0.5, 0.0);
+        let at = closest_surface_point(app.world(), crate_box, center).expect("outside the box");
+        assert!(at.distance(Vec3::new(4.0, 0.5, 0.0)) < 1e-3, "{at}");
+        let boom = BodyPush::Explosion { force: 100.0, center, radius: 10.0, upwards_modifier: 0.0, mode: ForceMode::Impulse };
+        push_body(app.world_mut(), crate_box, &boom).unwrap();
+        // 4 m from the center: 60 % of 100 N·s on 2 kg, straight away.
+        assert!(velocity(&app, crate_box).distance(Vec3::new(30.0, 0.0, 0.0)) < 1e-2, "{}", velocity(&app, crate_box));
+        let spin = app.world().get::<AngularVelocity>(crate_box).unwrap().0;
+        assert!(spin.z < -1.0, "pushed above its center of mass, it tips over: {spin}");
+        // Inside the box: the center of mass (no point on the surface).
+        assert_eq!(closest_surface_point(app.world(), crate_box, Vec3::new(5.0, 0.0, 0.5)), None);
+    }
+
+    #[test]
+    fn a_held_force_acts_for_its_time_and_comes_off() {
+        let mut app = app();
+        let ball = body(&mut app, RigidBody::Dynamic, 1.0, Vec3::ZERO);
+        app.update();
+        let hold = BodyPush::Held { vector: Vec3::X * 2.0, torque: false, mode: ForceMode::Force, relative: false, seconds: 0.25 };
+        push_body(app.world_mut(), ball, &hold).unwrap();
+        assert_eq!(app.world().get::<ConstantForce>(ball).map(|c| c.0), Some(Vec3::X * 2.0));
+        for _ in 0..24 {
+            app.update();
+        }
+        // 2 N on 1 kg for 16 steps of 1/64 s.
+        assert!((velocity(&app, ball).x - 0.5).abs() < 1e-3, "{}", velocity(&app, ball));
+        assert!(app.world().get::<ConstantForce>(ball).is_none(), "taken off when the time is up");
+        assert!(app.world().get::<HeldPushes>(ball).is_none());
+        // An instant mode has nothing to hold: it acts at once.
+        let kick = BodyPush::Held { vector: Vec3::Y, torque: false, mode: ForceMode::VelocityChange, relative: false, seconds: 1.0 };
+        push_body(app.world_mut(), ball, &kick).unwrap();
+        assert!((velocity(&app, ball).y - 1.0).abs() < 1e-4);
     }
 
     #[test]

@@ -80,12 +80,11 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                     // egui::context warns when a selection change moves a widget id between its two passes (harmless).
                     // bevy_asset's loader registry warns that the runtime's lenient scene loader shares
                     // `.scn.ron` with Bevy's own: intended, Bevy picks the last one registered (ours).
-                    // bevy_asset::meta logs an error when a loader asks for Bevy's ImageLoaderSettings
-                    // (a glTF's external texture) but the texture's .meta names the editor's texture
-                    // importer: intended, the texture's own import settings win, as in Unity.
+                    // (A glTF's external textures with Import Settings no longer meet Bevy's
+                    // settings-type error: editor_runtime::texture_import::ImportedGltfTextures.)
                     filter: concat!(
                         "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn,",
-                        "egui::context=error,bevy_asset::server::loaders=error,bevy_asset::meta=off"
+                        "egui::context=error,bevy_asset::server::loaders=error"
                     )
                     .into(),
                     ..default()

@@ -21,6 +21,12 @@
 //! script next frame as `fn on_anim_event(name, arg)` ([`collect_events`]);
 //! root motion of an Animator set to "Handled by Script" reaches it as
 //! `fn on_animator_move(delta_pos, delta_rot)` ([`collect_moves`]).
+//!
+//! The Animation component (property clips, `*.anim.ron`, made in the
+//! editor's Animation window): `anim_clip_play("door_open")`,
+//! `anim_clip_stop()`, `anim_clip_sample(0.5)`, `anim_clip_is_playing()`
+//! (sent as `PropertyClipRequest`s, [`apply_clip_requests`]). Their events
+//! reach `fn on_anim_event(name, arg)` too.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::platform::collections::HashMap;
@@ -29,6 +35,7 @@ use editor_runtime::animator::{
     AnimationEventFired, AnimatorCommand, AnimatorLayerRef, AnimatorLive, AnimatorMove, AnimatorRequest, AnimatorValue, EventArgument,
     LayerLive, RootMotionReceiver,
 };
+use editor_runtime::property_clip::{AnimationLive, PropertyClipCommand, PropertyClipRequest};
 use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString};
 
 use crate::{ScriptEntity, Shared, err, lock};
@@ -49,6 +56,10 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("anim_layer_state", "The name of the state an Animator layer plays now, by index or name (0 = the Base Layer: the same as anim_state())."),
     ("set_anim_layer_weight", "The same as anim_set_layer_weight(layer, weight): an Animator layer's weight, 0..1, by index or name."),
     ("anim_layer_time", "How far an Animator layer's current state has played (normalized: 1 = one loop), by index or name."),
+    ("anim_clip_play", "Play a clip of this object's Animation component (a property clip made in the Animation window; Unity's Animation.Play) from its start: anim_clip_play(\"door_open\") (its name, file name or path), or anim_clip_play() for the default clip. On another object: find(\"Door\").anim_clip_play(\"door_open\")."),
+    ("anim_clip_stop", "Stop the clip the Animation component plays (Unity's Animation.Stop); the animated values stay where they are."),
+    ("anim_clip_sample", "Show a time (seconds) of the Animation component's clip: the playing clip jumps there, a stopped one shows its default clip at that time once (Unity's AnimationState.time + Sample())."),
+    ("anim_clip_is_playing", "Whether the Animation component plays a clip now (Unity's Animation.isPlaying)."),
 ];
 
 pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
@@ -69,6 +80,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("anim_set_layer_weight", &["layer", "weight"]),
     ("anim_layer_weight", &["layer"]),
     ("anim_layer_state", &["layer"]),
+    ("anim_clip_play", &["clip"]),
+    ("anim_clip_sample", &["seconds"]),
 ];
 
 /// The Animators scripts see this frame, and what they asked for.
@@ -79,6 +92,10 @@ pub(crate) struct AnimCtx {
     pub animators: HashMap<u64, AnimatorLive>,
     /// (object id, request), in call order.
     pub requests: Vec<(u64, AnimatorCommand)>,
+    /// Every object with an Animation component: what it plays.
+    pub clips: HashMap<u64, AnimationLive>,
+    /// Requests to Animation components (object id, command), in call order.
+    pub clip_requests: Vec<(u64, PropertyClipCommand)>,
 }
 
 type R<T> = Result<T, Box<EvalAltResult>>;
@@ -218,7 +235,52 @@ fn me(c: &Shared) -> u64 {
     lock(c).current_entity
 }
 
+/// Queue a request to the Animation component on `id` (checked: it has one).
+fn clip_request(c: &Shared, id: u64, command: PropertyClipCommand) -> R<()> {
+    let mut g = lock(c);
+    if !g.anim.clips.contains_key(&id) {
+        let name = object_name(&g, id);
+        return Err(err(format!("{name} has no Animation component (Add Component > Animation > Animation, then give it a clip)")));
+    }
+    g.anim.clip_requests.push((id, command));
+    Ok(())
+}
+
+fn clip_playing(c: &Shared, id: u64) -> R<bool> {
+    let g = lock(c);
+    match g.anim.clips.get(&id) {
+        Some(live) => Ok(live.playing),
+        None => Err(err(format!("{} has no Animation component", object_name(&g, id)))),
+    }
+}
+
 pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
+    // The Animation component (property clips).
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_play", move || clip_request(&c, me(&c), PropertyClipCommand::Play(String::new())));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_play", move |clip: &str| clip_request(&c, me(&c), PropertyClipCommand::Play(clip.to_string())));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_play", move |e: &mut ScriptEntity| clip_request(&c, e.id, PropertyClipCommand::Play(String::new())));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_play", move |e: &mut ScriptEntity, clip: &str| clip_request(&c, e.id, PropertyClipCommand::Play(clip.to_string())));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_stop", move || clip_request(&c, me(&c), PropertyClipCommand::Stop));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_stop", move |e: &mut ScriptEntity| clip_request(&c, e.id, PropertyClipCommand::Stop));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_sample", move |t: f64| clip_request(&c, me(&c), PropertyClipCommand::Sample(t as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_sample", move |t: i64| clip_request(&c, me(&c), PropertyClipCommand::Sample(t as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_sample", move |e: &mut ScriptEntity, t: f64| clip_request(&c, e.id, PropertyClipCommand::Sample(t as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_sample", move |e: &mut ScriptEntity, t: i64| clip_request(&c, e.id, PropertyClipCommand::Sample(t as f32)));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_is_playing", move || clip_playing(&c, me(&c)));
+    let c = ctx.clone();
+    engine.register_fn("anim_clip_is_playing", move |e: &mut ScriptEntity| clip_playing(&c, e.id));
+
     // Each one twice: on the script's own object, and as a method on any entity.
     let c = ctx.clone();
     engine.register_fn("anim_set_float", move |p: &str, v: f64| set(&c, me(&c), p, AnimatorValue::Float(v as f32)));
@@ -427,9 +489,30 @@ pub(crate) fn collect_moves(world: &mut World) -> HashMap<Entity, (Vec3, Vec3)> 
 pub(crate) fn snapshot(world: &mut World, a: &mut AnimCtx) {
     a.animators.clear();
     a.requests.clear();
+    a.clips.clear();
+    a.clip_requests.clear();
     let mut q = world.query_filtered::<(Entity, &AnimatorLive), Without<editor_runtime::EditorOnly>>();
     for (e, live) in q.iter(world) {
         a.animators.insert(e.to_bits(), live.clone());
+    }
+    let mut q = world.query_filtered::<(Entity, &AnimationLive), Without<editor_runtime::EditorOnly>>();
+    for (e, live) in q.iter(world) {
+        a.clips.insert(e.to_bits(), live.clone());
+    }
+}
+
+/// After the scripts ran: their requests to Animation components, as messages.
+pub(crate) fn apply_clip_requests(world: &mut World, requests: Vec<(u64, PropertyClipCommand)>, spawned: &HashMap<u64, Entity>) {
+    if requests.is_empty() {
+        return;
+    }
+    // (Worlds without the runtime plugin, such as unit tests, have no queue.)
+    let Some(mut queue) = world.get_resource_mut::<Messages<PropertyClipRequest>>() else { return };
+    for (id, command) in requests {
+        let entity = spawned.get(&id).copied().or_else(|| Entity::try_from_bits(id));
+        if let Some(entity) = entity {
+            queue.write(PropertyClipRequest { entity, command });
+        }
     }
 }
 

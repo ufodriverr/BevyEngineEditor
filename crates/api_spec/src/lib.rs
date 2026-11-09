@@ -229,7 +229,7 @@ pub static METHODS: &[MethodSpec] = &[
                SpriteRenderer (path = its image, color = its tint, size in world units; drawn by 2D cameras), \
                camera_2d a 2D game camera. kind=prefab places an instance of the prefab file at path (its overrides \
                are tracked; see editor.prefab_overrides). UI kinds (GameObject ▸ UI) make ready-made UI objects: \
-               ui_canvas, ui_panel, ui_image, ui_text, ui_button, ui_toggle, ui_slider, ui_input_field, ui_scroll_view, ui_dropdown; they go under parent when it \
+               ui_canvas, ui_panel, ui_image, ui_text, ui_button, ui_toggle, ui_slider, ui_input_field, ui_scrollbar, ui_scroll_view, ui_dropdown; they go under parent when it \
                is a canvas or inside one, else under the first canvas (one is made when there is none). \
                components ({ComponentName: value}, short names or type paths, values as editor.set_component takes \
                them) are added or set in the same undo step, so one call makes a whole object (a fighter: controller, \
@@ -241,7 +241,7 @@ pub static METHODS: &[MethodSpec] = &[
                 "cube", "sphere", "plane", "cylinder", "capsule", "cone", "torus", "empty",
                 "directional_light", "point_light", "spot_light", "camera", "camera_2d", "environment", "model", "sprite",
                 "prefab", "ui_canvas", "ui_panel", "ui_image", "ui_text", "ui_button", "ui_toggle", "ui_slider",
-                "ui_input_field", "ui_scroll_view", "ui_dropdown", "spline"
+                "ui_input_field", "ui_scrollbar", "ui_scroll_view", "ui_dropdown", "spline"
             ]),
             "name": string!("Entity name (default: derived from kind)."),
             "position": vec3!("Local position [x, y, z] (default [0, 0, 0])."),
@@ -284,10 +284,13 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.unpack_prefab",
         help: "Turn a prefab instance into ordinary objects of the scene, saved with it (later prefab changes no \
-               longer reach them). The prefab's root object takes the instance's place, name and transform, so the id \
-               changes. Undoable. Returns {unpacked: {id, name}}.",
+               longer reach them). completely=true is Unity's Unpack Completely: prefab instances inside it (nested \
+               prefabs, a variant's base) are unpacked too; the result's 'instances' counts them. \
+               The prefab's root object takes the instance's place, name and transform, so the id \
+               changes. Undoable. Returns {unpacked: {id, name}, instances}.",
         params_schema: schema!({
             "entity": entity!("The prefab instance (an entity with a Prefab component)."),
+            "completely": boolean!("Also unpack every prefab instance inside it (Unity's Unpack Completely). Default false."),
         }),
         mutates: true,
     },
@@ -295,24 +298,46 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.prefab_overrides",
         help: "A prefab instance's overrides, like Unity's: changes made to the objects inside the instance (any edit: \
                set_component, set_transform, set_material, the Inspector, the gizmo) are saved with the scene as \
-               overrides and re-applied whenever the prefab spawns. Objects added under the instance's objects \
-               (spawn with a parent inside it) and deleted prefab objects are overrides too. action=list (default) \
-               returns {instance, prefab, overrides: [{object, component, removed}], added_objects: [{entity, under}], \
-               removed_objects: [path]} (object / under = path below the instance, e.g. 'Lamp/Bulb'); revert drops \
-               them (back to the prefab: added objects go, deleted ones return); apply writes the instance, added \
-               objects included, into the prefab file so every instance gets the changes (prefabs with one root \
-               object). Revert and apply are undoable. Model instances (a GltfModel object, like Unity's model \
-               prefab instance) work the same way: renaming a node, moving it, hiding it, adding or removing \
-               components on it are overrides saved with the model object (paths start below the model, e.g. \
-               'Armature/Hips'; the result's 'model' is its file); apply is not available for models. revert with \
-               'component' (and 'object', or a part as 'entity') reverts just that component of that part.",
+               overrides and re-applied whenever the prefab spawns. They are stored per property (Unity's): moving \
+               an object overrides Transform.translation only, so later prefab changes to its rotation still \
+               arrive; components that are one value (Name, Visibility), added and removed components are whole. \
+               Objects added under the instance's objects (spawn with a parent inside it, also under a nested \
+               prefab's or a variant's base's objects) and deleted prefab objects are overrides too. action=list \
+               (default) returns {instance, prefab, overrides: [{object, component, field, kind, removed, value, \
+               prefab_value}], apply_targets: [{target, file, label}], added_objects: [{entity, under}], \
+               removed_objects: [path]} (object / under = path below the instance, e.g. 'Lamp/Bulb'; field = the \
+               property, e.g. 'translation', empty for a whole component; kind = property, component, \
+               added_component or removed_component; value and prefab_value as RON, Unity's diff; apply_targets = \
+               where editor.prefab_apply_override can write them: 'prefab' (the part's own prefab) and, for a part \
+               of a nested prefab or a variant's base, 'outer'). revert drops them all (back to the prefab: added \
+               objects go, deleted ones return); revert with 'component' (and 'object', or a part as 'entity') \
+               reverts that component of that part, with 'field' too just that property; revert with 'object' = a \
+               path in removed_objects brings that deleted object back. apply writes the instance, added objects \
+               included, into the prefab file so every instance gets the changes (prefabs with one root object; \
+               for an instance of a variant its overrides go into the variant file). Revert and apply are \
+               undoable. Model instances (a GltfModel object, like Unity's model prefab instance) work the same \
+               way: renaming a node, moving it, hiding it, adding or removing components on it are overrides saved \
+               with the model object (paths start below the model, e.g. 'Armature/Hips'; the result's 'model' is \
+               its file); apply is not available for models.",
         params_schema: schema!({
             "entity": entity!("The prefab instance or model, or any object inside it."),
             "action": enumeration!("What to do (default list).", ["list", "revert", "apply"]),
-            "object": string!("revert one component: the part's path below the instance, e.g. 'Armature/Hips' (default: the part given as entity)."),
+            "object": string!("revert one component: the part's path below the instance, e.g. 'Armature/Hips' (default: the part given as entity); or a deleted object's path (from removed_objects) to bring it back."),
             "component": string!("revert one component: its short name or type path, e.g. 'Name', 'Transform', 'Collider3d'."),
+            "field": string!("revert one property of that component: its name or reflect path, e.g. 'translation', 'settings.radius' (as overrides list it)."),
         }, required: ["entity"]),
         mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_replace",
+        help: "Unity's Replace Prefab Asset: a prefab instance spawns another prefab file instead, keeping its \
+               name, place, overrides (those whose object paths exist in the new prefab apply; the others drop out) \
+               and the objects added to it. Undoable. Returns {instance: {id, name}, prefab: the new file}.",
+        params_schema: schema!({
+            "entity": entity!("The prefab instance."),
+            "path": string!("The prefab file to use, relative to assets/, e.g. 'prefabs/Lamp Variant.scn.ron'."),
+        }, required: ["entity", "path"]),
+        mutates: true,
     },
     // --- Prefab Mode and Prefab Variants ------------------------------------------
     MethodSpec {
@@ -323,10 +348,14 @@ pub static METHODS: &[MethodSpec] = &[
                component method (spawn, set_component, delete, scene_tree, find, undo...) works on the prefab's \
                objects, and save_scene saves the prefab. Opening a nested prefab from inside Prefab Mode goes one \
                level deeper (a breadcrumb: Scene > Lamp > Bulb). Play, open_scene and new_scene leave Prefab Mode \
-               first. Returns the same as editor.prefab_stage.",
+               first. Pass instance (a prefab instance) instead of or with path to open In Context, like Unity's \
+               Open on an instance: the rest of the scene stays drawn around the prefab (not listed, not \
+               selectable, not saved with the prefab), the prefab shown at the instance's place; \
+               editor.prefab_stage context_mode sets how it is drawn. Returns the same as editor.prefab_stage.",
         params_schema: schema!({
-            "path": string!("The prefab file relative to assets/, e.g. 'prefabs/Lamp.scn.ron'."),
-        }, required: ["path"]),
+            "path": string!("The prefab file relative to assets/, e.g. 'prefabs/Lamp.scn.ron' (default with instance: its prefab)."),
+            "instance": entity!("Open In Context at this prefab instance (Unity's Open from an instance)."),
+        }),
         mutates: false,
     },
     MethodSpec {
@@ -343,12 +372,15 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.prefab_stage",
-        help: "Where edits go: {context: 'scene' | 'prefab', prefab: the shown prefab file, stack: [{path, name}] \
-               (outermost first), breadcrumb: [scene name, prefab names...], dirty: unsaved prefab changes, \
-               auto_save, scene: the scene file}. Pass auto_save to switch Prefab Mode's Auto Save (on writes the \
-               prefab after every edit, as in Unity).",
+        help: "Where edits go: {context: 'scene' | 'prefab', prefab: the shown prefab file, stack: [{path, name, \
+               in_context}] (outermost first), breadcrumb: [scene name, prefab names...], dirty: unsaved prefab \
+               changes, auto_save, in_context: the shown prefab was opened In Context, context_mode, scene: the \
+               scene file}. Pass auto_save to switch Prefab Mode's Auto Save (on writes the prefab after every \
+               edit, as in Unity), context_mode to set how the scene around a prefab open In Context is drawn \
+               (Unity's Context: normal, gray, hidden).",
         params_schema: schema!({
             "auto_save": boolean!("Switch Auto Save on or off (on also saves unsaved changes now)."),
+            "context_mode": enumeration!("How the scene around a prefab open In Context is drawn.", ["normal", "gray", "hidden"]),
         }),
         mutates: false,
     },
@@ -379,8 +411,9 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.prefab_variant_info",
         help: "What a prefab file is: {path, is_variant, base, chain: [bases, nearest first], cycle: null or the \
-               files that lead back to themselves, overrides: [{object, component, type_path, removed}] (the \
-               variant's own), removed_objects}.",
+               files that lead back to themselves, overrides: [{object, component, type_path, field, removed}] (the \
+               variant's own; field = the overridden property, empty for a whole component), removed_objects, \
+               added_objects: how many objects the variant adds under its base's objects}.",
         params_schema: schema!({
             "path": string!("The prefab file relative to assets/, e.g. 'prefabs/Lamp Variant.scn.ron'."),
         }, required: ["path"]),
@@ -388,14 +421,20 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.prefab_apply_override",
-        help: "Write one overridden component of a part of a prefab instance into the prefab file it comes from \
-               (Unity's Apply for one component; in Prefab Mode of a variant this is 'Apply to base': the variant's \
-               override moves into the base file). Every instance gets it; the override goes. The file edit is an \
-               undo step. Returns {applied_to: file, object, component}.",
+        help: "Write an overridden component of a part of a prefab instance, or one property of it (field), into a \
+               prefab file (Unity's Apply for one component or property; in Prefab Mode of a variant this is 'Apply \
+               to Base Prefab': the variant's override moves into the base file). target=prefab (default) writes \
+               it into the file the part comes from: every instance of that prefab gets it and the override goes. \
+               For a part of a nested prefab or of a variant's base, target=outer is Unity's 'Apply as Override in \
+               Prefab <outer>': it becomes an override of the nested instance inside the outer prefab file (the \
+               variant), so only that prefab gets it. editor.prefab_overrides lists apply_targets. The file edit is \
+               an undo step. Returns {applied_to: file, target, object, component, field}.",
         params_schema: schema!({
             "entity": entity!("The part (an object inside an instance), or the instance with 'object'."),
             "object": string!("The part's path below the instance given as entity, e.g. 'Lamp/Bulb'."),
             "component": string!("The overridden component: short name or type path, e.g. 'MaterialSpec'."),
+            "field": string!("Just this property of it, e.g. 'translation' or 'base_color' (default: all of the component's overrides)."),
+            "target": enumeration!("Which file (default prefab).", ["prefab", "outer"]),
         }, required: ["entity", "component"]),
         mutates: false,
     },
@@ -873,6 +912,26 @@ pub static METHODS: &[MethodSpec] = &[
         }),
         mutates: false,
     },
+    MethodSpec {
+        name: "editor.record",
+        help: "Record the editor window to a video (Unity's Recorder; Window > General > Recorder). action start: the \
+               window is captured at fps (default 30, read back from the GPU, so it works unfocused or covered; the \
+               window renders at full speed meanwhile) and streamed to ffmpeg, which writes an H.264 .mp4 (ffmpeg must \
+               be on PATH, or pass its path). The video keeps real time: a frame the editor missed repeats the one \
+               before (repeated). stop: ends it; the writer then finishes the file (state finishing, then idle with \
+               exists: true). status (default): the state. Returns {state idle|recording|finishing, path, elapsed, \
+               frames, repeated, dropped, seconds, size [w, h], error, exists}. Synthetic input (editor.ui_*) shows a \
+               drawn cursor, so a recorded demo shows where it clicks.",
+        params_schema: schema!({
+            "action": enumeration!("start, stop or status (default).", ["start", "stop", "status"]),
+            "path": string!("Output .mp4 (start), absolute or relative to the project dir (default <project>/recordings/rec-<time>.mp4)."),
+            "fps": integer!("Frames per second, 1-60 (default 30)."),
+            "crf": integer!("H.264 quality 0-51, lower is better (default 18)."),
+            "ffmpeg": string!("The ffmpeg program (default 'ffmpeg' on PATH)."),
+            "window_size": any!("[width, height]: first resize the editor window to these physical pixels (e.g. [1920, 1080] for a 1080p video; set it, wait a moment, then start)."),
+        }),
+        mutates: false,
+    },
     // --- Synthetic UI input -------------------------------------------------------
     MethodSpec {
         name: "editor.ui_find",
@@ -1032,7 +1091,9 @@ pub static METHODS: &[MethodSpec] = &[
                tap_time, tap_delay, press_point, hold_last_tap}}] (seconds; a missing parameter takes Unity's default), \
                binding_interactions (optional; on one binding instead of the action's): [{binding: index, interactions: \
                [...]}]}], dead_zone} (Unity's input actions: scripts read them with action_pressed / action_vector / \
-               action_performed, game code with Res<InputActions>; keys are Bevy KeyCode names). \
+               action_performed, game code with Res<InputActions>; keys are Bevy KeyCode names), build \
+               {strip_unused_assets: builds ship only what the Scenes In Build use (default true), always_include: \
+               folders under assets/ that always ship whole (default [resources])}. \
                Also returns the file path and the scenes to pick from.",
         params_schema: schema!(),
         mutates: false,
@@ -1060,6 +1121,7 @@ pub static METHODS: &[MethodSpec] = &[
             "quality": any!("{shadow_resolution: Low | Medium | High | VeryHigh (512..4096, default High), shadow_distance: metres (default 150), shadow_cascades: 1..4 (default 4), soft_shadows: bool (default true)} (Unity's Quality page; anti-aliasing is per camera: CameraEffects)."),
             "input": any!("{actions: [{name, kind, bindings, interactions, binding_interactions}], dead_zone}: the whole input action list (see editor.project_settings); interactions are checked (times and press points above 0, binding indexes that exist)."),
             "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag)."),
+            "build": any!("{strip_unused_assets: bool (default true: builds ship only what the Scenes In Build use, see editor.build_dependencies), always_include: [folders under assets/ that always ship whole, Unity's Resources] (default [resources])}."),
             "navigation": any!("{areas: [{name, cost}]}: the NavMesh areas (Unity's Navigation Areas), the whole list: 0 Walkable, 1 Not Walkable, 2 Jump (built in, names fixed), then your own, max 32; cost per meter at least 1. NavMeshModifier, NavMeshModifierVolume, NavMeshLink and agents' avoid_areas name them.")
         }),
         mutates: false,
@@ -1332,12 +1394,15 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.physics_apply",
         help: "Push a dynamic rigid body while playing (the Inspector's Apply row; Unity's Rigidbody.AddForce / \
                AddRelativeForce / AddForceAtPosition / AddTorque / AddRelativeTorque / AddExplosionForce). mode (Unity's \
-               ForceMode): force (default; over the next physics step, mass counts), acceleration (over the step, mass \
-               ignored), impulse (at once, mass counts) or velocity_change (at once, mass ignored). Give force and / or \
-               torque ([x, y, z], world space; relative: true for the body's own space), at_point (world point the force \
-               acts at, so it also turns the body) or explosion {force, center, radius, upwards_modifier} (full force at \
-               the center fading to none at radius; radius 0 = everywhere). Kinematic and static bodies take no forces \
-               (an error). Returns {applied, mode, body (as editor.body_info, right after: impulses already show)}.",
+               ForceMode): force (default; mass counts) and acceleration (mass ignored) act for duration seconds of \
+               physics time (default 1, the Inspector's Duration; 0: the next physics step; with at_point: one step), \
+               impulse (at once, mass counts) or velocity_change (at once, mass ignored). Give force and / or torque \
+               ([x, y, z], world space; relative: true for the body's own space), at_point (world point the force acts \
+               at, so it also turns the body) or explosion {force, center, radius, upwards_modifier} (Unity's: it acts at \
+               the point of the body's colliders closest to the center, so an off-centre blast also turns it; full force \
+               at the center fading to none at radius, measured to that point; radius 0 = everywhere). Kinematic and \
+               static bodies take no forces (an error). Returns {applied, mode, body (as editor.body_info, right after: \
+               impulses already show)}.",
         params_schema: schema!({
             "entity": entity!("The body (or one of its colliders)."),
             "mode": enumeration!("Unity's ForceMode (default force).", ["force", "acceleration", "impulse", "velocity_change"]),
@@ -1345,6 +1410,7 @@ pub static METHODS: &[MethodSpec] = &[
             "torque": vec3!("Torque vector."),
             "relative": boolean!("force and torque are in the body's own space (default false)."),
             "at_point": vec3!("World point the force acts at (AddForceAtPosition)."),
+            "duration": number!("Seconds force / acceleration act (default 1; 0: one physics step)."),
             "explosion": any!("{force: number, center: [x, y, z], radius: number, upwards_modifier: number} (Unity's AddExplosionForce).")
         }, required: ["entity"]),
         mutates: false,
@@ -1414,7 +1480,8 @@ pub static METHODS: &[MethodSpec] = &[
                until the selection changes, is never saved and doesn't mark the scene changed; while playing it drives the \
                running game. Make a system with editor.spawn {kind: 'particle_system'} or a preset kind (particle_fire, \
                particle_smoke, particle_sparks, particle_explosion, particle_muzzle_flash, particle_dust_impact, \
-               particle_magic_swirl) and edit its modules with editor.set_component {component: 'ParticleSystem', value: \
+               particle_magic_swirl, particle_firework, particle_torch, particle_debris; a force field: \
+               particle_force_field) and edit its modules with editor.set_component {component: 'ParticleSystem', value: \
                {emission: {bursts: [...]}, collision: {enabled: true}}} (curves are {Constant: 5.0}, \
                {RandomBetweenTwoConstants: {min, max}} or {Curve: {multiplier, curve: {keys: [{time, value, in_tangent, \
                out_tangent}]}}}). Returns what editor.particles_info returns, after the action.",
@@ -1433,8 +1500,10 @@ pub static METHODS: &[MethodSpec] = &[
         help: "A ParticleSystem's live state: {entity, simulating (false while editing unless it is previewed: select it or \
                call editor.particles play), state playing / paused / stopping / stopped, alive (live particles), time \
                (seconds since it started), cycle_t (0..1 through its duration), preview_speed (while editing), modules {main, \
-               emission, shape, velocity_over_lifetime, ...: enabled}, children: [the same for each particle system below \
-               it], alive_total}.",
+               emission, shape, velocity_over_lifetime, ...: enabled}, render_mode, vertices (of the particles' mesh this \
+               frame), mesh_ready (Render Mode Mesh: its mesh is read), trail_vertices and trail_points (Trails), lights \
+               (point lights showing, Lights module), force_fields (Particle System Force Fields acting on it, External \
+               Forces), children: [the same for each particle system below it], alive_total}.",
         params_schema: schema!({
             "entity": entity!("The object with the ParticleSystem ('id' works too).")
         }),
@@ -1566,7 +1635,7 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator", "scatter_brush", "shader_graph"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator", "scatter_brush", "shader_graph", "audio_mixer", "lighting", "animation"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {
@@ -1742,19 +1811,24 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.ui_layout",
         help: "Where the game's UI is on screen: every laid-out UI object (GameObject > UI objects, and with all=true \
                a game's own code-built bevy_ui nodes) back to front, as {id, name, rect: [x, y, w, h] in the game's \
-               pixels from its top-left, window_rect: the same in pixels of a window screenshot while the Game view \
-               shows (else null; editor.ui_click takes these), visible, stack, navigable: keys / a gamepad can move \
-               to it}, and focus: the control keys and a gamepad act on ({id, name, shown: its outline shows}, or \
-               null). Show the Game view first (editor.set_view {view: game}) to click UI.",
+               pixels from its top-left (texture pixels for UI on a world-space canvas), window_rect: the same in \
+               pixels of a window screenshot while the Game view shows (else null; editor.ui_click takes these; for \
+               UI on a world-space canvas the box where the game camera shows it), world_canvas: the canvas's id for \
+               UI on a world-space canvas, visible, stack, navigable: keys / a gamepad can move to it, navigation: \
+               for a navigable one {up, down, left, right}, the id the focus moves to that way or null (what the \
+               Game view's Visualize arrows show)}, focus: the control keys and a gamepad act on ({id, name, shown: \
+               its outline shows}, or null), and visualize_navigation: whether the Game view draws those arrows. \
+               Show the Game view first (editor.set_view {view: game}) to click UI.",
         params_schema: schema!({
             "name": string!("Only objects whose name contains this (any case)."),
             "all": boolean!("Also UI nodes that are not scene objects (a game's code-built UI)."),
+            "visualize_navigation": boolean!("Turn the Game view's Visualize toggle on or off (arrows showing where keys and a gamepad move the UI focus)."),
         }),
         mutates: false,
     },
     MethodSpec {
         name: "editor.move_asset",
-        help: "Move or rename a file or folder in assets/ (like dragging it in Unity's Project window) and update what refers to it by path: scene and prefab files (also clip fields 'model#clip' and values inside prefab overrides), materials, Animator Controllers (state and blend tree clips 'models/wolf.fbx#run' in every layer, layers' Avatar Masks), Avatar Masks, material remaps, rig settings, data assets, project.ron's startup scene, the open scene's objects and the controllers the editor has open (drafts, the Animator window). Code that names the old path is listed, not changed. Not an undo step: move it back to undo. Returns {from, to, rewritten, objects, startup_scene, mentioned_in_code}.",
+        help: "Move or rename a file or folder in assets/ (like dragging it in Unity's Project window) and update what refers to it by path: scene and prefab files (also clip fields 'model#clip' and values inside prefab overrides), materials, Animator Controllers (state and blend tree clips 'models/wolf.fbx#run' in every layer, layers' Avatar Masks), Avatar Masks, material remaps, rig settings, data assets, project.ron's startup scene, the open scene's objects and the controllers the editor has open (drafts, the Animator window). Code that names the old path is listed, not changed. The move and every rewrite it made are one undo step (editor.undo moves it back and rewrites the references back; redo moves it again). Returns {from, to, rewritten, objects, startup_scene, mentioned_in_code}.",
         params_schema: schema!({
             "from": string!("Path relative to assets/, e.g. 'scripts/old.rhai' or a folder 'textures/props'."),
             "to": string!("New path relative to assets/ (same folder = rename), e.g. 'scripts/new.rhai'."),
@@ -1981,10 +2055,7 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.build",
-        help: "Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player \
-               executable, project.ron and assets/) and return {exe, dir}; run=true also starts it. A project \
-               with its own Rust code ships its own player binary instead, built first with cargo (this call \
-               blocks until it is built). Standalone editor only.",
+        help: "Package the game into <project>/build/<name>/ (saves the scene, then copies the bevy-player executable, project.ron and the assets the Scenes In Build use, see editor.build_dependencies; all of assets/ with Strip Unused Assets off) and return {exe, dir, report {strip_unused_assets, included, included_bytes, excluded, excluded_bytes, missing_scenes, summary, file (build_report.txt: every shipped file, its size and what uses it), removed_from_earlier_build}}; run=true also starts it. A project with its own Rust code ships its own player binary instead, built first with cargo (this call blocks until it is built). Standalone editor only.",
         params_schema: schema!({ "run": boolean!("Start the built game when the build succeeds. Default false.") }),
         mutates: false,
     },
@@ -2407,7 +2478,7 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.shadergraph_info",
-        help: "A Shader Graph: {path, unsaved, settings {surface opaque|transparent, lighting lit|unlit, two_sided, alpha_clip}, properties [{name, reference, type, min, max, default, texture, slot (where it lives on the ShaderMaterial: color, secondary_color, params.x.., extra_params.., texture)}], nodes [{id, kind, name, category, position, options, inputs [{id, label, type, resolved, from {node, port} or value, default}], outputs [{id, label, type, resolved}]}], edges [{from, from_port, to, to_port}], output_connections {port: {node, port}}, has_vertex_stage, error {message, node, line} (graph or WGSL check problem), compile_error {message, line, node} (Bevy's, from the log), wgsl (the generated shader), undo, redo, window (when the Shader Graph window shows it: canvas, zoom, nodes [{id, rect, header}], ports [{node, port, output, center}], wires [{from, from_port, to, to_port, point}], blackboard rows, in pixels of an editor.screenshot region=window image, for ui_click / ui_drag)}. The Output node has id 'output'.",
+        help: "A Shader Graph: {path, unsaved, settings {surface opaque|transparent, lighting lit|unlit, two_sided, alpha_clip}, properties [{name, reference, type, min, max, default, texture, slot (where it lives on the ShaderMaterial: color, secondary_color, params.x.., extra_params.., property_block[0..15].x.. for what doesn't fit those, texture, texture_2, texture_3, texture_4)}], nodes [{id, kind, name, category, position, options, inputs [{id, label, type, resolved, from {node, port} or value, default}], outputs [{id, label, type, resolved}]}], edges [{from, from_port, to, to_port}], output_connections {port: {node, port}}, has_vertex_stage, error {message, node, line} (graph or WGSL check problem), compile_error {message, line, node} (Bevy's, from the log), wgsl (the generated shader), prepass_wgsl (with wgsl: the Alpha Clipping shader of the depth prepass and shadows), undo, redo, window (when the Shader Graph window shows it: canvas, zoom, nodes [{id, rect, header, preview (the node preview's rect when shown)}], ports [{node, port, output, center}], wires [{from, from_port, to, to_port, point}], blackboard rows, previews [{node, sphere, animated, error}], in pixels of an editor.screenshot region=window image, for ui_click / ui_drag)}. The Output node has id 'output'.",
         params_schema: schema!({
             "path": string!("Graph file relative to assets/, e.g. 'shaders/hologram.shadergraph.ron'."),
             "wgsl": boolean!("Include the generated WGSL. Default true."),
@@ -2417,12 +2488,13 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.shadergraph_edit",
-        help: "Edit a Shader Graph with a list of ops, applied in order as one undo step of the graph (all or none), then saved (objects using it update; save: false keeps the edit unsaved in the editor). Ops: {op: add_node, kind, id?, position? [x, y], values? {port: value}, options? {space|mask|property: ...}, property?}; {op: remove_node, id or ids}; {op: connect, from, from_port (default Out), to, to_port}; {op: disconnect, to, to_port} (or from, from_port: every wire from that output); {op: set_value, node, port, value} (a number fills every component, [x, y, z, w], or a color '#rrggbb' / CSS name for color ports); {op: set_option, node, option, value}; {op: move_node, id, position}; {op: duplicate, ids, offset?}; {op: add_property, name, type (Float, Range, Color, Vector2, Vector3, Vector4, Texture2D, Boolean), reference?, default?, min?, max?, texture?}; {op: set_property, reference (or name), new_name?, new_reference?, type?, default?, min?, max?, texture?}; {op: remove_property, reference}; {op: set_settings, surface? opaque|transparent, lighting? lit|unlit, two_sided?, alpha_clip?}. A node id written '$2' means the node op 2 of this call created. The Output node is 'output' with ports PositionOffset (vertex, object space), BaseColor, Alpha, AlphaClipThreshold, Emission, Metallic, Smoothness, NormalTS, Occlusion; port names match loosely ('base color'). Types convert like Unity (a Float fills every component, longer vectors are cut, shorter get zeros). Properties are set per object on its ShaderMaterial (the Inspector shows them by name). Returns the graph as editor.shadergraph_info (without wgsl unless wgsl: true) plus created (each op's new id or reference) and saved; an error names the op.",
+        help: "Edit a Shader Graph with a list of ops, applied in order as one undo step of the graph (all or none), then saved (objects using it update; save: false keeps the edit unsaved in the editor). Ops: {op: add_node, kind, id?, position? [x, y], values? {port: value}, options? {space|mask|property: ...}, property?}; {op: remove_node, id or ids}; {op: connect, from, from_port (default Out), to, to_port}; {op: disconnect, to, to_port} (or from, from_port: every wire from that output); {op: set_value, node, port, value} (a number fills every component, [x, y, z, w], or a color '#rrggbb' / CSS name for color ports); {op: set_option, node, option, value}; {op: move_node, id, position}; {op: duplicate, ids, offset?}; {op: copy, ids} (changes nothing: its created entry and the result's clipboard are the clipboard text, RON, what Ctrl+C in the window copies: the nodes, the wires between them and the properties their Property nodes read); {op: paste, text, at? [x, y]} (Ctrl+V: new ids, inner wires kept, the top-left node at at, properties the graph lacks added; created_all lists every new node); {op: add_property, name, type (Float, Range, Color, Vector2, Vector3, Vector4, Texture2D, Boolean), reference?, default?, min?, max?, texture?}; {op: set_property, reference (or name), new_name?, new_reference?, type?, default?, min?, max?, texture?}; {op: remove_property, reference}; {op: set_settings, surface? opaque|transparent, lighting? lit|unlit, two_sided?, alpha_clip?}. A node id written '$2' means the node op 2 of this call created. The Output node is 'output' with ports PositionOffset (vertex, object space), BaseColor, Alpha, AlphaClipThreshold, Emission, Metallic, Smoothness, NormalTS, Occlusion; port names match loosely ('base color'). Types convert like Unity (a Float fills every component, longer vectors are cut, shorter get zeros). A graph has up to 4 Texture2D properties and 2 colors + 8 numbers + 16 vec4s of others. Alpha Clipping cuts the shadows and the depth prepass too. Properties are set per object on its ShaderMaterial (the Inspector shows them by name; editor.shadergraph_properties sets them by name). Returns the graph as editor.shadergraph_info (without wgsl unless wgsl: true) plus created (each op's new id, reference or copied text), created_all, clipboard (the last copy's text) and saved; an error names the op.",
         params_schema: schema!({
             "path": string!("Graph file relative to assets/, e.g. 'shaders/hologram.shadergraph.ron'."),
             "ops": r#"{"type":"array","items":{"type":"object"},"description":"The edits, e.g. [{op: add_node, kind: FresnelEffect, values: {Power: 3}}, {op: connect, from: '$0', to: output, to_port: Emission}]."}"#,
             "save": boolean!("Write the file after the edits. Default true."),
             "wgsl": boolean!("Include the generated WGSL in the result. Default false."),
+            "to_clipboard": boolean!("Also put a copy op's text on the system clipboard (for Ctrl+V in a Shader Graph window). Default false."),
         }, required: ["path", "ops"]),
         mutates: false,
     },
@@ -2432,6 +2504,130 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({
             "category": string!("Only this category, e.g. 'Math' or 'Procedural'."),
             "kind": string!("Only this node kind, e.g. 'FresnelEffect' or 'fresnel effect'."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.shadergraph_properties",
+        help: "The Shader Graph property values of an object (its ShaderMaterial's shader is a .shadergraph.ron), by reference: {entity, shader, properties: {reference: {name, type, slot, value (a number, [x, y, ..], a color as sRGB [r, g, b, a], or a texture's path)}}, set}. With values, sets them first (by reference or display name; one undo step; all or none): {'_RimColor': '#00ffff', 'Speed': 2, 'Detail Map': 'textures/detail.png'}. editor.set_component on a ShaderMaterial takes the same map as value.properties.",
+        params_schema: schema!({
+            "entity": string!("The object (id or name)."),
+            "values": r#"{"type":"object","description":"Property values to set, by reference or name: a number (fills a vector), [x, y, z, w], true or false, a color '#rrggbb' / CSS name / [r, g, b, a] (sRGB), or a texture path ('' clears it)."}"#,
+        }, required: ["entity"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.shadergraph_preview",
+        help: "Node previews of the Shader Graph window (Unity's preview under a node): the graph with that node's output as the color, unlit, on a quad (a sphere when the node reads position, normal or view direction). They render only when the graph changes and while the window shows them (nodes reading Time animate while it is open), off-screen nodes don't render. on: true shows a node's preview, false hides it; omitted: just the state. The window must show the graph (editor.shadergraph_info open: true). Returns {path, previews [{node, sphere, animated, error}]}; previews also show in editor.shadergraph_info's window.",
+        params_schema: schema!({
+            "path": string!("The graph shown in the Shader Graph window, relative to assets/."),
+            "node": string!("The node id, e.g. 'n3'."),
+            "on": boolean!("Show (true) or hide (false) the node's preview."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.mixer_create",
+        help: "Create an Audio Mixer file (*.mixer.ron, Unity's AudioMixer; Window > Audio > Audio Mixer edits it). template starter (default: Master with Music, SFX, UI and Voice under it, one snapshot named Snapshot, each group's volume exposed to scripts as <Group>Volume) or empty (Master and one snapshot). A sound plays through a group when its AudioSource3d.output is '<file>#<group>', e.g. 'audio/main.mixer.ron#SFX' (editor.set_component). Returns the mixer as editor.mixer_info does. Errors if the file exists.",
+        params_schema: schema!({
+            "path": string!("File relative to assets/, e.g. 'audio/main.mixer.ron' (the extension is added when missing)."),
+            "template": enumeration!("starter (default) or empty.", ["starter", "empty"]),
+            "open": boolean!("Also show it in the Audio Mixer window. Default false."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.mixer_info",
+        help: "An Audio Mixer: {path, unsaved, groups [{name, parent, depth, mute, solo, bypass, volumes {snapshot: dB}, exposed_as, output (the value for AudioSource3d.output)}], snapshots, start_snapshot, exposed [{name, group}], problems, playing, live (while playing: {snapshot (the one it is at or moving to), blend (0..1 while a transition runs, else null), overrides {parameter: dB set by scripts}, volumes {group: dB now}, gains {group: factor now, parents, mute and solo included}}), routed [{entity, group}] (scene objects whose AudioSource3d plays through it), window (when the Audio Mixer window shows it: snapshot (the one its faders edit, null = the start one), strips [{group, fader (rect), fader_top, fader_bottom, mute, solo, bypass}], snapshots and groups [{name, center}], in pixels of an editor.screenshot region=window image, for ui_click / ui_drag)}. Without path: {mixers: [{path, groups, error}]}, every mixer in the project. Volumes are dB from -80 (silent) to 20; a sound plays at its own volume times its group's gain.",
+        params_schema: schema!({
+            "path": string!("Mixer file relative to assets/, e.g. 'audio/main.mixer.ron'. Omit to list the project's mixers."),
+            "open": boolean!("Also show it in the Audio Mixer window (its rects come from the next frame). Default false."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.mixer_edit",
+        help: "Edit an Audio Mixer with a list of ops, applied in order as one undo step (all or none), then saved (save: false keeps a draft); the running game hears every change at once (Unity's Edit in Play Mode). File ops: {op: add_group, name, parent? (default Master)}; {op: remove_group, name} (and the groups under it); {op: rename_group, name, new_name}; {op: move_group, name, parent}; {op: set_volume, group, db (-80..20), snapshot? (default the start snapshot)}; {op: set_group, name, mute?, solo?, bypass?} (bypass skips the group's fader: this mixer has no effects); {op: add_snapshot, name, copy_from? (default the start snapshot)}; {op: remove_snapshot, name}; {op: rename_snapshot, name, new_name}; {op: set_start_snapshot, name}; {op: expose, name, group} (scripts then call mixer_set(name, dB)); {op: unexpose, name}; {op: rename_exposed, name, new_name}. Live ops, only while playing, act on the running game as a script would: {op: transition_to, snapshot, seconds? (default 0)}; {op: set_param, name, db}; {op: clear_param, name}. Returns the mixer as editor.mixer_info plus saved; an error names the op.",
+        params_schema: schema!({
+            "path": string!("Mixer file relative to assets/, e.g. 'audio/main.mixer.ron'."),
+            "ops": r#"{"type":"array","items":{"type":"object"},"description":"The edits, e.g. [{op: add_group, name: Ambience, parent: SFX}, {op: set_volume, group: Ambience, db: -6}]."}"#,
+            "save": boolean!("Write the file after the edits. Default true."),
+        }, required: ["path", "ops"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.build_dependencies",
+        help: "What a build would ship, without building (File > Build Settings, Strip Unused Assets, like Unity): starting from the Scenes In Build (or only scene), every file they use, followed through prefabs, variants, materials, Animator Controllers, masks, Shader Graphs, data assets, mixers, terrains, scripts' string paths, shader #imports and models' textures, plus side files (.meta, rig settings, material remaps; an FBX ships as its imported GLB) and everything in the always-included folders (resources/ by default). Returns {strip_unused_assets, included, included_bytes, excluded, excluded_bytes, missing_scenes, summary, scenes, files [{path, bytes, reason, referrer}], excluded_files [{path, bytes}]}. With strip_unused_assets off (editor.set_project_settings build) everything ships.",
+        params_schema: schema!({
+            "scene": string!("Only this scene (relative to assets/), e.g. 'scenes/main.scn.ron'. Default: every scene in the build."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.lighting",
+        help: "The open scene's lighting (Unity's Lighting window, Window > Rendering > Lighting), and changes to it. Its settings are the scene's Environment component (made when missing): sky {kind None|Procedural|Cubemap|Panoramic|SixSided, procedural {sun_disk None|Simple|HighQuality, sun_size, sun_size_convergence, atmosphere_thickness, sky_tint, ground, exposure}, texture (Cubemap: a 6-layer .ktx2; Panoramic: a 2:1 .hdr / .png / .jpg, its middle toward +X), faces {front (-Z), back (+Z), left (+X), right (-X), up, down} (SixSided), tint, exposure, rotation (degrees)}, clear_color (the background without a sky), sun (a directional light's name; empty: the brightest), ambient_source Skybox|Gradient|Color with ambient_intensity (Skybox), ambient_gradient {sky, equator, ground} and ambient_brightness (cd/m2, Gradient and Color), ambient_color (Color), reflections {source Skybox|Custom, cubemap (Custom: a filtered cube .ktx2, e.g. a baked probe), resolution R16..R1024, intensity}. settings merges like editor.set_component (enum variants by name, colors '#rrggbb'). The sky lights the scene: its cube map is filtered on a worker thread into reflections (GGX mips) and ambient light (irradiance) for every game camera and the Scene view, again only when the settings change, the sun moves (procedural sky; a script turning the sun is a time of day) or a sky texture loads. Fog is per camera: the primary camera's CameraEffects (fog.camera names it). Returns {environment {entity, value}, sun, generation {status idle|waiting|generating, waiting_for (texture paths), generated (a count that grows with each finished generation: wait for it after a change), milliseconds, error, maps {skybox, environment_light, intensity}}, scene_view_skybox, probes [{entity, mode Baked|Realtime, refresh, size, resolution, baked, baked_diffuse, capturing, bake {state capturing|filtering|done|failed, file, diffuse_file, milliseconds, unsettled, error}}], baking (probes still baking), bake_folder, fog}.",
+        params_schema: schema!({
+            "settings": any!("Environment fields to change, e.g. {sky: {kind: 'Procedural', procedural: {atmosphere_thickness: 1.5}}, ambient_source: 'Skybox', reflections: {resolution: 'R256'}}."),
+            "regenerate": boolean!("Make the sky's maps again now (they follow edits on their own)."),
+            "scene_view_skybox": boolean!("The Scene view's Skybox toggle: draw the sky behind the Scene view."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.lighting_bake",
+        help: "Generate Lighting (Unity's Lighting window button): make the sky's lighting again and bake reflection probes: every Baked ReflectionProbe, or the listed ones. A bake renders the probe's six faces from its position (six 90 degree cameras into Rgba16Float images, read back once the view has settled), filters them (GGX roughness mips + irradiance) on a worker thread and writes two KTX2 files into assets/lighting/<scene>/ (probe_<n>.ktx2 and probe_<n>_diffuse.ktx2; a probe baked before keeps its number), which the probe's baked / baked_diffuse then name (one undo step) and a built game loads. It takes a few frames: poll editor.lighting (probes[].bake.state done / failed). Make a probe with editor.spawn {kind: 'reflection_probe'} (GameObject > Light > Reflection Probe); its fields (mode Baked|Realtime, refresh OnAwake|EveryFrame|ViaScripting, time_slicing, size, offset, blend_distance, intensity, box_projection, resolution, near, far) are set with editor.set_component ReflectionProbe. Realtime probes render while the game runs (scripts: probe_render(probe)). Edit mode only. Returns {started: [{entity, file, diffuse_file}], folder}.",
+        params_schema: schema!({
+            "probes": any!("The ReflectionProbe objects to bake (ids, names or paths; one or a list). Default: every Baked probe."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.anim_clip_create",
+        help: "Create a property clip (*.anim.ron, Unity's Animation clip made in the Animation window): tracks that animate any field of an object and its children (a door's Transform rotation, a light's intensity, a UI image's color, a material parameter) with curves of keys, plus animation events. Errors if the file exists. With root (an object), the clip goes on its Animation component (added when it has neither an Animation nor an Animator; its default clip when it has none, else one more of its clips). An Animator state plays one when its Motion is the clip's path (editor.set_state_motion with clip: the path). Returns the clip as editor.anim_clip_info and root.",
+        params_schema: schema!({
+            "path": string!("The clip file relative to assets/, e.g. 'animations/door_open.anim.ron' (.anim.ron is added when missing)."),
+            "root": entity!("The object the clip animates (its tracks' object paths start there): it gets the clip on its Animation component."),
+            "length": number!("Seconds (default 1)."),
+            "fps": number!("Frames per second, Unity's Samples (default 60): keys snap to frames."),
+            "name": string!("The clip's name (default: the file name)."),
+            "wrap_mode": enumeration!("What happens at its end (default Once).", ["Once", "Loop", "PingPong", "ClampForever"]),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.anim_clip_edit",
+        help: "Edit a property clip with a list of ops, applied in order and saved as one undo step (all or none). A track is one number: object (path of names below the animated root, '' = the root, 'Lid/Light'), component (short type name, e.g. Transform, PointLight, UiImage) and field (a reflect path down to one number: 'translation.y', 'intensity'; a rotation's channels are Euler degrees 'rotation.x/y/z' like Unity's; a colour's 'color.r/g/b/a'; bools, whole numbers and plain enums are stepped; '' for a component that is an enum, e.g. Visibility). Ops: {op: set_key, track (index) or object+component+field (the track is made when missing), time (seconds) or frame, value (a number, true / false, or 'current': the object's value now, needs entity), tangent?: Auto, Free, Linear, Constant or Broken, in?, out? (slopes)}; {op: add_track, object, component, field, stepped?}; {op: remove_key, track, key (index) or time / frame}; {op: move_key, track, key or time, to_time or to_frame, value?}; {op: set_tangent, track, key or time, mode, in?, out?}; {op: remove_track, track}; {op: add_event, time or frame, function (the name the object's script gets in fn on_anim_event(name, arg)), argument? (number or text), argument_type?: Float, Int, String or None}; {op: set_event, index, time?, function?, argument?}; {op: remove_event, index}; {op: set_settings, name?, length?, frame_rate?, wrap_mode?}; {op: add_property, object, component, field: a property ('rotation', 'intensity'): tracks for each of its channels with keys at 0 and at the end holding the current value; the only op of its call, needs entity}. With entity (the animated root) new tracks are checked against the object and stepped when the field is a bool, int or enum. Returns the clip as editor.anim_clip_info plus results (each op's track / key / event index); an error names the op.",
+        params_schema: schema!({
+            "path": string!("The clip file relative to assets/, e.g. 'animations/door_open.anim.ron'."),
+            "ops": any!("The list of ops (see the help), e.g. [{op: set_key, component: Transform, field: rotation.y, time: 1.0, value: 90}]."),
+            "entity": entity!("The animated root: checks new tracks and gives value 'current' and add_property."),
+            "label": string!("The undo step's name (default Edit <clip>)."),
+        }, required: ["path", "ops"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.anim_clip_info",
+        help: "A property clip: {path, name, length, frame_rate, frames, wrap_mode, tracks: [{index, path (object), component, field, label, stepped, keys: [{time, frame, value, in_tangent, out_tangent, mode}]}], events: [{index, time, frame, function, argument}]}. With entity (the animated root) also bindings: [{track, bound, target, current (the field's value now), sampled (the curve at time, when given), error (why it can't bind: a missing object or field; it is skipped)}], problems, clips_of_entity (its Animation's clips and its Animator states' property clips) and fields (every animatable property of the object and its children: {object, component, property, kind, tracks}). open: true shows it in the Animation window (on entity); window (when the window shows it): canvas, ruler, events_row, summary rects, rows [{track, label, rect, value_field}], keys [{track, key, time, center}], summary_keys, events [{index, center}], playhead_x, origin_x / view_start / pixels_per_second (x of time t = origin_x + (t - view_start) * pixels_per_second), mode (dopesheet or curves), gesture, selection, in pixels of an editor.screenshot region=window image, for ui_click / ui_drag.",
+        params_schema: schema!({
+            "path": string!("The clip file relative to assets/."),
+            "entity": entity!("The animated root: adds bindings, fields and clips_of_entity."),
+            "time": number!("With entity: each track's sampled value at this time (seconds)."),
+            "open": boolean!("Show it in the Animation window (Window > Animation)."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.anim_preview",
+        help: "The Animation window's Preview (Unity's): sample a property clip on its object while editing, without Play. entity (or a child of it: its animated root is used), clip (default: the object's first clip), time (seconds) or frame. The value of every property the clip animates is copied first and put back exactly when the preview ends (stop: true, Play, or another clip): the scene is not changed by previewing; undo steps, saving and Play are taken without the preview's values. record: true is Record mode (red): any change to the object or its children (Inspector, gizmo, editor.set_component, ...) while previewing becomes keys at the playhead (one undo step of the clip file; a rotation as Euler angles near the curve). play: true moves the playhead with time (the window's Play). open: true shows the Animation window. Returns {previewing, root, clip, time, frame, recording, playing, values: [{track, label, value (the field's value now)}], problems}.",
+        params_schema: schema!({
+            "entity": entity!("The animated object (with an Animation, or an Animator whose states play property clips)."),
+            "clip": string!("The clip file relative to assets/ (default: the object's first clip)."),
+            "time": number!("The playhead in seconds."),
+            "frame": number!("Or: the playhead in frames."),
+            "record": boolean!("Record mode on or off."),
+            "play": boolean!("Move the playhead with time (true) or hold it (false)."),
+            "stop": boolean!("End the preview: every animated value goes back to what it was."),
+            "open": boolean!("Show the Animation window on it."),
         }),
         mutates: false,
     },

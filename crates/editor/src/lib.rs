@@ -10,6 +10,8 @@
 //! In both modes the editor serves a JSON-RPC API (Bevy Remote Protocol plus
 //! `editor.*` methods) so an LLM can drive it. See `docs/LLM_CONTROL.md`.
 
+pub mod anim_clip_ops;
+pub mod anim_preview;
 pub mod animator_graph;
 pub mod animator_ops;
 pub mod asset_import;
@@ -26,14 +28,18 @@ pub mod hitbox_ops;
 pub mod ik_editor;
 pub mod import;
 pub mod input_debug;
+pub mod lighting_ops;
 pub mod log_capture;
 pub mod material_ops;
 pub mod mesh_boolean;
+pub mod mixer_ops;
+pub mod build_deps;
 pub mod model_extract;
 pub mod model_import;
 pub mod multi_edit;
 pub mod navmesh_ops;
 pub mod ops;
+pub mod particle_gizmos;
 pub mod particle_preview;
 pub mod picking;
 pub mod pointer_capture;
@@ -42,6 +48,7 @@ pub mod prefab_mode;
 pub mod prefab_ops;
 pub mod prefab_variants;
 pub mod presets;
+pub mod recorder;
 pub mod profiler;
 pub mod project_ops;
 pub mod project_settings;
@@ -283,7 +290,11 @@ impl Plugin for EditorPlugin {
             .init_resource::<ui::animator_window::AnimatorWindow>()
             // Shader Graph files open in the editor (shadergraph_ops.rs, ui/shader_graph_window.rs).
             .add_plugins(shadergraph_ops::plugin)
+            // Property clips and the Animation window's preview (anim_clip_ops.rs, anim_preview.rs, ui/animation_window.rs).
+            .add_plugins(anim_clip_ops::plugin)
             .init_resource::<ui::shader_graph_window::ShaderGraphWindow>()
+            // Audio Mixer files and the Audio Mixer window (mixer_ops.rs, ui/audio_mixer_window.rs).
+            .add_plugins(mixer_ops::plugin)
             .add_systems(Last, material_ops::flush_material_edits)
             .init_schedule(game_screen::EditorUpdate)
             .add_systems(Startup, file_watch::setup)
@@ -353,11 +364,25 @@ impl Plugin for EditorPlugin {
         app.add_systems(PostUpdate, camera::free_cursor_without_game_focus);
         // Replaces bevy_egui's capture for the editor's context (see the module).
         app.add_systems(PostUpdate, pointer_capture::capture_editor_pointer);
+        // A game's pointer events in its own window's pixels (see the module).
+        app.init_resource::<pointer_capture::MappedPointers>()
+            .init_resource::<editor_runtime::game_code::GameWindowOrigin>()
+            .add_systems(
+                PreUpdate,
+                (
+                    pointer_capture::map_game_pointers
+                        .after(bevy::picking::PickingSystems::Backend)
+                        .before(bevy::picking::PickingSystems::Hover),
+                    pointer_capture::restore_game_pointers.in_set(bevy::picking::PickingSystems::PostHover),
+                ),
+            );
         ui::build_hierarchy(app);
         // Prefab Mode: its state and the guard for spawns into put-away objects.
         prefab_mode::build(app);
         // NavMesh bakes, the Scene view overlay and agent paths.
         navmesh_ops::build(app);
+        // Reflection probe bakes and their boxes in the Scene view (the Lighting window).
+        lighting_ops::build(app);
         // Animation Rigging: the selected rig's chains, targets and foot rays.
         app.add_systems(game_screen::EditorUpdate, ik_editor::draw_ik_gizmos);
         // The UI as widgets for editor.ui_find (built only while the API is in use).
@@ -401,6 +426,7 @@ impl Plugin for EditorPlugin {
                 project_ops::update_window_title,
                 cleanup_selection,
                 remote_core::cleanup_screenshot_jobs,
+                recorder::recorder_frame,
                 project_ops::apply_pending_frame_scene,
                 session::save_session,
                 (system_profiler::collect_system_times, system_profiler::full_speed_while_profiling).chain(),

@@ -5,6 +5,23 @@ use bevy::ui::{ComputedUiRenderTargetInfo, UiTargetCamera};
 use editor_runtime::GameCamera;
 pub use editor_runtime::ui_rect::CanvasScale;
 
+use crate::world_canvas::WorldCanvasParts;
+
+/// Where a canvas draws (Unity's Canvas ▸ Render Mode).
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[reflect(Default, Debug, Clone)]
+#[type_path = "editor_game_ui"]
+pub enum CanvasRenderMode {
+    /// Over a game camera's view (Unity's Screen Space - Overlay, or Screen
+    /// Space - Camera when `camera` names one).
+    #[default]
+    ScreenSpace,
+    /// A rectangle in the 3D world, placed by the canvas object's
+    /// Transform (Unity's World Space): `world_size` canvas pixels,
+    /// `pixels_per_unit` of them per world unit.
+    WorldSpace,
+}
+
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[reflect(Default, Debug, Clone)]
 #[type_path = "editor_game_ui"]
@@ -18,19 +35,29 @@ pub enum CanvasScaleMode {
 }
 
 /// The root of a UI drawn over a game camera's view, as Unity's Canvas
-/// (Screen Space - Overlay) with its Canvas Scaler. UI objects (with a
-/// [`crate::RectTransform`]) go under it. A canvas must be a root object (no
-/// parent), and it shows only while its game camera exists.
+/// (Screen Space - Overlay) with its Canvas Scaler, or placed in the world
+/// (World Space). UI objects (with a [`crate::RectTransform`]) go under it.
+/// A screen-space canvas must be a root object (no parent) and shows only
+/// while its game camera exists; a world-space one may sit under any
+/// object (a health bar under a character).
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
 #[type_path = "editor_game_ui"]
 #[require(Node, Transform, CanvasScale)]
 pub struct UiCanvas {
+    /// Over the screen, or a rectangle in the world.
+    pub render_mode: CanvasRenderMode,
     /// `Name` of the game camera to draw over (Unity's Screen Space -
     /// Camera). Empty = on top of the game (Screen Space - Overlay): the
     /// primary camera Bevy renders last, the one with the highest order.
     #[reflect(@editor_runtime::AssetField::Object)]
     pub camera: String,
+    /// World Space: the canvas's size in canvas pixels (its texture; the
+    /// Canvas Scaler doesn't apply).
+    pub world_size: Vec2,
+    /// World Space: canvas pixels per world unit (100: an 800 x 600 canvas
+    /// is 8 x 6 units; scale the object to size it further).
+    pub pixels_per_unit: f32,
     pub scale_mode: CanvasScaleMode,
     /// Constant Pixel Size: screen pixels per canvas pixel.
     pub scale_factor: f32,
@@ -46,7 +73,10 @@ pub struct UiCanvas {
 impl Default for UiCanvas {
     fn default() -> Self {
         Self {
+            render_mode: CanvasRenderMode::ScreenSpace,
             camera: String::new(),
+            world_size: Vec2::new(800.0, 600.0),
+            pixels_per_unit: 100.0,
             scale_mode: CanvasScaleMode::ScaleWithScreenSize,
             scale_factor: 1.0,
             reference_resolution: Vec2::new(1920.0, 1080.0),
@@ -96,11 +126,14 @@ fn find_camera(wanted: &str, cams: &Query<(Entity, &GameCamera, Option<&Name>), 
 /// The canvas's node fills its camera's view; without a game camera it is
 /// hidden (Bevy would otherwise draw it over the editor's own camera). The
 /// Scene view's UI camera ([`editor_runtime::game_code::UiPreviewCamera`]),
-/// while on, takes every canvas. Runs when a canvas changes, a game camera
-/// comes, goes or is renamed, or the Scene view's UI camera turns on or off.
+/// while on, takes every screen-space canvas; a world-space canvas draws
+/// into its own texture camera ([`crate::world_canvas`]). Runs when a canvas
+/// changes, a game camera comes, goes or is renamed, or the Scene view's UI
+/// camera turns on or off.
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_canvases(
     mut commands: Commands,
-    mut canvases: Query<(Entity, Ref<UiCanvas>, &mut Node, Option<&UiTargetCamera>)>,
+    mut canvases: Query<(Entity, Ref<UiCanvas>, &mut Node, Option<&UiTargetCamera>, Option<&WorldCanvasParts>)>,
     cams: Query<(Entity, &GameCamera, Option<&Name>), With<Camera>>,
     camera_changes: Query<(), (With<GameCamera>, Or<(Added<Camera>, Changed<Name>, Changed<GameCamera>)>)>,
     mut cameras_gone: RemovedComponents<Camera>,
@@ -112,11 +145,14 @@ pub(crate) fn sync_canvases(
     if cameras_changed && !canvases.is_empty() {
         warn_order_ties(&cams);
     }
-    for (e, canvas, mut node, target) in &mut canvases {
+    for (e, canvas, mut node, target, world) in &mut canvases {
         if !(canvas.is_changed() || cameras_changed) {
             continue;
         }
-        let camera = preview.or_else(|| find_camera(&canvas.camera, &cams));
+        let camera = match (canvas.render_mode, world) {
+            (CanvasRenderMode::WorldSpace, parts) => parts.map(|p| p.camera),
+            (CanvasRenderMode::ScreenSpace, _) => preview.or_else(|| find_camera(&canvas.camera, &cams)),
+        };
         let want = Node {
             position_type: PositionType::Absolute,
             left: Val::Px(0.0),
@@ -161,10 +197,16 @@ fn warn_order_ties(cams: &Query<(Entity, &GameCamera, Option<&Name>), With<Camer
 /// info every frame and the editor's Game view changes the camera's scale
 /// without change detection, so there is no change event to follow: the
 /// scale is worked out per canvas each frame (a few float operations) and
-/// written only when it differs, which is what tells the UI under it.
+/// written only when it differs, which is what tells the UI under it. A
+/// world-space canvas's pixels are its texture's (Unity's world canvases
+/// ignore the Canvas Scaler).
 pub(crate) fn update_canvas_scale(mut canvases: Query<(&UiCanvas, &ComputedUiRenderTargetInfo, &mut CanvasScale)>) {
     for (canvas, info, mut scale) in &mut canvases {
-        scale.set_if_neq(CanvasScale(canvas.scale_for(info.logical_size())));
+        let s = match canvas.render_mode {
+            CanvasRenderMode::ScreenSpace => canvas.scale_for(info.logical_size()),
+            CanvasRenderMode::WorldSpace => 1.0,
+        };
+        scale.set_if_neq(CanvasScale(s));
     }
 }
 

@@ -1414,6 +1414,22 @@ mod tests {
         assert!(!m.includes("root/_rootJoint/b_Root_00/b_Hip_01/b_LeftLeg01_015"));
     }
 
+    /// The root-motion sample (models/RootMotionDummy.glb, made by
+    /// tools/blender/root_motion_dummy.py): Idle <-> Walk on Speed, a
+    /// TurnLeft trigger from any state that goes back to Idle when played.
+    #[test]
+    fn the_root_motion_demo_loads() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample_project/assets/animators");
+        let c = AnimatorController::from_ron(&std::fs::read_to_string(dir.join("root_motion_dummy.animator.ron")).unwrap()).unwrap();
+        assert!(c.problems().is_empty(), "{:?}", c.problems());
+        let names: Vec<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Idle", "Walk", "TurnLeft"]);
+        assert!(c.states.iter().all(|s| s.clip.starts_with("models/RootMotionDummy.glb#")));
+        assert!(!c.states[2].looped);
+        assert_eq!(c.transitions[3].exit_time, Some(1.0));
+        assert!(c.transitions[3].conditions.is_empty());
+    }
+
     #[test]
     fn layers_are_edited_as_controllers_of_their_own() {
         let mut c = layered();

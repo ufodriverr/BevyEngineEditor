@@ -26,10 +26,13 @@ use bevy::prelude::*;
 use bevy::shader::Shader;
 use serde::{Deserialize, Serialize};
 
+pub mod clipboard;
 pub mod codegen;
 pub mod nodes;
 pub mod ops;
+pub mod preview;
 
+pub use clipboard::GraphClipboard;
 pub use codegen::{Generated, GraphError, PropertySlot, Slot, generate};
 pub use ops::GraphOp;
 
@@ -37,6 +40,9 @@ pub use ops::GraphOp;
 pub const GRAPH_EXTENSION: &str = "shadergraph.ron";
 /// The id of the master (output) node; every graph has exactly one.
 pub const OUTPUT_ID: &str = "output";
+/// The label of a graph file's second shader, its Alpha Clipping in the
+/// depth prepass and shadows (`shaders/x.shadergraph.ron#prepass`).
+pub const PREPASS_LABEL: &str = "prepass";
 
 pub fn is_graph_file(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".shadergraph.ron")
@@ -95,7 +101,8 @@ pub enum PropertyType {
     Vector2,
     Vector3,
     Vector4,
-    /// The object's texture (ShaderMaterial::texture); at most one.
+    /// A texture of the object: ShaderMaterial `texture`, then `texture_2`
+    /// .. `texture_4` (up to 4 per graph).
     Texture2D,
     /// 0 or 1 (a Float in the shader: test it with Step or Comparison).
     Boolean,
@@ -323,48 +330,75 @@ pub fn apply_defaults(graph: &ShaderGraph, sm: &mut crate::ShaderMaterial) {
     }
 }
 
-/// Write one property value into its slot of `sm`.
+/// Write one property value into its slot of `sm` (a texture slot gets the
+/// property's default texture: [`write_texture`] sets another).
 pub fn write_slot(sm: &mut crate::ShaderMaterial, prop: &GraphProperty, slot: &Slot, value: [f32; 4]) {
     let [r, g, b, a] = value;
-    match slot {
-        Slot::Color => sm.color = Color::srgba(r, g, b, a),
-        Slot::SecondaryColor => sm.secondary_color = Color::srgba(r, g, b, a),
-        Slot::Texture => sm.texture = prop.texture.clone(),
-        Slot::Params { start, len } | Slot::ExtraParams { start, len } => {
-            // A color in a number slot: the shader reads it as it is, so linear.
-            let v = if prop.kind == PropertyType::Color {
-                let l = Color::srgba(r, g, b, a).to_linear();
-                [l.red, l.green, l.blue, l.alpha]
-            } else {
-                value
-            };
-            let target = if matches!(slot, Slot::Params { .. }) { &mut sm.params } else { &mut sm.extra_params };
-            for k in 0..*len as usize {
-                target[*start as usize + k] = v[k];
-            }
+    // A color in a number slot: the shader reads it as it is, so linear.
+    let numbers = if prop.kind == PropertyType::Color {
+        let l = Color::srgba(r, g, b, a).to_linear();
+        [l.red, l.green, l.blue, l.alpha]
+    } else {
+        value
+    };
+    let (target, start, len): (&mut Vec4, u8, u8) = match *slot {
+        Slot::Color => {
+            sm.color = Color::srgba(r, g, b, a);
+            return;
         }
+        Slot::SecondaryColor => {
+            sm.secondary_color = Color::srgba(r, g, b, a);
+            return;
+        }
+        Slot::Texture(index) => {
+            write_texture(sm, index, &prop.texture);
+            return;
+        }
+        Slot::Params { start, len } => (&mut sm.params, start, len),
+        Slot::ExtraParams { start, len } => (&mut sm.extra_params, start, len),
+        Slot::Block { index, start, len } => match sm.block_entry_mut(index as usize) {
+            Some(entry) => (entry, start, len),
+            None => return,
+        },
+    };
+    for k in 0..len as usize {
+        target[start as usize + k] = numbers[k];
     }
 }
 
-/// Read one property value from its slot of `sm` (inverse of [`write_slot`]).
-pub fn read_slot(sm: &crate::ShaderMaterial, prop: &GraphProperty, slot: &Slot) -> [f32; 4] {
-    match slot {
-        Slot::Color => sm.color.to_srgba().to_f32_array(),
-        Slot::SecondaryColor => sm.secondary_color.to_srgba().to_f32_array(),
-        Slot::Texture => [0.0; 4],
-        Slot::Params { start, len } | Slot::ExtraParams { start, len } => {
-            let source = if matches!(slot, Slot::Params { .. }) { sm.params } else { sm.extra_params };
-            let mut v = [0.0; 4];
-            for k in 0..*len as usize {
-                v[k] = source[*start as usize + k];
-            }
-            if prop.kind == PropertyType::Color {
-                let s = Color::linear_rgba(v[0], v[1], v[2], v[3]).to_srgba();
-                return [s.red, s.green, s.blue, s.alpha];
-            }
-            v
-        }
+/// Set texture slot `index` of `sm` to `path` (relative to assets/).
+pub fn write_texture(sm: &mut crate::ShaderMaterial, index: u8, path: &str) {
+    if let Some(slot) = sm.texture_slot_mut(index as usize) {
+        *slot = path.trim().replace('\\', "/");
     }
+}
+
+/// The texture path in texture slot `index` of `sm` ("" when none).
+pub fn read_texture(sm: &crate::ShaderMaterial, index: u8) -> String {
+    sm.texture_slot(index as usize).cloned().unwrap_or_default()
+}
+
+/// Read one property value from its slot of `sm` (inverse of [`write_slot`];
+/// zeros for a texture, see [`read_texture`]).
+pub fn read_slot(sm: &crate::ShaderMaterial, prop: &GraphProperty, slot: &Slot) -> [f32; 4] {
+    let (source, start, len) = match *slot {
+        Slot::Color => return sm.color.to_srgba().to_f32_array(),
+        Slot::SecondaryColor => return sm.secondary_color.to_srgba().to_f32_array(),
+        Slot::Texture(_) => return [0.0; 4],
+        Slot::Params { start, len } => (sm.params, start, len),
+        Slot::ExtraParams { start, len } => (sm.extra_params, start, len),
+        // (An entry the block doesn't have yet reads as zeros, as on the GPU.)
+        Slot::Block { index, start, len } => (sm.property_block.get(index as usize).copied().unwrap_or(Vec4::ZERO), start, len),
+    };
+    let mut v = [0.0; 4];
+    for k in 0..len as usize {
+        v[k] = source[start as usize + k];
+    }
+    if prop.kind == PropertyType::Color {
+        let s = Color::linear_rgba(v[0], v[1], v[2], v[3]).to_srgba();
+        return [s.red, s.green, s.blue, s.alpha];
+    }
+    v
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +424,10 @@ impl AssetLoader for ShaderGraphLoader {
         let path = load_context.path().to_string().replace(std::path::MAIN_SEPARATOR, "/");
         let graph = ShaderGraph::from_ron(text).map_err(|e| std::io::Error::other(format!("{path}: {e}")))?;
         let generated = codegen::generate(&graph, &path).map_err(|e| std::io::Error::other(format!("{path}: {e}")))?;
+        // Alpha Clipping's shader for the depth prepass and shadows, as
+        // `<path>#prepass` (always there, so loading it never fails).
+        let prepass_path = format!("{path}#{PREPASS_LABEL}");
+        load_context.add_labeled_asset(PREPASS_LABEL, Shader::from_wgsl(generated.prepass_wgsl, prepass_path));
         Ok(Shader::from_wgsl(generated.wgsl, path))
     }
 
@@ -468,5 +506,43 @@ mod tests {
         assert!((c.red - 0.8).abs() < 1e-5);
         let slots = codegen::allocate_slots(&g.properties).unwrap();
         assert_eq!(read_slot(&sm, &g.properties[1], &slots[1].slot), [3.0, 4.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn defaults_fill_the_property_block_and_the_extra_textures() {
+        let mut g = ShaderGraph::template(Lighting::Lit);
+        let prop = |name: &str, kind: PropertyType, default: [f32; 4], texture: &str| GraphProperty {
+            name: name.into(),
+            reference: reference_from(name),
+            kind,
+            default,
+            texture: texture.into(),
+        };
+        for k in 0..3 {
+            g.properties.push(prop(&format!("V{k}"), PropertyType::Vector4, [k as f32 + 1.0; 4], ""));
+        }
+        g.properties.push(prop("Tint", PropertyType::Color, [1.0, 0.0, 0.0, 1.0], ""));
+        g.properties.push(prop("Glow", PropertyType::Color, [0.0, 0.5, 0.0, 1.0], ""));
+        g.properties.push(prop("A", PropertyType::Texture2D, [0.0; 4], "a.png"));
+        g.properties.push(prop("B", PropertyType::Texture2D, [0.0; 4], "b.png"));
+        let mut sm = crate::ShaderMaterial::default();
+        apply_defaults(&g, &mut sm);
+        let slots = codegen::allocate_slots(&g.properties).unwrap();
+        // V0 params, V1 extra_params, V2 block[0]; Tint secondary_color; Glow block[1] (linear there).
+        assert_eq!(sm.params, Vec4::splat(1.0));
+        assert_eq!(sm.extra_params, Vec4::splat(2.0));
+        assert_eq!(sm.property_block.len(), 2);
+        assert_eq!(sm.property_block[0], Vec4::splat(3.0));
+        assert!((sm.property_block[1].y - Color::srgb(0.0, 0.5, 0.0).to_linear().green).abs() < 1e-5);
+        assert_eq!((sm.texture.as_str(), sm.texture_2.as_str()), ("a.png", "b.png"));
+        for (p, s) in g.properties.iter().zip(&slots).filter(|(p, _)| p.kind != PropertyType::Texture2D) {
+            let back = read_slot(&sm, p, &s.slot);
+            let n = p.kind.dims() as usize;
+            assert!(back[..n].iter().zip(&p.default[..n]).all(|(a, b)| (a - b).abs() < 1e-4), "{}: {back:?}", p.name);
+        }
+        assert_eq!(read_texture(&sm, 1), "b.png");
+        // An object without the block yet reads zeros, as the GPU does.
+        let fresh = crate::ShaderMaterial::default();
+        assert_eq!(read_slot(&fresh, &g.properties[3], &slots[3].slot), [0.0; 4]);
     }
 }

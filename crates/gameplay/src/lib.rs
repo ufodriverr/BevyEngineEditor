@@ -37,6 +37,7 @@ mod audio;
 mod camera_fx;
 mod post_fx;
 mod hud;
+mod lighting;
 mod particles;
 mod spawning;
 mod sprite_animation;
@@ -98,6 +99,8 @@ impl Plugin for GameplayPlugin {
         app.add_systems(PreUpdate, apply_volume)
             // Rig settings and the FBX index are read from here (other models' clips).
             .insert_resource(editor_runtime::retarget::ModelAssetsDir(self.assets_dir.clone()));
+        // A .gltf's external textures keep their Import Settings (texture_import).
+        editor_runtime::texture_import::load_gltf_textures_with_import_settings(app, self.assets_dir.clone());
         if !app.world().contains_resource::<Messages<ScriptEvent>>() {
             app.add_message::<ScriptEvent>();
         }
@@ -129,6 +132,7 @@ impl Plugin for GameplayPlugin {
         camera_fx::build(app);
         post_fx::build(app);
         hud::build(app);
+        lighting::build(app);
         particles::build(app);
         spawning::build(app);
         sprite_animation::build(app);

@@ -294,6 +294,13 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                "the file moved")
             r = call("move_asset", {"from": "_smoke_ops/sub", "to": "_smoke_ops/sub2"})
             ok("move_asset", '"_smoke_ops/sub2/tex2.png"' in open(ref, encoding="utf-8").read(), f"a folder move rewrites the prefix: {r}")
+            # The move and its rewrites are one undo step; redo moves it again.
+            u = call("undo")
+            ok("move_asset", '"_smoke_ops/sub/tex2.png"' in open(ref, encoding="utf-8").read()
+               and os.path.isdir(os.path.join(d, "sub")) and not os.path.exists(os.path.join(d, "sub2")), f"undo moved it back: {u}")
+            call("redo")
+            ok("move_asset", '"_smoke_ops/sub2/tex2.png"' in open(ref, encoding="utf-8").read()
+               and os.path.isdir(os.path.join(d, "sub2")), "redo moved it again")
             r = call("move_asset", {"from": "_smoke_ops/s.rhai", "to": "_smoke_ops/s2.rhai"})
             comps = call("entity", {"entity": cube})["components"]
             paths = [c.get("value", {}).get("path") for c in comps if "Script" in (c.get("type") or c.get("name") or "")] \
@@ -1200,6 +1207,16 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("physics_apply", abs(r["body"]["linear_velocity"][2] - vz - 2.0) < 0.3, f"impulse on 2 kg {r['body']['linear_velocity']}")
             r = call("physics_apply", {"entity": ball, "mode": "impulse", "explosion": {"force": 10, "center": [63, -2, 3], "radius": 0}})
             ok("physics_apply", r["body"]["linear_velocity"][1] > 1.0, f"an explosion below lifts it {r['body']['linear_velocity']}")
+            # An acceleration held for 0.3 s (the Inspector's Duration): ~6 m/s more along z, then it comes off.
+            vz0 = call("body_info", {"entity": ball})["linear_velocity"][2]
+            r = call("physics_apply", {"entity": ball, "mode": "acceleration", "force": [0, 0, 20], "duration": 0.3})
+            ok("physics_apply", r["applied"] == 1 and "duration" in r["note"], f"held {r['note']}")
+            time.sleep(0.8)
+            vz1 = call("body_info", {"entity": ball})["linear_velocity"][2]
+            ok("physics_apply", vz1 - vz0 > 3.0, f"a held acceleration sped it up {vz0} -> {vz1}")
+            time.sleep(0.4)
+            vz2 = call("body_info", {"entity": ball})["linear_velocity"][2]
+            ok("physics_apply", vz2 - vz1 < 1.0, f"and came off when its time was up {vz1} -> {vz2}")
             ok("physics_apply", "Static" in call_err("physics_apply", {"entity": floor, "force": [0, 1, 0]}), "a static body takes no forces")
             ok("physics_apply", "unknown force mode" in call_err("physics_apply", {"entity": ball, "mode": "shove", "force": [0, 1, 0]}),
                "bad mode error")
@@ -3051,6 +3068,653 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
     step("particles", particle_systems)
 
+    # --- Particle System part 3: trails, Birth sub emitters, lights, mesh particles, force fields --------------
+    def particle_modules():
+        names = ["SmokeFirework", "SmokeTorch", "SmokeDebris", "SmokeBlown", "SmokeWindField"]
+        try:
+            # The Firework: rockets with trails; a Birth sub emitter sparkles along them.
+            fw = call("spawn", {"kind": "particle_firework", "name": "SmokeFirework", "position": [70, 0, 60], "select": False})["id"]
+            r = call("particles", {"entity": fw, "action": "restart"})
+            ok("particles", len(r["children"]) == 2, f"the Firework's two child systems: {r['children']}")
+            ok("particles_info", wait_for(lambda: call("particles_info", {"entity": fw})["trail_vertices"] > 0, 5), "rocket trails")
+            ok("particles_info", wait_for(lambda: call("particles_info", {"entity": fw})["children"][0]["alive"] > 0, 5),
+               "the Birth sub emitter sparkles along the rockets")
+            # The Torch: a few pooled point lights, never more than its Maximum Lights (3).
+            torch = call("spawn", {"kind": "particle_torch", "name": "SmokeTorch", "position": [72, 0, 60], "select": False})["id"]
+            call("particles", {"entity": torch, "action": "play"})
+            ok("particles_info", wait_for(lambda: 0 < call("particles_info", {"entity": torch})["lights"] <= 3, 5), "the Torch's lights")
+            # Debris: mesh particles (lit cubes, 24 vertices each).
+            deb = call("spawn", {"kind": "particle_debris", "name": "SmokeDebris", "position": [74, 0, 60], "select": False})["id"]
+            call("particles", {"entity": deb, "action": "restart"})
+
+            def cubes():
+                i = call("particles_info", {"entity": deb})
+                return i["render_mode"] == "Mesh" and i["mesh_ready"] and i["vertices"] > 0 and i["vertices"] % 24 == 0
+            ok("particles_info", wait_for(cubes, 5), "mesh particles: a cube per particle")
+            # External Forces and a Particle System Force Field.
+            blown = call("spawn", {"kind": "particle_system", "name": "SmokeBlown", "position": [76, 0, 60], "select": False,
+                                   "components": {"ParticleSystem": {"external_forces": {"enabled": True}}}})["id"]
+            call("spawn", {"kind": "particle_force_field", "name": "SmokeWindField", "position": [76, 0, 60], "select": False,
+                           "components": {"ParticleSystemForceField": {"direction": {"x": {"Constant": 5.0}}}}})
+            call("particles", {"entity": blown, "action": "play"})
+            ok("particles_info", wait_for(lambda: call("particles_info", {"entity": blown})["force_fields"] == 1, 5), "the field acts on it")
+            call("set_component", {"entity": blown, "component": "ParticleSystem",
+                                   "value": {"external_forces": {"influence_filter": "List", "influence_list": [{"object": "SomeOtherField"}]}}})
+            ok("particles_info", wait_for(lambda: call("particles_info", {"entity": blown})["force_fields"] == 0, 5),
+               "the Influence Filter's list leaves it out")
+        finally:
+            for n in names:
+                try:
+                    call("delete", {"entity": n})
+                except RpcError:
+                    pass
+    step("particle_modules", particle_modules)
+
+    # --- Shader Graph part 2: 3 textures + 12 numbers (property block), alpha clip shadows,
+    #     copy / paste between graphs, properties by name, node previews ---------------------------
+    def shader_graph_more():
+        rel = "shaders/_smoke/smoke_graph_big.shadergraph.ron"
+        rel2 = "shaders/_smoke/smoke_graph_paste.shadergraph.ron"
+        paths = [os.path.join(assets_dir, *r.split("/")) for r in (rel, rel2)]
+        cube = None
+        for p in paths:
+            if os.path.exists(p):
+                os.remove(p)
+        try:
+            call("shadergraph_create", {"path": rel, "template": "unlit"})
+            ops = [{"op": "add_property", "name": f"F{k}", "type": "Float", "default": k} for k in range(12)]   # 0..11
+            ops += [{"op": "add_property", "name": f"Tex{k}", "type": "Texture2D", "texture": "textures/checker.png"} for k in range(3)]  # 12..14
+            ops += [
+                {"op": "add_node", "kind": "Property", "property": "_Tex2"},       # 15
+                {"op": "add_node", "kind": "SampleTexture2D"},                     # 16
+                {"op": "connect", "from": "$15", "to": "$16", "to_port": "Texture"},
+                {"op": "connect", "from": "$16", "from_port": "RGBA", "to": "output", "to_port": "BaseColor"},
+                {"op": "connect", "from": "$16", "from_port": "A", "to": "output", "to_port": "Alpha"},
+                {"op": "add_node", "kind": "Property", "property": "_F11"},        # 20
+                {"op": "connect", "from": "$20", "to": "output", "to_port": "AlphaClipThreshold"},
+                {"op": "set_settings", "alpha_clip": True},
+            ]
+            r = call("shadergraph_edit", {"path": rel, "ops": ops, "wgsl": True})
+            tex_prop, sampler = r["created"][15], r["created"][16]
+            ok("shadergraph_edit", r["error"] is None, f"3 textures + 12 floats generate: {r.get('error')}")
+            slots = {p["reference"]: p["slot"] for p in r["properties"]}
+            ok("shadergraph_edit", slots["_F8"] == "property_block[0].x" and slots["_F11"] == "property_block[0].w"
+               and slots["_Tex2"] == "texture_3", f"slots {slots}")
+            info = call("shadergraph_info", {"path": rel})
+            ok("shadergraph_info", "fn graph_clip(" in (info["wgsl"] or "") and "alpha_clip" in (info["wgsl"] or "")
+               and "editor::shader_material_prepass" in (info["prepass_wgsl"] or ""), "alpha clip: graph_clip and the #prepass shader")
+            ok("shadergraph_info", "sg_sample_texture_3(" in (info["wgsl"] or ""), "the third texture's sampler")
+
+            # On a cube: properties by name (block, texture slot), through set_component too.
+            call("show_tab", {"tab": "scene"})
+            since = call("logs", {"limit": 1})["next_seq"]
+            pivot = call("info")["editor_camera"]["pivot"]
+            cube = call("spawn", {"kind": "cube", "name": "SmokeGraphBig", "position": pivot})["id"]
+            call("add_component", {"entity": cube, "component": "ShaderMaterial",
+                                   "value": {"shader": rel, "properties": {"F9": 0.25}}})
+            props = call("shadergraph_properties", {"entity": cube})["properties"]
+            ok("shadergraph_properties", props["_F9"]["value"] == 0.25 and props["_F10"]["value"] == 10
+               and props["_Tex0"]["value"] == "textures/checker.png", f"defaults + by name on add: {props.get('_F9')}, {props.get('_F10')}")
+            r = call("shadergraph_properties", {"entity": cube, "values": {"_F8": 4.5, "Tex1": "textures/bricks.png"}})
+            ok("shadergraph_properties", sorted(r["set"]) == ["_F8", "_Tex1"] and r["properties"]["_F8"]["value"] == 4.5, f"{r['set']}")
+            value = comp(entity(cube), "ShaderMaterial")["value"]
+            ok("shadergraph_properties", value["texture_2"] == "textures/bricks.png" and value["property_block"][0][0] == 4.5,
+               f"stored in texture_2 / property_block: {value.get('texture_2')}, {value.get('property_block')}")
+            ok("shadergraph_properties", "no property" in call_err("shadergraph_properties", {"entity": cube, "values": {"Nope": 1}}), "unknown name refused")
+            call("set_component", {"entity": cube, "component": "ShaderMaterial", "value": {"properties": {"_F0": 7}}})
+            ok("shadergraph_properties", call("shadergraph_properties", {"entity": cube})["properties"]["_F0"]["value"] == 7, "set_component value.properties")
+            time.sleep(2.0)
+            bad = [e["message"][:200] for e in call("logs", {"since": since})["entries"]
+                   if e["level"] in ("ERROR", "WARN") and ("smoke_graph_big" in e["message"] or "shader" in e["message"].lower())]
+            ok("shadergraph_edit", not bad, f"no shader errors in the log (main pass and the clip prepass): {bad}")
+
+            # Copy in one graph, paste in another: the properties come along.
+            call("shadergraph_create", {"path": rel2, "template": "lit"})
+            r = call("shadergraph_edit", {"path": rel, "ops": [{"op": "copy", "ids": [tex_prop, sampler]}], "save": False})
+            text = r["clipboard"]
+            ok("shadergraph_edit", text.startswith("// Shader Graph nodes") and "_Tex2" in text, text[:120])
+            r = call("shadergraph_edit", {"path": rel2, "ops": [{"op": "paste", "text": text, "at": [-600, 0]}]})
+            pasted = r["created_all"][0]
+            refs = [p["reference"] for p in r["properties"]]
+            ok("shadergraph_edit", len(pasted) == 2 and "_Tex2" in refs and r["error"] is None, f"pasted {pasted}, properties {refs}")
+            ok("shadergraph_edit", any(e["from"] in pasted and e["to"] in pasted for e in r["edges"]), "the inner wire is kept")
+            ok("shadergraph_edit", "no Shader Graph nodes" in call_err("shadergraph_edit", {"path": rel2, "ops": [{"op": "paste", "text": "hello"}]}),
+               "other text is refused")
+
+            # Node previews in the window.
+            call("shadergraph_info", {"path": rel, "open": True, "wgsl": False})
+            wait_for(lambda: "window" in call("shadergraph_info", {"path": rel, "wgsl": False}), 5)
+            r = call("shadergraph_preview", {"path": rel, "node": sampler, "on": True})
+            ok("shadergraph_preview", [p["node"] for p in r["previews"]] == [sampler] and r["previews"][0]["error"] is None, f"{r['previews']}")
+            ok("shadergraph_preview", wait_for(lambda: any("preview" in n for n in call("shadergraph_info", {"path": rel, "wgsl": False})["window"]["nodes"]), 5),
+               "the canvas draws it under the node")
+            r = call("shadergraph_preview", {"path": rel, "node": sampler, "on": False})
+            ok("shadergraph_preview", r["previews"] == [], "hidden again")
+            ok("shadergraph_preview", "doesn't show" in call_err("shadergraph_preview", {"path": rel2, "node": "n1", "on": True}), "only the shown graph")
+        finally:
+            if cube is not None:
+                try:
+                    call("delete", {"entity": cube})
+                except RpcError:
+                    pass
+            call("show_tab", {"tab": "scene"})
+            for p in paths:
+                if os.path.exists(p):
+                    os.remove(p)
+            folder = os.path.dirname(paths[0])
+            if os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+    step("shadergraph_more", shader_graph_more)
+
+    def prefabs_part3():
+        # Session 9: per-property overrides, a variant that adds an object,
+        # apply targets, Prefab Mode In Context, Replace Prefab Asset, Unpack
+        # Completely. Throwaway prefab files under prefabs/_smoke9/, removed below.
+        folder = os.path.join(assets_dir, "prefabs", "_smoke9")
+        base, other = "prefabs/_smoke9/SmokeLamp9.scn.ron", "prefabs/_smoke9/SmokeOther9.scn.ron"
+        vpath = "prefabs/_smoke9/SmokeLamp9 Variant.scn.ron"
+        made = []  # entities to delete at the end
+
+        def wait_reloaded(stem, since):
+            # The file watcher hot-reloads a written prefab (its instances respawn) a moment later.
+            if wait_for(lambda: any(stem in e["message"] for e in call("logs", {"since": since, "filter": "Reloaded"})["entries"]), 10):
+                time.sleep(0.6)
+
+        def child_named(ref, name):
+            try:
+                for c in entity(ref)["children"]:
+                    if c["name"] == name:
+                        return c["id"]
+                    hit = child_named(c["id"], name)
+                    if hit is not None:
+                        return hit
+            except RpcError:
+                return None  # respawning right now
+            return None
+
+        try:
+            cube = call("spawn", {"kind": "cube", "name": "SmokeLamp9", "position": [0, 0.5, -9]})["id"]
+            call("spawn", {"kind": "sphere", "name": "SmokeBulb9", "parent": cube, "position": [0, 1.5, -9]})
+            since = call("logs", {"limit": 1})["next_seq"]
+            r = call("create_prefab", {"entity": cube, "path": "prefabs/_smoke9/SmokeLamp9"})
+            inst = r["instance"]["id"]
+            made.append(inst)
+            ok("prefab_overrides", r["path"] == base, f"temp prefab {r['path']}")
+            wait_reloaded("SmokeLamp9", since)
+            ok("prefab_overrides", wait_for(lambda: child_named(inst, "SmokeBulb9") is not None, 10), "the instance spawned")
+            time.sleep(0.3)  # the baseline settles
+
+            # Per property: moving the bulb overrides its translation only.
+            bulb = child_named(inst, "SmokeBulb9")
+            call("set_transform", {"entity": bulb, "position": [0, 3, 0]})
+            call("set_transform", {"entity": bulb, "scale": 2})
+            r = call("prefab_overrides", {"entity": bulb})
+            rows = [(o["component"], o["field"], o["kind"]) for o in r["overrides"]]
+            ok("prefab_overrides", sorted(rows) == [("Transform", "scale", "property"), ("Transform", "translation", "property")], f"two properties {rows}")
+            row = next(o for o in r["overrides"] if o["field"] == "translation")
+            ok("prefab_overrides", "3.0" in row["value"] and row["prefab_value"] is not None and row["prefab_value"] != row["value"], f"diff {row}")
+            ok("prefab_overrides", [t["target"] for t in r["apply_targets"]] == ["prefab"], f"a plain part applies to its prefab {r['apply_targets']}")
+            r = call("prefab_overrides", {"entity": bulb, "action": "revert", "component": "Transform", "field": "scale"})
+            ok("prefab_overrides", [o["field"] for o in r["overrides"]] == ["translation"], f"revert one property {r['overrides']}")
+            ok("prefab_overrides", wait_for(lambda: close(comp(entity(bulb), "Transform")["value"]["scale"], [1, 1, 1])), "scale back, translation kept")
+            since = call("logs", {"limit": 1})["next_seq"]
+            r = call("prefab_apply_override", {"entity": bulb, "component": "Transform", "field": "translation"})
+            ok("prefab_apply_override", r["applied_to"] == base and r["target"] == "prefab" and r["field"] == "translation", f"apply one property {r}")
+            ok("prefab_apply_override", call("prefab_overrides", {"entity": inst})["overrides"] == [], "the override went into the file")
+            wait_reloaded("SmokeLamp9", since)
+
+            # A variant that adds an object under the base's bulb (in its Prefab Mode).
+            r = call("prefab_create_variant", {"base": base, "path": vpath})
+            ok("prefab_create_variant", r["path"] == vpath, f"variant {r['path']}")
+            call("prefab_open", {"path": vpath})
+            ok("prefab_open", wait_for(lambda: find_one("SmokeBulb9") is not None, 10), "the base spawns in the variant")
+            call("spawn", {"kind": "empty", "name": "SmokeSword9", "parent": "SmokeBulb9"})
+            info = call("prefab_variant_info", {"path": vpath})
+            ok("prefab_variant_info", info["is_variant"] and info["added_objects"] == 1, f"the added object is saved in the variant {info}")
+            since = call("logs", {"limit": 1})["next_seq"]
+            call("prefab_close", {})
+            # Leaving saved the variant; its hot reload respawns instances' parts a moment later.
+            wait_reloaded("SmokeLamp9 Variant", since)
+            vinst = call("spawn", {"kind": "prefab", "path": vpath, "name": "SmokeVariant9", "position": [3, 0.5, -9]})["id"]
+            made.append(vinst)
+
+            def sword_parent():
+                s = find_one("SmokeSword9")
+                return s and entity(s["id"])["parent"]["name"]
+            ok("prefab_create_variant", wait_for(lambda: sword_parent() == "SmokeBulb9", 10), "the variant's object goes under the base's bulb")
+            vbulb = entity(find_one("SmokeSword9")["id"])["parent"]["id"]
+            r = call("prefab_overrides", {"entity": vbulb})
+            ok("prefab_overrides", [t["target"] for t in r["apply_targets"]] == ["prefab", "outer"], f"a variant's base part: two targets {r['apply_targets']}")
+            ok("prefab_apply_override", "unknown target" in call_err("prefab_apply_override", {"entity": vbulb, "component": "Transform", "target": "sideways"}), "bad target")
+            call("set_transform", {"entity": vbulb, "position": [0, 2.5, 0]})
+            r = call("prefab_apply_override", {"entity": vbulb, "component": "Transform", "field": "translation", "target": "outer"})
+            ok("prefab_apply_override", r["applied_to"] == vpath and r["target"] == "outer", f"as override in the variant {r}")
+            info = call("prefab_variant_info", {"path": vpath})
+            ok("prefab_variant_info", any(o["component"] == "Transform" and o["field"] == "translation" for o in info["overrides"]), f"the variant has it {info['overrides']}")
+
+            # Prefab Mode In Context: the scene stays, the prefab shows at the instance.
+            ok("prefab_open", "missing 'path'" in call_err("prefab_open", {}), "path or instance needed")
+            r = call("prefab_open", {"instance": inst})
+            ok("prefab_open", r["context"] == "prefab" and r["prefab"] == base and r["in_context"] is True, f"in context {r}")
+            ok("prefab_open", wait_for(lambda: find_one("SmokeBulb9") is not None, 10), "the prefab's objects are shown")
+            for mode in ("gray", "hidden", "normal"):
+                ok("prefab_stage", call("prefab_stage", {"context_mode": mode})["context_mode"] == mode, f"context mode {mode}")
+            ok("prefab_stage", "unknown context mode" in call_err("prefab_stage", {"context_mode": "sepia"}), "bad mode")
+            r = call("prefab_close", {})
+            ok("prefab_close", r["context"] == "scene" and entity(inst)["name"] == "SmokeLamp9", f"back in the scene, same ids {r}")
+
+            # Replace Prefab Asset, then undo.
+            ocube = call("spawn", {"kind": "cube", "name": "SmokeOther9", "position": [6, 0.5, -9]})["id"]
+            r = call("create_prefab", {"entity": ocube, "path": "prefabs/_smoke9/SmokeOther9"})
+            made.append(r["instance"]["id"])
+            r = call("prefab_replace", {"entity": inst, "path": other})
+            ok("prefab_replace", r["prefab"] == other and comp(entity(inst), "Prefab")["value"]["path"] == other, f"replaced {r}")
+            ok("prefab_replace", "does not exist" in call_err("prefab_replace", {"entity": inst, "path": "prefabs/_smoke9/NoSuch"}), "missing file")
+            ok("prefab_replace", "not a prefab instance" in call_err("prefab_replace", {"entity": "SmokeSword9", "path": other}), "not an instance")
+            call("undo")
+            ok("prefab_replace", wait_for(lambda: comp(entity(inst), "Prefab")["value"]["path"] == base), "undo puts the old prefab back")
+
+            # Unpack Completely: the variant instance and its base instance.
+            r = call("unpack_prefab", {"entity": vinst, "completely": True})
+            ok("unpack_prefab", r["instances"] >= 2 and comp(entity(r["unpacked"]["id"]), "Prefab") is None, f"unpacked completely {r}")
+            made.append(r["unpacked"]["id"])
+            ok("unpack_prefab", find_one("SmokeSword9") is not None, "the variant's added object stays")
+        finally:
+            if call("prefab_stage")["context"] != "scene":
+                call("prefab_close", {"all": True, "save": False})
+            for e in made:
+                try:
+                    call("delete", {"entity": e})
+                except RpcError:
+                    pass
+            # The test's own files (never anything else).
+            for p in (base, other, vpath):
+                f = os.path.join(assets_dir, *p.split("/"))
+                if p.startswith("prefabs/_smoke9/") and os.path.isfile(f):
+                    os.remove(f)
+            if os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+    step("prefab_fields", prefabs_part3)
+
+    # --- UI: scrollbars, masks, a world-space canvas, navigation arrows --------
+    def ui_world_and_scrollbars():
+        canvas = call("spawn", {"kind": "ui_canvas", "name": "SmokeWorldCanvas"})["id"]
+        try:
+            call("set_component", {"entity": canvas, "component": "UiCanvas",
+                                   "value": {"render_mode": "WorldSpace", "world_size": [400, 300], "pixels_per_unit": 100}})
+            top = call("spawn", {"kind": "ui_button", "parent": canvas, "name": "SmokeNavTop"})["id"]
+            bottom = call("spawn", {"kind": "ui_button", "parent": canvas, "name": "SmokeNavBottom"})["id"]
+            for b, y in [(top, 80), (bottom, -80)]:
+                call("set_component", {"entity": b, "component": "RectTransform",
+                                       "value": {"anchored_position": [0, y], "size_delta": [200, 60]}})
+
+            def node(i):
+                return next((n for n in call("ui_layout")["nodes"] if n["id"] == i), None)
+            # A world-space canvas draws into its own texture: laid out without a game camera.
+            ok("ui_layout", wait_for(lambda: (node(top) or {}).get("world_canvas") == canvas, timeout=5),
+               f"UI on a world-space canvas names its canvas: {node(top)}")
+            ok("ui_layout", comp(entity(canvas), "UiCanvas")["value"]["render_mode"] == "WorldSpace", "render mode set")
+            r = call("ui_layout", {"visualize_navigation": True})
+            ok("ui_layout", r["visualize_navigation"] is True, "Visualize turns on")
+            down = lambda: ((node(top) or {}).get("navigation") or {}).get("down")
+            ok("ui_layout", wait_for(lambda: down() == bottom, timeout=5),
+               f"the arrows: Down from the top button goes to the one under it ({down()} vs {bottom})")
+            ok("ui_layout", ((node(bottom) or {}).get("navigation") or {}).get("up") == top, "and Up comes back")
+            r = call("ui_layout", {"visualize_navigation": False})
+            ok("ui_layout", r["visualize_navigation"] is False, "Visualize turns off")
+
+            # GameObject > UI > Scrollbar and the Scroll View's two scrollbars.
+            bar = call("spawn", {"kind": "ui_scrollbar", "parent": canvas})["id"]
+            info = entity(bar)
+            ok("spawn", comp(info, "UiScrollbar") is not None and any(c["name"] == "Sliding Area" for c in info["children"]),
+               f"ui_scrollbar: a bar with its sliding area: {[c['name'] for c in info['children']]}")
+            view = call("spawn", {"kind": "ui_scroll_view", "parent": canvas})["id"]
+            names = [c["name"] for c in entity(view)["children"]]
+            ok("spawn", all(n in names for n in ["Content", "Scrollbar Horizontal", "Scrollbar Vertical"]),
+               f"the scroll view's content and scrollbars: {names}")
+            sv = comp(entity(view), "UiScrollView")["value"]
+            ok("spawn", sv["vertical_scrollbar"] == "Scrollbar Vertical" and sv["movement_type"] == "Elastic",
+               f"the view names its scrollbars, Elastic like Unity: {sv}")
+            # Nothing to scroll yet: Auto Hide And Expand Viewport hides the vertical bar.
+            vbar = next(c["id"] for c in entity(view)["children"] if c["name"] == "Scrollbar Vertical")
+            hidden = lambda: (node(vbar) or {}).get("visible") is False
+            ok("ui_layout", wait_for(hidden, timeout=5), f"an unneeded scrollbar hides: {node(vbar)}")
+            # A mask on the view's content.
+            content = next(c["id"] for c in entity(view)["children"] if c["name"] == "Content")
+            call("add_component", {"entity": content, "component": "UiMask", "value": {"show_mask_graphic": False}})
+            ok("add_component", comp(entity(content), "UiMask")["value"]["show_mask_graphic"] is False, "a mask")
+            # Back to screen space: the world parts go.
+            call("set_component", {"entity": canvas, "component": "UiCanvas", "value": {"render_mode": "ScreenSpace"}})
+            ok("ui_layout", wait_for(lambda: "world_canvas" not in (node(top) or {}), timeout=5), "screen space again")
+        finally:
+            call("ui_layout", {"visualize_navigation": False})
+            call("delete", {"entity": canvas})
+    step("ui_layout", ui_world_and_scrollbars)
+
+    # --- Audio Mixer: groups, snapshots, exposed parameters, a sound through it while playing;
+    #     then what a build of the first scene would ship ---------------------------------------
+    def audio_mixer_and_build_deps():
+        rel = "audio/_smoke9/smoke.mixer.ron"
+        path = os.path.join(assets_dir, "audio", "_smoke9", "smoke.mixer.ron")
+        if os.path.exists(path):
+            os.remove(path)
+        sound = None
+        try:
+            r = call("mixer_create", {"path": "audio/_smoke9/smoke", "open": True})
+            names = [g["name"] for g in r["groups"]]
+            ok("mixer_create", r["path"] == rel and os.path.exists(path), f"{r.get('path')}")
+            ok("mixer_create", names == ["Master", "Music", "SFX", "UI", "Voice"] and r["start_snapshot"] == "Snapshot", f"{names}")
+            ok("mixer_create", {"MusicVolume", "SFXVolume"} <= {e["name"] for e in r["exposed"]}, f"{r['exposed']}")
+            ok("mixer_create", "exists" in call_err("mixer_create", {"path": rel}), "an existing file is not overwritten")
+
+            r = call("mixer_edit", {"path": rel, "ops": [
+                {"op": "add_group", "name": "Steps", "parent": "SFX"},
+                {"op": "set_volume", "group": "SFX", "db": -6},
+                {"op": "add_snapshot", "name": "Quiet"},
+                {"op": "set_volume", "group": "Music", "db": -20, "snapshot": "Quiet"},
+                {"op": "set_group", "name": "UI", "mute": True},
+            ]})
+            g = {x["name"]: x for x in r["groups"]}
+            ok("mixer_edit", g["Steps"]["parent"] == "SFX" and g["SFX"]["volumes"]["Snapshot"] == -6
+               and g["Music"]["volumes"]["Quiet"] == -20 and g["UI"]["mute"], f"{g}")
+            ok("mixer_edit", r["saved"] and not r["unsaved"] and "Quiet" in r["snapshots"], f"saved {r['saved']}")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            ok("mixer_edit", "Steps" in text and "Quiet" in text, "written to the file")
+            ok("mixer_edit", "op 0" in call_err("mixer_edit", {"path": rel, "ops": [{"op": "remove_group", "name": "Master"}]}), "Master stays")
+            err = call_err("mixer_edit", {"path": rel, "ops": [{"op": "set_volume", "group": "Music", "db": -3},
+                                                               {"op": "set_volume", "group": "Music", "db": 99}]})
+            ok("mixer_edit", "op 1" in err, err)
+            r = call("mixer_info", {"path": rel})
+            ok("mixer_edit", {x["name"]: x for x in r["groups"]}["Music"]["volumes"]["Snapshot"] == 0, "all or none")
+            ok("mixer_edit", "play" in call_err("mixer_edit", {"path": rel, "ops": [{"op": "transition_to", "snapshot": "Quiet"}]}),
+               "live ops need Play")
+            # One undo step for the five ops.
+            call("undo")
+            ok("mixer_edit", "Steps" not in [x["name"] for x in call("mixer_info", {"path": rel})["groups"]], "undo takes the edit back")
+            call("redo")
+            ok("mixer_edit", "Steps" in [x["name"] for x in call("mixer_info", {"path": rel})["groups"]], "redo")
+
+            # A looping sound through Steps (SFX at -6 dB above it).
+            ogg = None
+            for dirpath, _, files in os.walk(assets_dir):
+                for name in files:
+                    if name.lower().endswith(".ogg") and "_imported" not in dirpath:
+                        ogg = os.path.relpath(os.path.join(dirpath, name), assets_dir).replace("\\", "/")
+                        break
+                if ogg:
+                    break
+            sound = call("spawn", {"kind": "empty", "name": "SmokeMixerSound", "position": [0, 0, 0], "select": False})["id"]
+            call("add_component", {"entity": sound, "component": "AudioSource3d",
+                                   "value": {"path": ogg or "", "output": rel + "#Steps", "looped": True, "volume": 0.05}})
+            info = call("mixer_info", {"path": rel})
+            ok("mixer_info", any(x["group"] == "Steps" for x in info["routed"]), f"routed {info['routed']}")
+            ok("mixer_info", wait_for(lambda: "window" in call("mixer_info", {"path": rel}), 5), "the Audio Mixer window draws it")
+            win = call("mixer_info", {"path": rel}).get("window") or {}
+            ok("mixer_info", {"Master", "Steps"} <= {s["group"] for s in win.get("strips", [])}, f"strips {win.get('strips')}")
+            ok("mixer_info", any(m["path"] == rel for m in call("mixer_info")["mixers"]), "listed with the project's mixers")
+
+            call("play")
+            ok("mixer_info", wait_for(lambda: call("info")["simulation"] == "Playing"), "state Playing")
+            ok("mixer_info", wait_for(lambda: (call("mixer_info", {"path": rel})["live"] or {}).get("snapshot") == "Snapshot", 5),
+               "live at the start snapshot")
+            live = call("mixer_info", {"path": rel})["live"] or {"gains": {}}
+            ok("mixer_info", abs(live["gains"].get("Steps", 0) - 10 ** (-6 / 20)) < 1e-3 and live["gains"].get("UI") == 0, f"{live['gains']}")
+            r = call("mixer_edit", {"path": rel, "ops": [{"op": "set_param", "name": "SFXVolume", "db": -80}]})
+            ok("mixer_edit", r["live"]["gains"]["Steps"] == 0 and r["live"]["overrides"]["SFXVolume"] == -80, f"{r['live']}")
+            r = call("mixer_edit", {"path": rel, "ops": [{"op": "clear_param", "name": "SFXVolume"},
+                                                        {"op": "transition_to", "snapshot": "Quiet", "seconds": 0.5}]})
+            ok("mixer_edit", r["live"]["snapshot"] == "Quiet" and not r["live"]["overrides"], f"{r['live']}")
+            ok("mixer_info", wait_for(lambda: abs(call("mixer_info", {"path": rel})["live"]["volumes"]["Music"] + 20) < 0.01, 5),
+               "the transition reaches Quiet")
+            # Edit in Play Mode: a file edit reaches the running game.
+            call("mixer_edit", {"path": rel, "ops": [{"op": "set_volume", "group": "Voice", "db": -12, "snapshot": "Quiet"}]})
+            ok("mixer_edit", wait_for(lambda: abs(call("mixer_info", {"path": rel})["live"]["volumes"]["Voice"] + 12) < 0.01, 3),
+               "an edit while playing is heard at once")
+            call("stop")
+            ok("mixer_info", wait_for(lambda: call("info")["simulation"] == "Editing"), "stopped")
+            ok("mixer_info", call("mixer_info", {"path": rel})["live"] is None, "no live state while editing")
+
+            # What a build of the first scene ships (from the files on disk: the smoke mixer is used by none).
+            startup = call("project_settings")["settings"]["startup_scene"]
+            d = call("build_dependencies", {"scene": startup})
+            paths = [f["path"] for f in d["files"]]
+            ok("build_dependencies", startup in paths and d["scenes"] == [startup] and d["included"] == len(paths), d["summary"])
+            ok("build_dependencies", all(f["reason"] for f in d["files"]) and d["included_bytes"] > 0, "reasons and sizes")
+            full = call("build_dependencies")
+            ok("build_dependencies", full["included"] >= d["included"], full["summary"])
+            if full["strip_unused_assets"]:
+                ok("build_dependencies", any(f["path"] == rel for f in full["excluded_files"]), "an unused mixer is left out")
+        finally:
+            if call("info")["simulation"] != "Editing":
+                call("stop")
+                wait_for(lambda: call("info")["simulation"] == "Editing")
+            if sound is not None:
+                try:
+                    call("delete", {"entity": sound})
+                except RpcError:
+                    pass
+            call("show_tab", {"tab": "scene"})
+            if os.path.exists(path):
+                os.remove(path)
+            folder = os.path.dirname(path)
+            if os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+    step("mixer_create", audio_mixer_and_build_deps)
+
+    # --- Lighting: the procedural sky lights the scene; a reflection probe bakes into lighting/<scene>/ ----
+    def lighting():
+        probe = None
+        env_id = None
+        env_before = None
+        written = []
+        st = {}
+        try:
+            r = call("lighting")
+            if r["environment"]:
+                env_id = r["environment"]["entity"]["id"]
+                env_before = r["environment"]["value"]
+            g0 = r["generation"]["generated"]
+            r = call("lighting", {"settings": {"sky": {"kind": "Procedural", "procedural": {"atmosphere_thickness": 1.2}},
+                                               "ambient_source": "Skybox",
+                                               "reflections": {"source": "Skybox", "resolution": "R32"}}})
+            env_id = r["environment"]["entity"]["id"]
+            value = r["environment"]["value"]
+            ok("lighting", value["sky"]["kind"] == "Procedural" and value["ambient_source"] == "Skybox"
+               and value["reflections"]["resolution"] == "R32", f"settings: {value}")
+
+            def generated():
+                st["r"] = call("lighting")
+                g = st["r"]["generation"]
+                return g["generated"] > g0 and g["status"] == "idle"
+            ok("lighting", wait_for(generated, 30), f"the sky's maps are made: {st.get('r', {}).get('generation')}")
+            g = st["r"]["generation"]
+            ok("lighting", g["error"] is None and g["maps"] and g["maps"]["skybox"] and g["maps"]["environment_light"],
+               f"sky and environment light: {g}")
+            ok("lighting", "settings" in call_err("lighting", {"settings": 5}), "settings must be an object")
+            ok("lighting", call("lighting", {"scene_view_skybox": False})["scene_view_skybox"] is False, "Scene view Skybox off")
+            ok("lighting", call("lighting", {"scene_view_skybox": True})["scene_view_skybox"] is True, "and on again")
+            # A small probe, baked.
+            probe = call("spawn", {"kind": "reflection_probe", "name": "SmokeProbe", "position": [40, 1, 40], "select": False})["id"]
+            call("set_component", {"entity": probe, "component": "ReflectionProbe",
+                                   "value": {"resolution": "R16", "size": [4, 4, 4]}})
+            r = call("lighting_bake", {"probes": [probe]})
+            started = r["started"][0] if r["started"] else {}
+            written = [f for f in (started.get("file"), started.get("diffuse_file")) if f]
+            ok("lighting_bake", started.get("file", "").startswith(r["folder"] + "/probe_") and started["file"].endswith(".ktx2")
+               and started["diffuse_file"].endswith("_diffuse.ktx2"), f"files: {r}")
+
+            def baked():
+                st["p"] = [x for x in call("lighting")["probes"] if x["entity"]["id"] == probe]
+                return bool(st["p"]) and st["p"][0]["bake"] is not None and st["p"][0]["bake"]["state"] in ("done", "failed")
+            ok("lighting_bake", wait_for(baked, 60), f"the bake ends: {st.get('p')}")
+            mine = st["p"][0]
+            ok("lighting_bake", mine["bake"]["state"] == "done" and mine["baked"] == started["file"]
+               and mine["baked_diffuse"] == started["diffuse_file"]
+               and all(os.path.isfile(os.path.join(assets_dir, f)) for f in written), f"baked: {mine}")
+            with open(os.path.join(assets_dir, started["file"]), "rb") as fh:
+                head = fh.read(48)
+            magic = bytes([0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A])
+            ok("lighting_bake", head[:12] == magic and int.from_bytes(head[12:16], "little") == 97
+               and int.from_bytes(head[20:24], "little") == 16 and int.from_bytes(head[36:40], "little") == 6
+               and int.from_bytes(head[40:44], "little") == 5, "a 16 px Rgba16Float cube KTX2 with 5 mips")
+            ok("lighting_bake", "no ReflectionProbe" in call_err("lighting_bake", {"probes": [env_id]}), "not a probe")
+        finally:
+            if probe is not None:
+                try:
+                    call("delete", {"entity": probe})
+                except RpcError:
+                    pass
+            if env_id is not None and env_before is not None:
+                try:
+                    call("set_component", {"entity": env_id, "component": "Environment", "value": env_before, "merge": False})
+                except RpcError:
+                    pass
+            for f in written:
+                path = os.path.join(assets_dir, f)
+                if os.path.isfile(path):
+                    os.remove(path)
+            if written:
+                d = os.path.dirname(os.path.join(assets_dir, written[0]))
+                if os.path.isdir(d) and not os.listdir(d):
+                    os.rmdir(d)
+                top = os.path.join(assets_dir, "lighting")
+                if os.path.isdir(top) and not os.listdir(top):
+                    os.rmdir(top)
+    step("lighting", lighting)
+
+    # --- Property clips and the Animation window: a door that opens and a lamp that dims;
+    #     preview (the scene comes back exactly), record, events, Play ------------------------------
+    def animation_clips():
+        rel = "animations/_smoke9/smoke_door.anim.ron"
+        folder = os.path.join(assets_dir, "animations", "_smoke9")
+        path = os.path.join(folder, "smoke_door.anim.ron")
+        names = ["SmokeDoorHinge"]
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+            hinge = call("spawn", {"kind": "empty", "name": "SmokeDoorHinge", "position": [70, 0, 70], "select": False})["id"]
+            call("spawn", {"kind": "cube", "name": "SmokeDoorPanel", "parent": hinge, "position": [0.75, 1, 0], "select": False})
+            call("spawn", {"kind": "point_light", "name": "SmokeDoorLamp", "parent": hinge, "position": [0, 2, 0], "select": False})
+            r = call("anim_clip_create", {"path": rel, "root": hinge, "length": 1.0, "fps": 30})
+            ok("anim_clip_create", os.path.exists(path) and r["frame_rate"] == 30 and r["frames"] == 30, f"created: {r.get('path')}")
+            anim = comp(entity(hinge), "Animation")
+            ok("anim_clip_create", anim is not None and anim["value"]["clip"] == rel, f"on the hinge's Animation: {anim}")
+            ok("anim_clip_create", "exists" in call_err("anim_clip_create", {"path": rel}), "an existing file is refused")
+
+            ops = [
+                {"op": "set_key", "component": "Transform", "field": "rotation.y", "time": 0.0, "value": 0},
+                {"op": "set_key", "component": "Transform", "field": "rotation.y", "time": 1.0, "value": 90},
+                {"op": "set_key", "object": "SmokeDoorLamp", "component": "PointLight", "field": "intensity", "frame": 0, "value": "current"},
+                {"op": "set_key", "object": "SmokeDoorLamp", "component": "PointLight", "field": "intensity", "frame": 30, "value": 10},
+                {"op": "add_event", "time": 0.5, "function": "Creak", "argument": 2},
+            ]
+            r = call("anim_clip_edit", {"path": rel, "entity": hinge, "ops": ops})
+            ok("anim_clip_edit", len(r["tracks"]) == 2 and len(r["tracks"][0]["keys"]) == 2 and r["events"][0]["function"] == "Creak",
+               f"tracks {[t['label'] for t in r['tracks']]}, events {r['events']}")
+            ok("anim_clip_edit", "op 0" in call_err("anim_clip_edit", {"path": rel, "ops": [{"op": "explode"}]}), "a bad op names it")
+            r = call("anim_clip_edit", {"path": rel, "ops": [{"op": "set_key", "object": "Nope", "component": "Transform", "field": "translation.x", "time": 0, "value": 1, "stepped": False}]})
+            missing = len(r["tracks"]) - 1
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            ok("anim_clip_edit", "rotation.y" in text and "Creak" in text and "SmokeDoorLamp" in text, "written to the file")
+
+            info = call("anim_clip_info", {"path": rel, "entity": hinge, "time": 0.5})
+            b = info["bindings"]
+            ok("anim_clip_info", b[0]["bound"] and b[1]["bound"] and not b[missing]["bound"] and "Nope" in (b[missing]["error"] or ""),
+               f"bindings {b}")
+            ok("anim_clip_info", abs(b[0]["sampled"] - 45) < 0.5, f"rotation.y at 0.5 s: {b[0]['sampled']}")
+            ok("anim_clip_info", any(f["component"] == "PointLight" and f["property"] == "intensity" for f in info["fields"]), "fields list the lamp")
+            ok("anim_clip_info", rel in info["clips_of_entity"], f"clips {info['clips_of_entity']}")
+            call("anim_clip_edit", {"path": rel, "ops": [{"op": "remove_track", "track": missing}]})
+
+            # Preview: sampled while editing; the scene goes back exactly.
+            dirty = call("info")["unsaved_changes"]
+            r = call("anim_preview", {"entity": hinge, "time": 1.0})
+            ok("anim_preview", r["previewing"] and r["clip"] == rel and r["frame"] == 30, f"preview: {r}")
+            ok("anim_preview", abs(entity(hinge)["transform"]["rotation"][1] - 90) < 0.5, f"the door is open: {entity(hinge)['transform']['rotation']}")
+            lamp = comp(entity("SmokeDoorLamp"), "PointLight")["value"]["intensity"]
+            ok("anim_preview", abs(lamp - 10) < 0.01, f"the lamp is dimmed: {lamp}")
+            r = call("anim_preview", {"stop": True})
+            ok("anim_preview", not r["previewing"] and abs(entity(hinge)["transform"]["rotation"][1]) < 1e-3, "stop puts the door back")
+            ok("anim_preview", call("info")["unsaved_changes"] == dirty, "previewing doesn't change the scene")
+
+            # Record: moving the panel at 0.5 s keys its position there; undo takes the keys back.
+            call("anim_preview", {"entity": hinge, "time": 0.5, "record": True})
+            call("set_transform", {"entity": "SmokeDoorPanel", "position": [0.75, 2, 0]})
+            info = call("anim_clip_info", {"path": rel})
+            panel = [t for t in info["tracks"] if t["path"] == "SmokeDoorPanel" and t["field"].startswith("translation.")]
+            ok("anim_preview", len(panel) == 3 and any(t["field"] == "translation.y" and abs(t["keys"][0]["value"] - 2) < 1e-3 and t["keys"][0]["frame"] == 15 for t in panel),
+               f"recorded tracks {[(t['field'], t['keys']) for t in panel]}")
+            call("anim_preview", {"stop": True})
+            ok("anim_preview", abs(entity("SmokeDoorPanel")["transform"]["position"][1] - 1) < 1e-3, "the recorded value goes back after the preview")
+            call("undo")
+            info = call("anim_clip_info", {"path": rel})
+            ok("anim_preview", not any(t["path"] == "SmokeDoorPanel" for t in info["tracks"]), "undo takes the recorded keys back")
+
+            # The window draws it.
+            call("anim_clip_info", {"path": rel, "entity": hinge, "open": True})
+            ok("anim_clip_info", wait_for(lambda: "window" in call("anim_clip_info", {"path": rel}), 5), "the Animation window draws it")
+            w = call("anim_clip_info", {"path": rel})["window"]
+            ok("anim_clip_info", len(w["keys"]) >= 4 and len(w["events"]) == 1, f"window keys {len(w['keys'])}, events {len(w['events'])}")
+
+            # Play: the Animation plays it automatically.
+            call("play")
+            ok("anim_preview", wait_for(lambda: call("info")["simulation"] == "Playing"), "state Playing")
+            ok("anim_preview", wait_for(lambda: abs(entity("SmokeDoorHinge")["transform"]["rotation"][1] - 90) < 1.0, 5), "the clip plays on Play")
+            live = comp(entity("SmokeDoorHinge"), "AnimationLive")
+            ok("anim_preview", live is not None and live["value"]["clip"] == rel, f"AnimationLive {live}")
+        finally:
+            try:
+                call("anim_preview", {"stop": True})
+            except RpcError:
+                pass
+            if call("info")["simulation"] != "Editing":
+                call("stop")
+                wait_for(lambda: call("info")["simulation"] == "Editing")
+            for n in names:
+                try:
+                    call("delete", {"entity": n})
+                except RpcError:
+                    pass
+            call("show_tab", {"tab": "scene"})
+            if os.path.exists(path):
+                os.remove(path)
+            if os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+    step("anim_clip_create", animation_clips)
+
+
+    # --- The Recorder: a second of the editor window to an .mp4 -----------------------------------
+    def recorder():
+        rel = "recordings/_smoke_record.mp4"
+        path = os.path.join(project_dir, *rel.split("/"))
+        try:
+            r = call("record", {"action": "start", "path": rel, "fps": 15})
+            ok("record", r["state"] == "recording" and r["path"].replace("\\", "/").endswith(rel), f"start: {r}")
+            ok("record", call_err("record", {"action": "start", "path": rel}) is not None, "a second start is refused")
+            time.sleep(1.2)
+            r = call("record", {"action": "stop"})
+            ok("record", r["state"] in ("finishing", "idle"), f"stop: {r}")
+            ok("record", wait_for(lambda: call("record")["state"] == "idle", 15), "the file is finished")
+            r = call("record")
+            if r.get("error") and "ffmpeg" in r["error"]:
+                print(f"  (no ffmpeg here: {r['error']})")
+                ok("record", True, "no ffmpeg")
+            else:
+                ok("record", r["exists"] and r["frames"] > 0 and r["seconds"] > 0.5, f"done: {r}")
+        finally:
+            if call("record")["state"] == "recording":
+                call("record", {"action": "stop"})
+                wait_for(lambda: call("record")["state"] == "idle", 15)
+            for f in (path, path[:-4] + ".ffmpeg.log"):
+                if os.path.exists(f):
+                    os.remove(f)
+            folder = os.path.dirname(path)
+            if os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+    step("record", recorder)
+
     def build():
         if args.skip_build:
             print("  (editor.build skipped: --skip-build)")
@@ -3059,6 +3723,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         r = call("build")
         ok("build", os.path.exists(r["exe"]) and r["running"] is False, f"{r}")
         ok("build", os.path.exists(os.path.join(r["dir"], "assets")), "assets copied")
+        ok("build", os.path.exists(r["report"]["file"]) and r["report"]["included"] > 0, f"report {r['report']}")
     step("build", build)
 
 

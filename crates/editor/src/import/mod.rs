@@ -241,9 +241,11 @@ pub fn import_project(world: &mut World, dir: &Path, scene_name: &str, overwrite
     let mut map: HashMap<Entity, Entity> = HashMap::new();
     let mut order: Vec<Entity> = Vec::new();
 
-    // The clear colour and ambient light become an Environment object.
+    // The clear colour and ambient light become an Environment object (no
+    // sky: the game had none).
     {
-        let mut env = Environment::default();
+        let d = Environment::default();
+        let mut env = Environment::solid(d.clear_color, d.ambient_color, d.ambient_brightness);
         if let Some(c) = world.get_resource::<ClearColor>() {
             env.clear_color = c.0;
         }

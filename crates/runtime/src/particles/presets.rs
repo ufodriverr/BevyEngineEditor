@@ -1,6 +1,7 @@
 //! GameObject ▸ Effects ▸ Particle System and ready-made effects (Effects ▸
 //! Particle Presets ▸ Fire, Smoke, Sparks, Explosion, Muzzle Flash, Dust
-//! Impact, Magic Swirl), also `editor.spawn {kind: 'particle_fire'}`.
+//! Impact, Magic Swirl, Firework, Torch, Debris), also `editor.spawn {kind:
+//! 'particle_fire'}`.
 //! Each preset is a plain [`ParticleSystem`] value ([`preset`]), so Rust
 //! games can use them too.
 
@@ -20,10 +21,18 @@ pub const PRESETS: &[(&str, &str)] = &[
     ("particle_muzzle_flash", "Muzzle Flash"),
     ("particle_dust_impact", "Dust Impact"),
     ("particle_magic_swirl", "Magic Swirl"),
+    ("particle_firework", "Firework"),
+    ("particle_torch", "Torch"),
+    ("particle_debris", "Debris"),
 ];
 
+/// The Firework's child systems (their names are what its sub emitters name).
+pub const FIREWORK_SPARKLE: &str = "Firework Sparkle";
+pub const FIREWORK_BURST: &str = "Firework Burst";
+
 /// A preset's system by its kind (see [`PRESETS`]); the Explosion's sparks
-/// child is [`explosion_sparks`].
+/// child is [`explosion_sparks`], the Firework's children
+/// [`firework_sparkle`] and [`firework_burst`].
 pub fn preset(kind: &str) -> Option<ParticleSystem> {
     Some(match kind {
         "particle_system" => ParticleSystem::default(),
@@ -34,6 +43,9 @@ pub fn preset(kind: &str) -> Option<ParticleSystem> {
         "particle_muzzle_flash" => muzzle_flash(),
         "particle_dust_impact" => dust_impact(),
         "particle_magic_swirl" => magic_swirl(),
+        "particle_firework" => firework(),
+        "particle_torch" => torch(),
+        "particle_debris" => debris(),
         _ => return None,
     })
 }
@@ -47,7 +59,10 @@ pub(crate) fn build(app: &mut App) {
         .add_create_menu_item(item("Particle Presets/Explosion", "particle_explosion", spawn_explosion))
         .add_create_menu_item(item("Particle Presets/Muzzle Flash", "particle_muzzle_flash", spawn_muzzle_flash))
         .add_create_menu_item(item("Particle Presets/Dust Impact", "particle_dust_impact", spawn_dust_impact))
-        .add_create_menu_item(item("Particle Presets/Magic Swirl", "particle_magic_swirl", spawn_magic_swirl));
+        .add_create_menu_item(item("Particle Presets/Magic Swirl", "particle_magic_swirl", spawn_magic_swirl))
+        .add_create_menu_item(item("Particle Presets/Firework", "particle_firework", spawn_firework))
+        .add_create_menu_item(item("Particle Presets/Torch", "particle_torch", spawn_torch))
+        .add_create_menu_item(item("Particle Presets/Debris", "particle_debris", spawn_debris));
 }
 
 /// A new effect object at the origin of the selected (or right-clicked)
@@ -85,6 +100,20 @@ fn spawn_dust_impact(world: &mut World, context: Option<Entity>) -> Entity {
 }
 fn spawn_magic_swirl(world: &mut World, context: Option<Entity>) -> Entity {
     spawn_system(world, context, "Magic Swirl", magic_swirl())
+}
+/// The rockets, with their two child systems: the sparkle each rocket
+/// leaves (Birth) and the burst where it dies (Death).
+fn spawn_firework(world: &mut World, context: Option<Entity>) -> Entity {
+    let e = spawn_system(world, context, "Firework", firework());
+    world.spawn((Name::new(FIREWORK_SPARKLE), Transform::default(), Visibility::default(), firework_sparkle(), ChildOf(e)));
+    world.spawn((Name::new(FIREWORK_BURST), Transform::default(), Visibility::default(), firework_burst(), ChildOf(e)));
+    e
+}
+fn spawn_torch(world: &mut World, context: Option<Entity>) -> Entity {
+    spawn_system(world, context, "Torch", torch())
+}
+fn spawn_debris(world: &mut World, context: Option<Entity>) -> Entity {
+    spawn_system(world, context, "Debris", debris())
 }
 
 fn rgb(r: f32, g: f32, b: f32) -> Color {
@@ -311,10 +340,158 @@ pub fn magic_swirl() -> ParticleSystem {
     ps
 }
 
+/// Rockets shot up every 1.5 s, each with a trail; a Birth sub emitter
+/// sprinkles sparks along them, a Death one bursts them into coloured
+/// stars that leave trails too (children "Firework Sparkle" and "Firework Burst").
+pub fn firework() -> ParticleSystem {
+    let mut ps = ParticleSystem::default();
+    ps.main.duration = 1.5;
+    ps.main.start_lifetime = MinMaxCurve::between(1.1, 1.5);
+    ps.main.start_speed = MinMaxCurve::between(10.0, 14.0);
+    ps.main.start_size = MinMaxCurve::Constant(0.15);
+    ps.main.start_color = MinMaxGradient::Color(rgb(1.0, 0.85, 0.55));
+    ps.main.gravity_modifier = MinMaxCurve::Constant(0.6);
+    ps.main.simulation_space = SimulationSpace::World;
+    ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+    ps.emission.bursts = vec![Burst { time: 0.0, count: MinMaxCurve::between(1.0, 2.0), cycles: 0, interval: 1.5, probability: 1.0 }];
+    ps.shape.angle = 12.0;
+    ps.shape.radius = 0.1;
+    ps.trails.enabled = true;
+    ps.trails.lifetime = MinMaxCurve::Constant(0.25);
+    ps.trails.minimum_vertex_distance = 0.1;
+    ps.trails.width_over_trail = curve(&[(0.0, 0.6), (1.0, 0.0)]);
+    ps.trails.color_over_trail = MinMaxGradient::Gradient(Gradient::new(&[(0.0, Color::WHITE), (1.0, rgb(1.0, 0.5, 0.2))], &[(0.0, 1.0), (1.0, 0.0)]));
+    ps.sub_emitters.enabled = true;
+    ps.sub_emitters.emitters = vec![
+        SubEmitter { emitter: FIREWORK_SPARKLE.into(), trigger: SubEmitterTrigger::Birth, ..default() },
+        SubEmitter { emitter: FIREWORK_BURST.into(), trigger: SubEmitterTrigger::Death, emit_count: 80, inherit_color: true, ..default() },
+    ];
+    ps.renderer.blend = ParticleBlend::Additive;
+    ps.renderer.intensity = 3.0;
+    ps
+}
+
+/// The Firework's Birth sub emitter: sparks falling off each rocket (40 a second along it).
+pub fn firework_sparkle() -> ParticleSystem {
+    let mut ps = ParticleSystem::default();
+    ps.main.start_lifetime = MinMaxCurve::between(0.3, 0.6);
+    ps.main.start_speed = MinMaxCurve::between(0.2, 0.8);
+    ps.main.start_size = MinMaxCurve::between(0.04, 0.08);
+    ps.main.start_color = MinMaxGradient::RandomBetweenTwoColors { min: rgb(1.0, 0.6, 0.2), max: rgb(1.0, 0.9, 0.6) };
+    ps.main.gravity_modifier = MinMaxCurve::Constant(0.3);
+    ps.main.simulation_space = SimulationSpace::World;
+    ps.emission.rate_over_time = MinMaxCurve::Constant(40.0);
+    ps.shape.shape = ParticleShape::Sphere;
+    ps.shape.radius = 0.02;
+    ps.color_over_lifetime.enabled = true;
+    ps.color_over_lifetime.color = MinMaxGradient::Gradient(Gradient::fade(Color::WHITE, Color::WHITE.with_alpha(0.0)));
+    ps.renderer.blend = ParticleBlend::Additive;
+    ps.renderer.intensity = 2.0;
+    ps
+}
+
+/// The Firework's Death sub emitter: a ball of stars in the rocket's colour, with trails.
+pub fn firework_burst() -> ParticleSystem {
+    let mut ps = ParticleSystem::default();
+    ps.main.start_lifetime = MinMaxCurve::between(1.0, 1.6);
+    ps.main.start_speed = MinMaxCurve::between(4.0, 7.0);
+    ps.main.start_size = MinMaxCurve::between(0.08, 0.12);
+    ps.main.start_color = MinMaxGradient::RandomColor(Gradient::new(
+        &[(0.0, rgb(1.0, 0.3, 0.3)), (0.33, rgb(0.4, 1.0, 0.4)), (0.66, rgb(0.4, 0.6, 1.0)), (1.0, rgb(1.0, 0.4, 1.0))],
+        &[(0.0, 1.0), (1.0, 1.0)],
+    ));
+    ps.main.gravity_modifier = MinMaxCurve::Constant(0.5);
+    ps.main.simulation_space = SimulationSpace::World;
+    ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+    ps.shape.shape = ParticleShape::Sphere;
+    ps.shape.radius = 0.05;
+    ps.limit_velocity_over_lifetime.enabled = true;
+    ps.limit_velocity_over_lifetime.speed = MinMaxCurve::Constant(20.0);
+    ps.limit_velocity_over_lifetime.drag = MinMaxCurve::Constant(1.0);
+    ps.color_over_lifetime.enabled = true;
+    ps.color_over_lifetime.color = MinMaxGradient::Gradient(Gradient::new(&[(0.0, Color::WHITE), (1.0, Color::WHITE)], &[(0.0, 1.0), (0.7, 1.0), (1.0, 0.0)]));
+    ps.trails.enabled = true;
+    ps.trails.lifetime = MinMaxCurve::Constant(0.2);
+    ps.trails.minimum_vertex_distance = 0.08;
+    ps.trails.width_over_trail = curve(&[(0.0, 0.8), (1.0, 0.0)]);
+    ps.trails.color_over_trail = MinMaxGradient::Gradient(Gradient::fade(Color::WHITE, Color::WHITE.with_alpha(0.0)));
+    ps.renderer.blend = ParticleBlend::Additive;
+    ps.renderer.intensity = 3.0;
+    ps
+}
+
+/// A torch's flame that lights its surroundings: a few of its particles
+/// carry a flickering orange point light (Lights module).
+pub fn torch() -> ParticleSystem {
+    let mut ps = fire();
+    ps.main.start_lifetime = MinMaxCurve::between(0.4, 0.8);
+    ps.main.start_speed = MinMaxCurve::between(0.6, 1.2);
+    ps.main.start_size = MinMaxCurve::between(0.2, 0.4);
+    ps.emission.rate_over_time = MinMaxCurve::Constant(30.0);
+    ps.shape.angle = 6.0;
+    ps.shape.radius = 0.08;
+    ps.noise.strength = MinMaxCurve::Constant(0.25);
+    ps.lights.enabled = true;
+    ps.lights.ratio = 0.1;
+    ps.lights.max_lights = 3;
+    ps.lights.light_color = rgb(1.0, 0.65, 0.3);
+    ps.lights.light_intensity = 20_000.0;
+    ps.lights.light_range = 5.0;
+    ps
+}
+
+/// Chunks thrown out by an impact: lit cubes that tumble and fall (Render
+/// Mode Mesh, 3D rotation, per-axis spin).
+pub fn debris() -> ParticleSystem {
+    let mut ps = ParticleSystem::default();
+    ps.main.duration = 2.0;
+    ps.main.start_lifetime = MinMaxCurve::between(1.2, 1.8);
+    ps.main.start_speed = MinMaxCurve::between(3.0, 6.0);
+    ps.main.start_size = MinMaxCurve::between(0.08, 0.22);
+    ps.main.start_rotation_3d = true;
+    ps.main.start_rotation_x = MinMaxCurve::between(0.0, 360.0);
+    ps.main.start_rotation_y = MinMaxCurve::between(0.0, 360.0);
+    ps.main.start_rotation = MinMaxCurve::between(0.0, 360.0);
+    ps.main.start_color = MinMaxGradient::RandomBetweenTwoColors { min: rgb(0.35, 0.3, 0.25), max: rgb(0.6, 0.52, 0.42) };
+    ps.main.gravity_modifier = MinMaxCurve::Constant(1.0);
+    ps.main.simulation_space = SimulationSpace::World;
+    ps.emission.rate_over_time = MinMaxCurve::Constant(0.0);
+    ps.emission.bursts = vec![burst(30.0)];
+    ps.shape.shape = ParticleShape::Hemisphere;
+    ps.shape.radius = 0.2;
+    ps.rotation_over_lifetime.enabled = true;
+    ps.rotation_over_lifetime.separate_axes = true;
+    ps.rotation_over_lifetime.x = MinMaxCurve::between(-360.0, 360.0);
+    ps.rotation_over_lifetime.y = MinMaxCurve::between(-360.0, 360.0);
+    ps.rotation_over_lifetime.angular_velocity = MinMaxCurve::between(-360.0, 360.0);
+    ps.renderer.render_mode = RenderMode::Mesh;
+    ps.renderer.mesh = ParticleMeshKind::Cube;
+    ps.renderer.blend = ParticleBlend::Alpha;
+    ps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::particles::sim::{ParticleAction, ParticleSim, StepContext};
+
+    #[test]
+    fn the_firework_names_its_children_as_its_sub_emitters() {
+        let mut world = World::new();
+        let root = spawn_firework(&mut world, None);
+        let children: Vec<String> = world
+            .get::<Children>(root)
+            .unwrap()
+            .iter()
+            .map(|c| world.get::<Name>(c).unwrap().as_str().to_string())
+            .collect();
+        let ps = world.get::<ParticleSystem>(root).unwrap();
+        for sub in &ps.sub_emitters.emitters {
+            assert!(children.contains(&sub.emitter), "{} is a child", sub.emitter);
+        }
+        assert!(ps.trails.enabled && ps.sub_emitters.emitters.iter().any(|s| s.trigger == SubEmitterTrigger::Birth));
+        assert!(torch().lights.enabled && debris().renderer.render_mode == RenderMode::Mesh);
+    }
 
     #[test]
     fn every_preset_makes_particles() {

@@ -97,6 +97,8 @@ pub fn dispatch(world: &mut World) {
     crate::quick_search::files_changed(world);
     crate::animator_ops::files_changed(world);
     crate::presets::files_changed(world, &changed);
+    // Audio Mixers came, went or changed (also while playing: a new one is loaded).
+    crate::mixer_ops::files_changed(world, &changed);
     // Changed FBX files reimport now, also while playing (Bevy's watcher
     // then reloads the GLB, as for any model).
     crate::model_import::files_changed(world, &changed);

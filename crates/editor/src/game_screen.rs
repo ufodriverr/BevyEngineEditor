@@ -39,15 +39,41 @@
 //!   run in [`EditorUpdate`], after [`LeaveGameScreen`], where its window and
 //!   entities are back.
 //!
-//! Not covered: game systems in `Startup`, `PostUpdate` and `Last` see the
-//! editor window and entities.
+//! - **The game's own systems in the other schedules** (`PreStartup`,
+//!   `Startup`, `PostStartup`, `PostUpdate`, `Last`): those schedules also
+//!   run Bevy's and the editor's systems that must see the real window
+//!   (`camera_system`, egui, bevy_winit's sync in `Last`, the editor's
+//!   session), so the swap can't cover the whole schedule. A schedule build
+//!   pass ([`GameScreenPass`]) orders the schedule instead: the game's
+//!   systems (as `add_game_plugins` recorded them) run between an enter and
+//!   a leave system, every other system before or after them, keeping all
+//!   the ordering the game and Bevy asked for. At start-up the Game view
+//!   isn't laid out yet: the game's window is the project's window size
+//!   (`project.ron`, as the player opens it) at scale 1, with no cursor; a
+//!   fullscreen request is dropped there (the editor is not playing). When
+//!   the game's systems of a schedule sit on both sides of one of Bevy's
+//!   (`a.before(X)`, `b.after(X)`), no order can keep them together: the
+//!   schedule is left as it was (with a warning) and those systems see the
+//!   editor window, as before.
+//!
+//! Not covered: game systems in `First` and `PreUpdate`.
+
+use std::any::TypeId;
+use std::collections::HashSet;
 
 use bevy::app::MainScheduleOrder;
 use bevy::camera::Viewport;
-use bevy::ecs::schedule::ScheduleLabel;
+use bevy::ecs::schedule::graph::{DiGraph, Direction, GraphNodeId};
+use bevy::ecs::schedule::{
+    ApplyDeferred, FlattenedDependencies, NodeId, ScheduleBuildError, ScheduleBuildPass, ScheduleGraph, ScheduleLabel, SystemKey,
+    SystemSetKey,
+};
+use bevy::ecs::system::System;
+use bevy::platform::hash::FixedHasher;
 use bevy::prelude::*;
 use bevy::reflect::structs::Struct;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
+use indexmap::IndexSet;
 
 use crate::state::{EditorState, GameAspect};
 use editor_runtime::{EditorView, HiddenFromGame};
@@ -122,12 +148,24 @@ pub fn swap_in(window: &mut Window, view: &Viewport, scale: f32, fullscreen: boo
     let size = view.physical_size.as_vec2();
     let cursor = window.physical_cursor_position();
     let inside = cursor.map(|c| c - origin).filter(|c| c.x >= 0.0 && c.y >= 0.0 && c.x < size.x && c.y < size.y);
+    swap_in_with_cursor(window, view, scale, fullscreen, inside)
+}
+
+/// The game's window at start-up, before the Game view is laid out: the
+/// project's window `size` (as the player opens it) at scale 1, no cursor.
+pub fn swap_in_startup(window: &mut Window, size: UVec2) -> WindowSwap {
+    let view = Viewport { physical_position: UVec2::ZERO, physical_size: size.max(UVec2::ONE), ..default() };
+    swap_in_with_cursor(window, &view, 1.0, false, None)
+}
+
+/// [`swap_in`] with the game's `cursor` (physical pixels from the view's corner).
+fn swap_in_with_cursor(window: &mut Window, view: &Viewport, scale: f32, fullscreen: bool, cursor: Option<Vec2>) -> WindowSwap {
     let editor = window.clone();
     window.resolution.set_physical_resolution(view.physical_size.x, view.physical_size.y);
     window.resolution.set_scale_factor_override(Some(scale));
-    window.set_physical_cursor_position(inside.map(|c| c.as_dvec2()));
+    window.set_physical_cursor_position(cursor.map(|c| c.as_dvec2()));
     window.mode = if fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
-    WindowSwap { editor, written: window.clone(), origin }
+    WindowSwap { editor, written: window.clone(), origin: view.physical_position.as_vec2() }
 }
 
 /// Put the editor's window back (see the module docs): what game code
@@ -178,10 +216,232 @@ pub fn install(app: &mut App) {
         )
         .add_systems(Last, unscale_game_view)
         .add_systems(EditorUpdate, publish_game_screen_size);
-    let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
-    order.insert_after(PreUpdate, EnterGameScreen);
-    order.insert_after(Update, LeaveGameScreen);
-    order.insert_after(LeaveGameScreen, EditorUpdate);
+    {
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        order.insert_after(PreUpdate, EnterGameScreen);
+        order.insert_after(Update, LeaveGameScreen);
+        order.insert_after(LeaveGameScreen, EditorUpdate);
+    }
+    cover_other_schedules(app);
+}
+
+/// The game's systems in the start-up schedules, `PostUpdate` and `Last`
+/// between an enter and a leave system ([`GameScreenPass`], module docs).
+/// The game's plugins are built by now (`Plugin::finish` runs after every
+/// `add_game_plugins`).
+fn cover_other_schedules(app: &mut App) {
+    let Some(game) = app.world().get_resource::<editor_runtime::game_code::GameResources>().map(|g| g.systems.clone()) else {
+        return;
+    };
+    let startup = [PreStartup.intern(), Startup.intern(), PostStartup.intern()];
+    let frame = [PostUpdate.intern(), Last.intern()];
+    for (label, keys) in game {
+        let (enter, leave) = if startup.contains(&label) {
+            app.add_systems(label, (enter_startup_region, leave_startup_region));
+            (system_type(enter_startup_region), system_type(leave_startup_region))
+        } else if frame.contains(&label) {
+            app.add_systems(label, (enter_game_region, leave_game_region));
+            (system_type(enter_game_region), system_type(leave_game_region))
+        } else {
+            continue;
+        };
+        let pass = GameScreenPass { schedule: format!("{label:?}"), game: keys.into_iter().collect(), enter, leave };
+        if let Some(schedule) = app.world_mut().resource_mut::<Schedules>().get_mut(label) {
+            schedule.add_build_pass(pass);
+        }
+    }
+}
+
+/// The type of the system `system` becomes (how [`GameScreenPass`] finds
+/// its enter and leave systems in the schedule).
+fn system_type<M>(system: impl IntoSystem<(), (), M>) -> TypeId {
+    IntoSystem::into_system(system).system_type()
+}
+
+/// Enter for `PostUpdate` / `Last`: the game's window, cameras and entities,
+/// as [`EnterGameScreen`] (while the game runs).
+pub fn enter_game_region(world: &mut World) {
+    // A world without the editor's state (a test) has no Game view: no swap.
+    if world.run_system_cached(game_runs_this_frame).unwrap_or(false) {
+        let _ = world.run_system_cached(enter_game_screen);
+        let _ = world.run_system_cached(hide_editor_view);
+    }
+}
+
+/// Leave for `PostUpdate` / `Last`, as [`LeaveGameScreen`].
+pub fn leave_game_region(world: &mut World) {
+    let _ = world.run_system_cached(leave_game_screen);
+    let _ = world.run_system_cached(show_editor_view);
+}
+
+/// Enter for the start-up schedules: the project's window (module docs).
+pub fn enter_startup_region(world: &mut World) {
+    let _ = world.run_system_cached(enter_startup_screen);
+    let _ = world.run_system_cached(hide_editor_view);
+}
+
+/// Leave for the start-up schedules: no fullscreen request.
+pub fn leave_startup_region(world: &mut World) {
+    let _ = world.run_system_cached(leave_startup_screen);
+    let _ = world.run_system_cached(show_editor_view);
+}
+
+/// The game's window at start-up (standalone mode): the project's window
+/// size at scale 1, no cursor ([`swap_in_startup`]).
+pub fn enter_startup_screen(
+    state: Res<EditorState>,
+    editor_window: Res<crate::EditorWindow>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    resolution: Option<Res<editor_runtime::project::GameResolution>>,
+    mut windows: Query<&mut Window>,
+    mut screen: ResMut<GameScreen>,
+) {
+    if !state.mode.is_standalone() {
+        return;
+    }
+    let Some(entity) = editor_window.0.or_else(|| primary.iter().next()) else { return };
+    let Ok(mut window) = windows.get_mut(entity) else { return };
+    let size = resolution.as_deref().copied().unwrap_or_default().0;
+    let swap = swap_in_startup(window.bypass_change_detection(), size);
+    screen.swap = Some((entity, swap, Vec::new()));
+}
+
+/// The editor's window back after the game's start-up systems. A
+/// fullscreen switch is dropped: the editor isn't playing yet.
+pub fn leave_startup_screen(mut screen: ResMut<GameScreen>, mut windows: Query<&mut Window>) {
+    let Some((entity, swap, _)) = screen.swap.take() else { return };
+    if let Ok(mut window) = windows.get_mut(entity) {
+        let dropped = swap_out(window.bypass_change_detection(), &swap);
+        warn_dropped(&mut screen, dropped);
+    }
+}
+
+/// Warn once per field about window fields game code changed (dropped).
+fn warn_dropped(screen: &mut GameScreen, dropped: Vec<String>) {
+    let new: Vec<String> = dropped.into_iter().filter(|f| screen.warned.insert(f.clone())).collect();
+    if !new.is_empty() {
+        warn!(
+            "Game code changed the window's {}: ignored in the editor (the Game view is the game's window; the player applies it)",
+            new.join(", ")
+        );
+    }
+}
+
+/// Orders one schedule so that the game's systems (`game`, as
+/// `add_game_plugins` recorded them) run between its `enter` and `leave`
+/// systems (found by their system type) and every other system before
+/// `enter` or after `leave` (see the module docs and [`region_edges`]).
+#[derive(Debug)]
+pub struct GameScreenPass {
+    /// The schedule's name, for the warning.
+    pub schedule: String,
+    pub game: HashSet<SystemKey>,
+    pub enter: TypeId,
+    pub leave: TypeId,
+}
+
+impl ScheduleBuildPass for GameScreenPass {
+    type EdgeOptions = ();
+
+    fn add_dependency(&mut self, _from: NodeId, _to: NodeId, _options: Option<&Self::EdgeOptions>) {}
+
+    fn collapse_set(
+        &mut self,
+        _set: SystemSetKey,
+        _systems: &IndexSet<SystemKey, FixedHasher>,
+        _dependency_flattening: &DiGraph<NodeId>,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        std::iter::empty()
+    }
+
+    fn build(
+        &mut self,
+        _world: &mut World,
+        graph: &mut ScheduleGraph,
+        mut dependencies: FlattenedDependencies<'_>,
+    ) -> Result<(), ScheduleBuildError> {
+        let mut enter = None;
+        let mut leave = None;
+        let mut systems = Vec::new();
+        let mut neutral = HashSet::new();
+        for (key, system, _) in graph.systems.iter() {
+            let ty = system.system_type();
+            if ty == self.enter {
+                enter = Some(key);
+            } else if ty == self.leave {
+                leave = Some(key);
+            } else if ty == TypeId::of::<ApplyDeferred>() {
+                // Sync points (Bevy's own between the game's systems too)
+                // only apply commands: either side is fine.
+                neutral.insert(key);
+            }
+            systems.push(key);
+        }
+        let (Some(enter), Some(leave)) = (enter, leave) else { return Ok(()) };
+        let found = region_edges(dependencies.graph(), &systems, &self.game, enter, leave, &neutral);
+        match found {
+            Ok(edges) => {
+                for (a, b) in edges {
+                    dependencies.add_edge(a, b);
+                }
+            }
+            Err(between) => {
+                warn!(
+                    "{}: {} of the engine's systems must run between the game's own systems, so the game's systems there see the editor window, not the Game view",
+                    self.schedule,
+                    between.len()
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The edges that put the `game` systems between `enter` and `leave`: a
+/// system the game's systems must follow goes before `enter`, every other
+/// one (after them or unordered) after `leave`; `neutral` ones (sync points)
+/// stay where they are. The order the schedule already has is kept, so no
+/// cycle appears; `Err` with the systems that must run between two of the
+/// game's (then no single region exists).
+pub fn region_edges<N: GraphNodeId>(
+    graph: &DiGraph<N>,
+    systems: &[N],
+    game: &HashSet<N>,
+    enter: N,
+    leave: N,
+    neutral: &HashSet<N>,
+) -> Result<Vec<(N, N)>, Vec<N>> {
+    let ours: Vec<N> = systems.iter().copied().filter(|s| game.contains(s)).collect();
+    if ours.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reach = |dir: Direction| {
+        let mut seen: HashSet<N> = HashSet::new();
+        let mut stack = ours.clone();
+        while let Some(n) = stack.pop() {
+            for m in graph.neighbors_directed(n, dir) {
+                if m != n && seen.insert(m) {
+                    stack.push(m);
+                }
+            }
+        }
+        seen
+    };
+    let after_game = reach(Direction::Outgoing);
+    let before_game = reach(Direction::Incoming);
+    let mut edges: Vec<(N, N)> = ours.iter().flat_map(|g| [(enter, *g), (*g, leave)]).collect();
+    let mut between = Vec::new();
+    for &s in systems {
+        if game.contains(&s) || s == enter || s == leave || neutral.contains(&s) {
+            continue;
+        }
+        match (before_game.contains(&s), after_game.contains(&s)) {
+            (true, true) => between.push(s),
+            (true, false) => edges.push((s, enter)),
+            _ => edges.push((leave, s)),
+        }
+    }
+    if between.is_empty() { Ok(edges) } else { Err(between) }
 }
 
 /// Whether the game's per-frame code runs this frame: playing, or about to
@@ -214,7 +474,7 @@ pub fn show_editor_view(mut commands: Commands, hidden: Query<Entity, With<Hidde
 
 /// The window the game cameras render into and the Game view's rect in it
 /// with the game's scale (standalone mode, editor shown).
-fn game_view(
+pub(crate) fn game_view(
     state: &EditorState,
     editor_window: &crate::EditorWindow,
     primary: &Query<Entity, With<PrimaryWindow>>,
@@ -303,13 +563,7 @@ pub fn leave_game_screen(
             requests.0.push(crate::ui::UiRequest::GameFullscreen(on));
         }
         let dropped = swap_out(window.bypass_change_detection(), &swap);
-        let new: Vec<String> = dropped.into_iter().filter(|f| screen.warned.insert(f.clone())).collect();
-        if !new.is_empty() {
-            warn!(
-                "Game code changed the window's {}: ignored in the editor (the Game view is the game's window; the player applies it)",
-                new.join(", ")
-            );
-        }
+        warn_dropped(&mut screen, dropped);
     }
     for (e, position, real) in moved {
         let Ok(mut cam) = cameras.get_mut(e) else { continue };
@@ -502,5 +756,132 @@ mod tests {
         swap_out(&mut w, &swap);
         assert_eq!(w.scale_factor(), 2.0);
         assert_eq!(w.physical_cursor_position(), Some(Vec2::new(800.0, 400.0)));
+    }
+
+    #[test]
+    fn startup_sees_the_project_window() {
+        let mut w = editor_window(Some(Vec2::new(400.0, 200.0)));
+        let swap = swap_in_startup(&mut w, UVec2::new(1280, 720));
+        assert_eq!(w.size(), Vec2::new(1280.0, 720.0));
+        assert_eq!(w.scale_factor(), 1.0);
+        assert_eq!(w.cursor_position(), None, "no Game view yet");
+        assert!(swap_out(&mut w, &swap).is_empty());
+        assert_eq!(w.size(), Vec2::new(1600.0, 900.0));
+        assert_eq!(w.cursor_position(), Some(Vec2::new(400.0, 200.0)));
+    }
+
+    #[derive(Resource, Default)]
+    struct Ran(Vec<&'static str>);
+
+    fn region_enter(world: &mut World) {
+        world.resource_mut::<Ran>().0.push("enter");
+    }
+    fn region_leave(world: &mut World) {
+        world.resource_mut::<Ran>().0.push("leave");
+    }
+    fn engine_cameras(mut ran: ResMut<Ran>) {
+        ran.0.push("cameras");
+    }
+    fn engine_ui(mut ran: ResMut<Ran>) {
+        ran.0.push("ui");
+    }
+    fn game_follow(mut ran: ResMut<Ran>) {
+        ran.0.push("follow");
+    }
+    fn game_hud(mut ran: ResMut<Ran>) {
+        ran.0.push("hud");
+    }
+
+    fn keys(schedule: &Schedule) -> HashSet<SystemKey> {
+        schedule.graph().systems.iter().map(|(k, _, _)| k).collect()
+    }
+
+    /// A schedule with the engine's two systems, then the game's `game`
+    /// ones (as `add_game_plugins` records them) and the region's pass.
+    fn run_region(game: bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>) -> Vec<&'static str> {
+        let mut schedule = Schedule::default();
+        schedule.add_systems((engine_cameras, engine_ui));
+        let engine = keys(&schedule);
+        schedule.add_systems(game);
+        let game: HashSet<SystemKey> = keys(&schedule).difference(&engine).copied().collect();
+        schedule.add_systems((region_enter, region_leave));
+        schedule.add_build_pass(GameScreenPass {
+            schedule: "Test".into(),
+            game,
+            enter: system_type(region_enter),
+            leave: system_type(region_leave),
+        });
+        let mut world = World::new();
+        world.init_resource::<Ran>();
+        schedule.run(&mut world);
+        world.resource::<Ran>().0.clone()
+    }
+
+    fn at(ran: &[&str], name: &str) -> usize {
+        ran.iter().position(|r| *r == name).unwrap_or_else(|| panic!("{name} didn't run: {ran:?}"))
+    }
+
+    #[test]
+    fn the_games_systems_run_inside_the_region_and_keep_their_order() {
+        // A camera follow after the engine's cameras, a HUD unordered.
+        let ran = run_region((game_follow.after(engine_cameras), game_hud).into_configs());
+        assert!(at(&ran, "cameras") < at(&ran, "enter"), "{ran:?}");
+        assert!(at(&ran, "enter") < at(&ran, "follow") && at(&ran, "enter") < at(&ran, "hud"), "{ran:?}");
+        assert!(at(&ran, "follow") < at(&ran, "leave") && at(&ran, "hud") < at(&ran, "leave"), "{ran:?}");
+        assert!(at(&ran, "leave") < at(&ran, "ui"), "unordered engine systems go after: {ran:?}");
+    }
+
+    #[test]
+    fn an_engine_system_between_the_games_leaves_the_schedule_as_it_was() {
+        let ran = run_region((game_follow.before(engine_cameras), game_hud.after(engine_cameras)).into_configs());
+        assert!(at(&ran, "follow") < at(&ran, "cameras") && at(&ran, "cameras") < at(&ran, "hud"), "{ran:?}");
+    }
+
+    /// The game's start-up systems see the project's window, the engine's
+    /// the editor's; the editor's camera is out of the game's queries.
+    #[test]
+    fn startup_systems_see_the_game_window() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(&'static str, Vec2, usize)>);
+        fn engine(window: Single<&Window>, cams: Query<&Camera>, mut seen: ResMut<Seen>) {
+            seen.0.push(("engine", window.size(), cams.iter().count()));
+        }
+        fn game(window: Single<&Window>, cams: Query<&Camera>, mut seen: ResMut<Seen>) {
+            seen.0.push(("game", window.size(), cams.iter().count()));
+        }
+        let mut world = World::new();
+        editor_runtime::register_hidden_from_game(&mut world);
+        let state = EditorState::new(crate::state::EditorMode::Standalone {
+            project_dir: std::path::PathBuf::from("."),
+            config: editor_runtime::project::ProjectConfig::default(),
+        });
+        world.insert_resource(state);
+        world.init_resource::<crate::EditorWindow>();
+        world.init_resource::<GameScreen>();
+        world.insert_resource(editor_runtime::project::GameResolution(UVec2::new(1280, 720)));
+        world.init_resource::<Seen>();
+        world.spawn((editor_window(None), PrimaryWindow));
+        world.spawn((EditorView, Camera::default()));
+        world.spawn(Camera::default());
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(engine);
+        let engine_keys = keys(&schedule);
+        schedule.add_systems(game);
+        let game_keys: HashSet<SystemKey> = keys(&schedule).difference(&engine_keys).copied().collect();
+        schedule.add_systems((enter_startup_region, leave_startup_region));
+        schedule.add_build_pass(GameScreenPass {
+            schedule: "Startup".into(),
+            game: game_keys,
+            enter: system_type(enter_startup_region),
+            leave: system_type(leave_startup_region),
+        });
+        schedule.run(&mut world);
+        let seen = &world.resource::<Seen>().0;
+        let of = |who: &str| seen.iter().find(|s| s.0 == who).map(|s| (s.1, s.2)).unwrap();
+        assert_eq!(of("game"), (Vec2::new(1280.0, 720.0), 1), "the project's window, its own camera only");
+        assert_eq!(of("engine"), (Vec2::new(1600.0, 900.0), 2));
+        let mut window = world.query::<&Window>();
+        assert_eq!(window.single(&world).unwrap().size(), Vec2::new(1600.0, 900.0), "the editor's window back");
     }
 }

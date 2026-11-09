@@ -242,6 +242,8 @@ pub fn spawn_editor_camera(commands: &mut Commands, window: Option<Entity>) -> E
         cam,
         Camera3d::default(),
         Camera { order: 50, ..default() },
+        // Shows the scene's sky and is lit by it (the Scene view's Skybox toggle).
+        editor_runtime::lighting::EnvironmentView::default(),
         transform,
         // See every render layer the game might use.
         // Every layer but the Inspector's asset and model preview stages

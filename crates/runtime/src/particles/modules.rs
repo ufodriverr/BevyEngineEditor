@@ -27,16 +27,20 @@ pub struct ParticleSystem {
     pub shape: ShapeModule,
     pub velocity_over_lifetime: VelocityOverLifetimeModule,
     pub limit_velocity_over_lifetime: LimitVelocityOverLifetimeModule,
+    pub inherit_velocity: InheritVelocityModule,
     pub force_over_lifetime: ForceOverLifetimeModule,
     pub color_over_lifetime: ColorOverLifetimeModule,
     pub color_by_speed: ColorBySpeedModule,
     pub size_over_lifetime: SizeOverLifetimeModule,
     pub size_by_speed: SizeBySpeedModule,
     pub rotation_over_lifetime: RotationOverLifetimeModule,
+    pub external_forces: ExternalForcesModule,
     pub noise: NoiseModule,
     pub collision: CollisionModule,
     pub sub_emitters: SubEmittersModule,
     pub texture_sheet_animation: TextureSheetAnimationModule,
+    pub lights: LightsModule,
+    pub trails: TrailsModule,
     pub renderer: RendererModule,
 }
 
@@ -51,16 +55,20 @@ impl ParticleSystem {
             ("shape", self.shape.enabled),
             ("velocity_over_lifetime", self.velocity_over_lifetime.enabled),
             ("limit_velocity_over_lifetime", self.limit_velocity_over_lifetime.enabled),
+            ("inherit_velocity", self.inherit_velocity.enabled),
             ("force_over_lifetime", self.force_over_lifetime.enabled),
             ("color_over_lifetime", self.color_over_lifetime.enabled),
             ("color_by_speed", self.color_by_speed.enabled),
             ("size_over_lifetime", self.size_over_lifetime.enabled),
             ("size_by_speed", self.size_by_speed.enabled),
             ("rotation_over_lifetime", self.rotation_over_lifetime.enabled),
+            ("external_forces", self.external_forces.enabled),
             ("noise", self.noise.enabled),
             ("collision", self.collision.enabled),
             ("sub_emitters", self.sub_emitters.enabled),
             ("texture_sheet_animation", self.texture_sheet_animation.enabled),
+            ("lights", self.lights.enabled),
+            ("trails", self.trails.enabled),
             ("renderer", true),
         ]
     }
@@ -129,8 +137,14 @@ pub struct MainModule {
     pub start_size: MinMaxCurve,
     pub start_size_y: MinMaxCurve,
     pub start_size_z: MinMaxCurve,
-    /// Degrees, around the view direction.
+    /// Degrees, around the view direction (a mesh particle: around its Z axis).
     pub start_rotation: MinMaxCurve,
+    /// Separate X / Y / Z start rotations (mesh particles; `start_rotation` is Z).
+    pub start_rotation_3d: bool,
+    /// Degrees around X (3D start rotation).
+    pub start_rotation_x: MinMaxCurve,
+    /// Degrees around Y (3D start rotation).
+    pub start_rotation_y: MinMaxCurve,
     pub start_color: MinMaxGradient,
     /// Times the project's gravity (Project Settings ▸ Physics).
     pub gravity_modifier: MinMaxCurve,
@@ -161,6 +175,9 @@ impl Default for MainModule {
             start_size_y: MinMaxCurve::Constant(1.0),
             start_size_z: MinMaxCurve::Constant(1.0),
             start_rotation: MinMaxCurve::Constant(0.0),
+            start_rotation_3d: false,
+            start_rotation_x: MinMaxCurve::Constant(0.0),
+            start_rotation_y: MinMaxCurve::Constant(0.0),
             start_color: MinMaxGradient::Color(Color::WHITE),
             gravity_modifier: MinMaxCurve::Constant(0.0),
             simulation_space: SimulationSpace::Local,
@@ -238,6 +255,8 @@ pub enum ParticleShape {
     Circle,
     /// Up from a line along X, `radius` long each way.
     Edge,
+    /// Up from a flat 1 x 1 square in XZ (`scale` sizes it).
+    Rectangle,
 }
 
 /// Where in the cone particles start.
@@ -500,12 +519,25 @@ impl Default for SizeBySpeedModule {
 #[serde(default)]
 pub struct RotationOverLifetimeModule {
     pub enabled: bool,
+    /// Around the view direction (a mesh particle: its Z axis).
     pub angular_velocity: MinMaxCurve,
+    /// Separate X / Y / Z spins (mesh particles; `angular_velocity` is Z).
+    pub separate_axes: bool,
+    /// Degrees per second around X (separate axes).
+    pub x: MinMaxCurve,
+    /// Degrees per second around Y (separate axes).
+    pub y: MinMaxCurve,
 }
 
 impl Default for RotationOverLifetimeModule {
     fn default() -> Self {
-        Self { enabled: false, angular_velocity: MinMaxCurve::Constant(45.0) }
+        Self {
+            enabled: false,
+            angular_velocity: MinMaxCurve::Constant(45.0),
+            separate_axes: false,
+            x: MinMaxCurve::Constant(0.0),
+            y: MinMaxCurve::Constant(0.0),
+        }
     }
 }
 
@@ -625,7 +657,9 @@ impl Default for CollisionModule {
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[reflect(Default, Debug, Clone, PartialEq)]
 pub enum SubEmitterTrigger {
-    /// When a particle is born.
+    /// All its life: the other system follows each particle and emits by its
+    /// own Emission module (rate over time and distance, bursts) for as long
+    /// as the particle lives (firework trails).
     Birth,
     /// When a particle hits something (Collision module).
     Collision,
@@ -634,8 +668,8 @@ pub enum SubEmitterTrigger {
     Death,
 }
 
-/// Another particle system that emits where this one's particles are born,
-/// hit something or die (fireworks, sparks on impact).
+/// Another particle system that emits along this one's particles (Birth),
+/// where they hit something or where they die (fireworks, sparks on impact).
 #[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[reflect(Default, Debug, Clone, PartialEq)]
 #[serde(default)]
@@ -644,7 +678,8 @@ pub struct SubEmitter {
     #[reflect(@crate::AssetField::Object)]
     pub emitter: String,
     pub trigger: SubEmitterTrigger,
-    /// Particles it emits each time.
+    /// Particles it emits each time (Collision and Death; a Birth sub
+    /// emitter emits by its own Emission module instead).
     pub emit_count: u32,
     /// Chance 0..1 each time.
     pub probability: f32,
@@ -652,6 +687,13 @@ pub struct SubEmitter {
     pub inherit_color: bool,
     /// Its particles take the particle's size (times their own).
     pub inherit_size: bool,
+    /// Its particles start turned as the particle is (plus their own rotation).
+    pub inherit_rotation: bool,
+    /// Its particles' lifetime is times the particle's lifetime (seconds).
+    pub inherit_lifetime: bool,
+    /// Birth: the other system's duration is the particle's life (its
+    /// emission curves run over the particle's life, once).
+    pub inherit_duration: bool,
     /// 0..1: part of the particle's velocity its particles get.
     pub inherit_velocity: f32,
 }
@@ -665,6 +707,9 @@ impl Default for SubEmitter {
             probability: 1.0,
             inherit_color: false,
             inherit_size: false,
+            inherit_rotation: false,
+            inherit_lifetime: false,
+            inherit_duration: false,
             inherit_velocity: 0.0,
         }
     }
@@ -744,6 +789,25 @@ pub enum RenderMode {
     HorizontalBillboard,
     /// Stands upright, turned to the camera (grass, fire on the ground).
     VerticalBillboard,
+    /// A mesh per particle (`mesh`), lit, turned by its 3D rotation (debris, leaves, coins).
+    Mesh,
+}
+
+/// The mesh of Render Mode Mesh.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+pub enum ParticleMeshKind {
+    /// A 1 x 1 x 1 cube.
+    #[default]
+    Cube,
+    /// A ball 1 across.
+    Sphere,
+    /// A 1 x 1 square facing +Z.
+    Quad,
+    /// A capsule 2 tall, 1 across (Unity's).
+    Capsule,
+    /// A model's mesh: `mesh_path`.
+    Asset,
 }
 
 /// How particles blend with what is behind them.
@@ -782,7 +846,14 @@ pub struct RendererModule {
     pub speed_scale: f32,
     /// Stretched Billboard: length times the size.
     pub length_scale: f32,
-    /// An image; empty: a soft round dot. With Texture Sheet Animation, a grid of frames.
+    /// Render Mode Mesh: which mesh.
+    pub mesh: ParticleMeshKind,
+    /// Mesh Asset: a model file (its first mesh) or a glTF mesh label such as
+    /// `models/rock.glb#Mesh0/Primitive0`.
+    #[reflect(@crate::AssetField::Model)]
+    pub mesh_path: String,
+    /// An image; empty: a soft round dot (Render Mode Mesh: no texture). With
+    /// Texture Sheet Animation, a grid of frames.
     #[reflect(@crate::AssetField::Image)]
     pub texture: String,
     pub blend: ParticleBlend,
@@ -801,12 +872,231 @@ impl Default for RendererModule {
             render_mode: RenderMode::Billboard,
             speed_scale: 0.0,
             length_scale: 2.0,
+            mesh: ParticleMeshKind::Cube,
+            mesh_path: String::new(),
             texture: String::new(),
             blend: ParticleBlend::Alpha,
             sort_mode: SortMode::None,
             min_particle_size: 0.0,
             max_particle_size: 0.5,
             intensity: 1.0,
+        }
+    }
+}
+
+// ---- Inherit Velocity ------------------------------------------------------------------------
+
+/// How particles take the emitter's velocity.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+pub enum InheritVelocityMode {
+    /// Once, when born (sparks thrown from a moving wheel).
+    #[default]
+    Initial,
+    /// Every frame, the emitter's velocity now (they keep up with it).
+    Current,
+}
+
+/// Inherit Velocity: particles take the emitting object's velocity (World
+/// simulation space only: Local particles already move with the object).
+/// The object's velocity is how far it moved since the last frame.
+#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct InheritVelocityModule {
+    pub enabled: bool,
+    pub mode: InheritVelocityMode,
+    /// Times the emitter's velocity (over the particle's life).
+    pub multiplier: MinMaxCurve,
+}
+
+impl Default for InheritVelocityModule {
+    fn default() -> Self {
+        Self { enabled: false, mode: InheritVelocityMode::Initial, multiplier: MinMaxCurve::Constant(1.0) }
+    }
+}
+
+// ---- External Forces -----------------------------------------------------------------------------
+
+/// Which Particle System Force Fields act on a system.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+pub enum InfluenceFilter {
+    /// The fields on the layers in `influence_mask` (empty: every field).
+    #[default]
+    LayerMask,
+    /// The fields named in `influence_list`.
+    List,
+    /// Both: the layers' fields and the listed ones.
+    LayerMaskAndList,
+}
+
+/// A force field named in External Forces' list.
+#[derive(Reflect, Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct ForceFieldTarget {
+    /// The force field's object name.
+    #[reflect(@crate::AssetField::Object)]
+    pub object: String,
+}
+
+/// External Forces: Particle System Force Fields in the scene push, pull,
+/// swirl and slow these particles (GameObject > Effects > Particle System
+/// Force Field).
+#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct ExternalForcesModule {
+    pub enabled: bool,
+    /// Times every field's forces.
+    pub multiplier: f32,
+    pub influence_filter: InfluenceFilter,
+    /// Layer Mask: the fields' layers (each field's Layer); empty = all of them.
+    pub influence_mask: Vec<String>,
+    /// List: the fields, by object name.
+    pub influence_list: Vec<ForceFieldTarget>,
+}
+
+impl Default for ExternalForcesModule {
+    fn default() -> Self {
+        Self { enabled: false, multiplier: 1.0, influence_filter: InfluenceFilter::LayerMask, influence_mask: Vec::new(), influence_list: Vec::new() }
+    }
+}
+
+// ---- Lights ----------------------------------------------------------------------------------------
+
+/// Lights: a real point light on some of the particles (sparks that light
+/// the walls, a torch's flicker). The lights are pooled and capped at
+/// `max_lights`; each costs as much as any point light.
+#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct LightsModule {
+    pub enabled: bool,
+    /// 0..1: the share of particles that get a light.
+    pub ratio: f32,
+    /// On: each particle gets a light by chance (`ratio`); off: every
+    /// 1 / ratio-th particle does.
+    pub random_distribution: bool,
+    /// The template light's colour.
+    pub light_color: Color,
+    /// The template light's brightness (lumens, as a Point Light's).
+    pub light_intensity: f32,
+    /// The template light's range (units).
+    pub light_range: f32,
+    /// The lights cast shadows (costly: one shadow map each).
+    pub light_shadows: bool,
+    /// The light takes the particle's colour (times the template's).
+    pub use_particle_color: bool,
+    /// The range is times the particle's size.
+    pub size_affects_range: bool,
+    /// The intensity is times the particle's alpha (lights fade with it).
+    pub alpha_affects_intensity: bool,
+    /// Times the range, over the particle's life.
+    pub range_multiplier: MinMaxCurve,
+    /// Times the intensity, over the particle's life.
+    pub intensity_multiplier: MinMaxCurve,
+    /// Lights at most (the rest of the particles get none).
+    pub max_lights: u32,
+}
+
+impl Default for LightsModule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ratio: 1.0,
+            random_distribution: true,
+            light_color: Color::WHITE,
+            light_intensity: 50_000.0,
+            light_range: 3.0,
+            light_shadows: false,
+            use_particle_color: true,
+            size_affects_range: false,
+            alpha_affects_intensity: true,
+            range_multiplier: MinMaxCurve::Constant(1.0),
+            intensity_multiplier: MinMaxCurve::Constant(1.0),
+            max_lights: 20,
+        }
+    }
+}
+
+// ---- Trails -------------------------------------------------------------------------------------------
+
+/// What the Trails module draws.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+pub enum TrailMode {
+    /// Each particle leaves a ribbon behind it.
+    #[default]
+    Particles,
+    /// One ribbon through the particles, oldest to youngest.
+    Ribbon,
+}
+
+/// How a trail's texture runs along it.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+pub enum TrailTextureMode {
+    /// Once over the whole trail.
+    #[default]
+    Stretch,
+    /// Once per world unit.
+    Tile,
+}
+
+/// Trails: ribbons behind the particles (or through them), drawn as one
+/// more mesh per system.
+#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[reflect(Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct TrailsModule {
+    pub enabled: bool,
+    pub mode: TrailMode,
+    /// 0..1: the share of particles with a trail (Ribbon: in the ribbon).
+    pub ratio: f32,
+    /// Particles: how long a point of the trail lives, a fraction of the particle's lifetime.
+    pub lifetime: MinMaxCurve,
+    /// Particles: a new point once the particle is this far from the last (units).
+    pub minimum_vertex_distance: f32,
+    /// Particles: the trail's points stay where they were left in the world,
+    /// even with Local simulation space.
+    pub world_space: bool,
+    /// Particles: a trail disappears with its particle (off: it lives out its points).
+    pub die_with_particles: bool,
+    pub texture_mode: TrailTextureMode,
+    /// The width is times the particle's size.
+    pub size_affects_width: bool,
+    /// The trail takes the particle's colour.
+    pub inherit_particle_color: bool,
+    /// The whole trail's colour over the particle's life.
+    pub color_over_lifetime: MinMaxGradient,
+    /// The width along the trail (0 = at the particle, 1 = its end), times the size.
+    pub width_over_trail: MinMaxCurve,
+    /// The colour along the trail (0 = at the particle, 1 = its end).
+    pub color_over_trail: MinMaxGradient,
+    /// An image along the trail (Unity's Renderer > Trail Material); empty: plain.
+    #[reflect(@crate::AssetField::Image)]
+    pub texture: String,
+}
+
+impl Default for TrailsModule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: TrailMode::Particles,
+            ratio: 1.0,
+            lifetime: MinMaxCurve::Constant(1.0),
+            minimum_vertex_distance: 0.2,
+            world_space: false,
+            die_with_particles: true,
+            texture_mode: TrailTextureMode::Stretch,
+            size_affects_width: true,
+            inherit_particle_color: true,
+            color_over_lifetime: MinMaxGradient::Color(Color::WHITE),
+            width_over_trail: MinMaxCurve::Constant(1.0),
+            color_over_trail: MinMaxGradient::Color(Color::WHITE),
+            texture: String::new(),
         }
     }
 }

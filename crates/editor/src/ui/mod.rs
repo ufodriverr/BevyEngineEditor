@@ -1,8 +1,10 @@
 //! The editor UI (egui + egui_dock): menu bar, toolbar, dockable panels, dialogs.
 
 mod actions;
+pub mod animation_window;
 pub mod animator_window;
 pub(crate) mod assets;
+pub mod audio_mixer_window;
 mod bars;
 mod clip_field;
 mod commands;
@@ -25,11 +27,13 @@ pub mod mesh_boolean;
 mod glyph_check;
 pub mod object_field;
 pub mod prefab_stage;
+pub mod prefab_overrides_ui;
 pub mod scene_tools;
 pub mod shape_handles;
 pub mod uv_editor;
 pub mod shader_graph_window;
 pub mod input_settings;
+pub mod lighting_window;
 pub mod project_settings_tab;
 mod input_debugger;
 mod physics_debugger;
@@ -37,7 +41,7 @@ mod profiler;
 mod quick_search;
 mod rename;
 pub mod widgets;
-mod ui_edit;
+pub(crate) mod ui_edit;
 mod viewport;
 pub mod world_panels;
 
@@ -87,8 +91,11 @@ pub enum EditorTab {
     CodeMap,
     ProjectSettings,
     Animator,
+    Animation,
     ScatterBrush,
     ShaderGraph,
+    AudioMixer,
+    Lighting,
 }
 
 impl EditorTab {
@@ -107,8 +114,11 @@ impl EditorTab {
             EditorTab::CodeMap => "🗺 Code Map",
             EditorTab::ProjectSettings => "⚙ Project Settings",
             EditorTab::Animator => "🔗 Animator",
+            EditorTab::Animation => "⏵ Animation",
             EditorTab::ScatterBrush => "🎨 Scatter Brush",
             EditorTab::ShaderGraph => "✨ Shader Graph",
+            EditorTab::AudioMixer => "🔊 Audio Mixer",
+            EditorTab::Lighting => "💡 Lighting",
         }
     }
 
@@ -278,13 +288,21 @@ impl EditorUiState {
             // Scene view and the Input Debugger watches the Game view, which
             // have to stay visible), the rest in the focused group.
             let near = match tab {
-                EditorTab::ProjectSettings | EditorTab::PhysicsDebugger | EditorTab::InputDebugger | EditorTab::ScatterBrush => {
+                EditorTab::ProjectSettings
+                | EditorTab::PhysicsDebugger
+                | EditorTab::InputDebugger
+                | EditorTab::ScatterBrush
+                | EditorTab::Lighting => {
                     self.dock.find_tab(&EditorTab::Inspector)
                 }
                 // Next to the Scene view, like Unity: the graph needs the
                 // room (under it, beside the Console, it was a strip). Drag
                 // the tab under the Scene view to watch it while playing.
                 EditorTab::Animator | EditorTab::ShaderGraph => self.dock.find_tab(&EditorTab::Scene),
+                // Unity docks it with the Console, under the views.
+                EditorTab::AudioMixer => self.dock.find_tab(&EditorTab::Console),
+                // Under the Scene view, beside the Console (Unity's usual place: the timeline needs width).
+                EditorTab::Animation => self.dock.find_tab(&EditorTab::Console),
                 _ => None,
             };
             // Right after the tab it opens beside, not at the end of the row:
@@ -588,8 +606,11 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::CodeMap => code_map::code_map_tab(ui, self.world, self.ui),
             EditorTab::ProjectSettings => project_settings_tab::project_settings_tab(ui, self.world, self.ui),
             EditorTab::Animator => animator_window::animator_tab(ui, self.world, self.ui),
+            EditorTab::Animation => animation_window::animation_tab(ui, self.world, self.ui),
             EditorTab::ScatterBrush => scene_tools::scatter::window::scatter_tab(ui, self.world, self.ui),
             EditorTab::ShaderGraph => shader_graph_window::shader_graph_tab(ui, self.world, self.ui),
+            EditorTab::AudioMixer => audio_mixer_window::audio_mixer_tab(ui, self.world, self.ui),
+            EditorTab::Lighting => lighting_window::lighting_tab(ui, self.world, self.ui),
         }
         // A press in this panel gives it the keys F2 acts on (Unity's focused window).
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.clip_rect()) {

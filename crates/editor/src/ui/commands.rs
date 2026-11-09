@@ -150,8 +150,12 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Panel(EditorTab::Code), "Show Code", &[], Editing),
     c(Cmd::Panel(EditorTab::CodeMap), "Show Code Map", &[], Editing),
     c(Cmd::Panel(EditorTab::Animator), "Show Animator", &[], Editing),
+    // Unity: Window > Animation > Animation is Ctrl+6.
+    c(Cmd::Panel(EditorTab::Animation), "Show Animation", &[k(CTRL, Key::Num6)], Editing),
     c(Cmd::Panel(EditorTab::ScatterBrush), "Show Scatter Brush", &[], Editing),
     c(Cmd::Panel(EditorTab::ShaderGraph), "Show Shader Graph", &[], Editing),
+    c(Cmd::Panel(EditorTab::AudioMixer), "Show Audio Mixer", &[], Editing),
+    c(Cmd::Panel(EditorTab::Lighting), "Show Lighting", &[], Editing),
     c(Cmd::DebugContinue, "Debugger: Continue", &[k(NONE, Key::F5)], Always),
     c(Cmd::DebugOver, "Debugger: Step Over", &[k(NONE, Key::F10)], Always),
     c(Cmd::DebugInto, "Debugger: Step Into", &[k(NONE, Key::F11)], Always),

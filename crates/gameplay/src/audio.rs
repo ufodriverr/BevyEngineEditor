@@ -2,6 +2,8 @@
 
 use bevy::audio::{AudioSinkPlayback, PlaybackMode, SpatialScale, Volume};
 use bevy::prelude::*;
+use editor_runtime::audio_mixer::{AudioMixers, MixerGainsChanged, MixerSystems, OutputGain, normalize_path, split_output};
+use editor_runtime::retarget::ModelAssetsDir;
 use editor_runtime::{GameCamera, SimulationState};
 use editor_scripting::ScriptEvent;
 
@@ -17,6 +19,10 @@ pub struct AudioSource3d {
     /// Path relative to the assets folder, e.g. "audio/ambient.ogg".
     #[reflect(@editor_runtime::AssetField::Audio)]
     pub path: String,
+    /// The Audio Mixer group it plays through (Unity's Output):
+    /// `"audio/main.mixer.ron#SFX"`. Empty: no mixer, it plays as it is.
+    #[reflect(@editor_runtime::AssetField::MixerGroup)]
+    pub output: String,
     /// Linear volume (1 = as recorded, 0 = silent).
     pub volume: f32,
     /// Playback speed; also changes the pitch (1 = normal).
@@ -36,6 +42,7 @@ impl Default for AudioSource3d {
     fn default() -> Self {
         Self {
             path: String::new(),
+            output: String::new(),
             volume: 1.0,
             speed: 1.0,
             looped: false,
@@ -47,15 +54,47 @@ impl Default for AudioSource3d {
 }
 
 impl AudioSource3d {
-    fn settings(&self) -> PlaybackSettings {
+    /// `volume`: the source's own times its mixer group's ([`source_volume`]).
+    fn settings(&self, volume: Volume) -> PlaybackSettings {
         PlaybackSettings {
             mode: if self.looped { PlaybackMode::Loop } else { PlaybackMode::Remove },
-            volume: Volume::Linear(self.volume.max(0.0)),
+            volume,
             speed: self.speed.max(0.01),
             spatial: self.spatial,
             spatial_scale: self.spatial.then(|| SpatialScale::new(self.spatial_scale.max(0.0001))),
             ..PlaybackSettings::ONCE
         }
+    }
+}
+
+/// A source's volume: its own times its Audio Mixer group's gain (Bevy
+/// multiplies a new sound by the global volume itself).
+fn source_volume(src: &AudioSource3d, mixers: &AudioMixers) -> Volume {
+    let group = match mixers.output_gain(&src.output) {
+        OutputGain::NoMixer => 1.0,
+        // Set when the mixer arrives (MixerGainsChanged).
+        OutputGain::Loading => 0.0,
+        OutputGain::Missing => {
+            warn_once!("AudioSource3d output '{}': no such mixer group; playing without the mixer", src.output);
+            1.0
+        }
+        OutputGain::Gain(g) => g,
+    };
+    Volume::Linear(src.volume.max(0.0) * group)
+}
+
+/// What a playing sink's volume is set to: the source's volume times the
+/// global volume (what Bevy gave it when it started).
+fn sink_volume(src: &AudioSource3d, mixers: &AudioMixers, global: Option<&GlobalVolume>) -> Volume {
+    source_volume(src, mixers) * global.map_or(Volume::Linear(1.0), |g| g.volume)
+}
+
+fn set_sink_volume(sink: Option<Mut<AudioSink>>, spatial: Option<Mut<SpatialAudioSink>>, volume: Volume) {
+    if let Some(mut s) = sink {
+        s.set_volume(volume);
+    }
+    if let Some(mut s) = spatial {
+        s.set_volume(volume);
     }
 }
 
@@ -109,40 +148,62 @@ pub fn play_clip_at_point(commands: &mut Commands, clip: Handle<AudioSource>, po
 }
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(
-        Update,
-        (auto_start_sources, ensure_listener, apply_source_edits).run_if(in_state(SimulationState::Playing)),
-    )
-    .add_systems(Update, handle_audio_events.in_set(GameplaySystems::ScriptEvents))
-    .add_systems(OnEnter(SimulationState::Paused), pause_all_audio)
-    .add_systems(
-        OnTransition { exited: SimulationState::Paused, entered: SimulationState::Playing },
-        resume_all_audio,
-    )
-    .add_systems(OnEnter(SimulationState::Editing), stop_all_audio);
+    app.add_systems(Startup, load_project_mixers)
+        .add_systems(
+            Update,
+            (auto_start_sources, ensure_listener, apply_source_edits).run_if(in_state(SimulationState::Playing)),
+        )
+        // A mixer's gains changed (loaded, edited, a script's mixer_set, a transition): its sounds follow.
+        .add_systems(PostUpdate, apply_mixer_gains.after(MixerSystems))
+        // A sound started: its sink takes its mixer group's volume (the mixer may have arrived meanwhile).
+        .add_observer(mixer_volume_on_start)
+        .add_observer(mixer_volume_on_start_spatial)
+        .add_systems(Update, handle_audio_events.in_set(GameplaySystems::ScriptEvents))
+        .add_systems(OnEnter(SimulationState::Paused), pause_all_audio)
+        .add_systems(
+            OnTransition { exited: SimulationState::Paused, entered: SimulationState::Playing },
+            resume_all_audio,
+        )
+        .add_systems(OnEnter(SimulationState::Editing), stop_all_audio);
 }
 
-fn start_source(commands: &mut Commands, asset_server: &AssetServer, entity: Entity, src: &AudioSource3d) {
+/// The project's mixers load when the game starts, so scripts' `mixer_set`
+/// find their parameters and sources start at their group's volume.
+fn load_project_mixers(dir: Option<Res<ModelAssetsDir>>, server: Res<AssetServer>, mut mixers: ResMut<AudioMixers>) {
+    let Some(dir) = dir else { return };
+    for rel in editor_runtime::audio_mixer::mixer_files(&dir.0) {
+        mixers.load(&server, &rel);
+    }
+}
+
+fn start_source(commands: &mut Commands, asset_server: &AssetServer, mixers: &mut AudioMixers, entity: Entity, src: &AudioSource3d) {
     let path = src.path.trim();
     if path.is_empty() {
         return;
+    }
+    // A mixer nobody loaded yet (a file made while the game runs).
+    if let Some((mixer, _)) = split_output(&src.output)
+        && mixers.handle(mixer).is_none()
+    {
+        mixers.load(asset_server, mixer);
     }
     // Re-inserting restarts the sound: remove the old sink first.
     commands
         .entity(entity)
         .remove::<(AudioPlayer, PlaybackSettings, AudioSink, SpatialAudioSink)>()
-        .insert((AudioPlayer::new(asset_server.load(path.to_string())), src.settings(), GameplayAudio));
+        .insert((AudioPlayer::new(asset_server.load(path.to_string())), src.settings(source_volume(src, mixers)), GameplayAudio));
 }
 
 fn auto_start_sources(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    mut mixers: ResMut<AudioMixers>,
     q: Query<(Entity, &AudioSource3d), Without<AudioAutoStarted>>,
 ) {
     for (entity, src) in &q {
         commands.entity(entity).insert(AudioAutoStarted);
         if src.play_on_start {
-            start_source(&mut commands, &asset_server, entity, src);
+            start_source(&mut commands, &asset_server, &mut mixers, entity, src);
         }
     }
 }
@@ -164,22 +225,72 @@ fn ensure_listener(
     }
 }
 
-/// Volume / speed edits (inspector or scripts) apply to the playing sound.
+/// Volume / speed / output edits (inspector or scripts) apply to the playing sound.
 fn apply_source_edits(
+    mixers: Res<AudioMixers>,
+    global: Option<Res<GlobalVolume>>,
     mut q: Query<
         (&AudioSource3d, Option<&mut AudioSink>, Option<&mut SpatialAudioSink>),
         (Changed<AudioSource3d>, With<GameplayAudio>),
     >,
 ) {
     for (src, sink, spatial_sink) in &mut q {
-        if let Some(mut s) = sink {
-            s.set_volume(Volume::Linear(src.volume.max(0.0)));
+        let volume = sink_volume(src, &mixers, global.as_deref());
+        if let Some(s) = &sink {
             s.set_speed(src.speed.max(0.01));
         }
-        if let Some(mut s) = spatial_sink {
-            s.set_volume(Volume::Linear(src.volume.max(0.0)));
+        if let Some(s) = &spatial_sink {
             s.set_speed(src.speed.max(0.01));
         }
+        set_sink_volume(sink, spatial_sink, volume);
+    }
+}
+
+/// [`MixerGainsChanged`]: the playing sounds routed to those mixers take
+/// their groups' new volume.
+fn apply_mixer_gains(
+    mut changed: MessageReader<MixerGainsChanged>,
+    mixers: Res<AudioMixers>,
+    global: Option<Res<GlobalVolume>>,
+    mut q: Query<(&AudioSource3d, Option<&mut AudioSink>, Option<&mut SpatialAudioSink>), With<GameplayAudio>>,
+) {
+    let paths: Vec<String> = changed.read().map(|c| c.mixer.clone()).collect();
+    if paths.is_empty() {
+        return;
+    }
+    for (src, sink, spatial_sink) in &mut q {
+        let Some((mixer, _)) = split_output(&src.output) else { continue };
+        if paths.contains(&normalize_path(mixer)) {
+            set_sink_volume(sink, spatial_sink, sink_volume(src, &mixers, global.as_deref()));
+        }
+    }
+}
+
+/// Bevy added a sound's sink (it started playing): routed to a mixer, it
+/// takes its group's volume now (the mixer may have loaded since it was asked to play).
+fn mixer_volume_on_start(
+    ev: On<Add, AudioSink>,
+    mixers: Res<AudioMixers>,
+    global: Option<Res<GlobalVolume>>,
+    mut q: Query<(&AudioSource3d, &mut AudioSink), With<GameplayAudio>>,
+) {
+    if let Ok((src, mut sink)) = q.get_mut(ev.entity)
+        && split_output(&src.output).is_some()
+    {
+        sink.set_volume(sink_volume(src, &mixers, global.as_deref()));
+    }
+}
+
+fn mixer_volume_on_start_spatial(
+    ev: On<Add, SpatialAudioSink>,
+    mixers: Res<AudioMixers>,
+    global: Option<Res<GlobalVolume>>,
+    mut q: Query<(&AudioSource3d, &mut SpatialAudioSink), With<GameplayAudio>>,
+) {
+    if let Ok((src, mut sink)) = q.get_mut(ev.entity)
+        && split_output(&src.output).is_some()
+    {
+        sink.set_volume(sink_volume(src, &mixers, global.as_deref()));
     }
 }
 
@@ -189,6 +300,7 @@ fn handle_audio_events(
     mut commands: Commands,
     mut events: MessageReader<ScriptEvent>,
     asset_server: Res<AssetServer>,
+    mut mixers: ResMut<AudioMixers>,
     sources: Query<(Entity, &Name, &AudioSource3d)>,
 ) {
     for ev in events.read() {
@@ -223,7 +335,7 @@ fn handle_audio_events(
                 let Some(target) = event_target(&ev.data) else { continue };
                 for (entity, _, src) in sources.iter().filter(|(e, n, _)| target.matches(*e, Some(*n))) {
                     if ev.name == "play_audio" {
-                        start_source(&mut commands, &asset_server, entity, src);
+                        start_source(&mut commands, &asset_server, &mut mixers, entity, src);
                     } else {
                         commands
                             .entity(entity)
@@ -291,6 +403,25 @@ mod tests {
         assert!(matches!(settings.mode, PlaybackMode::Despawn));
         assert_eq!(settings.volume, Volume::Linear(0.5));
         assert!(world.get::<OneShotSound>(e).is_some(), "despawned when Play stops");
+    }
+
+    #[test]
+    fn a_source_plays_at_its_mixer_groups_volume() {
+        use editor_runtime::audio_mixer::{AudioMixer, MixerOp};
+        let mut m = AudioMixer::starter();
+        m.apply(&MixerOp::SetVolume { group: "Music".into(), db: -6.0206, snapshot: None }).unwrap();
+        let mut mixers = AudioMixers::default();
+        mixers.adopt("audio/main.mixer.ron", m);
+        let mut src = AudioSource3d { volume: 0.5, output: "audio/main.mixer.ron#Music".into(), ..default() };
+        assert!((source_volume(&src, &mixers).to_linear() - 0.25).abs() < 1e-4);
+        let global = GlobalVolume::new(Volume::Linear(0.5));
+        assert!((sink_volume(&src, &mixers, Some(&global)).to_linear() - 0.125).abs() < 1e-4);
+        // No output: as recorded; an unknown group: without the mixer.
+        src.output.clear();
+        assert!((source_volume(&src, &mixers).to_linear() - 0.5).abs() < 1e-6);
+        src.output = "audio/main.mixer.ron#Nope".into();
+        assert!((source_volume(&src, &mixers).to_linear() - 0.5).abs() < 1e-6);
+        assert_eq!(src.settings(Volume::Linear(0.2)).volume, Volume::Linear(0.2));
     }
 
     #[test]

@@ -36,7 +36,8 @@ pub fn save_scene_as(world: &mut World, path: PathBuf) -> Result<PathBuf, String
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         return Err("stop Play mode before saving".into());
     }
-    let snap = crate::history::snapshot(world)?;
+    // (Without the values the Animation window's preview shows.)
+    let snap = crate::anim_preview::around(world, crate::history::snapshot)?;
     // Without what a ported game's code builds itself (it makes that again every run).
     let text = editor_runtime::scene::file_text(world, &snap)?;
     if let Some(dir) = path.parent() {
@@ -357,9 +358,42 @@ pub fn default_build_dir(world: &World) -> PathBuf {
     }
 }
 
-/// Copy the player executable, project.ron and assets into `out_dir`.
-/// Returns the path of the game executable.
-pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> {
+/// A finished build.
+pub struct BuiltGame {
+    pub exe: PathBuf,
+    /// What shipped (see `build_deps`).
+    pub plan: crate::build_deps::BuildPlan,
+    /// `build_report.txt` in the build folder.
+    pub report: PathBuf,
+    /// Files of an earlier build that this one doesn't ship, removed from the build folder.
+    pub removed: usize,
+}
+
+/// What a build of the open project ships: the Scenes In Build, or only
+/// `scene` (relative to assets/) when given (`editor.build_dependencies`).
+pub fn build_plan(world: &World, scene: Option<&str>) -> Result<(crate::build_deps::BuildPlan, Vec<String>), String> {
+    let project_dir = world.resource::<EditorState>().mode.project_dir().cloned().ok_or("no project open")?;
+    let cfg = editor_runtime::project::load_project(&project_dir);
+    let scenes = match scene {
+        Some(s) => vec![s.trim().replace('\\', "/")],
+        None => cfg.scenes_in_build(),
+    };
+    let assets = editor_runtime::project::assets_dir(&project_dir);
+    let code = crate::build_deps::project_code(&project_dir);
+    let plan = crate::build_deps::plan(&crate::build_deps::PlanInput {
+        assets: &assets,
+        scenes: &scenes,
+        always_include: &cfg.build.always_include,
+        strip: cfg.build.strip_unused_assets,
+        code: &code,
+    });
+    Ok((plan, scenes))
+}
+
+/// Copy the player executable, project.ron and the assets the build uses
+/// into `out_dir` (all of them with Strip Unused Assets off), and write
+/// `build_report.txt` there.
+pub fn build_game(world: &mut World, out_dir: &Path) -> Result<BuiltGame, String> {
     let project_dir = world.resource::<EditorState>().mode.project_dir().cloned().ok_or("no project open")?;
     if world.resource::<crate::history::History>().is_dirty() && world.resource::<EditorState>().scene_path.is_some() {
         crate::project_ops::save_scene(world)?;
@@ -397,26 +431,20 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<PathBuf, String> 
     crate::model_import::prepare_for_build(world)?;
     let src_assets = editor_runtime::project::assets_dir(&project_dir);
     let dst_assets = out_dir.join("assets");
-    copy_dir(&src_assets, &dst_assets).map_err(|e| format!("copy assets: {e}"))?;
-    set_status(world, format!("Built {}", game_exe.display()));
-    Ok(game_exe)
-}
-
-/// Copy the assets folder, without authoring-only files (FBX sources and
-/// their import settings: the game loads the generated GLBs).
-fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let p = entry.path();
-        let target = dst.join(entry.file_name());
-        if p.is_dir() {
-            copy_dir(&p, &target)?;
-        } else if !crate::model_import::is_authoring_only(&entry.file_name().to_string_lossy()) {
-            std::fs::copy(&p, &target)?;
-        }
+    // What the Scenes In Build use (build_deps.rs); FBX sources and their import settings never ship.
+    let (plan, scenes) = build_plan(world, None)?;
+    std::fs::create_dir_all(&dst_assets).map_err(|e| format!("copy assets: {e}"))?;
+    crate::build_deps::copy_planned(&src_assets, &dst_assets, &plan).map_err(|e| format!("copy assets: {e}"))?;
+    // An earlier build's files this one doesn't ship go (only in the editor's own build folder).
+    let removed = if dst_assets.starts_with(project_dir.join("build")) { crate::build_deps::remove_stale(&dst_assets, &plan) } else { Vec::new() };
+    let mut text = plan.report_text(&cfg.name, &scenes);
+    if !removed.is_empty() {
+        text.push_str(&format!("\nRemoved from the build folder (left from an earlier build): {}\n", removed.join(", ")));
     }
-    Ok(())
+    let report = out_dir.join("build_report.txt");
+    std::fs::write(&report, text).map_err(|e| format!("write {}: {e}", report.display()))?;
+    set_status(world, format!("Built {}: {}", game_exe.display(), plan.summary()));
+    Ok(BuiltGame { exe: game_exe, plan, report, removed: removed.len() })
 }
 
 /// Spawn an asset (model) into the scene; returns the new entity.

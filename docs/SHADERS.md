@@ -35,7 +35,9 @@ set `shader` to e.g. `shaders/hologram.wgsl`.
 | `secondary_color` | Color | `material.secondary_color` | Second color: gradient end, rim, shadow tint, glow… |
 | `params` | Vec4 | `material.params` | Four free numbers. Each shader documents what x/y/z/w mean. |
 | `extra_params` | Vec4 | `material.extra_params` | Four more free numbers. |
+| `property_block` | list of Vec4 | `material.property_block[0..15]` | Up to 16 more groups of four numbers (zeros past the list's end). Shader Graphs put the properties that don't fit `params` / `extra_params` here. Empty by default. |
 | `texture` | String | `base_color()`, `sample_texture()` | Optional image, e.g. `textures/brick.png`. Empty = plain white. |
+| `texture_2`, `texture_3`, `texture_4` | String | `sample_texture_2()` .. `sample_texture_4()` | Three more images (a Shader Graph's 2nd..4th Texture2D property). Empty = plain white. |
 | `roughness` | f32 | `material.roughness` | Used by `shade()` (0 = mirror, 1 = rough). |
 | `metallic` | f32 | `material.metallic` | Used by `shade()` (0 = plastic, 1 = metal). |
 | `unlit` | bool | `is_unlit()` | `shade()` skips lighting. Shaders with their own lighting ignore it. |
@@ -67,8 +69,11 @@ them by name at the top of the ShaderMaterial card, like a Unity material:
 ```
 
 Each line is `//`, a slot, spaces, a description. Slots: `color`,
-`secondary_color`, `params.<x|y|z|w>`, `extra_params.<x|y|z|w>`; several
-letters (`params.xy`) make one row with several numbers. The label is the
+`secondary_color`, `params.<x|y|z|w>`, `extra_params.<x|y|z|w>`,
+`property_block[0..15].<x|y|z|w>`; several letters (`params.xy`) make one
+row with several numbers; `texture`, `texture_2`, `texture_3`, `texture_4`
+make a texture row (an object field: drop an image from Assets, or pick one
+with ☉). The label is the
 description up to the first `(`, `,` or `;`; the whole line is the tooltip.
 All sample shaders use this format, and the rows follow the file when you
 save it (hot reload). The raw fields stay editable below the rows.
@@ -117,8 +122,9 @@ Import what you use: `#import editor::shader_material::{material, time, shade}`.
 
 | Item | What it is |
 |---|---|
-| `material` | the uniform: `color`, `secondary_color`, `params`, `extra_params` (vec4), `roughness`, `metallic` (f32), `flags` (u32) |
+| `material` | the uniform: `color`, `secondary_color`, `params`, `extra_params` (vec4), `roughness`, `metallic` (f32), `flags` (u32), `property_block` (array of 16 vec4) |
 | `material_texture`, `material_sampler` | the component's texture (white 1x1 when none) |
+| `material_texture_2` .. `_4`, `material_sampler_2` .. `_4`; `sample_texture_2(uv)` .. `sample_texture_4(uv)` | the component's `texture_2` .. `texture_4` |
 | `time()`, `delta_time()` | seconds since start (wraps hourly; freezes while paused), frame time |
 | `is_unlit()`, `has_texture()`, `is_double_sided()`, `is_transparent()` | the component's switches |
 | `mesh_uv(in)` | UVs (world XZ if the mesh has none) |
@@ -145,8 +151,34 @@ Import what you use: `#import editor::shader_material::{material, time, shade}`.
 
 You can also import anything from Bevy itself (`bevy_pbr::mesh_view_bindings::view`,
 `bevy_pbr::pbr_functions`, `bevy_pbr::mesh_functions`…), as in Bevy's own
-material examples. The material's bindings are at `@binding(100..102)` in
-`@group(#{MATERIAL_BIND_GROUP})`; don't declare other material bindings.
+material examples. The material's bindings are at `@binding(100..108)` in
+`@group(#{MATERIAL_BIND_GROUP})` (100 the uniform, 101/102 `texture`,
+103/104 `texture_2`, 105/106 `texture_3`, 107/108 `texture_4`); don't
+declare other material bindings.
+
+### Alpha clipping and shadows
+
+A shader that `discard`s pixels (leaves, a fence, a dissolve) cuts only the
+main pass: the depth prepass and the shadow maps are drawn by Bevy's own
+prepass shader, so the cut-out would still cast a solid shadow. To cut those
+too, write a second small shader that repeats the alpha test and name it in
+the main shader's header:
+
+```wgsl
+// alpha_clip_prepass: shaders/leaves_clip.wgsl
+```
+
+The material then uses alpha mode Mask (Bevy runs a fragment stage in the
+prepass and the shadow pass) and that file's `fragment` entry point there.
+It imports `editor::shader_material_prepass` (the same material data, plus
+`clip_uv(in)`, `clip_sample_texture(uv)`, `clip_time()`, `clip_world_position(in)`,
+`clip_local_position(in)`, `clip_world_normal(in, is_front)`,
+`clip_view_dir(in)`, `clip_vertex_color(in)`, `clip_screen_position(in)` for
+Bevy's prepass `VertexOutput`); the comment at the top of
+`crates/shaders/src/shader_material_prepass.wgsl` has a complete example
+(two `fragment` entry points: with the prepass's normal / motion vector
+outputs and without, under `#ifdef PREPASS_FRAGMENT`). A Shader Graph with
+Alpha Clipping gets this shader generated for it (see below).
 
 ## Sample shaders (`sample_project/assets/shaders/`)
 
@@ -188,6 +220,23 @@ in the editor, in Play and in a built game, with hot reload.
   **Ctrl+D** duplicates nodes, drag on empty space box-selects (Ctrl / Shift
   add). Inputs without a wire show their value on the node: edit it there
   (zoom in a little if the fields are text) or in the Graph Inspector.
+* **Copy / Cut / Paste:** **Ctrl+C** / **Ctrl+X** put the selected nodes on
+  the system clipboard as text (RON: the nodes, the wires between them and
+  the properties their Property nodes read), **Ctrl+V** pastes them at the
+  pointer (also *Paste* in the Create Node menu, *Copy* / *Cut* in a node's
+  right-click menu). It works between graph windows and graphs, and the text
+  can go through a text editor. Pasted nodes get new ids and keep their inner
+  wires; a Property node whose property the graph lacks brings the property
+  along (one of the same reference and type, or the same name and type, is
+  reused; a clashing reference gets a number). One paste is one undo step.
+* **Node previews:** right-click a node ▸ **Show Preview** draws a small
+  preview of its output under it (Unity's node preview): a Float as grey,
+  a Vector2 as red / green, a Vector3 / Vector4 as a color, a Texture2D
+  property as its texture; on a sphere when the node reads the surface in 3D
+  (Position, Normal Vector, View Direction, Fresnel), else on a quad, unlit,
+  with the properties' defaults. They update when the graph changes; previews
+  fed by a Time node animate while the window shows them; nodes off the canvas
+  don't render. Up to 24 per graph; *Hide Preview* takes one away.
 * **Blackboard** (left): the exposed properties. **+** adds one (Float,
   Range, Color, Vector2/3/4, Texture2D, Boolean); double-click renames;
   right-click moves or deletes it; **drag a property onto the canvas** for a
@@ -214,18 +263,33 @@ in the editor, in Play and in a built game, with hot reload.
 Each property lives in a slot of the object's ShaderMaterial, in Blackboard
 order: Colors in `color`, then `secondary_color`; numbers and vectors in
 `params` and `extra_params` (8 numbers: a Float takes one, a Vector3 three in
-one vec4; a third Color takes a whole vec4); one Texture2D in `texture`. The
-Graph Inspector shows a property's slot. The generated shader documents them
-in its header, so the object's Inspector shows them **by name** at the top of
-its ShaderMaterial card, like a hand-written shader's named rows. Giving an
-object the graph (drop the file on it, Assets ▸ Apply shader to selection)
-writes the defaults into its slots; setting `shader` by hand
-(`editor.add_component`) keeps the slots' values. Saving a graph moves each
-object's values with their properties (new properties, and values still at
-the old default, get the new default).
+one vec4); what doesn't fit there (a third Color too, as a whole vec4) in
+`property_block` (16 vec4s more); Texture2Ds in `texture`, `texture_2`,
+`texture_3`, `texture_4` (up to 4). A graph that fitted before the property
+block existed keeps its slots. The Graph Inspector shows a property's slot.
+The generated shader documents them in its header, so the object's
+Inspector shows them **by name** at the top of its ShaderMaterial card, like
+a hand-written shader's named rows (textures as object fields with the
+asset picker). Giving an object the graph (drop the file on it, Assets ▸
+Apply shader to selection) writes the defaults into its slots; setting
+`shader` by hand (`editor.add_component`) keeps the slots' values. Saving a
+graph moves each object's values with their properties, textures too (new
+properties, and values still at the old default, get the new default).
+
+By name from the API: `editor.shadergraph_properties {entity, values:
+{"Rim Color": "#00ffff", "_Speed": 2, "Detail": "textures/d.png"}}` (without
+`values` it lists them), or `editor.set_component` / `add_component` on a
+ShaderMaterial with `value.properties` holding the same map.
 
 The graph's Surface Type / Lighting / Two Sided replace the component's
-`transparent` / `unlit` / `double_sided` on every object using it.
+`transparent` / `unlit` / `double_sided` on every object using it. With
+**Alpha Clipping** the shadows and the depth prepass are cut too: the graph
+file also loads a second shader, `<graph>#prepass`, with only the nodes
+Alpha and Alpha Clip Threshold read (`graph_clip`), which Bevy runs in the
+prepass and the shadow pass (the material's alpha mode is Mask). Its inputs
+come from Bevy's prepass vertex data: the same UV, positions, vertex color
+and time; in a shadow map the normal is the triangle's own and the view is
+the light's. Position Offset still doesn't move shadows.
 
 ### The Output node
 
@@ -251,7 +315,7 @@ The graph's Surface Type / Lighting / Two Sided replace the component's
 | Channel | Split, Combine, Swizzle (mask like `xy`, `zyx`, `rrr`) |
 | UV | Tiling And Offset, Rotate (radians) |
 | Procedural | Simple Noise, Gradient Noise, Voronoi (Out, Cells), Checkerboard |
-| Texture | Sample Texture 2D (the object's texture; RGBA, R, G, B, A) |
+| Texture | Sample Texture 2D (the Texture2D property wired into Texture, else the object's `texture`; RGBA, R, G, B, A) |
 | Artistic | Fresnel Effect |
 
 **Types** convert like Unity's: a Float fills every component of a vector, a
@@ -273,22 +337,33 @@ and then the longest matching extension, so `.shadergraph.ron` doesn't clash
 with `.wgsl` or other `.ron` files). The generated shader has:
 
 1. a header: the properties as named rows (`//   params.x  Speed (Float
-   property _Speed)`) and `// shader_graph: transparent unlit two_sided`,
+   property _Speed)`, `//   texture_2  Detail (Texture2D property
+   _Detail)`) and `// shader_graph: transparent unlit two_sided alpha_clip`,
    which the material follows;
 2. the graph, self-contained: `struct GraphInputs` / `GraphOutputs`, the
-   helpers, and `fn graph_surface(i: GraphInputs) -> GraphOutputs` (plus
-   `graph_vertex` when Position Offset is used) with **one `let` per node
-   output under a comment naming the node**, e.g.
-   `// Fresnel Effect (n2)` / `let v_n2_out = pow(1.0 - saturate(...), 3.0);`.
-   Properties read `material.color`, `material.params.x`…;
+   helpers (one texture sampler per texture slot used, `sg_sample_texture_2`
+   …), and `fn graph_surface(i: GraphInputs) -> GraphOutputs` (plus
+   `graph_vertex` when Position Offset is used, `graph_clip` with Alpha
+   Clipping) with **one `let` per node output under a comment naming the
+   node**, e.g. `// Fresnel Effect (n2)` / `let v_n2_out = pow(1.0 -
+   saturate(...), 3.0);`. Properties read `material.color`,
+   `material.params.x`, `material.property_block[2].xy`…;
 3. entry points: `fragment` fills `GraphInputs` with the prelude
    (`mesh_uv`, `world_normal`, `view_dir`, `time()`…), calls
    `graph_surface` and lights the result with `shade_graph` (Lit) or
    `finish` (Unlit); `vertex` (with Position Offset) calls `displaced`.
 
+The `#prepass` shader (a labeled asset of the same file) is the same graph
+part with prepass entry points: `fragment` fills `GraphInputs` from
+`editor::shader_material_prepass` and discards where `graph_clip` says so
+(`editor.shadergraph_info` with `wgsl: true` returns it as `prepass_wgsl`).
+Node previews use `editor_shaders::graph::preview`: the graph with one node's
+output wired into Base Color, unlit, drawn by the editor into one image.
+
 Unit tests in `crates/shaders/src/graph/` check the generated code of every
 node kind and of several whole graphs with naga (parse + validate, no GPU),
-with stand-ins for the prelude.
+with stand-ins for the prelude; the prepass shader is checked the same way
+for a shadow pass, a normal + motion vector prepass and emulated depth.
 
 ### From the API (LLM)
 
@@ -309,10 +384,16 @@ bevy-editor-mcp call shadergraph_info '{"path": "shaders/rim.shadergraph.ron"}'
 
 `editor.shadergraph_edit` applies its ops as one step (all or none; `$k` is
 the node op *k* created) and saves (`save: false` keeps it unsaved).
-`editor.shadergraph_info` returns nodes with their resolved port types,
-edges, properties with their slots, the generated WGSL and any error;
+`{"op": "copy", "ids": [...]}` returns the clipboard text (the result's
+`clipboard`; `to_clipboard: true` also puts it on the system clipboard) and
+`{"op": "paste", "text": ..., "at": [x, y]}` pastes it, into this graph or
+another. `editor.shadergraph_info` returns nodes with their resolved port
+types, edges, properties with their slots, the generated WGSL and any error;
 `open: true` shows the graph in the window (then `window` has every node,
 port and wire in screenshot pixels for `editor.ui_click` / `ui_drag`).
+`editor.shadergraph_preview {path, node, on}` shows or hides a node's preview
+in the window. `editor.shadergraph_properties` reads / sets an object's
+property values by name.
 
 Sample: `sample_project/assets/shaders/hologram.shadergraph.ron` (the
 hologram as nodes: fresnel rim, scrolling lines, flicker; transparent, unlit).

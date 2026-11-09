@@ -29,7 +29,9 @@
 //!
 //! Some clip nodes play a copy of their clip ([`ClipVariant`], made once
 //! per clip and kept while the model is): an Additive layer's clips as
-//! differences from their first frame (`animator::additive`), and with root
+//! translation / scale differences from their first frame
+//! (`animator::additive`; their turns are made in each bone's own space by
+//! [`apply_additive_rotations`] after Bevy posed the bones), and with root
 //! motion on, the Base Layer's clips with the root bone's motion taken out
 //! (`animator::root_motion::in_place_clip`). The motion itself is measured
 //! from the original clips: `run_animators` notes how far each Base Layer
@@ -43,8 +45,17 @@
 //! clip directly (`retarget::own_model_clip`); another model's clip is
 //! retargeted: the Animator asks for every such clip of its controller with
 //! a `RetargetRequest` before it starts, and starts once all are answered.
+//!
+//! A state's Motion can also be a property clip (`*.anim.ron`, made in the
+//! Animation window): it is not a node of the graph; its length counts for
+//! the state's time like a clip's, and while the game runs each frame's
+//! property clips go on the object's `ClipDrive` (clip, time, weight =
+//! crossfade x blend tree share, layer), which
+//! `editor_runtime::property_clip` writes: the highest layer that animates
+//! a field writes it, clips of one layer blend by weight. An Animator whose
+//! object has no model (a door) runs too: its states play property clips.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use bevy::animation::AnimationTargetId;
@@ -53,7 +64,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::gltf::{Gltf, GltfNode};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
-use editor_runtime::animator::additive::additive_clip;
+use editor_runtime::animator::additive::{LayerTurn, additive_clip, layered_rotation, turns_bone};
 use editor_runtime::animator::events::{events_at_start, events_passed};
 use editor_runtime::animator::playback::{LayerPlayback, clip_seek, motion_length};
 use editor_runtime::animator::root_motion::{RootBone, RootDelta, blend_deltas, clip_delta, in_place_clip, pick_root};
@@ -62,6 +73,7 @@ use editor_runtime::animator::{
     AnimatorMove, AnimatorParams, AvatarMask, AvatarMaskAsset, BlendLive, ControllerState, EnterState, LayerBlending, LayerLive, LayerView,
     RootMotionBake, RootMotionBody, RootMotionMode, RootMotionReceiver,
 };
+use editor_runtime::property_clip::{ClipDrive, ClipPose as PropertyPose, EventSpan, PropertyClipAsset, WrapMode, is_property_clip};
 use editor_runtime::retarget::{self, ClipRef, ModelAssetsDir, RetargetDone, RetargetRequest, RigSettingsChanged, Skeleton};
 use editor_runtime::{GltfModel, SimulationState};
 
@@ -72,7 +84,7 @@ use crate::animation::{add_player_or, clip_graph, find_clip, restore_pose};
 /// Animator Controller file says. Use it or [`ModelAnimation`], not both.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
-#[require(AnimatorLive)]
+#[require(AnimatorLive, ClipDrive)]
 pub struct Animator {
     /// The Animator Controller file (`*.animator.ron`): parameters, states, transitions.
     #[reflect(@editor_runtime::AssetField::AnimatorController)]
@@ -327,6 +339,31 @@ pub struct AnimatorRuntime {
     /// This frame's Base Layer clip advances, from `run_animators` to
     /// [`move_by_root_motion`] (taken there).
     motion: Vec<MotionPiece>,
+    /// The property clips (`*.anim.ron`) its states play, by path (kept loaded).
+    prop_clips: HashMap<String, Handle<PropertyClipAsset>>,
+    /// This frame's layers over the Base Layer while one of them is
+    /// Additive, from `run_animators` to [`apply_additive_rotations`].
+    additive: Option<AdditiveFrame>,
+    /// The bones each clip turns (filled once per clip it plays).
+    turned_bones: HashMap<AssetId<AnimationClip>, HashSet<AnimationTargetId>>,
+}
+
+/// One layer over the Base Layer this frame (see [`AdditiveFrame`]).
+struct FrameLayer {
+    additive: bool,
+    weight: f32,
+    /// Its Avatar Mask's group (0: none).
+    mask_bit: u64,
+    /// Additive layers: the original clips playing, (clip, seconds, weight).
+    clips: Vec<(Handle<AnimationClip>, f32, f32)>,
+}
+
+/// What [`apply_additive_rotations`] needs of a frame: the layers over the
+/// Base Layer, bottom up, and the bones the non-Additive layers turned (the
+/// others take their turn from the rest pose).
+struct AdditiveFrame {
+    layers: Vec<FrameLayer>,
+    turned_below: HashSet<AnimationTargetId>,
 }
 
 impl AnimatorRuntime {
@@ -360,6 +397,14 @@ pub(crate) fn build(app: &mut App) {
                 .chain()
                 // Script requests are sent when the scripts have run.
                 .after(editor_scripting::RunScripts),
+        )
+        // Additive layers' turns, on the pose Bevy made and under the IK.
+        .add_systems(
+            PostUpdate,
+            apply_additive_rotations
+                .after(bevy::app::AnimationSystems)
+                .before(editor_runtime::ik::IkSystems::Resolve)
+                .before(bevy::transform::TransformSystems::Propagate),
         );
 }
 
@@ -417,6 +462,21 @@ struct AnimAssets<'w> {
     gltfs: Res<'w, Assets<Gltf>>,
     gltf_nodes: Res<'w, Assets<GltfNode>>,
     assets_dir: Option<Res<'w, ModelAssetsDir>>,
+    prop_assets: Res<'w, Assets<PropertyClipAsset>>,
+}
+
+/// Load the property clips a controller's states play (kept by path).
+fn load_property_clips(handles: &mut HashMap<String, Handle<PropertyClipAsset>>, c: &AnimatorController, server: &AssetServer) {
+    for clip in c.all_clips().into_iter().filter(|c| is_property_clip(c)) {
+        // (Kept by the text the state stores; loaded by its path with forward slashes.)
+        let path = clip.trim().replace('\\', "/");
+        handles.entry(clip.trim().to_string()).or_insert_with(|| server.load(path));
+    }
+}
+
+/// A property clip's length in seconds (0 until it has loaded).
+fn property_clip_length(handles: &HashMap<String, Handle<PropertyClipAsset>>, assets: &Assets<PropertyClipAsset>, clip: &str) -> f32 {
+    handles.get(clip.trim()).and_then(|h| assets.get(h)).map_or(0.0, |c| c.0.length)
 }
 
 /// The spawned model's entities, for the graph's masks.
@@ -634,7 +694,7 @@ fn start_running(
         for (s, leaves) in layer.states.iter().enumerate() {
             let state = &view.states[s];
             for (leaf, node) in state.leaves().iter().zip(leaves) {
-                if node.is_none() {
+                if node.is_none() && !is_property_clip(leaf.clip) {
                     warn!("Animator on {who}: state '{}': {}", state.name, rig.why_missing(leaf.clip));
                 }
             }
@@ -721,6 +781,7 @@ fn try_start(
     }
     let Some(c) = a.controllers.get(&rt.controller).map(|x| x.0.clone()) else { return };
     let Some(masks) = loaded_masks(&mut rt.masks, &c, &a.asset_server, &a.masks, label(name)) else { return };
+    load_property_clips(&mut rt.prop_clips, &c, &a.asset_server);
     let assets = a.assets_dir.as_deref().map(|d| d.0.clone());
     let Rig::Ready(rig) = &mut rt.rig else { return };
     // Other models' clips: asked for now; their answers come in later frames.
@@ -771,6 +832,7 @@ fn setup_animators(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     changed_models: Query<Entity, (With<AnimatorRuntime>, Changed<GltfModel>)>,
     without_runtime: Query<(Entity, &Animator, &GltfModel), Without<AnimatorRuntime>>,
+    without_model: Query<(Entity, &Animator), (Without<AnimatorRuntime>, Without<GltfModel>)>,
     mut runtimes: Query<(Entity, &mut AnimatorRuntime, Option<&Name>, Has<ModelAnimation>, Option<&GltfModel>)>,
     children: Query<&Children>,
     has_player: Query<(), With<AnimationPlayer>>,
@@ -796,6 +858,33 @@ fn setup_animators(
             root_setup: root_setup(animator),
             variants: HashMap::new(),
             motion: Vec::new(),
+            prop_clips: HashMap::new(),
+            additive: None,
+            turned_bones: HashMap::new(),
+        });
+    }
+    // No model (a door, a lamp): its states play property clips. The
+    // Animator gets an empty animation player on its own object, so it
+    // runs the same way (its graph has no clip nodes).
+    for (entity, animator) in &without_model {
+        let controller_path = animator.controller.trim();
+        if controller_path.is_empty() {
+            continue;
+        }
+        commands.entity(entity).insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(AnimationGraph::new()))));
+        commands.entity(entity).insert(AnimatorRuntime {
+            gltf: Handle::default(),
+            controller: asset_server.load(controller_path.to_string()),
+            controller_path: controller_path.to_string(),
+            masks: HashMap::new(),
+            rig: Rig::Ready(ModelRig { player: entity, clips: Vec::new(), rest_pose: Vec::new(), model_file: String::new(), external: HashMap::new() }),
+            playback: if should_run(*sim.get(), animator) { Playback::Starting } else { Playback::Stopped },
+            root_setup: root_setup(animator),
+            variants: HashMap::new(),
+            motion: Vec::new(),
+            prop_clips: HashMap::new(),
+            additive: None,
+            turned_bones: HashMap::new(),
         });
     }
     for (entity, mut rt, name, has_model_animation, model) in &mut runtimes {
@@ -972,6 +1061,7 @@ fn reload_controllers(
             rt.playback = Playback::Starting;
             continue;
         };
+        load_property_clips(&mut rt.prop_clips, &c, &a.asset_server);
         let Rig::Ready(rig) = &mut rt.rig else { continue };
         if rig.request_external(&c, entity, assets.as_deref(), label(name), &mut requests) {
             rt.playback = Playback::Starting;
@@ -1040,7 +1130,12 @@ fn run_animators(
     mut q: Query<(Entity, &Animator, &mut AnimatorRuntime, &mut AnimatorLive, Option<&Name>)>,
     mut players: Players,
     tree: ModelTree,
+    sim: Res<State<SimulationState>>,
+    mut drives: Query<&mut ClipDrive>,
 ) {
+    // Property clips write the scene only while the game runs (the editor's
+    // Animation window previews them while editing).
+    let simulating = *sim.get() != SimulationState::Editing;
     // Scripts' requests, in order. Parameters set before the controller has
     // loaded are kept for its start.
     let mut plays: Vec<PlayRequest> = Vec::new();
@@ -1064,6 +1159,7 @@ fn run_animators(
         let live = &mut *live;
         try_start(entity, rt, animator, live, &mut a, &tree, &mut players, &mut retarget_requests, &mut fired, name);
         rt.motion.clear();
+        rt.additive = None;
         let (Playback::Running(running), Rig::Ready(rig)) = (&mut rt.playback, &rt.rig) else { continue };
         let Some(c) = a.controllers.get(&rt.controller).map(|x| &x.0) else { continue };
         let Ok((mut player, _)) = players.get_mut(rig.player) else { continue };
@@ -1107,6 +1203,13 @@ fn run_animators(
         let mut poses: Vec<ClipPose> = Vec::new();
         let mut layers_live: Vec<LayerLive> = Vec::new();
         let mut motion: Vec<MotionPiece> = Vec::new();
+        let mut property_poses: Vec<PropertyPose> = Vec::new();
+        // Additive layers: their turns are made after Bevy posed the bones.
+        let has_additive = running.built.iter().skip(1).any(|b| b.blending == LayerBlending::Additive);
+        let mut frame_layers: Vec<FrameLayer> = Vec::new();
+        // The non-Additive layers' clips playing, with their layer's mask group.
+        let mut turning_clips: Vec<(Handle<AnimationClip>, u64)> = Vec::new();
+        let graph = a.graphs.get(&running.graph);
         for (k, (run, built)) in running.layers.iter_mut().zip(&running.built).enumerate() {
             let Some(view) = c.layer_view(k) else { continue };
             // The state machine: a script's anim_play on this layer, else the transitions.
@@ -1129,6 +1232,7 @@ fn run_animators(
                     run.machine.step(view, &mut live.parameters, t, dt)
                 }
             };
+            let entered: Option<usize> = enter.map(|e| e.state);
             if let Some(enter) = enter {
                 run.playback.enter(enter.state, enter.fade);
                 fire_start_events(entity, k, view, enter.state, &mut fired);
@@ -1136,16 +1240,54 @@ fn run_animators(
             run.playback.step_weights(dt);
             // Times, events and the clips' weights.
             let layer_on = run.weight > 0.0;
-            for play in &mut run.playback.plays {
+            let additive = k > 0 && built.blending == LayerBlending::Additive;
+            let mask_bit = graph.and_then(|g| g.get(built.node)).map_or(0, |n| n.mask);
+            if has_additive && k > 0 {
+                frame_layers.push(FrameLayer { additive, weight: run.weight, mask_bit, clips: Vec::new() });
+            }
+            let current = run.playback.plays.len().saturating_sub(1);
+            for (pi, play) in run.playback.plays.iter_mut().enumerate() {
                 let (Some(state), Some(nodes)) = (view.states.get(play.state), built.states.get(play.state)) else { continue };
                 let leaves = state.leaves();
                 let weights = state.leaf_weights(&live.parameters);
-                let durations: Vec<f32> =
-                    nodes.iter().map(|n| n.as_ref().and_then(|(_, h)| a.clips.get(h)).map_or(0.0, |clip| clip.duration())).collect();
+                // (A property clip is no node: its length comes from its file.)
+                let durations: Vec<f32> = nodes
+                    .iter()
+                    .zip(&leaves)
+                    .map(|(n, leaf)| match n {
+                        Some((_, h)) => a.clips.get(h).map_or(0.0, |clip| clip.duration()),
+                        None if is_property_clip(leaf.clip) => property_clip_length(&rt.prop_clips, &a.prop_assets, leaf.clip),
+                        None => 0.0,
+                    })
+                    .collect();
                 let length = motion_length(weights.iter().zip(&durations).zip(&leaves).map(|((w, d), l)| (*w, *d, l.time_scale)));
                 let from = play.time;
                 if let Some(length) = length {
                     play.time += dt * state.speed * speed / length;
+                }
+                // Property clips: onto the object's drive (written by editor_runtime::property_clip).
+                let just_entered = entered == Some(play.state) && pi == current;
+                for ((leaf, w), d) in leaves.iter().zip(&weights).zip(&durations) {
+                    let weight = if layer_on { play.weight * w } else { 0.0 };
+                    if !simulating || weight <= 0.0 || *d <= 0.0 || !is_property_clip(leaf.clip) {
+                        continue;
+                    }
+                    let Some(handle) = rt.prop_clips.get(leaf.clip.trim()) else { continue };
+                    let wrap = if state.looped { WrapMode::Loop } else { WrapMode::Once };
+                    let events = if just_entered {
+                        EventSpan::FromStart { to: play.time * d, wrap }
+                    } else {
+                        EventSpan::Passed { from: from * d, to: play.time * d, wrap }
+                    };
+                    property_poses.push(PropertyPose {
+                        clip: handle.clone(),
+                        path: leaf.clip.trim().to_string(),
+                        time: clip_seek(play.time, state.looped, *d),
+                        weight,
+                        layer: k,
+                        state: state.name.clone(),
+                        events,
+                    });
                 }
                 let fires = if layer_on { events_passed(&state.events, from, play.time, state.looped) } else { Vec::new() };
                 for i in fires {
@@ -1162,6 +1304,12 @@ fn run_animators(
                     let Some((node, source)) = node else { continue };
                     let weight = if layer_on { play.weight * w } else { 0.0 };
                     let seek = clip_seek(play.time, state.looped, *d);
+                    if has_additive && weight > 0.0 {
+                        match (additive, frame_layers.last_mut()) {
+                            (true, Some(layer)) => layer.clips.push((source.clone(), seek, weight)),
+                            _ => turning_clips.push((source.clone(), mask_bit)),
+                        }
+                    }
                     // Root motion: how far each Base Layer clip played this frame.
                     if k == 0 && root_on && weight > 0.0 {
                         motion.push(MotionPiece {
@@ -1206,6 +1354,58 @@ fn run_animators(
         }
         live.layers = layers_live;
         rt.motion = motion;
+        if !property_poses.is_empty()
+            && let Ok(mut drive) = drives.get_mut(entity)
+        {
+            drive.poses.extend(property_poses);
+        }
+        if has_additive {
+            // The bones Bevy turned this frame: keyed by a playing clip of a
+            // layer whose mask lets them through.
+            let mut turned_below = HashSet::new();
+            for (clip, mask_bit) in &turning_clips {
+                let turned = rt.turned_bones.entry(clip.id()).or_insert_with(|| {
+                    a.clips.get(clip).map(|c| c.curves().keys().copied().filter(|id| turns_bone(c, *id)).collect()).unwrap_or_default()
+                });
+                let masked_out = |id: &AnimationTargetId| graph.and_then(|g| g.mask_groups.get(id)).is_some_and(|m| m & mask_bit != 0);
+                turned_below.extend(turned.iter().filter(|id| !masked_out(*id)).copied());
+            }
+            rt.additive = Some(AdditiveFrame { layers: frame_layers, turned_below });
+        }
+    }
+}
+
+/// PostUpdate, after Bevy posed the bones: the Additive layers' turns in
+/// each bone's own space, as Unity adds them (`animator::additive`). A
+/// bone the layers below don't turn this frame starts from its rest pose,
+/// so nothing builds up from frame to frame.
+fn apply_additive_rotations(
+    runtimes: Query<&AnimatorRuntime>,
+    clips: Res<Assets<AnimationClip>>,
+    graphs: Res<Assets<AnimationGraph>>,
+    mut bones: Query<(&AnimationTargetId, &mut Transform)>,
+) {
+    for rt in &runtimes {
+        let (Some(frame), Playback::Running(running), Rig::Ready(rig)) = (&rt.additive, &rt.playback, &rt.rig) else { continue };
+        let Some(graph) = graphs.get(&running.graph) else { continue };
+        let layers: Vec<LayerTurn> = frame
+            .layers
+            .iter()
+            .map(|l| LayerTurn {
+                additive: l.additive,
+                weight: l.weight,
+                mask_bit: l.mask_bit,
+                clips: l.clips.iter().filter_map(|(h, t, w)| Some((clips.get(h)?, *t, *w))).collect(),
+            })
+            .collect();
+        for (bone, rest) in &rig.rest_pose {
+            let Ok((id, mut transform)) = bones.get_mut(*bone) else { continue };
+            let base = if frame.turned_below.contains(id) { transform.rotation } else { rest.rotation };
+            let masked = graph.mask_groups.get(id).copied().unwrap_or(0);
+            if let Some(rotation) = layered_rotation(base, &layers, masked, *id) {
+                transform.rotation = rotation;
+            }
+        }
     }
 }
 

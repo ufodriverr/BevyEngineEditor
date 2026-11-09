@@ -21,20 +21,29 @@
 //! (it is a target only while [`navigable`]); [`UiNavigation`] on a control
 //! sets its mode (Automatic, Horizontal, Vertical, None, Explicit with named
 //! neighbours).
+//!
+//! Where a direction goes is [`nav_target`], used both by the navigation and
+//! by the editor's Visualize arrows ([`UiNavArrows`], kept up to date when a
+//! control moves or changes), so the arrows show what the keys do.
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input_focus::directional_navigation::DirectionalNavigationPlugin;
+use bevy::input_focus::directional_navigation::{
+    AutoNavigationConfig, DirectionalNavigationMap, DirectionalNavigationPlugin, FocusableArea, NavNeighbor,
+};
+use bevy::input_focus::navigator::find_best_candidate;
 use bevy::input_focus::{FocusCause, FocusGained, FocusLost, FocusedInput, InputFocus, InputFocusVisible};
 use bevy::math::CompassOctant;
 use bevy::prelude::*;
 use bevy::ui::auto_directional_navigation::{AutoDirectionalNavigation, AutoDirectionalNavigator};
-use bevy::ui::{Outline, UiGlobalTransform};
+use bevy::ui::{ComputedUiTargetCamera, Outline, UiGlobalTransform};
 use bevy::ui_widgets::{Activate, ValueChange};
 use editor_runtime::SimulationState;
 use editor_runtime::input_actions::InputActions;
+use editor_runtime::ui_rect::{NavArrow, NavDirection, UiNavArrows};
 
 use crate::controls::{UiButton, UiEvent, UiSlider, UiToggle};
+use crate::scrollbar::{UiScrollbar, UiScrollbarDirection};
 use editor_runtime::AssetField;
 use crate::dropdown::{UiDropdown, UiDropdownItem, UiDropdownOpen};
 use crate::input::{UiInputField, UiInputParts, UiInputText};
@@ -136,6 +145,11 @@ impl Selectable for UiInputField {
         self.interactable
     }
 }
+impl Selectable for UiScrollbar {
+    fn interactable(&self) -> bool {
+        self.interactable
+    }
+}
 
 /// Whether the focus can move to a control: interactable, and its
 /// navigation isn't None (Unity's FindSelectable skips both).
@@ -189,17 +203,20 @@ pub(crate) fn build(app: &mut App) {
     app.init_resource::<InputFocus>()
         .init_resource::<InputFocusVisible>()
         .init_resource::<NavHold>()
+        .init_resource::<UiNavArrows>()
         .add_systems(
             Update,
             (
                 sync_navigable::<UiButton>,
                 sync_navigable::<UiToggle>,
                 sync_navigable::<UiSlider>,
+                sync_navigable::<UiScrollbar>,
                 sync_navigable::<UiDropdown>,
                 sync_navigable::<UiInputField>,
             )
                 .before(navigate_ui),
         )
+        .add_systems(PostUpdate, update_nav_arrows.after(bevy::ui::UiSystems::Layout))
         .add_observer(outline_on_focus)
         .add_observer(unoutline_on_blur)
         .add_observer(focus_open_list)
@@ -254,6 +271,162 @@ fn slider_step(s: &UiSlider) -> f32 {
     if s.whole_numbers { (span / 10.0).round().max(1.0) } else { span / 10.0 }
 }
 
+/// A scrollbar takes the directions along it as value steps: +1 toward its
+/// value's 1 end, -1 back; `None` across it (the focus moves on).
+fn scrollbar_key_step(direction: UiScrollbarDirection, dir: CompassOctant) -> Option<f32> {
+    use CompassOctant::*;
+    use UiScrollbarDirection::*;
+    match (direction, dir) {
+        (LeftToRight, East) | (RightToLeft, West) | (BottomToTop, North) | (TopToBottom, South) => Some(1.0),
+        (LeftToRight, West) | (RightToLeft, East) | (BottomToTop, South) | (TopToBottom, North) => Some(-1.0),
+        _ => None,
+    }
+}
+
+/// A control as Bevy's automatic navigation sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct NavNode<'a> {
+    pub area: FocusableArea,
+    /// The camera its UI draws on: navigation stays on one camera's UI.
+    pub camera: Option<Entity>,
+    pub name: Option<&'a str>,
+    /// Shown and laid out: the focus can move to it.
+    pub candidate: bool,
+}
+
+/// Bevy's rotated bounds (auto_directional_navigation.rs).
+fn rotated_bounds(size: Vec2, rotation: f32) -> Vec2 {
+    if rotation == 0.0 {
+        return size;
+    }
+    let (sin, cos) = (rotation.sin().abs(), rotation.cos().abs());
+    Vec2::new(size.x * cos + size.y * sin, size.x * sin + size.y * cos)
+}
+
+/// The area Bevy's `AutoDirectionalNavigator` scores a node by: its centre
+/// and its turned, scaled size, in logical pixels.
+pub fn focusable_area(entity: Entity, computed: &ComputedNode, transform: &UiGlobalTransform) -> FocusableArea {
+    let (scale, rotation, translation) = transform.to_scale_angle_translation();
+    let scaled = computed.size() * computed.inverse_scale_factor() * scale;
+    FocusableArea { entity, position: translation * computed.inverse_scale_factor(), size: rotated_bounds(scaled, rotation) }
+}
+
+/// Where Navigate moves the focus from `from` one way: per its
+/// [`UiNavigation`] mode (None and the other axis of Horizontal / Vertical
+/// go nowhere, Explicit to the named control), else Bevy's manual edges,
+/// else the best-scored control that way on the same camera (Bevy's
+/// automatic navigation). The keys and the editor's Visualize arrows both
+/// use this.
+pub fn nav_target(
+    from: Entity,
+    nav: Option<&UiNavigation>,
+    dir: CompassOctant,
+    nodes: &[NavNode],
+    manual: &DirectionalNavigationMap,
+    config: &AutoNavigationConfig,
+) -> Option<Entity> {
+    let vertical = matches!(dir, CompassOctant::North | CompassOctant::South);
+    match nav.map(|n| n.mode) {
+        Some(UiNavigationMode::None) => return None,
+        Some(UiNavigationMode::Horizontal) if vertical => return None,
+        Some(UiNavigationMode::Vertical) if !vertical => return None,
+        Some(UiNavigationMode::Explicit) => {
+            let name = nav.map_or("", |n| n.neighbour(dir));
+            if name.is_empty() {
+                return None;
+            }
+            return nodes.iter().find(|n| n.candidate && n.name == Some(name)).map(|n| n.area.entity);
+        }
+        _ => {}
+    }
+    match manual.get_neighbor(from, dir) {
+        NavNeighbor::Set(e) => return Some(e),
+        NavNeighbor::Blocked => return None,
+        NavNeighbor::Auto => {}
+    }
+    let origin = nodes.iter().find(|n| n.area.entity == from)?;
+    let camera = origin.camera?;
+    let candidates: Vec<FocusableArea> =
+        nodes.iter().filter(|n| n.candidate && n.camera == Some(camera)).map(|n| n.area).collect();
+    find_best_candidate(&origin.area, dir, &candidates, config)
+}
+
+/// The navigation targets' data (every control with Bevy's
+/// `AutoDirectionalNavigation`).
+type NavNodeData = (
+    Entity,
+    &'static ComputedUiTargetCamera,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    &'static InheritedVisibility,
+    Option<&'static Name>,
+);
+
+fn nav_nodes<'a>(q: &'a Query<NavNodeData, With<AutoDirectionalNavigation>>) -> Vec<NavNode<'a>> {
+    q.iter()
+        .map(|(e, camera, computed, transform, visible, name)| NavNode {
+            area: focusable_area(e, computed, transform),
+            camera: camera.get(),
+            name: name.map(|n| n.as_str()),
+            candidate: visible.get() && !computed.is_empty(),
+        })
+        .collect()
+}
+
+fn octant_of(d: NavDirection) -> CompassOctant {
+    match d {
+        NavDirection::Up => CompassOctant::North,
+        NavDirection::Down => CompassOctant::South,
+        NavDirection::Left => CompassOctant::West,
+        NavDirection::Right => CompassOctant::East,
+    }
+}
+
+/// Every navigation target's four ways, for the editor's Visualize arrows
+/// and `editor.ui_layout`: worked out again when a target moves, resizes,
+/// shows or hides, comes or goes, or changes its navigation (change
+/// detection; nothing per frame otherwise).
+#[allow(clippy::type_complexity)]
+pub(crate) fn update_nav_arrows(
+    changed: Query<
+        (),
+        (
+            With<AutoDirectionalNavigation>,
+            Or<(
+                Added<AutoDirectionalNavigation>,
+                Changed<UiGlobalTransform>,
+                Changed<ComputedNode>,
+                Changed<InheritedVisibility>,
+                Changed<ComputedUiTargetCamera>,
+                Changed<UiNavigation>,
+                Changed<Name>,
+            )>,
+        ),
+    >,
+    mut removed: RemovedComponents<AutoDirectionalNavigation>,
+    nodes: Query<NavNodeData, With<AutoDirectionalNavigation>>,
+    modes: Query<&UiNavigation>,
+    manual: Res<DirectionalNavigationMap>,
+    config: Res<AutoNavigationConfig>,
+    mut arrows: ResMut<UiNavArrows>,
+) {
+    let gone = removed.read().count() > 0;
+    if changed.is_empty() && !gone && !manual.is_changed() && !config.is_changed() {
+        return;
+    }
+    let list = nav_nodes(&nodes);
+    let mut out = Vec::new();
+    for node in list.iter().filter(|n| n.candidate) {
+        let from = node.area.entity;
+        for direction in NavDirection::ALL {
+            if let Some(to) = nav_target(from, modes.get(from).ok(), octant_of(direction), &list, &manual, &config) {
+                out.push(NavArrow { from, to, direction });
+            }
+        }
+    }
+    arrows.set_if_neq(UiNavArrows(out));
+}
+
 /// While playing: Navigate / Submit / Cancel on the focused control.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn navigate_ui(
@@ -263,10 +436,10 @@ pub(crate) fn navigate_ui(
     (time, mut hold): (Res<Time<Real>>, ResMut<NavHold>),
     mut nav: AutoDirectionalNavigator,
     mut visible: ResMut<InputFocusVisible>,
-    controls: Query<(Entity, &UiGlobalTransform, &InheritedVisibility, Option<&Name>), With<AutoDirectionalNavigation>>,
+    controls: Query<NavNodeData, With<AutoDirectionalNavigation>>,
     modes: Query<&UiNavigation>,
     toggles: Query<&UiToggle>,
-    mut sliders: Query<&mut UiSlider>,
+    (mut sliders, mut scrollbars): (Query<&mut UiSlider>, Query<&mut UiScrollbar>),
     dropdowns: Query<&UiDropdown>,
     items: Query<(Entity, &UiDropdownItem)>,
     inputs: Query<&UiInputParts>,
@@ -335,35 +508,33 @@ pub(crate) fn navigate_ui(
                     events.write(UiEvent::ValueChanged { entity: f, value: v });
                 }
             }
+            Some(f) if scrollbars.get(f).is_ok_and(|b| scrollbar_key_step(b.direction, dir).is_some()) => {
+                let mut b = scrollbars.get_mut(f).expect("a scrollbar");
+                let sign = scrollbar_key_step(b.direction, dir).unwrap_or(0.0);
+                let v = b.stepped(b.value + sign * b.step_size());
+                if b.interactable && v != b.value {
+                    b.value = v;
+                    events.write(UiEvent::ValueChanged { entity: f, value: v });
+                }
+            }
             Some(f) => {
-                let vertical = matches!(dir, CompassOctant::North | CompassOctant::South);
-                match modes.get(f).map(|m| (m.mode, m)) {
-                    Ok((UiNavigationMode::None, _)) => {}
-                    Ok((UiNavigationMode::Horizontal, _)) if vertical => {}
-                    Ok((UiNavigationMode::Vertical, _)) if !vertical => {}
-                    Ok((UiNavigationMode::Explicit, m)) => {
-                        let name = m.neighbour(dir);
-                        let target = controls
-                            .iter()
-                            .find(|(_, _, v, n)| v.get() && !name.is_empty() && n.is_some_and(|n| n.as_str() == name))
-                            .map(|(e, ..)| e);
-                        if let Some(e) = target {
-                            focus_on(&mut nav, e);
-                        }
-                    }
-                    // Nothing that way: the focus stays.
-                    _ => {
-                        let _ = nav.navigate(dir);
-                    }
+                // The same function as the Visualize arrows; nothing that
+                // way: the focus stays.
+                let target = {
+                    let nodes = nav_nodes(&controls);
+                    nav_target(f, modes.get(f).ok(), dir, &nodes, &nav.manual_directional_navigation.map, &nav.config)
+                };
+                if let Some(e) = target {
+                    focus_on(&mut nav, e);
                 }
             }
             // Nothing focused yet: the top-left visible control (Unity's first selected).
             None => {
                 let first = controls
                     .iter()
-                    .filter(|(_, _, v, _)| v.get())
+                    .filter(|(.., v, _)| v.get())
                     .min_by(|a, b| {
-                        let (pa, pb) = (a.1.translation, b.1.translation);
+                        let (pa, pb) = (a.3.translation, b.3.translation);
                         pa.y.total_cmp(&pb.y).then(pa.x.total_cmp(&pb.x))
                     })
                     .map(|(e, ..)| e);
@@ -380,7 +551,7 @@ pub(crate) fn navigate_ui(
         } else if let Ok(parts) = inputs.get(f) {
             // Start typing in it.
             focus_on(&mut nav, parts.field);
-        } else if !sliders.contains(f) {
+        } else if !sliders.contains(f) && !scrollbars.contains(f) {
             // A button, or a dropdown (its list takes the focus: focus_open_list).
             commands.trigger(Activate { entity: f });
         }
@@ -510,5 +681,57 @@ mod tests {
         assert!(navigable(true, Some(&explicit)), "others still reach an explicit one");
         assert_eq!(explicit.neighbour(CompassOctant::North), "Start");
         assert_eq!(explicit.neighbour(CompassOctant::East), "");
+    }
+
+    fn node(i: u32, x: f32, y: f32, name: &'static str) -> NavNode<'static> {
+        NavNode {
+            area: FocusableArea {
+                entity: Entity::from_raw_u32(i).expect("an index"),
+                position: Vec2::new(x, y),
+                size: Vec2::new(100.0, 40.0),
+            },
+            camera: Some(Entity::from_raw_u32(99).expect("an index")),
+            name: Some(name),
+            candidate: true,
+        }
+    }
+
+    #[test]
+    fn visualize_arrows_follow_the_navigation_rules() {
+        // A column: Play (top), Options, Quit; and Back to the right of Options.
+        let nodes = [node(1, 200.0, 100.0, "Play"), node(2, 200.0, 200.0, "Options"), node(3, 200.0, 300.0, "Quit"), node(4, 400.0, 200.0, "Back")];
+        let e = |i: u32| Entity::from_raw_u32(i).expect("an index");
+        let (map, config) = (DirectionalNavigationMap::default(), AutoNavigationConfig::default());
+        let to = |from: u32, nav: Option<&UiNavigation>, dir| nav_target(e(from), nav, dir, &nodes, &map, &config);
+        // Automatic: the nearest that way on screen (y down).
+        assert_eq!(to(2, None, CompassOctant::South), Some(e(3)));
+        assert_eq!(to(2, None, CompassOctant::North), Some(e(1)));
+        assert_eq!(to(2, None, CompassOctant::East), Some(e(4)));
+        assert_eq!(to(1, None, CompassOctant::North), None, "nothing above the top one");
+        // Modes.
+        let horizontal = UiNavigation { mode: UiNavigationMode::Horizontal, ..default() };
+        assert_eq!(to(2, Some(&horizontal), CompassOctant::South), None);
+        assert_eq!(to(2, Some(&horizontal), CompassOctant::East), Some(e(4)));
+        let none = UiNavigation { mode: UiNavigationMode::None, ..default() };
+        assert_eq!(to(2, Some(&none), CompassOctant::East), None);
+        let explicit = UiNavigation { mode: UiNavigationMode::Explicit, select_on_down: "Play".into(), ..default() };
+        assert_eq!(to(2, Some(&explicit), CompassOctant::South), Some(e(1)), "named, wrapping to the top");
+        assert_eq!(to(2, Some(&explicit), CompassOctant::East), None);
+        // Another camera's UI is out of reach; a hidden control is no target.
+        let mut other = nodes;
+        other[3].camera = Some(e(98));
+        other[2].candidate = false;
+        assert_eq!(nav_target(e(2), None, CompassOctant::East, &other, &map, &config), None);
+        assert_eq!(nav_target(e(2), None, CompassOctant::South, &other, &map, &config), None);
+    }
+
+    #[test]
+    fn scrollbars_take_the_keys_along_them() {
+        use UiScrollbarDirection::*;
+        assert_eq!(scrollbar_key_step(LeftToRight, CompassOctant::East), Some(1.0));
+        assert_eq!(scrollbar_key_step(RightToLeft, CompassOctant::East), Some(-1.0));
+        assert_eq!(scrollbar_key_step(BottomToTop, CompassOctant::North), Some(1.0));
+        assert_eq!(scrollbar_key_step(TopToBottom, CompassOctant::North), Some(-1.0));
+        assert_eq!(scrollbar_key_step(BottomToTop, CompassOctant::East), None, "across: the focus moves on");
     }
 }

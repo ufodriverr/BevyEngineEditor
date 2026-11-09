@@ -324,6 +324,13 @@ pub fn swizzle_mask(mask: &str) -> Result<String, String> {
     Ok(m)
 }
 
+/// Sample Texture 2D: the sampler of its texture slot (the vertex stage's
+/// samples the full-size mip: no derivatives there).
+fn sample_code(ctx: &EmitCtx) -> Result<String, String> {
+    let helper = super::codegen::texture_helper_name(ctx.texture_index(), ctx.vertex_stage());
+    Ok(format!("{helper}({})", ctx.input("UV")))
+}
+
 fn property_code(ctx: &EmitCtx) -> Result<String, String> {
     let reference = ctx.node.option("property");
     match ctx.property_wgsl(&reference) {
@@ -748,20 +755,21 @@ pub static NODES: &[NodeDef] = &[
         kind: "SampleTexture2D",
         name: "Sample Texture 2D",
         category: C::Texture,
-        description: "The object's texture (ShaderMaterial texture, set by a Texture2D property) at UV.",
+        description: "A texture at UV: the Texture2D property wired into Texture (up to 4 per graph), else the object's texture (ShaderMaterial texture).",
         inputs: &[
             PortDef { id: "Texture", label: "Texture", ty: PortType::Texture, default: PortDefault::None, color: false, vertex: false },
             bound("UV", "UV", V2, "i.uv", 2),
         ],
         outputs: &[
-            out("RGBA", V4, "sg_sample_texture({UV})"),
+            code("RGBA", V4, sample_code),
             out("R", F, "{@RGBA}.x"),
             out("G", F, "{@RGBA}.y"),
             out("B", F, "{@RGBA}.z"),
             out("A", F, "{@RGBA}.w"),
         ],
         options: &[],
-        helpers: &["sg_sample_texture"],
+        // (Its sampler, one per texture slot and stage, is written by codegen.)
+        helpers: &[],
     },
     // --- Artistic ----------------------------------------------------------
     NodeDef {

@@ -93,6 +93,45 @@ space (exact only near the reference pose); Prefab Mode has no In Context
 view, variants can't add objects, overrides revert / apply per component;
 the Fox's clips walk in place, so no sample shows root motion moving it.
 
+**Session 9: what's not done yet, before the owner's big manual test**
+(owner, 2026-11-09: "do maybe what not done yet and then ill do manual test
+finally"; eight parallel agents, briefs from the known follow-ups above and
+the roadmap's open items; merged, gated, the Recorder added by the lead):
+1. ☑ Shader Graph part 2: more properties per graph (textures, a property
+   block), alpha clip in shadows / prepass, copy / paste between graphs,
+   per-node previews; stretch: Custom Function node, Sub Graphs.
+2. ☑ Particles part 3: Trails, mesh particles, Birth sub-emitters for the
+   particle's life, Inherit Velocity, Lights, External Forces + Force Field,
+   shape gizmos.
+3. ☑ Follow-ups: the game's screen in Startup / PostUpdate / Last, pointer
+   drags in game UI, Unity's explosion force, Apply over a duration, additive
+   layers in bone-local space, a root-motion sample model, `.gltf` external
+   texture `.meta`, asset-move reference rewrites as one undo step.
+4. ☑ Prefabs part 3: overrides per property (Apply / Revert a field, the
+   Overrides dropdown), variants add / remove objects, Prefab Mode In
+   Context, the rest of Unity's prefab menu.
+5. ☑ Animation window: property clips (`.anim.ron`) for any field, the
+   Animation component and Animator states playing them, dopesheet, curves,
+   Record mode, events.
+6. ☑ UI: scrollbars, masks, world-space canvas, rotate / pivot / canvas
+   outline in the Game view, Visualize navigation.
+7. ☑ Audio Mixer (groups, snapshots, exposed parameters, mixer window) and
+   lean builds (only the assets the build's scenes use, a build report).
+8. ☑ Lighting window: skybox (procedural / cubemap / panoramic),
+   environment lighting and reflections, Reflection Probes (bake /
+   realtime).
+Known follow-ups: multi-scene editing; Shader Graph Custom Function node
+and Sub Graphs, Position Offset in shadows; particle shape-gizmo handles,
+Trails' Ribbon Count, mesh particles on the GPU; per-field bold labels for
+prefab overrides (the reflection UI has no per-field hook), apply targets
+past two levels, Gray context for objects that respawn while in context;
+Inspector tint of animated / recorded fields, Ctrl+drag key duplicates;
+Content Size Fitter / Aspect Ratio Fitter / Toggle Group, walls blocking
+world-space canvas clicks, a game's `Single<&Camera>` fails while a
+world-space canvas exists (its texture camera); mixer effects and level
+meters (bevy_audio has neither); Light Probes (irradiance volumes),
+lightmaps; the game's screen in First / PreUpdate.
+
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:
 1. ☑ Multi-select in Assets (Ctrl / Shift click, group move and delete).
@@ -192,8 +231,8 @@ HUD components, games' own bevy_ui code runs and is clickable.
 - ✅ UI objects like Unity's uGUI on top of bevy_ui: Canvas (screen space,
   scaler), Panel, Text, Image, Button, Toggle, Slider; layout groups;
   GameObject ▸ UI; `on_click` / `on_value_changed`; `editor.ui_layout`.
-- ◐ Input Field, Scroll View and Dropdown (done); scrollbars; a world-space
-  canvas.
+- ✅ Input Field, Scroll View and Dropdown; scrollbars, masks and a
+  world-space canvas (session 9).
 - ☑ A canvas without a camera set draws with the primary camera rendered
   last (highest order); a tie of primary cameras is warned about. (A
   separate overlay camera was left out: game code doing Single<&Camera>
@@ -205,9 +244,9 @@ HUD components, games' own bevy_ui code runs and is clickable.
   modes, hot reload) and the Physics Debugger (filters, contacts, stats,
   selected body), script overlap queries (overlap_sphere / overlap_box /
   check_sphere, with layers) and the character controller on its layer's
-  matrix row done; to do: physics queries in the debugger (cast a ray /
-  shape from the Scene view), a rotated overlap_box, sphere / capsule casts
-  for scripts.
+  matrix row done; session 8: physics queries in the debugger (cast a ray /
+  shape from the Scene view), a rotated overlap_box, sphere / capsule / box
+  casts for scripts.
 - ☑ Tags (Unity's Tags & Layers ▸ Tags): project list, the Inspector's
   Tag row, find_with_tag / this.tag, editor.find {tag}.
 - ◐ M2 Input system (docs/INPUT_SYSTEM.md): actions in project.ron, the
@@ -217,13 +256,13 @@ HUD components, games' own bevy_ui code runs and is clickable.
   navigation with Navigate / Submit / Cancel, rebinding while playing with
   overrides kept in player prefs, the Input Debugger, held-direction
   repeat in UI navigation, disabled controls skipped, UiNavigation
-  (Unity's Navigation modes, explicit neighbours) (done); to do: the
-  Scene / Game view's Visualize arrows for navigation.
+  (Unity's Navigation modes, explicit neighbours) and the Game view's
+  Visualize arrows (session 9).
 - ✅ RectTransform placement (anchors, pivot, offsets) and the Inspector's
   Rect Transform card with Unity's anchor presets (Shift / Alt).
-- ◐ Editing UI in the Game view: select / move / resize with handles and
-  snapping to the parent's and siblings' edges and centres (done,
-  ui/ui_edit.rs); to do: rotating, a canvas outline.
+- ✅ Editing UI in the Game view: select / move / resize with handles and
+  snapping to the parent's and siblings' edges and centres, rotate, pivot,
+  a canvas outline, multi-move (ui/ui_edit.rs).
 - ✅ Events without code: On Click / On Value Changed lists (call a script
   function, show / hide, load a scene), `on_click` / `on_value_changed`
   callbacks, Unity's compact rows in the Inspector (action + function on one
@@ -253,17 +292,18 @@ scripts, 2D physics on sprites, gravity / timestep in Project Settings.
 - ✅ Physics materials as assets (friction, bounciness, combine modes).
 - ✅ Physics Debugger (filters, contacts, counts, the selected body),
   overlap queries for scripts.
-- ☐ Forces / impulses in the Inspector while playing.
+- ✅ Forces / impulses in the Inspector while playing (session 8: the
+  Rigidbody card's Info and Apply rows).
 
 **M4. Project and build.** ✅ Tags & Layers, Quality (shadows; vsync on
-Player), Build Settings (Scenes In Build, load_scene(index)). ☐ Asset import
-settings (texture filtering, model scale / materials), copying only the
-assets the build's scenes use.
+Player), Build Settings (Scenes In Build, load_scene(index)), texture and
+model import settings (sessions 3-4), lean builds with only the assets the
+build's scenes use (session 9).
 
-**M5. Later.** Animator (state machine for model animations), audio mixer,
-NavMesh (the owner's Unity screenshot uses AI Navigation), terrain,
-lighting / reflection probes, nested prefabs and prefab variants,
-multi-scene editing.
+**M5. Later.** Done since: Animator, NavMesh, terrain, nested prefabs and
+prefab variants (sessions 3-8), the Audio Mixer, lighting / reflection
+probes, the Animation window (session 9). Still to do: multi-scene editing,
+Light Probes, lightmaps.
 
 Port the owner's Rust games into the editor **by adapting their code** (not
 rewriting them in scripts); whatever is hard to port is an editor gap to fix.

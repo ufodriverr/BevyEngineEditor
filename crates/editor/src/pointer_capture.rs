@@ -13,16 +13,133 @@
 //! This is the same capture with one rule more: while the game runs
 //! (Playing or Paused) the Game view's picture belongs to the game, unless an
 //! egui popup, menu or window lies on top of it there.
+//!
+//! **The game's pixels in pointer events.** Bevy's picking measures pointers
+//! in the editor window's pixels, while the game's UI is laid out for the
+//! game's window scaled into the Game view: a game's `Pointer<Drag>`
+//! distances (Bevy's slider widget adds them up) moved slower or faster
+//! than the pointer. While the game runs in the Game view, [`map_game_pointers`]
+//! puts the pointers into the game's window (logical pixels from the view's
+//! corner at the game's scale, what `Window::cursor_position` tells game
+//! code) after the picking backends hit-tested them in the real window and
+//! before Bevy turns them into `Pointer` events; [`restore_game_pointers`]
+//! puts the pointer positions back afterwards. Drag `distance` / `delta`,
+//! `Move` deltas and every event's `pointer_location` come out in the game's
+//! pixels, as in a built game.
 
+use bevy::ecs::message::MessageMutator;
 use bevy::picking::backend::{HitData, PointerHits};
-use bevy::picking::pointer::{PointerId, PointerLocation};
+use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput, PointerLocation};
 use bevy::prelude::*;
 use bevy::camera::NormalizedRenderTarget;
+use bevy::window::PrimaryWindow;
 use bevy_egui::input::WindowToEguiContextMap;
 use bevy_egui::{egui, EguiContext, EguiPickingOrder, PrimaryEguiContext};
 use editor_runtime::SimulationState;
+use editor_runtime::game_code::GameWindowOrigin;
 
 use crate::state::{EditorState, ViewMode};
+
+/// From the editor window's pointer positions to the game's window in the
+/// Game view (see the module docs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GamePointerMap {
+    /// The editor's window (pointers elsewhere stay as they are).
+    pub window: Entity,
+    /// The editor window's physical pixels per logical pixel.
+    pub editor_scale: f32,
+    /// The Game view's corner, physical pixels.
+    pub origin: Vec2,
+    /// Physical pixels per pixel of the game's window.
+    pub game_scale: f32,
+}
+
+impl GamePointerMap {
+    pub fn position(&self, p: Vec2) -> Vec2 {
+        (p * self.editor_scale - self.origin) / self.game_scale
+    }
+
+    pub fn delta(&self, d: Vec2) -> Vec2 {
+        d * self.editor_scale / self.game_scale
+    }
+
+    fn applies(&self, location: &Location) -> bool {
+        matches!(&location.target, NormalizedRenderTarget::Window(w) if w.entity() == self.window)
+    }
+
+    /// A pointer input of the editor's window in the game's pixels.
+    pub fn map_input(&self, input: &mut PointerInput) {
+        if !self.applies(&input.location) {
+            return;
+        }
+        input.location.position = self.position(input.location.position);
+        if let PointerAction::Move { delta } = &mut input.action {
+            *delta = self.delta(*delta);
+        }
+    }
+}
+
+/// The pointer positions [`map_game_pointers`] changed, put back by
+/// [`restore_game_pointers`].
+#[derive(Resource, Default)]
+pub struct MappedPointers(Vec<(Entity, Location)>);
+
+/// PreUpdate, after the picking backends, before Bevy's pointer events: the
+/// pointers in the game's pixels while the game runs in the Game view (see
+/// the module docs). The frame's pointer input is always read (the mutator
+/// keeps its place) and mapped only then.
+#[allow(clippy::too_many_arguments)]
+pub fn map_game_pointers(
+    state: Res<EditorState>,
+    sim: Option<Res<State<SimulationState>>>,
+    editor_window: Res<crate::EditorWindow>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    resolution: Option<Res<editor_runtime::project::GameResolution>>,
+    windows: Query<&Window>,
+    mut inputs: MessageMutator<PointerInput>,
+    mut pointers: Query<(Entity, &mut PointerLocation)>,
+    mut mapped: ResMut<MappedPointers>,
+    mut origin: ResMut<GameWindowOrigin>,
+) {
+    let game_runs = state.view == ViewMode::Game && sim.is_some_and(|s| *s.get() != SimulationState::Editing);
+    let map = game_runs
+        .then(|| {
+            crate::game_screen::game_view(&state, &editor_window, &primary, resolution.as_deref(), |e| {
+                windows.get(e).ok().and_then(|w| crate::camera::game_viewport(&state, w))
+            })
+        })
+        .flatten()
+        .and_then(|(window, view, game_scale)| {
+            let editor_scale = windows.get(window).ok()?.scale_factor();
+            Some(GamePointerMap { window, editor_scale, origin: view.physical_position.as_vec2(), game_scale })
+        });
+    for input in inputs.read() {
+        if let Some(map) = &map {
+            map.map_input(input);
+        }
+    }
+    let Some(map) = map else { return };
+    origin.set_if_neq(GameWindowOrigin(map.origin));
+    for (entity, mut pointer) in &mut pointers {
+        let pointer = pointer.bypass_change_detection();
+        if let Some(location) = pointer.location.as_mut()
+            && map.applies(location)
+        {
+            mapped.0.push((entity, location.clone()));
+            location.position = map.position(location.position);
+        }
+    }
+}
+
+/// After Bevy's pointer events: the pointers back in the editor window's
+/// pixels for the next frame's hit tests.
+pub fn restore_game_pointers(mut mapped: ResMut<MappedPointers>, mut pointers: Query<&mut PointerLocation>) {
+    for (entity, location) in mapped.0.drain(..) {
+        if let Ok(mut pointer) = pointers.get_mut(entity) {
+            pointer.bypass_change_detection().location = Some(location);
+        }
+    }
+}
 
 /// Whether the game, not the editor, gets the pointer at `pos` (egui points,
 /// as `game_rect`, the Game view's picture). `on_top` is the order of the
@@ -89,5 +206,40 @@ mod tests {
         assert!(!game_owns_pointer(false, view, inside, Some(egui::Order::Background)));
         assert!(!game_owns_pointer(true, None, inside, None));
         assert!(!game_owns_pointer(true, view, None, None));
+    }
+
+    /// A 1280x720 game in a 527 px high view at (300, 97) of a 1.5x window:
+    /// a drag across the view's full height is 720 of the game's pixels.
+    #[test]
+    fn pointers_come_out_in_the_games_pixels() {
+        let window = Entity::from_raw_u32(7).unwrap();
+        let map = GamePointerMap { window, editor_scale: 1.5, origin: Vec2::new(300.0, 97.0), game_scale: 527.0 / 720.0 };
+        let corner = Vec2::new(300.0, 97.0) / 1.5;
+        assert!(map.position(corner).length() < 1e-3, "the view's corner is the game's (0, 0)");
+        let bottom = corner + Vec2::new(0.0, 527.0 / 1.5);
+        assert!((map.position(bottom) - Vec2::new(0.0, 720.0)).length() < 1e-2);
+        assert!((map.delta(Vec2::new(0.0, 527.0 / 1.5)) - Vec2::new(0.0, 720.0)).length() < 1e-2);
+
+        let target = NormalizedRenderTarget::Window(bevy::window::WindowRef::Entity(window).normalize(None).unwrap());
+        let mut moved = PointerInput::new(
+            PointerId::Mouse,
+            Location { target, position: bottom },
+            PointerAction::Move { delta: Vec2::new(0.0, 527.0 / 1.5) },
+        );
+        map.map_input(&mut moved);
+        assert!((moved.location.position - Vec2::new(0.0, 720.0)).length() < 1e-2);
+        let PointerAction::Move { delta } = moved.action else { panic!() };
+        assert!((delta - Vec2::new(0.0, 720.0)).length() < 1e-2);
+
+        // Another window's pointer (an attached game's) stays as it is.
+        let other = Entity::from_raw_u32(8).unwrap();
+        let elsewhere = NormalizedRenderTarget::Window(bevy::window::WindowRef::Entity(other).normalize(None).unwrap());
+        let mut press = PointerInput::new(
+            PointerId::Mouse,
+            Location { target: elsewhere, position: Vec2::new(5.0, 5.0) },
+            PointerAction::Press(bevy::picking::pointer::PointerButton::Primary),
+        );
+        map.map_input(&mut press);
+        assert_eq!(press.location.position, Vec2::new(5.0, 5.0));
     }
 }

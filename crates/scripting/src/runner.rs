@@ -263,6 +263,7 @@ pub fn run_scripts(world: &mut World) {
                 .map(|a| a.states().to_vec())
                 .unwrap_or_default();
             crate::player::snapshot(world, &mut ctx.player, full_snapshot);
+            crate::mixer::snapshot(world, &mut ctx.mixer, full_snapshot);
             let mouse = world.resource::<ButtonInput<MouseButton>>();
             ctx.mouse_down = mouse.get_pressed().map(|b| format!("{b:?}")).collect();
             ctx.mouse_just = mouse.get_just_pressed().map(|b| format!("{b:?}")).collect();
@@ -569,15 +570,19 @@ pub fn run_scripts(world: &mut World) {
         let fullscreen_request = ctx.fullscreen_request.take();
         let player_requests = std::mem::take(&mut ctx.player.requests);
         let anim_requests = std::mem::take(&mut ctx.anim.requests);
+        let clip_requests = std::mem::take(&mut ctx.anim.clip_requests);
         let spline_requests = std::mem::take(&mut ctx.spline.requests);
         let nav_requests = std::mem::take(&mut ctx.nav.requests);
         let ik_requests = std::mem::take(&mut ctx.ik.requests);
         let effect_requests = std::mem::take(&mut ctx.effects.requests);
         let particle_requests = std::mem::take(&mut ctx.particles.requests);
         let promesh_edits = std::mem::take(&mut ctx.promesh.meshes);
+        let mixer_requests = std::mem::take(&mut ctx.mixer.requests);
         drop(ctx);
         crate::player::apply(world, player_requests);
+        crate::mixer::apply(world, mixer_requests);
         crate::animator::apply(world, anim_requests, &spawned);
+        crate::animator::apply_clip_requests(world, clip_requests, &spawned);
         crate::spline::apply(world, spline_requests, &spawned);
         crate::nav::apply(world, nav_requests, &spawned);
         crate::ik::apply(world, ik_requests, &spawned);

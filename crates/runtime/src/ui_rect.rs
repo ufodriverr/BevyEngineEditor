@@ -126,9 +126,143 @@ impl Default for CanvasScale {
     }
 }
 
+/// Runtime: on a world-space UI canvas (Unity's Canvas ▸ Render Mode World
+/// Space), put there by the UI crate. The canvas is drawn into a texture of
+/// `size` canvas pixels shown on a rectangle in 3D, centred on the canvas
+/// object and facing its +Z (seen by a camera looking along -Z, Bevy's
+/// default); `pixels_per_unit` canvas pixels make one world unit. The editor
+/// moves it with the transform gizmo and leaves it out of Game view UI
+/// editing.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(Component, Debug)]
+pub struct WorldSpaceCanvas {
+    pub size: Vec2,
+    pub pixels_per_unit: f32,
+}
+
+impl WorldSpaceCanvas {
+    /// The rectangle's size in world units (before the object's scale).
+    pub fn world_size(&self) -> Vec2 {
+        self.size / self.pixels_per_unit.max(f32::EPSILON)
+    }
+
+    /// A texture pixel (from the canvas's top-left, y down) in the canvas
+    /// object's own space (from its centre, y up, units; z = 0).
+    pub fn local_point(&self, pixel: Vec2) -> Vec3 {
+        let f = pixel / self.size.max(Vec2::ONE);
+        let w = self.world_size();
+        Vec3::new((f.x - 0.5) * w.x, (0.5 - f.y) * w.y, 0.0)
+    }
+
+    /// The texture pixel of a point in the canvas object's own space (the
+    /// inverse of [`Self::local_point`]; z is ignored).
+    pub fn pixel_of_local(&self, local: Vec3) -> Vec2 {
+        let w = self.world_size().max(Vec2::splat(f32::EPSILON));
+        Vec2::new((local.x / w.x + 0.5) * self.size.x, (0.5 - local.y / w.y) * self.size.y)
+    }
+
+    /// Where a world-space ray meets the canvas placed at `at`: the texture
+    /// pixel under it and the distance along the ray. `None` when it misses,
+    /// runs along the canvas or reaches it from behind (Unity's Graphic
+    /// Raycaster ignores reversed graphics).
+    pub fn hit(&self, at: &GlobalTransform, ray: Ray3d) -> Option<(Vec2, f32)> {
+        let inverse = at.affine().inverse();
+        let origin = inverse.transform_point3(ray.origin);
+        let dir = inverse.transform_vector3(*ray.direction);
+        // The front faces +Z: a ray from the front travels toward -Z.
+        if dir.z.is_nan() || dir.z >= -1e-6 {
+            return None;
+        }
+        let t = -origin.z / dir.z;
+        if t.is_nan() || t < 0.0 {
+            return None;
+        }
+        let local = origin + dir * t;
+        let pixel = self.pixel_of_local(local);
+        let inside = pixel.is_finite() && pixel.x >= 0.0 && pixel.y >= 0.0 && pixel.x <= self.size.x && pixel.y <= self.size.y;
+        inside.then(|| (pixel, at.transform_point(local).distance(ray.origin)))
+    }
+}
+
+/// Runtime: on the camera that draws a world-space canvas into its texture
+/// (an editor-only child of the canvas). UI under it is not on the Game
+/// view's screen.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldCanvasCamera {
+    pub canvas: Entity,
+}
+
+/// A way keys and a gamepad move the UI focus (Unity's four navigation
+/// directions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NavDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl NavDirection {
+    pub const ALL: [NavDirection; 4] = [NavDirection::Up, NavDirection::Down, NavDirection::Left, NavDirection::Right];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            NavDirection::Up => "up",
+            NavDirection::Down => "down",
+            NavDirection::Left => "left",
+            NavDirection::Right => "right",
+        }
+    }
+}
+
+/// Where Navigate moves the focus from a control one way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NavArrow {
+    pub from: Entity,
+    pub to: Entity,
+    pub direction: NavDirection,
+}
+
+/// Runtime: every selectable UI control's navigation targets, worked out by
+/// the UI crate with the same function its keyboard / gamepad navigation
+/// uses (kept up to date when a control moves, appears or changes its
+/// navigation). The editor draws them as arrows (Unity's Visualize) and
+/// `editor.ui_layout` lists them.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct UiNavArrows(pub Vec<NavArrow>);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_canvas_pixels_round_trip_and_rays_hit_the_front() {
+        let canvas = WorldSpaceCanvas { size: Vec2::new(800.0, 600.0), pixels_per_unit: 100.0 };
+        assert_eq!(canvas.world_size(), Vec2::new(8.0, 6.0));
+        // The top-left pixel is the rectangle's top-left corner (y up).
+        assert_eq!(canvas.local_point(Vec2::ZERO), Vec3::new(-4.0, 3.0, 0.0));
+        let p = Vec2::new(200.0, 450.0);
+        assert!((canvas.pixel_of_local(canvas.local_point(p)) - p).length() < 1e-3);
+        // A canvas 10 units ahead of a camera at the origin looking along -Z.
+        let at = GlobalTransform::from(Transform::from_xyz(1.0, 0.0, -10.0));
+        let ray = Ray3d::new(Vec3::ZERO, Dir3::NEG_Z);
+        let (pixel, distance) = canvas.hit(&at, ray).expect("in front");
+        // 1 unit left of the canvas's centre: 100 px left of 400.
+        assert!((pixel - Vec2::new(300.0, 300.0)).length() < 1e-3, "{pixel}");
+        assert!((distance - 10.0).abs() < 1e-4);
+        // Off the side, and from behind.
+        assert_eq!(canvas.hit(&at, Ray3d::new(Vec3::new(6.0, 0.0, 0.0), Dir3::NEG_Z)), None);
+        assert_eq!(canvas.hit(&at, Ray3d::new(Vec3::new(1.0, 0.0, -20.0), Dir3::Z)), None);
+        // Turned and scaled: a canvas turned to face +X, twice as big.
+        let turned = GlobalTransform::from(
+            Transform::from_xyz(10.0, 0.0, 0.0)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
+                .with_scale(Vec3::splat(2.0)),
+        );
+        let (pixel, _) = canvas.hit(&turned, Ray3d::new(Vec3::new(20.0, 3.0, 0.0), Dir3::NEG_X)).expect("front faces +X");
+        // 3 units up on a 12-unit-tall rectangle: a quarter of the height above the middle.
+        assert!((pixel - Vec2::new(400.0, 150.0)).length() < 1e-2, "{pixel}");
+    }
 
     fn close(a: Rect, b: Rect) -> bool {
         (a.min - b.min).abs().max_element() < 1e-3 && (a.max - b.max).abs().max_element() < 1e-3

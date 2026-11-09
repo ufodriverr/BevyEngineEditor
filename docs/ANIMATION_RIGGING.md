@@ -152,8 +152,9 @@ motion moves the object before propagation, so targets, foot rays and the
 pelvis are measured from where the object is now; a Foot Placement on a
 model whose walk is in place keeps planting its feet as the object moves.
 Additive layers add their clips' change from the first frame (not raw
-values), so an aim or lean layer under a Look At keeps the base pose's
-bones where the IK expects them.
+values; rotations about each bone's own axes, as Unity does, made after
+Bevy posed the bones and before the IK), so an aim or lean layer under a
+Look At keeps the base pose's bones where the IK expects them.
 
 ## When it runs
 
@@ -197,3 +198,184 @@ See [SCRIPTING.md](SCRIPTING.md#ik-animation-rigging).
 {"method": "editor.ik_add", "params": {"entity": "Fox", "kind": "chain", "tip": "b_LeftFoot02_018", "length": 3, "create_target": true}}
 {"method": "editor.ik_info", "params": {"entity": "Fox"}}
 ```
+
+# Property clips and the Animation window
+
+Unity's Animation window: make clips that animate **any field** of an
+object and its children (a door's rotation, a platform's position, a
+light's intensity, a UI image's colour, a material parameter) without code.
+Clips made this way are files, `*.anim.ron` ("property clips"; a model's
+clips are the ones `ModelAnimation` and the Animator play from the model).
+
+## The clip file
+
+```ron
+(
+    name: "door_open",
+    length: 1.5,              // seconds
+    frame_rate: 60.0,         // Unity's Samples: keys snap to frames
+    wrap_mode: ClampForever,  // Once, Loop, PingPong, ClampForever
+    tracks: [
+        (component: "Transform", field: "rotation.y",
+         keys: [(time: 0.0, value: 0.0), (time: 1.5, value: 95.0)]),
+        (path: "Door Panel", component: "MaterialSpec", field: "emissive_strength",
+         keys: [(time: 0.0, value: 0.0), (time: 0.75, value: 4.0, mode: Linear), (time: 1.5, value: 0.0)]),
+    ],
+    events: [(time: 1.5, function: "DoorOpened")],
+)
+```
+
+A **track** is one number: `path` (the object, by names below the animated
+root, like Unity's paths; empty = the root itself, `"Lamp/Bulb"` a
+grandchild; the first child of a name), `component` (its short type name or
+full type path) and `field` (a reflect path in the component down to the
+number). What a field can be:
+
+| Field | Channels | Example |
+|-------|----------|---------|
+| A number (`f32`, `f64`, whole numbers) | itself | `PointLight.intensity`, `ShaderMaterial.params.x`... |
+| A vector (`Vec2`, `Vec3`, `Vec4`) | `.x .y .z .w`, one track each | `Transform.translation.y`, `Transform.scale.x` |
+| A rotation (`Quat`) | `.x .y .z`: **Euler angles in degrees**, like Unity's Inspector (Y, then X, then Z) | `Transform.rotation.y` |
+| A colour (`Color`) | `.r .g .b .a` (sRGB 0..1) | `PointLight.color.r`, `UiImage.color.a` |
+| A bool, a plain enum | itself, **stepped** (0 / 1, the variant's index) | `PointLight.shadow_maps_enabled`, `Visibility` (field `""`) |
+
+Keys have a time (seconds), a value, in / out tangents (slopes, value per
+second) and a tangent mode: `Auto` (Unity's Clamped Auto: smooth, flat at
+the ends and at peaks, worked out again whenever keys change; the default,
+left out of the file), `Free` (one slope on both sides, set by hand),
+`Linear` (straight to the neighbours), `Constant` (holds until the next key)
+and `Broken` (in and out set separately). Between two keys the value is a
+cubic Hermite curve (Unity's AnimationCurve); before the first key it is the
+first key's value, after the last the last's. A hand-written file only needs
+times and values. Rotation channels are interpolated as angles (0 to 360 is
+a whole turn).
+
+**Events** (Unity's AnimationEvent): at `time` seconds the root's script
+gets `fn on_anim_event(function, argument)` (a number or text, `()`
+without), once per loop (a Ping Pong clip passes each event on the way there
+and back), also when an Animator state plays the clip.
+
+The code: `crates/runtime/src/property_clip/` (`editor_runtime::property_clip`):
+`clip.rs` (the file, sampling, the edits), `binding.rs` (tracks resolved to
+fields), `player.rs` (the `Animation` component, the writing system).
+
+## Playing them
+
+**`Animation`** (Add Component ▸ Animation ▸ Animation; Unity's legacy
+Animation component): `clip` (the default clip, a property clip field),
+`clips` (more clips scripts play by name), `play_automatically` (the
+default clip starts when the game starts or the object is spawned),
+`wrap_mode` (`Default` = each clip's own), `speed`. A `Once` clip shows its
+last frame and stops; `ClampForever` holds it and keeps playing. The
+read-only `AnimationLive` shows what plays.
+
+**Animator states**: a state's Motion can be a property clip: drop the
+`.anim.ron` file on the state's Motion field, pick it from the clip picker
+(its own group at the end of the list) or `editor.set_state_motion` with
+`clip` = the path. Its length counts for the state's time like a model
+clip's, crossfades and blend trees weigh it, and its events fire. An
+Animator whose object has **no model** runs too (a door with Open / Closed
+states driven by a Bool): its states play property clips. Property clips
+played by an Animator write the scene only while the game runs (in edit
+mode the Animation window previews them).
+
+**The blending rule** for property tracks: the **highest layer** that
+animates a field writes it (a layer's weight below 1 does not mix it with
+the layers under it); within one layer the clips playing (a crossfade, a
+blend tree) **blend by weight**; stepped values (bools, enums, whole
+numbers) take the value of the clip with the largest weight.
+
+**How values are written**: each track is resolved once per root, when a
+clip first plays there: the object by its path, the component's
+`ReflectComponent`, the field's parsed reflect path and its kind; the
+channels of one property share one binding (a rotation is written once from
+its three angles). Playing only samples the curves and writes through
+those accessors (a value that doesn't change isn't written, so nothing is
+marked changed). The bindings are made again only on explicit events: a
+clip file loaded or changed, a name or parent changed on the root or below
+it, an object they write lost its parent (despawned). A track whose object
+or field is missing is said once in the log and skipped. The writing system
+runs in `PostUpdate` before transforms propagate and the authoring
+components sync (a `MaterialSpec` field animates the material the same
+frame), and before IK.
+
+## The Animation window
+
+Window ▸ Animation (Ctrl+6), or double-click an `.anim.ron` file. It shows
+the selected object's animated root (itself, or the nearest object above it
+with an Animation or Animator) and one of its clips: the clips of its
+Animation and the property clips its Animator's states play. An object
+without one offers **Create** (a clip in `animations/`, put on an Animation
+component added to the object); the clip menu has **Create New Clip...**.
+
+- **Preview**: the clip is sampled on the object while editing (the
+  playhead, or **Play**). Every animated property's value is copied when it
+  starts and put back exactly when it ends (Preview off, another clip, Play,
+  `editor.anim_preview {stop}`): previewing never changes the scene. Undo
+  steps, Save and Play are made from the scene without the preview's values,
+  which are sampled again afterwards. Moving the playhead turns Preview on.
+- **Record** (⏺, red): any change to the object or its children while
+  recording (Inspector, gizmo, API: anything that makes an undo step)
+  becomes keys at the playhead, one undo step of the clip file: every
+  channel of a vector, rotation or colour that changed (rotations as Euler
+  angles near the curve), numbers, bools and enums. The changed values go
+  back to what they were when the preview ends (they belong to the clip now,
+  as in Unity).
+- Toolbar: go to start, previous key, previous frame, Play (Space), next
+  frame, next key, end; the playhead's frame; the clip; **Samples** (frame
+  rate); **Length**; wrap mode; **Add Key** (every track at the playhead);
+  **Add Event**; Dopesheet / Curves; the ruler in frames (`seconds:frames`)
+  or seconds.
+- **Property list**: a row per track with its value at the playhead (edit
+  it: a key there), the diamond button (a key at the playhead), right-click:
+  Remove Property. **Add Property** lists every animatable field of the
+  object's and its children's components; picking one adds a track per
+  channel with keys at 0 and at the end holding the current value.
+- **Dopesheet**: the ruler (click or drag: the playhead), the events row
+  (flags; drag to move, double-click to add, right-click: add / delete; the
+  selected event's function, from the root's script or typed, and argument
+  are at the bottom of the property list), the summary row (a diamond per
+  time any track has a key: click selects them all) and a row of diamonds
+  per track. Click / Ctrl-click / drag a box to select, drag to move in time
+  (frames), Delete, Ctrl+C / Ctrl+V (at the playhead), double-click a row
+  for a key, right-click a key: Delete Key and Both Tangents (Clamped Auto,
+  Free Smooth, Linear, Constant, Broken). The wheel zooms time, Alt or the
+  middle button pans.
+- **Curves**: the selected tracks' curves (click rows in the list; none
+  selected: all), channels coloured like Unity's (x / r red, y / g green, z
+  / b blue). Drag keys in time and value; a selected key shows its tangent
+  handles (drag: Free; with Shift, or on a Broken key, one side only).
+
+Every edit is one undo step of the clip file (a drag is one); objects
+playing the clip follow at once.
+
+## Scripts and API
+
+```rhai
+anim_clip_play("door_open");          // this object's Animation (name, file name or path; () = the default clip)
+find("Door").anim_clip_play();
+anim_clip_stop();                     // the values stay where they are
+anim_clip_sample(0.5);                // jump the playing clip to 0.5 s (stopped: show the default clip there once)
+if anim_clip_is_playing() { .. }
+fn on_anim_event(name, arg) { .. }    // the clip's events
+```
+
+- `editor.anim_clip_create {path, root?, length?, fps?, wrap_mode?}`: a new clip, on `root`'s Animation.
+- `editor.anim_clip_edit {path, ops, entity?}`: `set_key` (the track is made when missing; `value: "current"` reads the object), `add_track`, `remove_key`, `move_key`, `set_tangent`, `remove_track`, `add_event`, `set_event`, `remove_event`, `set_settings`, `add_property`; one undo step.
+- `editor.anim_clip_info {path, entity?, time?, open?}`: tracks, keys, events; with `entity` the bindings (bound or why not), the object's clips and its animatable fields; the window's rects when it shows the clip.
+- `editor.anim_preview {entity, clip?, time | frame, record?, play?, stop?, open?}`: Preview and Record as in the window.
+
+```json
+{"method": "editor.anim_clip_create", "params": {"path": "animations/door_open.anim.ron", "root": "Door Hinge", "length": 1.5}}
+{"method": "editor.anim_clip_edit", "params": {"path": "animations/door_open.anim.ron", "entity": "Door Hinge", "ops": [
+  {"op": "set_key", "component": "Transform", "field": "rotation.y", "time": 0, "value": 0},
+  {"op": "set_key", "component": "Transform", "field": "rotation.y", "time": 1.5, "value": 95},
+  {"op": "add_event", "time": 1.5, "function": "DoorOpened"}]}}
+{"method": "editor.anim_preview", "params": {"entity": "Door Hinge", "time": 0.75}}
+```
+
+The sample: `scenes/animation_demo.scn.ron`: a door (`Door Hinge`, its
+Animation plays `animations/door_open.anim.ron`: the hinge turns 95 degrees
+and the panel glows; `scripts/door_demo.rhai` logs the `DoorOpened` event and
+plays it again on Space) and a lamp (`Lamp`, `animations/lamp_pulse.anim.ron`
+on Loop: its PointLight intensity and its bulb's emission pulse).

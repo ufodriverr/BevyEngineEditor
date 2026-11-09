@@ -10,6 +10,7 @@ use editor_runtime::scene_switch::SceneSwitch;
 use crate::controls::{UiButton, UiEvent, UiSlider, UiToggle};
 use crate::dropdown::UiDropdown;
 use crate::input::UiInputField;
+use crate::scrollbar::UiScrollbar;
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[reflect(Default, Debug, Clone)]
@@ -74,6 +75,7 @@ pub(crate) fn run_event_lists(
     buttons: Query<&UiButton>,
     toggles: Query<&UiToggle>,
     sliders: Query<&UiSlider>,
+    scrollbars: Query<&UiScrollbar>,
     inputs: Query<&UiInputField>,
     dropdowns: Query<&UiDropdown>,
     names: Query<(Entity, &Name), Without<EditorOnly>>,
@@ -89,7 +91,11 @@ pub(crate) fn run_event_lists(
                 (*entity, toggles.get(*entity).map(|t| t.on_value_changed.clone()), Some(UiValue::Bool(*is_on)))
             }
             UiEvent::ValueChanged { entity, value } => {
-                (*entity, sliders.get(*entity).map(|s| s.on_value_changed.clone()), Some(UiValue::Number(*value)))
+                let list = sliders
+                    .get(*entity)
+                    .map(|s| s.on_value_changed.clone())
+                    .or_else(|_| scrollbars.get(*entity).map(|b| b.on_value_changed.clone()));
+                (*entity, list, Some(UiValue::Number(*value)))
             }
             UiEvent::TextChanged { entity, text } => {
                 (*entity, inputs.get(*entity).map(|i| i.on_value_changed.clone()), Some(UiValue::Text(text.clone())))

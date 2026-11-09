@@ -188,14 +188,19 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   are kept, one undo step. Works on ProBuilder meshes, primitives and model
   parts (closed meshes). See [docs/MODELING.md](docs/MODELING.md#boolean-operations).
   For an LLM: `editor.mesh_boolean`.
-- **UI like Unity's** (GameObject ▸ UI): Canvas (with its scaler),
-  RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider and
-  layout groups, saved as scene objects and shown in the Game view while
-  editing; scripts get `on_click()` / `on_value_changed(value)`.
-  `editor.ui_layout` gives every UI object's rectangle on screen. The
-  Inspector shows Unity's Rect Transform card with anchor presets; in the
-  Game view (and in the Scene view, with its UI toggle on) a click selects a
-  UI object, dragging moves it and its handles resize it.
+- **UI like Unity's** (GameObject ▸ UI): Canvas (with its scaler; Screen
+  Space or World Space, a clickable UI on a rectangle in 3D),
+  RectTransform anchors / pivot, Image, Text, Button, Toggle, Slider,
+  Scrollbar, Scroll View (Elastic / Clamped movement, inertia, scrollbars
+  that hide), Mask and layout groups, saved as scene objects and shown in
+  the Game view while editing; scripts get `on_click()` /
+  `on_value_changed(value)`. `editor.ui_layout` gives every UI object's
+  rectangle on screen. The Inspector shows Unity's Rect Transform card with
+  anchor presets; in the Game view (and in the Scene view, with its UI
+  toggle on) a click selects a UI object, dragging moves it (with the rest
+  of the selection), its handles resize it, outside a corner rotates it and
+  its pivot circle moves the pivot; Visualize draws the keyboard / gamepad
+  navigation arrows.
 * **Assets grid** – the Assets panel's **Grid** toggle shows tiles like Unity's
   Project window: image thumbnails (decoded at 128 px on a background thread),
   a shaded ball per material that follows live edits, and icons for the rest;
@@ -211,12 +216,14 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   file, hot reloaded on save, with a small prelude and sample shaders
   (hologram, toon, dissolve, gradient, rainbow, water). See [docs/SHADERS.md](docs/SHADERS.md).
 * **Standard component library** – audio sources, glTF animation playback,
-  camera effects (HDR, bloom, tonemapping, fog), HUD text, CPU particles,
-  line and trail renderers, object pools, lifetimes and spawners, all
+  camera effects (HDR, bloom, tonemapping, fog), HUD text, CPU particles
+  (Unity's Particle System modules, with trails, mesh particles, lights,
+  sub emitters and force fields), line and trail renderers, object pools, lifetimes and spawners, all
   scriptable; instantiate and pools from Rust too ([docs/EFFECTS.md](docs/EFFECTS.md)).
   Every built-in component is listed in
   [docs/COMPONENTS.md](docs/COMPONENTS.md); try `scenes/gameplay_demo.scn.ron`,
-  and `scenes/ui_demo.scn.ron` for the game UI (a settings menu).
+  and `scenes/ui_demo.scn.ron` for the game UI (a settings menu),
+  `scenes/UiWorldSpaceDemo.scn.ron` for a world-space canvas.
 * **Rigs and retargeting like Unity's** – a model's Rig tab sets its Animation
   Type (None / Generic / Humanoid, with an auto-mapped, editable avatar). Any
   clip field can play another model's clip, `"models/wolf_corrupted.fbx#run"`:
@@ -242,6 +249,17 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   events** (a function name and argument at a time of a state, fired once per
   loop to `fn on_anim_event(name, arg)` and as a Bevy message). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#animator--editor_gameplayanimatoranimator).
+* **Animation window like Unity's** – Window ▸ Animation (Ctrl+6) makes and
+  edits **property clips** (`*.anim.ron`) that animate any field of an object
+  and its children (a door's rotation, a light's intensity, a UI colour, a
+  material parameter): Preview (scrub without Play; the scene goes back
+  exactly), Record (Inspector or gizmo changes become keys), Add Property,
+  a Dopesheet (select, box-select, drag, delete, copy / paste keys) and a
+  Curves view with tangent handles (Auto, Free, Linear, Constant, Broken),
+  animation events calling the object's script. An **Animation** component
+  plays them (`anim_clip_play("door_open")`), and an Animator state can use
+  one as its Motion (also on an object without a model). See
+  [docs/ANIMATION_RIGGING.md](docs/ANIMATION_RIGGING.md#property-clips-and-the-animation-window).
 * **Animation Rigging (IK) like Unity's** – constraints that adjust the
   animated pose every frame (also while editing, so dragging a target shows
   the result): **Two Bone IK** (a hand or foot reaches a target, the elbow or
@@ -275,14 +293,23 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   [docs/COMPONENTS.md](docs/COMPONENTS.md#the-clip-field).
 * **Prefabs** – right-click ▸ Save as Prefab turns any object tree into a reusable
   scene file; instances update when the prefab changes, and can be unpacked.
-  Changes made inside an instance are saved as overrides (like Unity), including
-  objects added to it or deleted from it, with Revert and Apply (write them into
-  the prefab for every instance).
-* **Prefab Mode** – like Unity's: double-click a prefab in Assets (or Open on
-  an instance's Inspector header, or Open Prefab in the Hierarchy's
-  right-click menu) to edit it by itself. The Hierarchy shows a breadcrumb
+  Changes made inside an instance are saved as overrides (like Unity), per
+  property (moving an object overrides its position only, so the prefab's
+  later rotation change still arrives), including objects added to it (a
+  green "+" in the Hierarchy) or deleted from it. The instance header's
+  Overrides dropdown lists every change with the prefab's value next to it,
+  each with Revert and Apply, plus Revert All / Apply All; a component's
+  overridden properties show in bold blue with Apply / Revert on right-click.
+  A part of a nested prefab or of a variant's base can be applied to its own
+  prefab or as an override into the outer prefab (the variant). Unpack,
+  Unpack Completely, Select Prefab Asset and Replace Prefab Asset as in Unity.
+* **Prefab Mode** – like Unity's: double-click a prefab in Assets to edit it
+  by itself; Open on an instance's Inspector header (or Open Prefab in the
+  Hierarchy's right-click menu) opens it **in context**: the rest of the scene
+  stays visible around it (Context: Normal, Gray or Hidden), not editable.
+  The Hierarchy shows a breadcrumb
   (Scene › Lamp › Bulb for a nested prefab) with a back arrow; the Scene view
-  shows only the prefab, with a bar for Save and Auto Save (on by default).
+  shows the prefab, with a bar for Save and Auto Save (on by default).
   Leaving returns to the scene exactly as it was (unsaved changes, selection,
   camera, undo history) and every instance updates, keeping its overrides.
   With Auto Save off, leaving asks Save / Don't Save / Cancel. Play leaves
@@ -292,7 +319,9 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   Prefab Variant: a prefab based on another plus its own overrides. Base
   changes reach every variant except the values it overrides; variants of
   variants chain; cycles are refused and reported. In Prefab Mode of a variant
-  its overrides show in blue with Revert and Apply to base. Variants show
+  its overrides show in blue with Revert and Apply to base; objects added
+  under the base's objects belong to the variant and follow the base's
+  changes; deleted base objects stay deleted. Variants show
   "(variant of …)" in Assets and "Prefab Variant of <base>" in the Inspector.
 * **Models are instances like Unity's** – a placed model shows the file's
   nodes directly under it (no extra "Scene0" level). Renaming a bone, moving or
@@ -317,6 +346,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   and line a message names.
 * **Profiler** – the most expensive systems (with jump-to-code), per-phase frame timings (First, PreUpdate, Update, PostUpdate,
   render wait), editor UI cost, entity/asset counts, CPU and memory.
+* **Recorder** – Window ▸ General ▸ Start Recording (or `editor.record`): the editor window to an H.264 `.mp4`
+  through ffmpeg, captured from the GPU, so it records while the window is in the background (like Unity's Recorder).
 * **Presets** – save any component's values as a `.preset.ron` (a component's
   menu ▸ Presets) and apply them to other objects, like Unity's Presets.
 * **Input Debugger** – keys held, mouse, each gamepad's sticks, triggers and
@@ -355,6 +386,18 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   a prism (floors, walls, platforms). The meshes render and collide in built
   games and export to `.glb`; `editor.promesh_*` and `promesh_*` script
   functions let an LLM or a script model too. See [docs/MODELING.md](docs/MODELING.md).
+* **Lighting** – Unity's Lighting window (Window ▸ Rendering ▸ Lighting):
+  the scene's sky (Unity's procedural skybox following the sun, a cube map, a
+  panorama or six images), its sun, ambient light from the sky, a gradient or
+  a colour, and reflections from the sky (filtered by roughness) or a cube
+  map; the sky lights the scene through Bevy's environment maps, made again
+  only when settings change or the sun moves (a script turning the sun is a
+  time of day). **Reflection probes** (GameObject ▸ Light ▸ Reflection Probe)
+  bake what they see into `assets/lighting/<scene>/` (KTX2 files built games
+  load) with Generate Lighting, or render while playing (Realtime: On Awake,
+  Every Frame, `probe_render` from scripts). The Scene view shows the sky
+  (its Skybox toggle) and the probes' boxes; `editor.lighting` /
+  `editor.lighting_bake` for LLMs. See [docs/LIGHTING.md](docs/LIGHTING.md).
 * **NavMesh** – Unity's AI Navigation: a `NavMeshSurface` (GameObject ▸ AI ▸
   NavMesh Surface) bakes the scene's meshes or colliders into a navigation
   mesh the Recast way (agent radius, height, max slope, step height; ramps,
@@ -410,7 +453,14 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   you use the PC. See [docs/LLM_CONTROL.md](docs/LLM_CONTROL.md). Regression test of every method:
   `python tools/api_smoke_test.py --url http://127.0.0.1:15702`.
 * **Build** – File ▸ Build Settings (Ctrl+Shift+B: Scenes In Build, the startup scene as index 0) copies the player, `project.ron` and the assets
-  into `<project>/build/<name>/`.
+  into `<project>/build/<name>/`. Like Unity it ships only what the Scenes In Build use (Strip unused assets, on by default:
+  references followed through prefabs, materials, controllers, scripts' string paths, shader imports, model textures),
+  plus everything in `assets/resources/`; `build_report.txt` lists every file, its size and what uses it
+  (`editor.build_dependencies` shows the list without building).
+* **Audio Mixer like Unity's** – Window ▸ Audio ▸ Audio Mixer: `*.mixer.ron` files with a group tree (Master ▸ Music /
+  SFX / UI / Voice ...), dB faders, mute / solo / bypass, snapshots with timed transitions and exposed parameters
+  that scripts set (`mixer_set("MusicVolume", -12.0)`, `mixer_transition("Paused", 0.5)`); an AudioSource3d's
+  Output picks a group. Editing while playing is heard at once. See [docs/AUDIO.md](docs/AUDIO.md).
 * **Project Settings like Unity's** – Edit ▸ Project Settings opens a tab next
   to the Inspector (dock it anywhere) that edits `project.ron` by category, and
   like Unity's has no Save button: a change applies when you finish it (let go

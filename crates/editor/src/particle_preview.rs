@@ -39,7 +39,9 @@ pub(crate) fn build(app: &mut App) {
     app.init_resource::<ParticlePreviewSpeed>()
         .add_systems(Update, sync_preview.run_if(resource_changed::<Selection>).run_if(in_state(SimulationState::Editing)))
         .add_systems(OnEnter(SimulationState::Editing), sync_preview)
-        .add_observer(preview_new_system);
+        .add_observer(preview_new_system)
+        // The selected systems' emitter shapes and force fields' volumes (particle_gizmos.rs).
+        .add_systems(crate::game_screen::EditorUpdate, crate::particle_gizmos::draw_particle_gizmos);
 }
 
 fn sync_preview(world: &mut World) {
@@ -220,6 +222,14 @@ fn system_json(world: &World, e: Entity) -> Value {
         "cycle_t": state.zip(ps).map_or(0.0, |(s, ps)| round3(s.sim.cycle_t(&ps.main))),
         "preview_speed": world.get::<ParticlePreview>(e).map(|p| p.speed),
         "modules": modules,
+        // What the newer modules do this frame (Renderer, Trails, Lights, External Forces).
+        "render_mode": ps.map(|ps| format!("{:?}", ps.renderer.render_mode)),
+        "vertices": state.map_or(0, |s| s.vertex_count()),
+        "mesh_ready": state.is_some_and(|s| s.mesh_ready()),
+        "trail_vertices": state.map_or(0, |s| s.trail_vertex_count()),
+        "trail_points": state.map_or(0, |s| s.sim.trails().point_count()),
+        "lights": state.map_or(0, |s| s.lights_active()),
+        "force_fields": state.map_or(0, |s| s.sim.force_fields_in_use()),
     })
 }
 

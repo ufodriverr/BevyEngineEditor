@@ -24,6 +24,9 @@ ignore = "0.4"
 # Assets > Import New Asset...: the OS's file picker (asset_import.rs). Pinned:
 # written against this version's blocking FileDialog API.
 rfd = "=0.17.2"
+# The game's screen in every schedule (game_screen.rs): Bevy's ScheduleBuildPass
+# names indexmap's IndexSet; the version Bevy already builds (Cargo.lock).
+indexmap = "2"
 transform-gizmo-egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

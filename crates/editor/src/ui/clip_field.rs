@@ -89,9 +89,26 @@ pub struct ClipPickerWindow(pub Option<ClipPicker>);
 
 // ---- the field ----------------------------------------------------------------
 
-/// The clip a model file dropped on the field gives: its first clip.
+/// The clip a file dropped on the field gives: a model's first clip, or a
+/// property clip (`*.anim.ron`, the Animation window's) itself.
 fn dropped_model_clip(path: &str, cx: &ClipContext) -> Option<String> {
+    if editor_runtime::property_clip::is_property_clip(path) {
+        return Some(path.replace('\\', "/"));
+    }
     crate::model_import::is_model_file(path).then(|| animator_ops::first_clip_ref(path, &cx.all)).flatten()
+}
+
+/// The picker's rows for the project's property clips (`*.anim.ron`) that match the search.
+fn property_rows(files: &[String], needle: &str) -> Vec<Row> {
+    let hits: Vec<&String> = files.iter().filter(|f| needle.is_empty() || f.to_lowercase().contains(needle)).collect();
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![Row::Header { file: "Property clips (Animation window)".into(), dir: String::new(), own: false }];
+    for f in hits {
+        out.push(Row::Clip { reference: f.clone(), label: animator_ops::property_clip_name(f).to_string(), full: f.clone() });
+    }
+    out
 }
 
 /// The clip field. `id` must stay the same from frame to frame for this
@@ -312,6 +329,7 @@ pub fn picker_window(ctx: &egui::Context, world: &mut World) {
     }
     let all = animator_ops::all_models(world);
     let groups = animator_ops::order_clip_groups(&picker.own, &all);
+    let property_files = crate::anim_clip_ops::all_clip_files(world);
     let with_none = matches!(picker.target, PickTarget::Field(_));
     let mut open = true;
     let mut close = false;
@@ -333,7 +351,8 @@ pub fn picker_window(ctx: &egui::Context, world: &mut World) {
                 search.request_focus();
             }
             let needle = picker.search.trim().to_lowercase();
-            let list = rows(&groups, &needle, with_none);
+            let mut list = rows(&groups, &needle, with_none);
+            list.extend(property_rows(&property_files, &needle));
             let pickable: Vec<&str> = list
                 .iter()
                 .filter_map(|r| match r {

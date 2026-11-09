@@ -8,9 +8,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::picking::pointer::{Location, PointerButton};
 use bevy::prelude::*;
-use bevy::ui::{Checked, ComputedUiTargetCamera, InteractionDisabled, UiGlobalTransform};
+use bevy::ui::{Checked, ComputedUiRenderTargetInfo, ComputedUiTargetCamera, InteractionDisabled, UiGlobalTransform};
 use bevy::ui_widgets::{Activate, Button as ButtonWidget, Checkbox, ValueChange};
 use editor_runtime::SimulationState;
+use editor_runtime::game_code::GameWindowOrigin;
 
 use crate::events::UiAction;
 use crate::rect::RectTransform;
@@ -216,18 +217,26 @@ fn on_toggle_change(
 }
 
 /// A slider takes the value under the pointer when it is pressed or dragged
-/// on it. Positions, not summed drag distances (what Bevy's slider widget
-/// adds up): inside the editor the pointer moves in editor-window pixels
-/// while the game's UI is scaled to the Game view, so only positions mapped
-/// the way UI picking maps them (through the camera's viewport and scale)
-/// agree with the bar; a built game gets the same answer.
+/// on it (Unity's slider follows the pointer's position). Pointer positions
+/// are in the game's window (in the editor too, `editor::pointer_capture`),
+/// the UI is laid out at its target's scale (with `UiScale`) relative to the
+/// camera's viewport, whose corner [`GameWindowOrigin`] puts into the game's
+/// window; a built game gets the same answer.
 #[derive(SystemParam)]
 pub(crate) struct SliderPointer<'w, 's> {
     sliders: Query<
         'w,
         's,
-        (&'static mut UiSlider, &'static ComputedNode, &'static UiGlobalTransform, &'static ComputedUiTargetCamera),
+        (
+            &'static mut UiSlider,
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static ComputedUiTargetCamera,
+            Option<&'static ComputedUiRenderTargetInfo>,
+        ),
     >,
+    ui_scale: Res<'w, UiScale>,
+    origin: Option<Res<'w, GameWindowOrigin>>,
     nodes: Query<'w, 's, &'static ComputedNode>,
     cameras: Query<'w, 's, &'static Camera>,
     children: Query<'w, 's, &'static Children>,
@@ -240,15 +249,12 @@ impl SliderPointer<'_, '_> {
     /// `entity` got a press or drag at `location`: true when it is a slider
     /// (the event stops there).
     fn follow(&mut self, entity: Entity, location: &Location) -> bool {
-        let Ok((slider, node, transform, target)) = self.sliders.get(entity) else { return false };
+        let Ok((slider, node, transform, target, render)) = self.sliders.get(entity) else { return false };
         if !playing(&self.state) || !slider.interactable {
             return true;
         }
         let Some(camera) = target.get().and_then(|c| self.cameras.get(c).ok()) else { return true };
-        let mut pos = location.position * camera.target_scaling_factor().unwrap_or(1.0);
-        if let Some(viewport) = camera.physical_viewport_rect() {
-            pos -= viewport.min.as_vec2();
-        }
+        let pos = ui_target_point(location, camera, render, self.ui_scale.0, self.origin.as_deref());
         let Some(local) = transform.try_inverse().map(|t| t.transform_point2(pos)) else { return true };
         // The handle's centre travels between half a handle in from each end.
         let thumb = named_descendant(entity, &slider.handle, &self.children, &self.names)
@@ -267,8 +273,38 @@ impl SliderPointer<'_, '_> {
     }
 }
 
+/// Where a pointer is in the physical pixels of the UI's render target, to
+/// compare with nodes' [`UiGlobalTransform`]s. A pointer on a window is in
+/// the game's window pixels (in the editor too: `editor::pointer_capture`
+/// maps it into the Game view's game window); the UI is laid out at its
+/// target's scale (with `UiScale`) relative to the camera's viewport, whose
+/// corner [`GameWindowOrigin`] puts into the game's window. A pointer on an
+/// image (a world-space canvas's texture) is in that image's pixels.
+pub(crate) fn ui_target_point(
+    location: &Location,
+    camera: &Camera,
+    render: Option<&ComputedUiRenderTargetInfo>,
+    ui_scale: f32,
+    origin: Option<&GameWindowOrigin>,
+) -> Vec2 {
+    // The UI's physical pixels per pixel of the pointer's target.
+    let scale = match render {
+        Some(r) => r.scale_factor() / ui_scale,
+        None => camera.target_scaling_factor().unwrap_or(1.0),
+    };
+    let mut pos = location.position * scale;
+    if let Some(viewport) = camera.physical_viewport_rect() {
+        let window_origin = match location.target {
+            bevy::camera::NormalizedRenderTarget::Window(_) => origin.map_or(Vec2::ZERO, |o| o.0),
+            _ => Vec2::ZERO,
+        };
+        pos -= viewport.min.as_vec2() - window_origin;
+    }
+    pos
+}
+
 /// The descendant of `root` called `name` (breadth first).
-fn named_descendant(root: Entity, name: &str, children: &Query<&Children>, names: &Query<&Name>) -> Option<Entity> {
+pub(crate) fn named_descendant(root: Entity, name: &str, children: &Query<&Children>, names: &Query<&Name>) -> Option<Entity> {
     let name = name.trim();
     if name.is_empty() {
         return None;

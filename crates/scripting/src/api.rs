@@ -78,6 +78,8 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("camera_aim", &["on"]),
     ("camera_look", &["direction"]),
     ("camera_face", &["direction"]),
+    // Lighting
+    ("probe_render", &["probe"]),
     ("load_scene", &["scene"]),
     // Terrain
     ("terrain_height", &["x", "z"]),
@@ -250,6 +252,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("camera_look", "Turn the ThirdPersonCamera to look along a world direction (yaw and pitch), e.g. camera_look(this.forward)."),
     ("camera_face", "Turn the ThirdPersonCamera to face a world direction on the ground (yaw only; the pitch stays), e.g. after a respawn."),
     ("camera_reset", "Put the ThirdPersonCamera back as Play started it: behind its target, start pitch and distance, no aim, no glide."),
+    // Lighting
+    ("probe_render", "Render a Realtime ReflectionProbe now (Unity's RenderProbe, for Refresh Mode Via Scripting): the object with this name or an entity, e.g. probe_render(\"Hall Probe\"). To change the time of day, turn the sun: the procedural sky and its light follow."),
     // Scenes
     ("load_scene", "Switch to another scene at the start of the next frame: a path, load_scene(\"scenes/level2.scn.ron\"), or its index in File > Build Settings, load_scene(1) (0 is the startup scene). In the editor, Stop returns to the scene you were editing."),
     ("scene_count", "How many scenes File > Build Settings lists (the startup scene is index 0)."),
@@ -1061,6 +1065,11 @@ impl ScriptHost {
             }
             let e2 = emit.clone();
             engine.register_fn("camera_reset", move || e2("camera_reset", Dynamic::UNIT));
+            // Reflection probes (editor_gameplay::lighting handles the event).
+            let e2 = emit.clone();
+            engine.register_fn("probe_render", move |probe: &str| e2("probe_render", Dynamic::from(probe.to_string())));
+            let e2 = emit.clone();
+            engine.register_fn("probe_render", move |probe: ScriptEntity| e2("probe_render", Dynamic::from(probe)));
         }
 
         // ---- scenes ------------------------------------------------------
@@ -1107,6 +1116,7 @@ impl ScriptHost {
         crate::promesh::register(&mut engine, ctx);
         crate::particles::register(&mut engine, ctx);
         crate::ik::register(&mut engine, ctx);
+        crate::mixer::register(&mut engine, ctx);
         #[cfg(feature = "physics")]
         physics::register(&mut engine, ctx);
 

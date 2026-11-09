@@ -61,6 +61,11 @@ pub enum AssetField {
     /// A navigation area's name (Project Settings ▸ Navigation ▸ Areas:
     /// Walkable, Not Walkable, Jump and the project's own).
     NavArea,
+    /// A group of an Audio Mixer (`audio_mixer`): `"<mixer file>#<group>"`,
+    /// Unity's AudioSource Output. The editor lists every mixer's groups.
+    MixerGroup,
+    /// A property clip file (`*.anim.ron`, made in the Animation window).
+    PropertyClip,
 }
 
 /// How the editor's Inspector lays out a struct (a type-level attribute:
@@ -84,10 +89,14 @@ pub enum FileKind {
     PhysicsMaterial,
     /// An Animator Controller (`*.animator.ron`).
     AnimatorController,
+    /// A property clip (`*.anim.ron`, the Animation window's).
+    PropertyClip,
     /// A data asset: a game type's value (`*.asset.ron`, see `data_asset`).
     DataAsset,
     /// A component's saved values (the editor's Presets).
     Preset,
+    /// An Audio Mixer (`*.mixer.ron`).
+    AudioMixer,
     Model,
     Image,
     Audio,
@@ -119,8 +128,14 @@ pub fn file_kind(path: &str) -> FileKind {
     if lower.ends_with(".animator.ron") {
         return FileKind::AnimatorController;
     }
+    if lower.ends_with(".anim.ron") {
+        return FileKind::PropertyClip;
+    }
     if lower.ends_with(".asset.ron") {
         return FileKind::DataAsset;
+    }
+    if lower.ends_with(".mixer.ron") {
+        return FileKind::AudioMixer;
     }
     // A Shader Graph is a shader (it loads as one).
     if lower.ends_with(".shadergraph.ron") {
@@ -164,6 +179,8 @@ impl AssetField {
             AssetField::Bone => "Bone",
             AssetField::DataAsset => "Data Asset",
             AssetField::NavArea => "Navigation Area",
+            AssetField::MixerGroup => "Audio Mixer Group",
+            AssetField::PropertyClip => "Animation Clip",
         }
     }
 
@@ -187,6 +204,8 @@ impl AssetField {
             AssetField::Bone => "▣",
             AssetField::DataAsset => "📄",
             AssetField::NavArea => "📑",
+            AssetField::MixerGroup => "🔊",
+            AssetField::PropertyClip => "▶",
         }
     }
 
@@ -207,6 +226,9 @@ impl AssetField {
             AssetField::PhysicsMaterial => kind == FileKind::PhysicsMaterial,
             AssetField::AnimatorController => kind == FileKind::AnimatorController,
             AssetField::DataAsset => kind == FileKind::DataAsset,
+            // The value names a group in the file ("file#group"); the editor picks it from a list.
+            AssetField::MixerGroup => kind == FileKind::AudioMixer,
+            AssetField::PropertyClip => kind == FileKind::PropertyClip,
             // A model dropped on a clip field gives its first clip.
             AssetField::AnimationClip => kind == FileKind::Model,
             AssetField::Object | AssetField::Layer | AssetField::ScriptFunction | AssetField::Bone | AssetField::NavArea => false,
@@ -257,5 +279,9 @@ mod tests {
         assert!(AssetField::DataAsset.accepts("data/weapons.asset.ron"));
         assert!(!AssetField::DataAsset.accepts("data/notes.ron"));
         assert_eq!(file_kind("data/notes.ron"), FileKind::Data);
+        assert_eq!(file_kind("audio/Main.MIXER.ron"), FileKind::AudioMixer);
+        assert!(AssetField::MixerGroup.accepts("audio/main.mixer.ron"));
+        assert!(AssetField::PropertyClip.accepts("animations/door_open.anim.ron"));
+        assert!(!AssetField::PropertyClip.accepts("models/run.anim.glb"));
     }
 }

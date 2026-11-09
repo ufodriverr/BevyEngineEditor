@@ -482,13 +482,20 @@ pub fn sync_environment(
 ) {
     let apply = |env: &Environment, clear: &mut ClearColor, ambient: &mut GlobalAmbientLight| {
         clear.0 = env.clear_color;
-        ambient.color = env.ambient_color;
-        ambient.brightness = env.ambient_brightness;
+        // The Skybox and Gradient sources light through the environment
+        // map instead (crate::lighting).
+        let (color, brightness) = crate::lighting::global_ambient(env);
+        ambient.color = color;
+        ambient.brightness = brightness;
     };
     if let Some(env) = changed.iter().last() {
         apply(env, &mut clear, &mut ambient);
     } else if removed.read().count() > 0 {
-        let env = remaining.iter().next().cloned().unwrap_or_default();
+        // No Environment left: the plain background and flat ambient light.
+        let env = remaining.iter().next().cloned().unwrap_or_else(|| {
+            let d = Environment::default();
+            Environment::solid(d.clear_color, d.ambient_color, d.ambient_brightness)
+        });
         apply(&env, &mut clear, &mut ambient);
     }
 }

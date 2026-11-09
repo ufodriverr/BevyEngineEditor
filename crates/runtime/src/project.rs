@@ -52,6 +52,28 @@ pub struct ProjectConfig {
     /// Navigation areas and their costs (Unity's Navigation ▸ Areas): see
     /// `navmesh::NavigationSettings`.
     pub navigation: crate::navmesh::NavigationSettings,
+    /// File ▸ Build Settings: which assets a build ships.
+    pub build: BuildOptions,
+}
+
+/// File ▸ Build Settings: which assets a build ships (Unity ships what the
+/// build's scenes use, plus `Resources/` folders).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct BuildOptions {
+    /// Ship only the files the Scenes In Build use (followed through
+    /// prefabs, materials, controllers, scripts ...) and the always-included
+    /// folders; off: the whole assets folder.
+    pub strip_unused_assets: bool,
+    /// Folders under assets/ that always ship whole (Unity's Resources):
+    /// files loaded by names computed while the game runs.
+    pub always_include: Vec<String>,
+}
+
+impl Default for BuildOptions {
+    fn default() -> Self {
+        Self { strip_unused_assets: true, always_include: vec!["resources".to_string()] }
+    }
 }
 
 /// One script's place in Project Settings ▸ Script Execution Order.
@@ -287,6 +309,7 @@ impl Default for ProjectConfig {
             build_scenes: Vec::new(),
             script_order: Vec::new(),
             navigation: crate::navmesh::NavigationSettings::default(),
+            build: BuildOptions::default(),
         }
     }
 }

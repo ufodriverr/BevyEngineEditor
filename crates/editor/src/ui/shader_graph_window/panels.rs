@@ -303,7 +303,7 @@ fn node_settings(ui: &mut egui::Ui, shown: &Shown, node: &editor_shaders::graph:
     });
     if def.kind == "SampleTexture2D" {
         ui.add_space(6.0);
-        ui.weak("Samples the object's texture (ShaderMaterial texture): a Texture2D property sets its default.");
+        ui.weak("Samples the Texture2D property wired into Texture (up to 4 per graph: the ShaderMaterial's texture, texture_2, texture_3, texture_4); without a wire, the object's texture.");
     }
 }
 

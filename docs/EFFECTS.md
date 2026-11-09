@@ -7,6 +7,7 @@ Rust games.
 | What | Where |
 |------|-------|
 | `ParticleSystem` | `editor_runtime::particles` (Add Component ▸ Effects; GameObject ▸ Effects ▸ Particle System / Particle Presets) |
+| `ParticleSystemForceField` | `editor_runtime::particles` (Add Component ▸ Effects; GameObject ▸ Effects ▸ Particle System Force Field) |
 | Curves and gradients (`MinMaxCurve`, `AnimCurve`, `Gradient`, `MinMaxGradient`) | `editor_runtime::curves` (any component can use them; the Inspector edits them) |
 | `LineRenderer`, `TrailRenderer` | `editor_runtime::effects` (Add Component ▸ Effects; GameObject ▸ Effects ▸ Line / Trail) |
 | Instantiate, `ObjectPool` | `editor_runtime::instantiate` (Add Component ▸ Gameplay ▸ ObjectPool) |
@@ -17,9 +18,10 @@ Rust games.
 ## Particle System
 
 Unity's Particle System ("Shuriken"): particles simulated on the CPU and
-drawn as quads in **one mesh with one material per system** (one draw call,
-no entity per particle). The mesh's buffers are reused frame to frame:
-nothing is allocated per frame once they have grown.
+drawn as quads (or meshes) in **one mesh with one material per system** (one
+draw call, no entity per particle; trails are a second mesh). The mesh's
+buffers are reused frame to frame: nothing is allocated per frame once they
+have grown.
 
 ### Making one
 
@@ -29,19 +31,30 @@ nothing is allocated per frame once they have grown.
   on an object turned -90° on X: same look, no turn needed).
 - **GameObject ▸ Effects ▸ Particle Presets ▸** Fire, Smoke, Sparks,
   Explosion (a fireball with an "Explosion Sparks" child system), Muzzle
-  Flash (plays when told: Play On Awake off), Dust Impact, Magic Swirl.
+  Flash (plays when told: Play On Awake off), Dust Impact, Magic Swirl,
+  **Firework** (rockets with trails; a Birth sub emitter, the "Firework
+  Sparkle" child, sprinkles sparks along each rocket and a Death one, the
+  "Firework Burst" child, bursts it into coloured stars with trails),
+  **Torch** (a flame whose particles carry up to 3 flickering point lights:
+  Lights module), **Debris** (lit tumbling cubes: Render Mode Mesh, 3D
+  rotation, per-axis spin).
   `editor.spawn {kind}`: `particle_system`, `particle_fire`,
   `particle_smoke`, `particle_sparks`, `particle_explosion`,
-  `particle_muzzle_flash`, `particle_dust_impact`, `particle_magic_swirl`.
+  `particle_muzzle_flash`, `particle_dust_impact`, `particle_magic_swirl`,
+  `particle_firework`, `particle_torch`, `particle_debris`.
   Rust: `editor_runtime::particles::presets::preset("particle_fire")`.
+- **GameObject ▸ Effects ▸ Particle System Force Field** (`editor.spawn
+  {kind: 'particle_force_field'}`): see [External Forces](#external-forces-and-force-fields).
 - **Add Component ▸ Effects ▸ ParticleSystem** on any object.
 
 ### The Inspector
 
 Like Unity's: one foldout per module, its on / off box in the header (Main,
 Emission, Shape and Renderer open, the others folded). Fields that don't
-apply are hidden (the Y / Z sizes without 3D Start Size, the cone's angle
-for a sphere, Planes in World collision mode…).
+apply are hidden (the Y / Z sizes without 3D Start Size, the X / Y
+rotations without 3D Start Rotation, the cone's angle for a sphere, Planes
+in World collision mode, the mesh outside Render Mode Mesh, Trails' point
+settings in Ribbon mode…).
 
 **Curve fields** (`MinMaxCurve`, everywhere a value can vary): ▾ picks the
 mode, Constant, Random Between Two Constants, Curve or Random Between Two
@@ -82,6 +95,13 @@ World collisions preview against the colliders built from their components
 (made once a frame, only while a previewed system needs them). Stop actions
 (Disable, Destroy, Callback) only happen while playing.
 
+**Gizmos**: the selected system's emitter shape is outlined in light blue
+like Unity's (the cone with its angle, radius and length, sphere,
+hemisphere, box, circle with its arc, edge, rectangle), with the Shape
+module's position / rotation / scale and the object's transform; a
+selected force field shows its End Range (and Start Range) in green.
+(Unity's drag handles on the shape are not in yet: edit the numbers.)
+
 ### Modules
 
 Every field name below is the component's (and the API's); the Inspector
@@ -90,7 +110,9 @@ shows them as Unity does ("start_lifetime" → Start Lifetime).
 **Main**: `duration` (5 s; the curves of this module run over it),
 `looping`, `prewarm` (start as if one cycle had run; looping only),
 `start_delay`, `start_lifetime`, `start_speed`, `start_size` (or
-`start_size_3d` with `start_size_y` / `_z`), `start_rotation` (degrees),
+`start_size_3d` with `start_size_y` / `_z`), `start_rotation` (degrees
+around the view direction; a mesh particle's Z), `start_rotation_3d` with
+`start_rotation_x` / `_y` (mesh particles: applied Z, X, then Y as Unity),
 `start_color` (gradient: over the duration), `gravity_modifier` (times
 the project's gravity, Project Settings ▸ Physics), `simulation_space`
 (Local: particles move with the object; World: they stay where born),
@@ -111,7 +133,7 @@ every loop.
 spreading by `angle`; `cone_emit_from` Base or Volume up to `length`), Box
 (up from a box of size `scale`; `box_emit_from` Volume / Shell / Edge),
 Circle (outwards in the XZ disc), Edge (up from a line along X, `radius`
-each way); `radius`, `radius_thickness` (0 = the rim / surface, 1 = all
+each way), Rectangle (up from a flat 1 × 1 square, sized by `scale`); `radius`, `radius_thickness` (0 = the rim / surface, 1 = all
 of it), `arc` (degrees around the Y axis), `position` / `rotation` /
 `scale` (the shape's own transform), `randomize_direction` and
 `spherize_direction` (0..1 blends). Off: from the origin, straight up.
@@ -125,6 +147,13 @@ motion is added on top, not accumulated.
 excess taken away, per 1/30 s), `drag` (fraction of velocity lost per
 second), `multiply_drag_by_size`, `multiply_drag_by_velocity`.
 
+**Inherit Velocity**: particles take the object's velocity, `mode`
+Initial (once, when born) or Current (every frame, the object's velocity
+now, not kept), times `multiplier` (over the particle's life). As in Unity
+it only acts in World simulation space (Local particles already move with
+the object). The object's velocity is how far it moved since the last
+step (the same for an object moved by a Rigidbody).
+
 **Force over Lifetime**: `force` X / Y / Z (an acceleration, units/s²) in
 `space` Local or World.
 
@@ -136,7 +165,8 @@ ends).
 (`separate_axes`: `size`, `y`, `z`). **Size by Speed**: `size` over
 `range` of speeds.
 
-**Rotation over Lifetime**: `angular_velocity`, degrees per second.
+**Rotation over Lifetime**: `angular_velocity`, degrees per second (a
+mesh particle's Z); `separate_axes` adds `x` and `y` (mesh particles).
 
 **Noise**: `strength` (units per second of drift), `frequency`,
 `scroll_speed` (the noise field moves), `damping` (strength in proportion to
@@ -157,21 +187,70 @@ a frame per system).
 **Sub Emitters**: `emitters`, each an `emitter` (another system's object
 name: its children are looked at first), `trigger` Birth / Collision / Death,
 `emit_count`, `probability`, `inherit_color`, `inherit_size`,
-`inherit_velocity` (0..1). The other system emits there, from its own shape
-around the point. A system named as a sub emitter doesn't emit by itself.
-(Unity's Birth sub emitter keeps emitting along the particle; here it emits
-once when the particle is born.)
+`inherit_rotation`, `inherit_lifetime` (its particles' lifetime times the
+particle's), `inherit_duration`, `inherit_velocity` (0..1). The other
+system emits from its own shape around the particle. A system named as a
+sub emitter doesn't emit by itself.
+
+- **Birth** (as Unity): the other system follows **each live particle for
+  its whole life** and emits by its own Emission module along it: Rate
+  over Time (spread evenly along each particle), Rate over Distance (per
+  unit the particle moves) and Bursts (at their times into the particle's
+  life), over its own Duration (looping or not) or, with
+  `inherit_duration`, over the particle's life. That is how firework
+  trails are made (the Firework preset). `emit_count` is not used;
+  `probability` is rolled once per particle.
+- **Collision** / **Death**: `emit_count` particles where the particle hit
+  something or died, `probability` rolled each time.
 
 **Texture Sheet Animation**: the Renderer's texture is a grid of `tiles_x`
 × `tiles_y` frames; `animation` Whole Sheet or Single Row (`random_row`, or
 `row_index`; row 0 is the top), `frame_over_time` (0..1 over the frames),
 `start_frame`, `cycles` per life.
 
+**External Forces**: Particle System Force Fields act on these particles
+(see [below](#external-forces-and-force-fields)): `multiplier` (times every
+field's forces), `influence_filter` Layer Mask (the fields whose Layer is
+in `influence_mask`; empty: every field), List (the fields named in
+`influence_list`) or Layer Mask and List (both).
+
+**Lights**: a real point light on some particles (sparks lighting the
+walls, a torch's flicker): `ratio` (0..1 of the particles; with
+`random_distribution` by chance per particle, else every 1 / ratio-th),
+the template light `light_color`, `light_intensity` (lumens, as a Point
+Light's), `light_range`, `light_shadows`; `use_particle_color`,
+`size_affects_range`, `alpha_affects_intensity` (lights fade with their
+particle), `range_multiplier` and `intensity_multiplier` (over the
+particle's life), `max_lights` (20). The lights are pooled helper
+entities (never saved): the pool grows up to Max Lights and lights not
+needed this frame hide. Each costs as much as any point light; keep Max
+Lights small.
+
+**Trails**: ribbons left by the particles, drawn as one more mesh per
+system (unlit, the Renderer's blend). `mode` Particles (each particle
+leaves a trail) or Ribbon (one ribbon through the particles, oldest to
+youngest); `ratio` (0..1 of the particles have one); Particles mode:
+`lifetime` (how long a point lives, a fraction of the particle's lifetime),
+`minimum_vertex_distance` (a new point once the particle moved this far),
+`world_space` (points stay put even in Local simulation space),
+`die_with_particles` (off: a dead particle's trail fades out on its own);
+`texture_mode` Stretch / Tile, `size_affects_width`,
+`inherit_particle_color`, `color_over_lifetime` (the whole trail, over the
+particle's life), `width_over_trail` and `color_over_trail` (0 at the
+particle, 1 at the trail's end), `texture` (Unity's Renderer ▸ Trail
+Material; empty: plain). A trail keeps at most 256 points.
+
 **Renderer**: `render_mode` Billboard (faces the camera), Stretched
 Billboard (along the motion: `length_scale` times the size plus
 `speed_scale` per unit of speed), Horizontal Billboard (flat, facing up),
-Vertical Billboard (upright, turned to the camera); `texture` (an image;
-empty: a soft round dot), `blend` Additive (order doesn't matter),
+Vertical Billboard (upright, turned to the camera), **Mesh** (a copy of
+`mesh` per particle, sized by its 3D size, turned by its 3D rotation and
+**lit**: Cube, Sphere, Quad, Capsule, or Asset with `mesh_path`, a model
+file's first mesh or a glTF label such as `models/rock.glb#Mesh0/Primitive0`;
+all copies go into the system's one mesh, rebuilt each simulated frame; a
+model's mesh is read once when it loads, up to 20 000 vertices; until then
+the particles show as billboards); `texture` (an image;
+empty: a soft round dot, Mesh: none), `blend` Additive (order doesn't matter),
 Alpha or Premultiplied; `sort_mode` None (birth order, the youngest on
 top: free), By Distance (back to front, sorted each frame; never with
 Additive), Oldest in Front, Youngest in Front (free); `min_particle_size` /
@@ -180,6 +259,28 @@ default as Unity); `intensity` (brightness; above 1 glows with bloom).
 
 Quads face the highest-order active 3D camera (the Scene view's camera
 while editing, the game camera while playing).
+
+### External Forces and force fields
+
+**Particle System Force Field** (Unity's `ParticleSystemForceField`; Add
+Component ▸ Effects, or GameObject ▸ Effects ▸ Particle System Force
+Field) pushes, pulls, swirls and slows the particles of every system whose
+**External Forces** module is on and lets it in. Its fields: `shape`
+Sphere, Hemisphere (+Y half), Cylinder (around Y, `length` tall) or Box
+(reaching End Range along each axis); `start_range` (nothing inside it)
+and `end_range` (its edge; both scale with the object); `direction` X / Y
+/ Z (a push along its axes, units/s², like wind); `gravity` (a pull to the
+centre, negative pushes out) with `gravity_focus` (0 = the centre or axis,
+1 = the End Range shell); `rotation_speed` (a swirl around its Y axis,
+units/s), `rotation_attraction` (0..1: how hard particles are dragged into
+the swirl), `rotation_randomness` (tilts each particle's swirl axis);
+`drag` (fraction of velocity lost per second, `multiply_drag_by_size` /
+`_by_velocity`); `layer` (for Influence Filter ▸ Layer Mask: objects have
+no layer here, so the field carries its own). Curves run over each
+particle's life. A system takes the first 64 fields it lets in.
+
+The fields are gathered once a frame, only while a running system has
+External Forces on.
 
 ### Scripts
 
@@ -221,8 +322,14 @@ fn count(q: Query<&ParticleSystemState>) {
   same frame. With `&mut World`: `editor_runtime::particles::control(world,
   entity, action)` (applies at once; makes the runtime state if needed).
 - `ParticleSystemState` (runtime only, not saved): `alive()`, `playback()`,
-  `is_playing()`, `time()`, and `sim` (the simulation: `apply(..)`,
-  `particles()`).
+  `is_playing()`, `time()`, `vertex_count()`, `trail_vertex_count()`,
+  `lights_active()`, `mesh_ready()`, and `sim` (the simulation: `apply(..)`,
+  `particles()`, `trails()`, `emitter_velocity()`, `force_fields_in_use()`).
+- Pure parts for tests and tools: `sim::birth_emission_count`,
+  `force_field::field_velocity_change`, `lights::particle_lights`,
+  `trails::build_trail_mesh`, `mesh_particles::build_mesh_particles`.
+- `ParticleLight` marks the pooled point lights (children of the system's
+  render entity).
 - Messages: `ParticleCollision { system, other, point, normal, velocity }`,
   `ParticleSystemStopped { entity, action }` (while playing).
 - System sets (PostUpdate, after transforms): `ParticleSystems::Simulate`,
@@ -240,8 +347,13 @@ fn count(q: Query<&ParticleSystemState>) {
   false`.
 - `editor.particles_info {entity}`: simulating, state
   (playing / paused / stopping / stopped), alive, time, cycle_t,
-  preview_speed, which modules are on, the same for child systems, and
-  alive_total.
+  preview_speed, which modules are on, render_mode, vertices, mesh_ready,
+  trail_vertices, trail_points, lights (showing now), force_fields (acting
+  on it), the same for child systems, and alive_total.
+- A force field: `editor.spawn {kind: "particle_force_field", components:
+  {ParticleSystemForceField: {gravity: {Constant: 5}}}}`; turn External
+  Forces on with `editor.set_component {component: "ParticleSystem",
+  value: {external_forces: {enabled: true}}}`.
 - Edit modules with `editor.set_component {component: "ParticleSystem",
   value: {...}}` (a partial value is merged). Curves are `{"Constant": 5}`,
   `{"RandomBetweenTwoConstants": {"min": 1, "max": 2}}`, `{"Curve":
@@ -261,7 +373,11 @@ couple of modules cost about 0.5 ms a frame on the CPU, plus the upload of
 a 40 000-vertex mesh. Disabled modules are skipped by one check per system
 per frame; only By Distance sorting sorts (an unstable sort of 10 000 keys:
 ~0.3 ms); gradients are baked into 64-entry tables when the component
-changes, so a colour lookup is a lerp.
+changes, so a colour lookup is a lerp. The newer modules (estimates too):
+a trail costs about 30 ns per point to build, a mesh particle about 5 ns
+per vertex of its mesh, a force field ~40 ns per particle, a Birth sub
+emitter ~30 ns per parent particle; lights cost what point lights cost on
+the GPU.
 
 ### The old ParticleEmitter
 
@@ -275,11 +391,15 @@ new component. Its `preview` flag is gone: the selected system previews.
 
 ### Not done (yet)
 
-Trails, Lights, External Forces, Inherit Velocity and Custom Data modules;
-mesh particles; Collision's quality settings and dynamic-collider forces;
-Birth sub emitters that keep emitting along the particle; Shape's Mesh /
-Sprite / Donut / Rectangle shapes; the curve editor's tangent handles are
-numbers, not draggable; shape gizmos in the Scene view.
+Custom Data, Triggers, Rotation by Speed and Collision's quality settings
+and dynamic-collider forces; Trails' Ribbon Count, Split Sub Emitter
+Ribbons and Generate Lighting Data; mesh particles' multiple meshes and
+GPU instancing (they are one CPU-built mesh); a Light object as the
+Lights template (its settings are fields); Inherit Velocity reading a
+Rigidbody's velocity directly (it uses the object's motion, which is the
+same); Shape's Mesh / Sprite / Donut shapes; drag handles on the shape
+gizmos; the curve editor's tangent handles are numbers, not draggable;
+wind zones.
 
 ## LineRenderer
 

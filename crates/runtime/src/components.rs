@@ -401,14 +401,44 @@ impl Default for SpriteRenderer {
     }
 }
 
-/// Scene-wide settings (background, ambient light). Put one in each scene.
+/// Scene-wide lighting settings (Unity's Lighting window ▸ Environment):
+/// background, sky, sun, ambient light and reflections. Put one in each
+/// scene; Window ▸ Rendering ▸ Lighting edits it (see docs/LIGHTING.md).
+///
+/// Fields added after the first version default to what scenes had then
+/// (no sky, the flat ambient colour), so older scenes look the same; a new
+/// Environment gets Unity's defaults (procedural sky lighting the scene).
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct Environment {
+    /// The background when there is no sky (Unity's camera Solid Color).
     pub clear_color: Color,
+    /// Ambient Source Color: the ambient light's colour.
     pub ambient_color: Color,
-    /// Ambient brightness in cd/m² (Bevy's default is 80).
+    /// Ambient brightness in cd/m² for the Color and Gradient sources
+    /// (Bevy's default is 80).
     pub ambient_brightness: f32,
+    /// The sky drawn behind everything (Unity's Skybox Material).
+    #[reflect(default)]
+    pub sky: crate::lighting::Sky,
+    /// The directional light that is the sun (its name; Unity's Sun Source):
+    /// the procedural sky draws its disk and scatters its light. Empty: the
+    /// brightest directional light.
+    #[reflect(default)]
+    #[reflect(@crate::AssetField::Object)]
+    pub sun: String,
+    /// Where ambient light comes from (Unity's Environment Lighting Source).
+    #[reflect(default)]
+    pub ambient_source: crate::lighting::AmbientSource,
+    /// Ambient Source Gradient: sky, equator and ground colours.
+    #[reflect(default)]
+    pub ambient_gradient: crate::lighting::AmbientGradient,
+    /// Ambient Source Skybox: Unity's Intensity Multiplier.
+    #[reflect(default = "crate::lighting::one")]
+    pub ambient_intensity: f32,
+    /// Environment Reflections: source, resolution, intensity.
+    #[reflect(default)]
+    pub reflections: crate::lighting::Reflections,
 }
 
 impl Default for Environment {
@@ -417,6 +447,27 @@ impl Default for Environment {
             clear_color: Color::srgb(0.16, 0.18, 0.22),
             ambient_color: Color::WHITE,
             ambient_brightness: 300.0,
+            sky: crate::lighting::Sky::procedural(),
+            sun: String::new(),
+            ambient_source: crate::lighting::AmbientSource::Skybox,
+            ambient_gradient: default(),
+            ambient_intensity: 1.0,
+            reflections: default(),
+        }
+    }
+}
+
+impl Environment {
+    /// A background colour and flat ambient light, no sky: what every
+    /// scene had before the Lighting window (imported scenes use it).
+    pub fn solid(clear_color: Color, ambient_color: Color, ambient_brightness: f32) -> Self {
+        Self {
+            clear_color,
+            ambient_color,
+            ambient_brightness,
+            sky: default(),
+            ambient_source: crate::lighting::AmbientSource::Color,
+            ..default()
         }
     }
 }

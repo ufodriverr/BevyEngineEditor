@@ -4,7 +4,9 @@
 //! "Original Prefab or Prefab Variant?" when an instance is dropped on the
 //! Assets panel, the Inspector's Apply for one override, and what a prefab
 //! file is (a variant of what) in the asset Inspector and the Assets list.
-//! The work itself is in `prefab_mode` and `prefab_variants`.
+//! Also the instance header (Open in context, Select, Overrides, unpack),
+//! the bar's Context setting (Normal / Gray / Hidden) and Replace Prefab
+//! Asset. The work itself is in `prefab_mode` and `prefab_variants`.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -163,6 +165,8 @@ pub fn scene_header(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState,
     });
     let depth = world.resource::<PrefabStage>().context.stack().len();
     let mut auto = world.resource::<PrefabStage>().auto_save;
+    let in_context = prefab_mode::in_context(world);
+    let mode = world.resource::<PrefabStage>().context_mode;
     ui.scope_builder(
         egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(6.0, 1.0))).layout(egui::Layout::left_to_right(egui::Align::Center)),
         |ui| {
@@ -170,8 +174,13 @@ pub fn scene_header(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState,
                 s.queue(move |w| request_leave(w, AfterLeave::Depth(depth - 1)));
             }
             let name = crate::prefab_variants::stem(&rel);
+            let shown = if in_context {
+                "the scene around it is shown, not editable"
+            } else {
+                "only the prefab's objects are shown"
+            };
             ui.label(egui::RichText::new(format!("🔷 Prefab Mode: {name}{}", if dirty { " *" } else { "" })).strong().color(PREFAB_BLUE))
-                .on_hover_text(format!("{rel}: only the prefab's objects are shown; edits go to the prefab file"));
+                .on_hover_text(format!("{rel}: {shown}; edits go to the prefab file"));
             if let Some(base) = base {
                 ui.weak(format!("variant of {}", crate::prefab_variants::stem(&base)));
             }
@@ -188,6 +197,17 @@ pub fn scene_header(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState,
                         Ok(rel) => set_status(w, format!("Saved {rel}")),
                         Err(e) => set_status(w, e),
                     });
+                }
+                // Unity's Context setting: how the scene around the prefab is drawn.
+                if in_context {
+                    egui::ComboBox::from_id_salt("prefab_context_mode").selected_text(mode.label()).width(80.0).show_ui(ui, |ui| {
+                        for m in prefab_mode::ContextMode::ALL {
+                            if ui.selectable_label(m == mode, m.label()).clicked() && m != mode {
+                                s.queue(move |w| prefab_mode::set_context_mode(w, m));
+                            }
+                        }
+                    });
+                    ui.weak("Context:");
                 }
             });
         },
@@ -353,26 +373,147 @@ pub fn create_variant_of_selected(world: &mut World) {
 
 // ---- Inspector ----------------------------------------------------------------------------
 
-/// Next to an override's Revert: Apply (Unity's "Apply to Prefab" for one
-/// component; "Apply to base" in Prefab Mode of a variant). Not for models.
+/// Next to an override's Revert: Apply (Unity's "Apply to Prefab '<name>'"
+/// for one component; "Apply to Base Prefab" in Prefab Mode of a variant; a
+/// nested prefab's part also offers "Apply as Override in Prefab '<outer>'",
+/// then the button opens a menu). Not for models.
 pub fn apply_override_button(ui: &mut egui::Ui, world: &World, s: &mut EditorUiState, e: Entity, type_path: &str) {
-    let Some((root, _)) = editor_runtime::prefab_overrides::part_of(world, e) else { return };
-    let Some(file) = world.get::<editor_runtime::Prefab>(root).map(|p| p.path.clone()) else { return };
-    // The variant open in Prefab Mode: its root is the base's instance.
-    let to_base = prefab_mode::current(world).is_some() && world.get::<ChildOf>(root).is_none();
-    let label = if to_base { "Apply to base" } else { "Apply" };
-    if ui
-        .small_button(label)
-        .on_hover_text(format!("Write this component into {file}: every instance gets it and the override goes"))
-        .clicked()
-    {
+    let targets = crate::prefab_variants::apply_targets(world, e);
+    let queue = |s: &mut EditorUiState, target: crate::prefab_variants::ApplyTarget| {
         let type_path = type_path.to_string();
         s.queue(move |w| {
-            if let Err(err) = crate::prefab_variants::apply_override_to_base(w, e, &type_path) {
+            if let Err(err) = crate::prefab_variants::apply_override(w, e, &type_path, None, target) {
                 set_status(w, err);
             }
         });
+    };
+    match targets.as_slice() {
+        [] => {}
+        [(target, file, label)] => {
+            if ui
+                .small_button("Apply")
+                .on_hover_text(format!("{label}: write this component into {file}; every instance gets it and the override goes"))
+                .clicked()
+            {
+                queue(s, *target);
+            }
+        }
+        many => {
+            ui.menu_button("Apply", |ui| {
+                for (target, file, label) in many {
+                    if ui.button(label.as_str()).on_hover_text(format!("Write this component into {file}")).clicked() {
+                        queue(s, *target);
+                        ui.close();
+                    }
+                }
+            });
+        }
     }
+}
+
+/// Open the prefab of `instance` In Context (errors go to the status bar).
+pub fn open_in_context_from_ui(world: &mut World, instance: Entity) {
+    if let Err(e) = prefab_mode::open_in_context(world, instance, None) {
+        set_status(world, format!("Could not open the prefab: {e}"));
+    }
+}
+
+/// Unity's prefab instance header in the Inspector: which prefab, Open (in
+/// context), Select (the file in the Assets panel), the Overrides dropdown,
+/// and the unpack commands.
+pub fn instance_header(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity, path: &str) {
+    ui.horizontal_wrapped(|ui| {
+        let base = crate::project_ops::assets_dir(world).ok().map(|a| a.join(path)).and_then(|abs| {
+            let modified = std::fs::metadata(&abs).and_then(|m| m.modified()).ok();
+            crate::prefab_variants::cached_base(world, &abs, modified)
+        });
+        let kind = if base.is_some() { "Prefab Variant" } else { "Prefab" };
+        ui.colored_label(PREFAB_BLUE, format!("🔷 {kind}: {path}"))
+            .on_hover_text(base.map(|b| format!("A variant of {b}")).unwrap_or_else(|| "A prefab instance".to_string()));
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .small_button("Open")
+            .on_hover_text("Edit the prefab in Prefab Mode, in context: the scene stays visible around it (not editable); every instance updates")
+            .clicked()
+        {
+            s.queue(move |w| open_in_context_from_ui(w, e));
+        }
+        if ui.small_button("Select").on_hover_text("Show the prefab file in the Assets panel").clicked() {
+            let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+            super::object_field::ping_file(world, s, path, now);
+        }
+        super::prefab_overrides_ui::overrides_dropdown(ui, world, s, e);
+        ui.menu_button("☰", |ui| {
+            if ui.button("Open in Isolation").on_hover_text("Prefab Mode with only the prefab shown").clicked() {
+                let rel = path.to_string();
+                s.queue(move |w| open_from_ui(w, &rel));
+                ui.close();
+            }
+            unpack_items(ui, s, e);
+        });
+    });
+}
+
+/// Unity's Unpack Prefab / Unpack Prefab Completely menu items.
+pub fn unpack_items(ui: &mut egui::Ui, s: &mut EditorUiState, e: Entity) {
+    if ui.button("Unpack Prefab").on_hover_text("Make its children ordinary objects of this scene (nested prefabs stay prefabs)").clicked() {
+        s.queue(move |w| {
+            if let Err(err) = crate::prefab_ops::unpack(w, e) {
+                set_status(w, err);
+            }
+        });
+        ui.close();
+    }
+    if ui.button("Unpack Prefab Completely").on_hover_text("Also unpack every prefab inside it: nothing stays linked to a prefab file").clicked() {
+        s.queue(move |w| {
+            if let Err(err) = crate::prefab_ops::unpack_completely(w, e) {
+                set_status(w, err);
+            }
+        });
+        ui.close();
+    }
+}
+
+/// Unity's Replace Prefab Asset: a submenu of the project's prefab files.
+pub fn replace_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity) {
+    let current = world.get::<editor_runtime::Prefab>(e).map(|p| crate::prefab_variants::normalize(&p.path)).unwrap_or_default();
+    ui.menu_button("Replace Prefab Asset", |ui| {
+        let files = prefab_files(world);
+        if files.is_empty() {
+            ui.weak("No prefab files in the project");
+        }
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            for rel in files {
+                if rel == current {
+                    continue;
+                }
+                if ui.button(&rel).on_hover_text("Spawn this prefab instead (overrides whose objects exist in it are kept)").clicked() {
+                    s.queue(move |w| {
+                        if let Err(err) = crate::prefab_ops::replace_prefab_asset(w, e, &rel) {
+                            set_status(w, err);
+                        }
+                    });
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
+/// The project's prefab files (relative to assets/): scene files in a
+/// `prefabs` folder, and variants anywhere (from the editor's asset file
+/// list, walked again only after files change).
+fn prefab_files(world: &mut World) -> Vec<String> {
+    let (Some(assets), files) = crate::quick_search::asset_files(world) else { return Vec::new() };
+    files
+        .into_iter()
+        .filter(|rel| rel.to_ascii_lowercase().ends_with(".scn.ron"))
+        .filter(|rel| {
+            let abs = assets.join(rel);
+            is_prefab_file(world, &abs, rel)
+        })
+        .collect()
 }
 
 /// The asset Inspector for a scene file: a prefab variant's base (a link),
@@ -415,11 +556,23 @@ pub fn scene_asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edito
         }
         let overrides = info["overrides"].as_array().cloned().unwrap_or_default();
         let removed = info["removed_objects"].as_array().map_or(0, |a| a.len());
+        let added = info["added_objects"].as_u64().unwrap_or(0);
         let lines: Vec<String> = overrides
             .iter()
-            .map(|o| format!("{} · {}{}", o["object"].as_str().unwrap_or(""), o["component"].as_str().unwrap_or(""), if o["removed"] == true { " (removed)" } else { "" }))
+            .map(|o| {
+                let field = o["field"].as_str().filter(|f| !f.is_empty()).map(|f| format!(".{f}")).unwrap_or_default();
+                let removed = if o["removed"] == true { " (removed)" } else { "" };
+                format!("{} · {}{field}{removed}", o["object"].as_str().unwrap_or(""), o["component"].as_str().unwrap_or(""))
+            })
             .collect();
-        ui.label(format!("{} override{}{}", lines.len(), if lines.len() == 1 { "" } else { "s" }, if removed > 0 { format!(", {removed} deleted object(s)") } else { String::new() }))
+        let mut extra = String::new();
+        if removed > 0 {
+            extra.push_str(&format!(", {removed} deleted object(s)"));
+        }
+        if added > 0 {
+            extra.push_str(&format!(", {added} added object(s)"));
+        }
+        ui.label(format!("{} override{}{extra}", lines.len(), if lines.len() == 1 { "" } else { "s" }))
             .on_hover_text(if lines.is_empty() { "Nothing changed from the base yet".to_string() } else { lines.join("\n") });
     } else {
         let roots = info["roots"].as_u64().unwrap_or(0);

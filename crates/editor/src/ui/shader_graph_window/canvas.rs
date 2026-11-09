@@ -9,6 +9,7 @@ use editor_shaders::graph::codegen::{self, NodeTypes};
 use editor_shaders::graph::nodes::{self, Category, NodeDef, OptionDef, OutputDef, PortDef, PortDefault, PortType};
 use editor_shaders::graph::{GraphEdge, GraphNode, GraphOp, Lighting, OUTPUT_ID, PropertyType, ShaderGraph, SurfaceType};
 
+use super::previews::{self, PreviewView};
 use super::{CreateMenu, Drawn, DrawnPort, Edit, Gesture, Selected, ShaderGraphWindow, Shown, View};
 
 const BACKGROUND: egui::Color32 = egui::Color32::from_gray(32);
@@ -31,6 +32,8 @@ const PORT_R: f32 = 5.0;
 const WIRE_HIT: f32 = 6.0;
 /// Inline value fields are drawn as widgets from this zoom up (painted text below).
 const WIDGET_ZOOM: f32 = 0.8;
+/// Height a node's preview adds under its rows (graph units).
+const PREVIEW_H: f32 = 124.0;
 
 /// Drag payload of a Blackboard property (dropped on the canvas: a Property node).
 pub(super) struct PropertyPayload(pub String);
@@ -88,11 +91,39 @@ fn output_dims(types: &HashMap<String, NodeTypes>, node: &GraphNode, o: &OutputD
     types.get(&node.id).and_then(|t| t.outputs.get(o.id).copied()).unwrap_or_else(|| o.ty.dims().unwrap_or(1))
 }
 
-fn node_size(node: &GraphNode, def: &'static NodeDef, types: &HashMap<String, NodeTypes>) -> Vec2 {
+fn node_size(node: &GraphNode, def: &'static NodeDef, types: &HashMap<String, NodeTypes>, preview: bool) -> Vec2 {
     let widest =
         def.inputs.iter().filter(|p| matches!(p.default, PortDefault::Value(_))).map(|p| input_dims(types, node, p)).max().unwrap_or(0);
     let width = if def.kind == nodes::OUTPUT_KIND { 250.0 } else { (118.0 + widest as f32 * 38.0).max(150.0) };
-    Vec2::new(width, HEADER_H + rows(def).len() as f32 * ROW_H + 6.0)
+    let extra = if preview { PREVIEW_H } else { 0.0 };
+    Vec2::new(width, HEADER_H + rows(def).len() as f32 * ROW_H + 6.0 + extra)
+}
+
+/// A node's preview under its rows: its cell of the preview image (or why
+/// there is none). Returns where it was drawn.
+fn paint_preview(painter: &egui::Painter, rect: egui::Rect, rows: usize, zoom: f32, view: &PreviewView, node: &str) -> Option<egui::Rect> {
+    let cell = view.cells.get(node)?;
+    let top = rect.top() + (HEADER_H + rows as f32 * ROW_H + 4.0) * zoom;
+    let area = egui::Rect::from_min_max(egui::pos2(rect.left() + 6.0 * zoom, top), egui::pos2(rect.right() - 6.0 * zoom, rect.bottom() - 6.0 * zoom));
+    if !area.is_positive() {
+        return None;
+    }
+    let side = area.width().min(area.height());
+    let square = egui::Rect::from_center_size(area.center(), egui::vec2(side, side));
+    painter.rect_filled(square, 3.0, SECTION_FILL);
+    match (&cell.error, view.texture) {
+        (Some(e), _) => {
+            if 10.0 * zoom >= 4.0 {
+                let galley = painter.layout(e.clone(), egui::FontId::proportional(10.0 * zoom), DIM_TEXT, square.width() - 8.0);
+                painter.galley(square.left_top() + egui::vec2(4.0, 4.0), galley, DIM_TEXT);
+            }
+        }
+        (None, Some(texture)) => {
+            painter.image(texture, square, cell.uv, egui::Color32::WHITE);
+        }
+        (None, None) => {}
+    }
+    Some(square)
 }
 
 /// The node's title: a Property node shows its property's name.
@@ -188,10 +219,11 @@ fn first_view(boxes: &[(Vec2, Vec2)], output: Option<(Vec2, Vec2)>, canvas: egui
 }
 
 pub(super) fn canvas(ui: &mut egui::Ui, world: &mut World, win: &mut ShaderGraphWindow, shown: &Shown, edits: &mut Vec<Edit>) {
-    let _ = world;
     let graph = &shown.graph;
     let types = &shown.types;
     let rel = shown.rel.clone();
+    let preview_view = previews::view(world, &rel);
+    let mut preview_rects: Vec<(String, egui::Rect)> = Vec::new();
     let (canvas, bg) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
     let modifiers = ui.input(|i| i.modifiers);
     let toggle = modifiers.ctrl || modifiers.shift || modifiers.command;
@@ -216,7 +248,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, world: &mut World, win: &mut ShaderGraph
             {
                 p += *moved;
             }
-            Some((k, def, p, node_size(n, def, types)))
+            Some((k, def, p, node_size(n, def, types, preview_view.cells.contains_key(&n.id))))
         })
         .collect();
 
@@ -405,6 +437,11 @@ pub(super) fn canvas(ui: &mut egui::Ui, world: &mut World, win: &mut ShaderGraph
             painter.rect_stroke(rect.expand(if is_error { 3.0 } else { 0.0 }), radius, egui::Stroke::new(2.0f32, SELECTED), egui::StrokeKind::Outside);
         }
 
+        // The node's preview under its rows.
+        if let Some(r) = paint_preview(&painter, rect, rows(def).len(), zoom, &preview_view, &node.id) {
+            preview_rects.push((node.id.clone(), r));
+        }
+
         // Rows: sections, settings, outputs, inputs with their inline values.
         for (row, r) in rows(def).into_iter().enumerate() {
             let row_rect = egui::Rect::from_min_size(
@@ -476,6 +513,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, world: &mut World, win: &mut ShaderGraph
         if node.id != OUTPUT_ID {
             let id = node.id.clone();
             let selection = win.selection.clone();
+            let previewed = preview_view.cells.contains_key(&node.id);
             resp.context_menu(|ui| {
                 let mut ids: Vec<String> = selection
                     .iter()
@@ -486,6 +524,20 @@ pub(super) fn canvas(ui: &mut egui::Ui, world: &mut World, win: &mut ShaderGraph
                     .collect();
                 if !ids.contains(&id) {
                     ids = vec![id.clone()];
+                }
+                let preview_label = if previewed { "Hide Preview" } else { "Show Preview" };
+                if ui.button(preview_label).on_hover_text("A small preview of this node's output under it").clicked() {
+                    edits.push(Edit::Preview(id.clone(), !previewed));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Copy").on_hover_text("Ctrl+C").clicked() {
+                    edits.push(Edit::Copy { ids: ids.clone(), cut: false });
+                    ui.close();
+                }
+                if ui.button("Cut").on_hover_text("Ctrl+X").clicked() {
+                    edits.push(Edit::Copy { ids: ids.clone(), cut: true });
+                    ui.close();
                 }
                 if ui.button("Duplicate").on_hover_text("Ctrl+D").clicked() {
                     edits.push(Edit::Ops(vec![GraphOp::DuplicateNodes { ids: ids.clone(), offset: [30.0, 30.0] }]));
@@ -632,6 +684,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, world: &mut World, win: &mut ShaderGraph
         ports,
         blackboard: Vec::new(),
         create_menu: menu_rect,
+        previews: preview_rects,
     });
 }
 
@@ -785,7 +838,13 @@ fn create_menu(ui: &mut egui::Ui, win: &mut ShaderGraphWindow, graph: &ShaderGra
         .show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(270.0);
-                ui.label(egui::RichText::new(if wire.is_some() { "Create Node (and wire it)" } else { "Create Node" }).strong());
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(if wire.is_some() { "Create Node (and wire it)" } else { "Create Node" }).strong());
+                    if wire.is_none() && ui.small_button("Paste").on_hover_text("Paste the copied nodes here (Ctrl+V)").clicked() {
+                        edits.push(Edit::Paste(menu.at.round().to_array()));
+                        close = true;
+                    }
+                });
                 let r = ui.add(egui::TextEdit::singleline(&mut menu.search).hint_text("Search nodes").desired_width(f32::INFINITY));
                 if std::mem::take(&mut menu.focus) {
                     r.request_focus();
