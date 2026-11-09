@@ -132,6 +132,9 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             super::animator_view::mask_editor(ui, world, rel);
         } else if editor_runtime::data_asset::is_data_asset_file(&name) {
             super::data_asset_view::data_asset_editor(ui, world, rel);
+        } else if crate::ui::assets::is_scene(&name) {
+            // A prefab variant's base (a link), chain and overrides; Open Prefab, Create Variant.
+            crate::ui::prefab_stage::scene_asset_inspector(ui, world, s, rel);
         } else if crate::ui::assets::is_image(&name) {
             image_preview(ui, world, s, rel);
         } else if crate::ui::assets::is_script(&name) {
@@ -144,7 +147,13 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
                 code_error_line(ui, s, &path, &err);
             }
             crate::asset_preview::preview_ui(ui, world, crate::asset_preview::PreviewKind::Shader(rel.to_string()));
-            if crate::asset_preview::shows_effect(world, rel) {
+            if editor_shaders::graph::is_graph_file(&name) {
+                ui.weak("A Shader Graph (node-based shader). Drag it onto an object to give it a ShaderMaterial using it.");
+                if ui.button("Open Shader Graph").clicked() {
+                    let r = rel.to_string();
+                    s.queue(move |w| crate::ui::shader_graph_window::open(w, &r));
+                }
+            } else if crate::asset_preview::shows_effect(world, rel) {
                 ui.weak("A full-screen effect, shown on the preview camera. Drag it onto a camera to give it a PostProcessShader using it.");
             } else {
                 ui.weak("A WGSL shader, shown with default parameters. Drag it onto an object to give it a ShaderMaterial using it.");

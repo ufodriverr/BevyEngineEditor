@@ -15,7 +15,9 @@
 //! by their weight (Override or Additive), limited to the bones of their
 //! Avatar Mask (`*.mask.ron`, [`mask`]). A state plays a clip or a
 //! **blend tree** ([`blend`]), and may have **animation events**
-//! ([`events`]). [`playback`] has the per-layer crossfade and time rules.
+//! ([`events`]). [`playback`] has the per-layer crossfade and time rules,
+//! [`root_motion`] Unity's Apply Root Motion (the Base Layer's clips move
+//! the object) and [`additive`] the pose math of Additive layers.
 //!
 //! ```ron
 //! (
@@ -39,14 +41,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::components::ReflectLiveState;
 
+pub mod additive;
 pub mod blend;
 pub mod events;
 pub mod mask;
 pub mod playback;
+pub mod root_motion;
 
 pub use blend::{BlendChild, BlendLeaf, BlendMotion, BlendTree, BlendTreeKind};
 pub use events::{AnimationEventFired, EventArgument, StateEvent};
 pub use mask::{AvatarMask, AvatarMaskAsset, AvatarMaskLoader, is_mask_file};
+pub use root_motion::{RootMotionBake, RootMotionMode};
 
 /// File extension of Animator Controllers (without the leading dot).
 pub const ANIMATOR_EXTENSION: &str = "animator.ron";
@@ -120,11 +125,25 @@ pub struct ControllerState {
     /// normalized times.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<StateEvent>,
+    /// Unity's Bake Into Pose options of its clips (all of a blend tree's):
+    /// what of the root bone's motion stays in the pose when the object's
+    /// Animator applies root motion (see [`root_motion`]).
+    #[serde(skip_serializing_if = "RootMotionBake::is_default")]
+    pub root_motion: RootMotionBake,
 }
 
 impl Default for ControllerState {
     fn default() -> Self {
-        Self { name: String::new(), clip: String::new(), speed: 1.0, looped: true, position: None, blend_tree: None, events: Vec::new() }
+        Self {
+            name: String::new(),
+            clip: String::new(),
+            speed: 1.0,
+            looped: true,
+            position: None,
+            blend_tree: None,
+            events: Vec::new(),
+            root_motion: RootMotionBake::default(),
+        }
     }
 }
 
@@ -168,9 +187,8 @@ pub enum LayerBlending {
     /// Its pose replaces theirs, by its weight.
     #[default]
     Override,
-    /// Its pose is added to theirs, by its weight. (Bevy adds the clips'
-    /// values as they are: use clips made as additive ones, not the
-    /// difference to their first frame Unity computes.)
+    /// Its clips' change from their first frame is added to the pose below,
+    /// by its weight (Unity's Additive; see [`additive`]).
     Additive,
 }
 
@@ -959,6 +977,33 @@ pub struct AnimatorLive {
     pub parameters: AnimatorParams,
     /// Every layer (0 = the Base Layer, the same as the fields above).
     pub layers: Vec<LayerLive>,
+    /// Root motion while it applies (see [`root_motion`]).
+    pub root_motion: RootMotionLive,
+}
+
+/// An Animator's root motion now (not saved).
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default, Debug, PartialEq, Clone)]
+pub struct RootMotionLive {
+    /// The bone whose motion moves the object (its path in the model);
+    /// empty when root motion is off.
+    pub bone: String,
+    /// Why there is none although it is on (no bone moves, the bone named
+    /// is not in the model).
+    pub problem: String,
+    /// The last frame's motion: velocity (world units per second) and turn
+    /// rate (degrees per second about the up axis).
+    pub velocity: Vec3,
+    pub angular_speed_degrees: f32,
+}
+
+/// One clip a layer's current state plays, with its weight now (a blend
+/// tree's children: Unity's Animator window shows them as bars).
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default, Debug, PartialEq, Clone)]
+pub struct BlendLive {
+    pub clip: String,
+    pub weight: f32,
 }
 
 /// One layer of a running Animator.
@@ -972,6 +1017,13 @@ pub struct LayerLive {
     pub state_time: f32,
     pub crossfading: bool,
     pub transition: Option<usize>,
+    /// While crossfading: the state it fades out of (the strongest one
+    /// still playing), and how far the crossfade is (0..1: the current
+    /// state's share).
+    pub from_state: String,
+    pub transition_progress: f32,
+    /// The current state's clips and their weights (one for a plain clip).
+    pub blend: Vec<BlendLive>,
 }
 
 impl AnimatorLive {
@@ -1006,9 +1058,10 @@ pub enum AnimatorLayerRef {
 pub enum AnimatorCommand {
     /// Set a parameter (a Trigger: `Trigger(true)` sets it, `false` resets it).
     Set { parameter: String, value: AnimatorValue },
-    /// Go to a state now, crossfading over `fade` seconds (Unity's
-    /// Animator.Play / CrossFadeInFixedTime).
-    Play { state: String, fade: f32 },
+    /// Go to a state of a layer now, crossfading over `fade` seconds
+    /// (Unity's Animator.Play / CrossFadeInFixedTime with a layer). `layer`
+    /// None: the Base Layer.
+    Play { state: String, fade: f32, layer: Option<AnimatorLayerRef> },
     /// Set a layer's weight (Unity's Animator.SetLayerWeight); the Base
     /// Layer's is always 1.
     SetLayerWeight { layer: AnimatorLayerRef, weight: f32 },
@@ -1021,6 +1074,44 @@ pub struct AnimatorRequest {
     pub entity: Entity,
     pub command: AnimatorCommand,
 }
+
+/// Who takes an Animator's root motion this frame (decided once, by the
+/// Animator, from its `root_motion` mode and the objects above it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootMotionReceiver {
+    /// The Animator's own object moves (the gameplay crate moves its Transform).
+    Transform(Entity),
+    /// The object (the Animator's, or the nearest above it) with a
+    /// [`RootMotionBody`]: a character controller or rigid body, moved by
+    /// the physics crate as a velocity.
+    Body(Entity),
+    /// "Handled by Script": the Animator's object's script gets
+    /// `on_animator_move(delta_pos, delta_rot)`; nothing moves by itself.
+    Script(Entity),
+}
+
+/// One frame's root motion of an Animator (Unity's Animator.deltaPosition /
+/// deltaRotation, and OnAnimatorMove): sent every frame it moves while
+/// playing with root motion on. Rust game code can read it too.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct AnimatorMove {
+    /// The object with the Animator.
+    pub animator: Entity,
+    pub receiver: RootMotionReceiver,
+    /// The move, in world space.
+    pub delta_position: Vec3,
+    /// The turn, in world space (about the Animator object's up axis).
+    pub delta_rotation: Quat,
+    /// The frame's seconds (for a velocity: `delta_position / dt`).
+    pub dt: f32,
+}
+
+/// Marks an object that takes root motion as a body (a character
+/// controller, a rigid body): an Animator on it or under it hands its root
+/// motion to it ([`RootMotionReceiver::Body`]). The physics crate makes its
+/// components require it.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct RootMotionBody;
 
 /// An Animator Controller file, loaded.
 #[derive(Asset, TypePath, Clone, Debug, Default)]
@@ -1050,6 +1141,20 @@ impl AssetLoader for AnimatorControllerLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_motion_bake_is_saved_only_when_set() {
+        let mut c = AnimatorController::starter();
+        assert!(!c.to_ron().contains("root_motion"));
+        c.states[1].root_motion = RootMotionBake { rotation: true, position_y: true, position_xz: false };
+        let text = c.to_ron();
+        assert!(text.contains("root_motion"), "{text}");
+        let back = AnimatorController::from_ron(&text).unwrap();
+        assert_eq!(back.states[1].root_motion, c.states[1].root_motion);
+        assert_eq!(back.states[0].root_motion, RootMotionBake::default());
+        let partial: ControllerState = ron::from_str(r#"(name: "Walk", root_motion: (position_y: true))"#).unwrap();
+        assert_eq!(partial.root_motion, RootMotionBake { position_y: true, ..default() });
+    }
 
     fn params(c: &AnimatorController) -> AnimatorParams {
         AnimatorParams::for_controller(c, &AnimatorParams::default())

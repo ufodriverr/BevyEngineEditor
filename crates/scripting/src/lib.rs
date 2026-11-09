@@ -32,6 +32,7 @@ mod ik;
 mod components;
 mod nav;
 mod effects;
+mod particles;
 mod debug;
 pub mod params;
 mod player;
@@ -311,6 +312,8 @@ struct Ctx {
     effects: effects::EffectsCtx,
     /// ProBuilder meshes scripts made or edited this frame (`promesh_create`, `promesh_op`).
     promesh: promesh::ProMeshCtx,
+    /// Particle systems and the scripts' requests (`particles_play`, `particles_emit`).
+    particles: particles::ParticlesCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -511,6 +514,8 @@ impl ScriptHost {
         docs.extend_from_slice(effects::DOCS);
         names.extend_from_slice(promesh::PARAM_NAMES);
         docs.extend_from_slice(promesh::DOCS);
+        names.extend_from_slice(particles::PARAM_NAMES);
+        docs.extend_from_slice(particles::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -594,7 +599,7 @@ impl ScriptHost {
             warn!(target: "script", "{path}:{}:{}: {}", l.line, l.column, l.message);
         }
         #[cfg(feature = "physics")]
-        if ["raycast", "overlap_", "check_", "_cast"].iter().any(|f| source.contains(f)) {
+        if ["raycast", "overlap_", "check_", "_cast", "closest_point"].iter().any(|f| source.contains(f)) {
             self.collider_query_paths.insert(path.to_string());
         } else {
             self.collider_query_paths.remove(path);
@@ -840,6 +845,7 @@ mod api_tests {
         names.extend_from_slice(ik::PARAM_NAMES);
         names.extend_from_slice(effects::PARAM_NAMES);
         names.extend_from_slice(promesh::PARAM_NAMES);
+        names.extend_from_slice(particles::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -864,6 +870,7 @@ mod api_tests {
         docs.extend_from_slice(ik::DOCS);
         docs.extend_from_slice(effects::DOCS);
         docs.extend_from_slice(promesh::DOCS);
+        docs.extend_from_slice(particles::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

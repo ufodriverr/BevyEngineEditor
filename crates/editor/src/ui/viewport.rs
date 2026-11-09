@@ -430,12 +430,18 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         Some(bar) => egui::Rect::from_min_max(egui::pos2(full.min.x, bar.max.y), full.max),
         None => full,
     };
+    // Prefab Mode: its bar (which prefab, Save, Auto Save) under the Scene bar.
+    let (prefab_bar, rect) = super::prefab_stage::split_header(world, rect, scene_view);
     let ctx = ui.ctx().clone();
     let two_d = world.resource::<EditorState>().scene_2d;
     let over_tools = scene_view
         && ctx
             .pointer_hover_pos()
-            .is_some_and(|p| tools_overlay_rect(rect).contains(p) || (!two_d && orientation_rect(rect).contains(p)));
+            .is_some_and(|p| {
+                tools_overlay_rect(rect).contains(p)
+                    || (!two_d && orientation_rect(rect).contains(p))
+                    || crate::particle_preview::overlay_rect(world, rect).is_some_and(|r| r.contains(p))
+            });
     let pointer_in = ctx.rect_contains_pointer(ui.layer_id(), rect) && !over_tools;
 
     {
@@ -477,12 +483,17 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let label_top = if game_view { GAME_BAR_H + 8.0 } else { 8.0 };
     // The Game view draws its label after its letterbox bars (game_view_chrome),
     // the Scene view in its bar.
+    if let Some(bar) = prefab_bar {
+        super::prefab_stage::scene_header(ui, world, s, bar);
+    }
     if let Some(bar) = scene_bar {
         scene_view_bar(ui, world, bar, label);
         tools_overlay(ui, world, tools_overlay_rect(rect));
         if !two_d {
             orientation_gizmo(ui, world, orientation_rect(rect));
         }
+        // The selected particle effect's Play / Restart / Stop (Unity's Particle Effect overlay).
+        crate::particle_preview::scene_overlay(ui, world, rect);
     }
     if !label.is_empty() && !game_view && !scene_view {
         painter.text(

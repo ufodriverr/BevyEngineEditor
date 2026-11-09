@@ -16,6 +16,7 @@ use crate::ops;
 use crate::state::{EditorState, Selection};
 
 mod rect_card;
+mod animator_live;
 pub(crate) mod animator_view;
 mod asset_view;
 mod data_asset_view;
@@ -23,6 +24,7 @@ mod drop_target;
 mod missing_card;
 mod model_view;
 mod model_rig;
+mod rigidbody_info;
 mod texture_view;
 mod add_component;
 mod fields;
@@ -340,10 +342,10 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 if ui.small_button("Select instance").clicked() {
                     world.resource_mut::<Selection>().set(owner);
                 }
-                if is_prefab && ui.small_button("Open prefab").on_hover_text("Edit the prefab file; every instance updates").clicked() {
+                if is_prefab && ui.small_button("Open prefab").on_hover_text("Edit the prefab by itself in Prefab Mode; every instance updates").clicked() {
                     s.queue(move |w| {
-                        if let Some(file) = crate::prefab_ops::prefab_file(w, owner) {
-                            super::request_open_scene(w, file);
+                        if let Some(rel) = w.get::<editor_runtime::Prefab>(owner).map(|p| p.path.clone()) {
+                            super::prefab_stage::open_from_ui(w, &rel);
                         }
                     });
                 }
@@ -357,6 +359,7 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         let short = component.rsplit("::").next().unwrap_or(&component).to_string();
                         let label = if removed { format!("{short} (removed)") } else { short.clone() };
                         ui.label(egui::RichText::new(label).strong());
+                        super::prefab_stage::apply_override_button(ui, world, s, e, &component);
                         revert_override_button(ui, s, e, component);
                     }
                 });
@@ -401,6 +404,7 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     }
                     ui.label(egui::RichText::new("Transform").strong());
                     if let Some(path) = overridden.clone() {
+                        super::prefab_stage::apply_override_button(ui, world, s, e, &path);
                         revert_override_button(ui, s, e, path);
                     }
                     mixed_badge(ui, world, e, &others, Some(TypeId::of::<Transform>()));
@@ -427,12 +431,9 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         {
             ui.horizontal(|ui| {
                 ui.colored_label(egui::Color32::from_rgb(120, 175, 255), format!("🔷 Prefab: {path}"));
-                if ui.small_button("Open").on_hover_text("Edit the prefab file; every instance updates").clicked() {
-                    s.queue(move |w| {
-                        if let Some(file) = crate::prefab_ops::prefab_file(w, e) {
-                            super::request_open_scene(w, file);
-                        }
-                    });
+                if ui.small_button("Open").on_hover_text("Edit the prefab by itself in Prefab Mode; every instance updates").clicked() {
+                    let rel = path.clone();
+                    s.queue(move |w| super::prefab_stage::open_from_ui(w, &rel));
                 }
                 if ui.small_button("Unpack").on_hover_text("Make its children ordinary objects of this scene").clicked() {
                     s.queue(move |w| {
@@ -562,7 +563,7 @@ fn inspector_body(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         // (the Hierarchy shows the instance as that object, like Unity).
         if standalone
             && others.is_empty()
-            && let Some(root) = crate::prefab_ops::merged_root(world, e)
+            && let Some(root) = crate::prefab_variants::shown_root(world, e)
         {
             ui.add_space(6.0);
             ui.separator();
@@ -639,6 +640,7 @@ fn component_card(
             .on_hover_text(format!("{}\nRight-click: copy / paste / reset", row.name));
         title.context_menu(|ui| component_menu(ui, world, s, e, others, row, editable, remove));
         if let Some(path) = overridden.clone() {
+            super::prefab_stage::apply_override_button(ui, world, s, e, &path);
             revert_override_button(ui, s, e, path);
         }
         mixed_badge(ui, world, e, others, row.type_id.filter(|_| row.reflected));
@@ -671,7 +673,19 @@ fn component_card(
         }
         let Some(t) = row.type_id else { return };
         if row.live {
+            // A running Animator: tables, like Unity's Animator window while playing.
+            if t == TypeId::of::<editor_runtime::animator::AnimatorLive>() {
+                animator_live::live_card(ui, world, e);
+                return;
+            }
             live_state_ui(world, e, t, ui);
+            return;
+        }
+        // A ragdoll: its parts as a table (bone names, full paths on hover).
+        if t == TypeId::of::<editor_runtime::hitbox::Ragdoll>() && others.is_empty() {
+            if crate::hitbox_ops::ragdoll_card(ui, world, e, editable) {
+                world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
+            }
             return;
         }
         // Splines: the knot list and Edit Spline; SplineAnimate's preview.
@@ -704,12 +718,29 @@ fn component_card(
             super::ik_fields::card_tools(ui, world, s, e, t);
         }
         let before = (!others.is_empty()).then(|| crate::multi_edit::clone_component(world, e, t)).flatten();
+        // (A ShaderMaterial's shader before this edit: a newly picked Shader
+        // Graph brings its property defaults.)
+        let shaders_before: Vec<(Entity, Option<String>)> = if t == TypeId::of::<editor_shaders::ShaderMaterial>() {
+            std::iter::once(e)
+                .chain(others.iter().copied())
+                .map(|x| (x, world.get::<editor_shaders::ShaderMaterial>(x).map(|m| m.shader.clone())))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let changed = named_fields_ui(world, e, t, ui) | component_ui(world, e, t, ui);
         if changed {
             if !others.is_empty() {
                 crate::multi_edit::propagate(world, e, others, t, before.as_deref());
             }
+            for (x, shader) in &shaders_before {
+                crate::shadergraph_ops::shader_switched(world, *x, shader.as_deref());
+            }
             world.resource_mut::<History>().request_commit(format!("Edit {}", row.short));
+        }
+        // A RigidBody3d while playing: Unity's Info foldout and an Apply row (forces).
+        if row.short == "RigidBody3d" && others.is_empty() {
+            rigidbody_info::card(ui, world, e);
         }
         // A model: Create Hitboxes / Create Ragdoll (Unity's Ragdoll Wizard).
         if t == TypeId::of::<editor_runtime::GltfModel>() && editable && others.is_empty() {

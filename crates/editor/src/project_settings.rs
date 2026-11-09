@@ -176,6 +176,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("physics.gravity", a.physics.gravity != b.physics.gravity);
     diff("physics.layers", a.physics.layers != b.physics.layers);
     diff("physics.ignored_pairs", a.physics.ignored_pairs != b.physics.ignored_pairs);
+    diff("physics.queries_hit_triggers", a.physics.queries_hit_triggers != b.physics.queries_hit_triggers);
     diff("time.fixed_timestep", a.time.fixed_timestep != b.time.fixed_timestep);
     diff("time.time_scale", a.time.time_scale != b.time.time_scale);
     diff("time.target_frame_rate", a.time.target_frame_rate != b.time.target_frame_rate);

@@ -169,6 +169,11 @@ pub fn register(app: &mut App) {
         None => warn!("String is not in the type registry; custom text widget not installed"),
     }
     number_ranges(&mut registry);
+    // Curves and gradients (any component using editor_runtime::curves), and
+    // the Particle System's module foldouts.
+    super::curve_field::register(&mut registry);
+    super::gradient_field::register(&mut registry);
+    super::particle_inspector::register(&mut registry);
 }
 
 /// Slider-like ranges for runtime components whose fields have a valid range

@@ -213,6 +213,10 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     let mut show_all = world.resource::<EditorState>().show_all_entities;
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
 
+    // Prefab Mode: the breadcrumb (Scene › Lamp) with the back arrow.
+    if standalone {
+        super::prefab_stage::breadcrumb_bar(ui, world, s);
+    }
     ui.horizontal(|ui| {
         if standalone {
             ui.menu_button("➕", |ui| super::create_menu(ui, s, None)).response.on_hover_text("Create");
@@ -682,10 +686,10 @@ fn entity_context_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
     }
     if standalone {
         if world.get::<editor_runtime::Prefab>(e).is_some() {
-            if ui.button("🔷 Open Prefab").on_hover_text("Edit the prefab file; all instances update").clicked() {
+            if ui.button("🔷 Open Prefab").on_hover_text("Edit the prefab by itself in Prefab Mode; all instances update").clicked() {
                 s.queue(move |w| {
-                    if let Some(path) = crate::prefab_ops::prefab_file(w, e) {
-                        super::request_open_scene(w, path);
+                    if let Some(rel) = w.get::<editor_runtime::Prefab>(e).map(|p| p.path.clone()) {
+                        super::prefab_stage::open_from_ui(w, &rel);
                     }
                 });
                 ui.close();

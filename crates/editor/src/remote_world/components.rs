@@ -24,7 +24,9 @@ pub fn m_set_component(world: &mut World, params: Option<Value>) -> Result<Value
         }
         None => normalize(&value, info),
     };
+    let shader_before = world.get::<editor_shaders::ShaderMaterial>(e).map(|m| m.shader.clone());
     insert_component_json(world, e, type_id, &path, &merged)?;
+    shader_graph_defaults(world, e, type_id, shader_before.as_deref(), &value);
     Ok(json!({
         "entity": entity_ref_json(world, e),
         "component": path,
@@ -57,11 +59,26 @@ pub fn m_add_component(world: &mut World, params: Option<Value>) -> Result<Value
         }
     };
     insert_component_json(world, e, type_id, &path, &full)?;
+    shader_graph_defaults(world, e, type_id, None, p(&params, "value").unwrap_or(&Value::Null));
     Ok(json!({
         "entity": entity_ref_json(world, e),
         "component": path,
         "value": component_json(world, e, type_id),
     }))
+}
+
+/// A ShaderMaterial edit that gave the object a Shader Graph and set none of
+/// the property slots itself: the slots take the graph's defaults (an edit
+/// that sets them keeps its values).
+fn shader_graph_defaults(world: &mut World, e: Entity, type_id: std::any::TypeId, before: Option<&str>, value: &Value) {
+    if type_id != std::any::TypeId::of::<editor_shaders::ShaderMaterial>() {
+        return;
+    }
+    const SLOTS: [&str; 5] = ["color", "secondary_color", "params", "extra_params", "texture"];
+    if SLOTS.iter().any(|k| value.get(k).is_some()) {
+        return;
+    }
+    crate::shadergraph_ops::shader_switched(world, e, before);
 }
 
 pub fn m_remove_component(world: &mut World, params: Option<Value>) -> Result<Value, String> {

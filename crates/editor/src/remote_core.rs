@@ -504,6 +504,7 @@ pub fn m_show_tab(world: &mut World, params: Option<Value>) -> Result<Value, Str
         "project_settings" => EditorTab::ProjectSettings,
         "animator" => EditorTab::Animator,
         "scatter_brush" => EditorTab::ScatterBrush,
+        "shader_graph" => EditorTab::ShaderGraph,
         other =>return Err(format!("unknown tab '{other}'")),
     };
     world.resource_mut::<crate::ui::EditorUiState>().open_tab(tab);

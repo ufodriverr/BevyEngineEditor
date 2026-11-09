@@ -17,6 +17,7 @@ use super::EditorUiState;
 
 pub mod line_points;
 pub mod mesh_edit;
+pub mod physics_query;
 pub mod poly_shape;
 pub mod scatter;
 pub mod spline;
@@ -41,6 +42,8 @@ pub enum SceneTool {
     /// Draw a ProBuilder Poly Shape, or move an existing one's points (the
     /// object, when editing, is in `poly_shape::PolyShapeTool`).
     PolyShape,
+    /// The Physics Debugger's Queries: click (and drag) to cast a ray or shape.
+    PhysicsQuery,
 }
 
 impl SceneTool {
@@ -48,7 +51,7 @@ impl SceneTool {
     pub fn target(self) -> Option<Entity> {
         match self {
             SceneTool::Terrain(e) | SceneTool::Spline(e) | SceneTool::MeshEdit(e) | SceneTool::LinePoints(e) => Some(e),
-            SceneTool::None | SceneTool::Scatter | SceneTool::PolyShape => None,
+            SceneTool::None | SceneTool::Scatter | SceneTool::PolyShape | SceneTool::PhysicsQuery => None,
         }
     }
 }
@@ -124,5 +127,6 @@ pub fn scene_input(
         SceneTool::MeshEdit(e) => mesh_edit::scene_input(ui, world, s, &view, e),
         SceneTool::LinePoints(e) => line_points::scene_input(ui, world, s, &view, e),
         SceneTool::PolyShape => poly_shape::scene_input(ui, world, s, &view),
+        SceneTool::PhysicsQuery => physics_query::scene_input(ui, world, s, &view),
     }
 }

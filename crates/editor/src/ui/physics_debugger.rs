@@ -8,7 +8,9 @@ use editor_runtime::physics_debug::{BodyInfo, PhysicsDebugQueries, PhysicsDebugS
 
 use super::*;
 
-pub(super) fn physics_debugger_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState) {
+mod queries;
+
+pub(super) fn physics_debugger_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let Some(saved) = world.get_resource::<PhysicsDebugSettings>().cloned() else {
         ui.weak("This editor runs without the physics plugin.");
         return;
@@ -33,6 +35,11 @@ pub(super) fn physics_debugger_tab(ui: &mut egui::Ui, world: &mut World, _s: &mu
         if settings != saved {
             *world.resource_mut::<PhysicsDebugSettings>() = settings;
         }
+        ui.separator();
+        // Queries work in Edit mode too (colliders built from their components).
+        egui::CollapsingHeader::new(egui::RichText::new("Queries").strong()).id_salt("physics_queries").default_open(true).show(ui, |ui| {
+            queries::queries_ui(ui, world, s);
+        });
         ui.separator();
         let Some(q) = world.get_resource::<PhysicsDebugQueries>().copied() else { return };
         if *world.resource::<State<SimulationState>>().get() == SimulationState::Editing {
@@ -91,7 +98,8 @@ fn body_ui(ui: &mut egui::Ui, world: &mut World, b: &BodyInfo) {
         row(ui, "Body", name);
         row(ui, "Kind", format!("{}{}", b.kind.label(), if b.sleeping { ", asleep" } else { "" }));
         row(ui, "Mass", format!("{:.3} kg", b.mass));
-        row(ui, "Center of mass", v3(b.center_of_mass));
+        row(ui, "Center of mass", format!("{} (world {})", v3(b.center_of_mass), v3(b.world_center_of_mass)));
+        row(ui, "Inertia tensor", format!("{} kg·m²", v3(b.inertia)));
         row(ui, "Velocity", format!("{} ({:.2} m/s)", v3(b.linear_velocity), b.linear_velocity.length()));
         row(ui, "Angular velocity", format!("{} rad/s", v3(b.angular_velocity)));
         row(ui, "Colliders", b.colliders.to_string());

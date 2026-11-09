@@ -484,6 +484,8 @@ file says. Use it or `ModelAnimation` on an object, not both.
 | `controller` | "" | The Animator Controller file (`*.animator.ron`). |
 | `speed` | 1 | Multiplies every state's speed (Unity's `Animator.speed`). |
 | `preview` | false | Also run while editing (from the default state, parameters at their defaults). |
+| `root_motion` | Off | Unity's **Apply Root Motion**: `Apply` moves the object by the Base Layer clips' root motion while playing; `HandledByScript` gives it to the script instead (see [Root motion](#root-motion)). |
+| `root_bone` | "" | The bone whose motion is the root motion (a bone field: its path in the model). Empty: the highest bone the clips move. |
 
 An **Animator Controller** (Assets ▸ Create ▸ Animator Controller; Unity's
 `.controller`) holds:
@@ -615,6 +617,13 @@ state's Inspector set Motion to *Blend Tree*, then:
   **Automate Thresholds** spreads the thresholds evenly from the smallest to
   the largest; **Compute Positions** puts the motions around a circle (the
   first in the middle, then forward, right, back, left).
+  **Compute Thresholds** (1D, Unity's) sets each clip's threshold from its
+  [root motion](#root-motion) over one loop: *Speed*, *Velocity X / Y / Z*
+  or *Angular Speed (Deg / Rad)*; on a 2D tree **Positions from Root
+  Motion** sets each clip's position from *Velocity X / Velocity Z* or
+  *Angular Speed / Speed*. Nested trees keep theirs; a clip whose root motion
+  is not known yet (its model still loading) is named and nothing changes.
+  API: `editor.compute_thresholds`.
 
 The clips of a blend tree play in sync like Unity's: they share one
 normalized time, and one loop lasts the clips' lengths (each divided by its
@@ -638,11 +647,21 @@ Like Unity's, a controller has **layers**: the **Base Layer** (the top-level
 that) and the layers over it, each its own state machine on the same
 parameters. A layer has a **weight** (0..1; scripts: `anim_set_layer_weight`),
 **Blending** – *Override* (its pose replaces the layers below it by its
-weight) or *Additive* (added to them by its weight; Bevy adds a clip's values
-as they are, so use clips made as additive ones, not regular clips, which
-Unity turns into differences to their first frame) – and an **Avatar Mask**:
-the bones it drives. The typical use: legs run on the Base Layer, the upper
-body aims or shoots on a masked layer.
+weight) or *Additive* (like Unity's: each clip's *change* from its first
+frame, its reference pose, is added on top of the layers below by the
+layer's weight: a lean clip leans whatever the Base Layer plays; translation
+`value - first`, rotation the turn from the first frame, scale `value -
+first`) – and an **Avatar Mask**: the bones it drives. The typical use: legs
+run on the Base Layer, the upper body aims or shoots on a masked layer.
+(An Additive layer plays copies of its clips keyed as those differences,
+made once per clip; Bevy's Add node applies the turn in the bone's parent
+space, which is Unity's result when the pose below is near the clip's first
+frame. Bones the layers below don't animate take the difference alone.)
+
+Scripts and the API reach any layer: `anim_play("Wave", "Upper Body")`,
+`anim_crossfade("Wave", 0.2, 1)`, `anim_state(1)`, `editor.anim_play {entity,
+state, layer}`; Rust game code sends
+`AnimatorRequest { entity, command: AnimatorCommand::Play { state, fade, layer: Some(AnimatorLayerRef::Name("Upper Body".into())) } }`.
 
 An **Avatar Mask** (Assets ▸ Create ▸ Avatar Mask, `*.mask.ron`) lists bone
 paths (node names from the model's top node down, joined by `/`). Its
@@ -690,6 +709,64 @@ one; the script on the object with the Animator, like Unity's SendMessage to
 its GameObject) and to Rust as the Bevy message
 `editor_runtime::animator::AnimationEventFired { entity, layer, state,
 function, argument }`. A layer with weight 0 fires none.
+
+#### Root motion
+With the Animator's **Root Motion** set to *Apply* (Unity's Apply Root
+Motion), the movement the Base Layer's clips give their **root bone** (a
+walk that goes forward, a turn on the spot, a jump) moves the object while
+playing, and the bone stays with the object instead of walking away from it.
+The root bone is the Animator's `root_bone`, else the highest bone the
+clips move. Each frame:
+
+* every Base Layer clip playing (a blend tree's, both sides of a crossfade)
+  is measured from where its time was to where it is now, from the clip's
+  own keys: the root's turn about the up axis, and its move in the facing it
+  had (so a curved walk curves). Passing a looping clip's end counts as two
+  pieces (to the end, then from the start), so there is no jump at the loop
+  point. The clips' motions are weighted like their poses. Only the Base
+  Layer moves the object, like Unity's.
+* the move goes to the object (its Transform), or, when the object or one
+  above it has a **CharacterController3d**, to that controller as this
+  frame's velocity along the ground (its height stays the controller's:
+  gravity, jumps, steps) and a turn; with a **RigidBody3d**, a dynamic body
+  gets it as its velocity along the ground and its spin, a kinematic one as
+  its velocity, a static one is moved. (The model is usually a child of the
+  controller, as the controller's docs say.)
+* the root bone keeps only what is **baked into the pose**. Each state has
+  Unity's Bake Into Pose options (state Inspector ▸ *Root Motion*;
+  `root_motion: (rotation, position_y, position_xz)` in the file;
+  `editor.animator_state {root_motion: {bake_position_y: true}}`):
+  **Rotation** (the turn stays in the animation; the object doesn't turn),
+  **Position (Y)** (up and down stay: a walk's bob, a jump on a character
+  controller) and **Position (XZ)** (the move along the ground stays). What
+  is not baked is taken out of the bone (it stays at the clip's first frame)
+  and moves the object. They are kept per state (Unity keeps them per clip
+  in the model's import settings) so they ship with the controller.
+
+*Handled by Script* (Unity's OnAnimatorMove): nothing moves by itself; the
+object's script gets `fn on_animator_move(delta_pos, delta_rot)` each frame
+(the move as a world `Vec3`, the turn as Euler degrees, `y` the yaw):
+`this.position += delta_pos; this.rotate_y(delta_rot.y);`. Rust game code
+reads every frame's move as the message
+`editor_runtime::animator::AnimatorMove { animator, receiver, delta_position,
+delta_rotation, dt }` (sent in both modes). While editing (the preview) the
+model plays in place. The Inspector's live card and `editor.animator_live`
+show the root bone and the motion's velocity and turn rate.
+
+**A clip's root motion** shows in the model's Import Settings ▸ Animation
+(the clip's *Root Motion*: the bone, the average velocity and turn rate over
+one loop, and Unity's loop match lights for rotation, height and position:
+green when the clip ends where it starts) and in `editor.root_motion
+{model}`.
+
+#### The live card
+While an Animator runs, its **AnimatorLive** card is a table like Unity's
+Animator window in Play mode: the parameters (name, type, value; edit them to
+drive it: Float / Int fields, a Bool tick, a Trigger button), then per layer
+its weight (a bar), state, normalized time and, while crossfading, the state
+it leaves and how far the crossfade is (a bar); a blend tree's clips with
+their weights as bars; the root motion. `editor.animator_live` returns the
+same (and `set` changes parameters).
 
 **Demo**: `animators/fox_blend.animator.ron` (the Fox in
 `scenes/prototype_demo.scn.ron` uses it): *Idle* (Survey) and *Locomotion*,
@@ -945,30 +1022,22 @@ despawned when it ends (and on Stop).
 
 ## Effects
 
-### ParticleEmitter — `editor_gameplay::particles::ParticleEmitter`
-Fast CPU particles: simulated in world space, drawn as camera-facing soft quads in
-**one mesh with one material per emitter** (one draw call, no per-particle
-entities). Particles leave along the entity's local +Y.
+### ParticleSystem — `editor_runtime::particles::ParticleSystem`
+Unity's Particle System: CPU particles drawn as quads in **one mesh with one
+material per system** (one draw call, no entity per particle), with Unity's
+modules (Main, Emission, Shape, Velocity / Limit Velocity / Force / Color /
+Size / Rotation over Lifetime, Color / Size by Speed, Noise, Collision, Sub
+Emitters, Texture Sheet Animation, Renderer). The selected system plays in
+the Scene view while editing. GameObject ▸ Effects ▸ Particle System and
+Effects ▸ Particle Presets (Fire, Smoke, Sparks, Explosion, Muzzle Flash,
+Dust Impact, Magic Swirl). Everything about it: [EFFECTS.md](EFFECTS.md#particle-system).
 
-| Field | Default | Meaning |
-|-------|---------|---------|
-| `emitting` | true | Continuous emission (bursts work either way). |
-| `rate` | 50 | Particles per second. |
-| `burst_on_start` | 0 | Particles emitted at once on start. |
-| `max_particles` | 1000 | Live particle limit. |
-| `lifetime`, `lifetime_random` | 1.5, 0.2 | Seconds; random variation 0..1. |
-| `speed`, `speed_random` | 3, 0.3 | Start speed; random variation 0..1. |
-| `spread_degrees` | 25 | Emission cone half-angle (180 = all directions). |
-| `gravity` | (0,-2,0) | Acceleration (use +Y for smoke). |
-| `drag` | 0 | Fraction of velocity lost per second. |
-| `start_size`, `end_size` | 0.15, 0.02 | World size over the lifetime. |
-| `start_color`, `end_color` | orange → transparent red | Colour (and alpha) over the lifetime. |
-| `intensity` | 1 | Brightness multiplier; > 1 glows with bloom. |
-| `shape` | `"Point"` | `"Point"`, `{"Sphere": {"radius": r}}`, `{"Box": {"size": [x, y, z]}}`, `{"Disc": {"radius": r}}` (local XZ). |
-| `blend` | `Additive` | `Additive` (fire, sparks) or `Alpha` (smoke; sorted back to front). |
-| `preview` | false | Also run while editing. |
-
-GameObject ▸ Effects ▸ Particle System makes one (with `preview` on).
+**The older `ParticleEmitter`** (`editor_gameplay::particles::ParticleEmitter`:
+`rate`, `lifetime`, `start_size`…) still loads from older scenes and
+prefabs: it turns into the equivalent `ParticleSystem` when it is added
+(gravity becomes Force over Lifetime, drag Limit Velocity, start / end size
+and colour Size / Color over Lifetime), and saving writes the new component.
+Add Component no longer offers it.
 
 ### LineRenderer — `editor_runtime::effects::line::LineRenderer`
 A ribbon through a list of points (Unity's LineRenderer), shown while

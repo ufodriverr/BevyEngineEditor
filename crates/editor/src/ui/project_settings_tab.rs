@@ -453,6 +453,12 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
                 }
             });
             ui.end_row();
+            ui.label("Queries Hit Triggers");
+            done |= finished(&ui.checkbox(&mut c.physics.queries_hit_triggers, "").on_hover_text(
+                "Raycasts, shape casts and overlaps hit trigger colliders unless the query says otherwise \
+                 (Unity's Physics.queriesHitTriggers; a query's triggers: use_global)",
+            ));
+            ui.end_row();
         }
         SettingsCategory::Time => {
             ui.label("Fixed Timestep").on_hover_text(

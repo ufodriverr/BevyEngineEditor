@@ -54,6 +54,7 @@ pub fn open_scene(world: &mut World, path: &Path) -> Result<usize, String> {
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         crate::playmode::stop(world)?;
     }
+    crate::prefab_mode::leave_before(world, "opening a scene")?;
     let entities = load_scene_file(world, path)?;
     world.resource_mut::<Selection>().clear();
     world.resource_mut::<EditorState>().scene_path = Some(path.to_path_buf());
@@ -72,6 +73,10 @@ pub fn open_scene(world: &mut World, path: &Path) -> Result<usize, String> {
 pub fn new_scene(world: &mut World) {
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         let _ = crate::playmode::stop(world);
+    }
+    if let Err(e) = crate::prefab_mode::leave_before(world, "a new scene") {
+        set_status(world, e);
+        return;
     }
     clear_scene(world);
     populate_default_scene(world);
@@ -541,7 +546,7 @@ pub fn apply_shader_to_selection(world: &mut World, rel: &str) {
     let sel = world.resource::<Selection>().entities.clone();
     let effect = is_post_process_file(world, rel);
     let apply = |world: &mut World, e: Entity| {
-        if effect { editor_shaders::apply_post_process(world, e, rel) } else { editor_shaders::apply_shader(world, e, rel) }
+        if effect { editor_shaders::apply_post_process(world, e, rel) } else { crate::shadergraph_ops::apply_shader(world, e, rel) }
     };
     let n = sel.into_iter().filter(|e| apply(world, *e)).count();
     if n > 0 {
@@ -831,7 +836,8 @@ pub fn drop_asset_on(world: &mut World, target: Entity, rel: &str) {
             }
         }
         DropKind::Shader => {
-            if editor_shaders::apply_shader(world, target, rel) {
+            // (A Shader Graph also gets its property defaults.)
+            if crate::shadergraph_ops::apply_shader(world, target, rel) {
                 crate::history::commit(world, "Set Shader");
                 set_status(world, format!("Applied shader {rel} to {label}"));
             }

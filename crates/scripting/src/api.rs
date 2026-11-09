@@ -1105,6 +1105,7 @@ impl ScriptHost {
         nav::register(&mut engine, ctx);
         effects::register(&mut engine, ctx);
         crate::promesh::register(&mut engine, ctx);
+        crate::particles::register(&mut engine, ctx);
         crate::ik::register(&mut engine, ctx);
         #[cfg(feature = "physics")]
         physics::register(&mut engine, ctx);

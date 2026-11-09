@@ -305,6 +305,8 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
     let n = name.to_ascii_lowercase();
     if n.ends_with(".material.ron") {
         "🎨"
+    } else if n.ends_with(".shadergraph.ron") {
+        "✨"
     } else if n.ends_with(".physics.ron") {
         "◎"
     } else if n.ends_with(".animator.ron") {
@@ -435,11 +437,17 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         &[
             ("Create", "An object shader (ShaderMaterial)"),
             ("Create effect", "A full-screen effect for a camera (PostProcessShader): drop the file on a camera"),
+            ("Shader Graph", "A node graph (Lit: a Base Color property into Base Color); opens in the Shader Graph window"),
+            ("Unlit Graph", "A node graph that is not lit (plus fog)"),
         ],
     );
     if let Some((name, button)) = create_shader {
         let dir2 = dir.clone();
-        s.queue(move |w| crate::project_ops::new_shader_file(w, &dir2, &name, button == 1));
+        s.queue(move |w| match button {
+            2 => crate::shadergraph_ops::new_graph_file(w, &dir2, &name, editor_shaders::graph::Lighting::Lit),
+            3 => crate::shadergraph_ops::new_graph_file(w, &dir2, &name, editor_shaders::graph::Lighting::Unlit),
+            _ => crate::project_ops::new_shader_file(w, &dir2, &name, button == 1),
+        });
         s.assets.invalidate();
     }
     let create_script = prompt_row(ui, "New script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
@@ -594,6 +602,8 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         deselect(world, s);
     }
     background.context_menu(|ui| background_menu(ui, s, &dir));
+    // An object dragged in from the Hierarchy: a prefab here (Unity).
+    super::prefab_stage::hierarchy_drop(ui, world, s, &background);
     let inspected = world.resource::<InspectedAsset>().0.clone();
     let selection = s.assets.selection(inspected.as_deref());
     let sub_selected = s.assets.sub_selected(inspected.as_deref()).cloned();
@@ -633,7 +643,14 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                     asset_tile(ui, world, &entry, &rel, selected, tile)
                 } else {
                     let shown = if searching { rel.as_str() } else { entry.name.as_str() };
-                    let label = format!("{} {}", file_icon(&entry.name, entry.is_dir), shown);
+                    // Prefabs 🔷; a variant also names its base.
+                    let prefab = if entry.is_dir {
+                        None
+                    } else {
+                        super::prefab_stage::scene_file_label(world, &entry.path, &rel, entry.modified)
+                    };
+                    let (icon, badge) = prefab.unwrap_or_else(|| (file_icon(&entry.name, entry.is_dir).to_string(), String::new()));
+                    let label = format!("{icon} {shown}{badge}");
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         if model {
@@ -736,6 +753,23 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                             s.queue(move |w| super::request_open_scene(w, p));
                             ui.close();
                         }
+                        if is_scene(&entry.name)
+                            && ui.button("🔷 Open Prefab").on_hover_text("Edit it by itself in Prefab Mode; the scene stays as it is").clicked()
+                        {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| super::prefab_stage::open_from_ui(w, &rel2));
+                            ui.close();
+                        }
+                        if is_scene(&entry.name)
+                            && ui.button("🔷 Create Prefab Variant").on_hover_text("A new prefab based on this one (Unity's Prefab Variant)").clicked()
+                        {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| {
+                                w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel2);
+                                super::prefab_stage::create_variant_of_selected(w);
+                            });
+                            ui.close();
+                        }
                         if editor_runtime::material_asset::is_material_file(&entry.name) && ui.button("Assign to selection").clicked() {
                             let rel2 = rel.clone();
                             s.queue(move |w| crate::material_ops::assign_to_selection(w, &rel2));
@@ -749,6 +783,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                         if editor_shaders::is_shader_file(&entry.name) && ui.button("Apply shader to selection").clicked() {
                             let rel2 = rel.clone();
                             s.queue(move |w| crate::project_ops::apply_shader_to_selection(w, &rel2));
+                            ui.close();
+                        }
+                        if editor_shaders::graph::is_graph_file(&entry.name) && ui.button("Open in Shader Graph").clicked() {
+                            let rel2 = rel.clone();
+                            s.queue(move |w| super::shader_graph_window::open(w, &rel2));
                             ui.close();
                         }
                         if is_script(&entry.name) || editor_shaders::is_shader_file(&entry.name) {
@@ -1421,11 +1460,18 @@ pub fn is_image(name: &str) -> bool {
 fn open_asset(world: &mut World, path: &Path, rel: &str) {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     if is_scene(&name) {
-        super::request_open_scene(world, path.to_path_buf());
+        // A prefab (in a prefabs folder, or a variant) opens in Prefab Mode, a level as the scene.
+        if super::prefab_stage::is_prefab_file(world, path, rel) {
+            super::prefab_stage::open_from_ui(world, rel);
+        } else {
+            super::request_open_scene(world, path.to_path_buf());
+        }
     } else if is_model(&name) {
         crate::project_ops::spawn_asset(world, rel, None);
     } else if is_image(&name) {
         crate::project_ops::apply_texture_to_selection(world, rel);
+    } else if editor_shaders::graph::is_graph_file(&name) {
+        super::shader_graph_window::open(world, rel);
     } else if editor_shaders::is_shader_file(&name)
         || is_script(&name)
         || editor_runtime::material_asset::is_material_file(&name)
@@ -1503,6 +1549,14 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         s.assets.new_scene_name = Some("new_scene".into());
         ui.close();
     }
+    if ui
+        .button("🔷 Prefab Variant")
+        .on_hover_text("A prefab based on the prefab selected in the Assets panel, plus its own overrides (Unity's Prefab Variant)")
+        .clicked()
+    {
+        s.queue(super::prefab_stage::create_variant_of_selected);
+        ui.close();
+    }
     if ui.button("📜 Script").on_hover_text("A commented .rhai template; drag it onto an object").clicked() {
         s.assets.new_script_name = Some("new_script".into());
         ui.close();
@@ -1535,6 +1589,10 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         s.assets.new_shader_name = Some("new_shader".into());
         ui.close();
     }
+    if ui.button("✨ Shader Graph").on_hover_text("A node-based shader (Unity's Shader Graph): Lit or Unlit template").clicked() {
+        s.assets.new_shader_name = Some("new_shader_graph".into());
+        ui.close();
+    }
     // A game's own types saved as files (Unity's ScriptableObject).
     let types = s.assets.data_types.clone().unwrap_or_default();
     ui.menu_button("📄 Data Asset", |ui| {
@@ -1555,7 +1613,7 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
 
 /// The project's file types whose extension has two parts.
 const COMPOUND_EXTENSIONS: &[&str] =
-    &[".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".mask.ron", ".asset.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
+    &[".shadergraph.ron", ".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".mask.ron", ".asset.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
 
 /// Characters of a file name before its extension (all of it when it has
 /// none): "wolf.animator.ron" -> 4, "idle 1.anim.glb" -> 6, "v1.2.png" -> 4.

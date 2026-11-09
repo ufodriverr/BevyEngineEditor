@@ -15,7 +15,7 @@
 //! | UI        | [`HudImage`]       | an icon / crosshair / portrait on the screen             |
 //! | UI        | [`HudHitMarker`]   | an X that flashes round the crosshair on a hit           |
 //! | UI        | [`FloatingText`]   | (a message) a damage number rising and fading at a world point |
-//! | Effects   | [`ParticleEmitter`]| fast CPU billboard particles (one mesh per emitter)      |
+//! | Effects   | [`ParticleSystem`] | Unity's Particle System: CPU particles, one mesh per system (runtime crate) |
 //! | Effects   | [`LineRenderer`], [`TrailRenderer`] | ribbons through points / behind a moving object (runtime crate) |
 //! | Audio     | [`play_clip_at_point`] | a one-shot sound at a point (Unity's PlayClipAtPoint) |
 //! | Gameplay  | [`Lifetime`]       | despawns the entity after N seconds (releases a pooled one) |
@@ -59,7 +59,12 @@ pub use hud::{
     FloatingText, FloatingTextUi, HudAnchor, HudBar, HudElement, HudFollow, HudHitMarker, HudImage, HudRoot, HudText, HudTextUi,
     HudUi, ShowHitMarker,
 };
-pub use particles::{EmitterShape, ParticleBlend, ParticleEmitter, ParticleEmitterState, ParticleRenderMesh};
+// The old emitter (loads, becomes a ParticleSystem); the Particle System is the runtime's.
+pub use particles::{EmitterBlend, EmitterShape, ParticleEmitter};
+pub use editor_runtime::particles::{
+    ParticleAction, ParticleBlend, ParticleCollision, ParticleControl, ParticleRenderMesh, ParticleSystem, ParticleSystemState,
+    ParticleSystemStopped,
+};
 pub use spawning::{Lifetime, Spawner};
 // Lines, trails, instantiate and pools live in the runtime (the editor and scripts use them too).
 pub use editor_runtime::effects::{LineRenderer, TrailRenderer};
@@ -106,7 +111,8 @@ impl Plugin for GameplayPlugin {
             .register_scene_component::<HudBar>("UI")
             .register_scene_component::<HudImage>("UI")
             .register_scene_component::<HudHitMarker>("UI")
-            .register_scene_component::<ParticleEmitter>("Effects")
+            // Older scenes' emitters still load (each becomes a ParticleSystem).
+            .register_hidden_scene_component::<ParticleEmitter>("Effects")
             .register_scene_component::<Lifetime>("Gameplay")
             .register_scene_component::<Spawner>("Gameplay");
 

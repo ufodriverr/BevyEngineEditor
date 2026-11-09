@@ -1,13 +1,14 @@
 //! [`Animator`]: Unity's Animator. Runs an Animator Controller file
 //! (`*.animator.ron`, see `editor_runtime::animator`) on the object's glTF
 //! model: parameters, layers of states that play the model's clips or blend
-//! trees of them, transitions that crossfade between them, and animation
-//! events.
+//! trees of them, transitions that crossfade between them, animation
+//! events and root motion.
 //!
 //! Scripts set the parameters (`anim_set_float("Speed", 3.0)`,
-//! `anim_trigger("Jump")`) and layer weights: the scripting crate sends
-//! `AnimatorRequest`s, applied here the same frame before the transitions
-//! are checked. Editing the controller file (in the Inspector or another
+//! `anim_trigger("Jump")`), play states on any layer and set layer weights:
+//! the scripting crate sends `AnimatorRequest`s (Rust game code can send
+//! them too), applied here the same frame before the transitions are
+//! checked. Editing the controller file (in the Inspector or another
 //! program) reloads it, also while playing: each layer's state and the
 //! parameter values that still fit are kept.
 //!
@@ -26,6 +27,16 @@
 //! weight (crossfade x blend tree). Events whose time playback passed are
 //! sent as `AnimationEventFired`.
 //!
+//! Some clip nodes play a copy of their clip ([`ClipVariant`], made once
+//! per clip and kept while the model is): an Additive layer's clips as
+//! differences from their first frame (`animator::additive`), and with root
+//! motion on, the Base Layer's clips with the root bone's motion taken out
+//! (`animator::root_motion::in_place_clip`). The motion itself is measured
+//! from the original clips: `run_animators` notes how far each Base Layer
+//! clip played this frame ([`MotionPiece`]), and [`move_by_root_motion`]
+//! (right after it) turns that into one `AnimatorMove` per Animator and
+//! moves the object, unless a body (the physics crate) or the script takes it.
+//!
 //! A state's clip is a reference `"<model path>#<clip>"` (the editor stores
 //! every clip it picks so; a plain name is a clip of the object's own
 //! model). A reference to the model file the object shows plays its own
@@ -38,16 +49,20 @@ use std::path::Path;
 
 use bevy::animation::AnimationTargetId;
 use bevy::animation::graph::{AnimationGraph, AnimationGraphHandle, AnimationGraphNode, AnimationNodeIndex, AnimationNodeType};
-use bevy::gltf::Gltf;
+use bevy::ecs::system::SystemParam;
+use bevy::gltf::{Gltf, GltfNode};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
+use editor_runtime::animator::additive::additive_clip;
 use editor_runtime::animator::events::{events_at_start, events_passed};
 use editor_runtime::animator::playback::{LayerPlayback, clip_seek, motion_length};
+use editor_runtime::animator::root_motion::{RootBone, RootDelta, blend_deltas, clip_delta, in_place_clip, pick_root};
 use editor_runtime::animator::{
     AnimationEventFired, AnimatorCommand, AnimatorController, AnimatorControllerAsset, AnimatorLayerRef, AnimatorLive, AnimatorMachine,
-    AnimatorParams, AvatarMask, AvatarMaskAsset, EnterState, LayerBlending, LayerLive, LayerView,
+    AnimatorMove, AnimatorParams, AvatarMask, AvatarMaskAsset, BlendLive, ControllerState, EnterState, LayerBlending, LayerLive, LayerView,
+    RootMotionBake, RootMotionBody, RootMotionMode, RootMotionReceiver,
 };
-use editor_runtime::retarget::{self, ClipRef, ModelAssetsDir, RetargetDone, RetargetRequest, RigSettingsChanged};
+use editor_runtime::retarget::{self, ClipRef, ModelAssetsDir, RetargetDone, RetargetRequest, RigSettingsChanged, Skeleton};
 use editor_runtime::{GltfModel, SimulationState};
 
 use crate::ModelAnimation;
@@ -67,11 +82,22 @@ pub struct Animator {
     /// Also run while editing (from the default state, with the parameters'
     /// defaults), as a preview in the Scene view.
     pub preview: bool,
+    /// Unity's Apply Root Motion: the Base Layer clips' root bone motion
+    /// moves this object while playing (or the character controller / rigid
+    /// body it is on or under, as its velocity), and the bone stays with the
+    /// object. Handled by Script: the script's `on_animator_move(delta_pos,
+    /// delta_rot)` gets it instead. Each state's Bake Into Pose options say
+    /// what of the motion stays in the pose.
+    pub root_motion: RootMotionMode,
+    /// The bone whose motion is the root motion (its path in the model,
+    /// "Armature/Hips"). Empty: the highest bone the clips move.
+    #[reflect(@editor_runtime::AssetField::Bone)]
+    pub root_bone: String,
 }
 
 impl Default for Animator {
     fn default() -> Self {
-        Self { controller: String::new(), speed: 1.0, preview: false }
+        Self { controller: String::new(), speed: 1.0, preview: false, root_motion: RootMotionMode::Off, root_bone: String::new() }
     }
 }
 
@@ -182,6 +208,49 @@ enum Rig {
     Failed,
 }
 
+/// A copy of a clip that a clip node plays instead of the clip itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ClipVariant {
+    /// The Base Layer with root motion on: the root bone's motion taken out
+    /// (what the state's Bake Into Pose keeps stays in).
+    InPlace(RootMotionBake),
+    /// An Additive layer: the clip's change from its first frame.
+    Additive,
+}
+
+/// Makes (once) and keeps the clip copies an Animator plays.
+struct ClipMaker<'a> {
+    clips: &'a mut Assets<AnimationClip>,
+    variants: &'a mut HashMap<(AssetId<AnimationClip>, ClipVariant), Handle<AnimationClip>>,
+    /// The root motion bone (root motion on and found).
+    root: Option<&'a RootBone>,
+}
+
+impl ClipMaker<'_> {
+    /// What a clip node plays for `source` on layer `k` (of blending
+    /// `blending`) in `state`: the clip itself, or its copy.
+    fn play_clip(&mut self, source: &Handle<AnimationClip>, k: usize, blending: LayerBlending, state: &ControllerState) -> Handle<AnimationClip> {
+        let variant = match (k, blending) {
+            (0, _) if self.root.is_some() => ClipVariant::InPlace(state.root_motion),
+            (k, LayerBlending::Additive) if k > 0 => ClipVariant::Additive,
+            _ => return source.clone(),
+        };
+        let key = (source.id(), variant);
+        if let Some(h) = self.variants.get(&key) {
+            return h.clone();
+        }
+        let Some(clip) = self.clips.get(source) else { return source.clone() };
+        let made = match (variant, self.root) {
+            (ClipVariant::InPlace(bake), Some(root)) => in_place_clip(clip, root, bake),
+            (ClipVariant::Additive, _) => additive_clip(clip),
+            (ClipVariant::InPlace(_), None) => return source.clone(),
+        };
+        let h = self.clips.add(made);
+        self.variants.insert(key, h.clone());
+        h
+    }
+}
+
 /// One layer of the Animator's graph.
 struct BuiltLayer {
     /// The layer's blend node (its Avatar Mask is on it).
@@ -191,7 +260,9 @@ struct BuiltLayer {
     below: Option<AnimationNodeIndex>,
     blending: LayerBlending,
     /// Per state, per clip it plays (`ControllerState::leaves` order):
-    /// the clip node and the clip; None when the clip can't play.
+    /// the clip node and the clip (the original, also when the node plays a
+    /// copy: lengths and root motion are read from it); None when the clip
+    /// can't play.
     states: Vec<Vec<Option<(AnimationNodeIndex, Handle<AnimationClip>)>>>,
 }
 
@@ -208,6 +279,8 @@ struct Running {
     graph: Handle<AnimationGraph>,
     built: Vec<BuiltLayer>,
     layers: Vec<LayerRun>,
+    /// Root motion's bone (root motion on and a bone found), or why there is none.
+    root: Result<Option<RootBone>, String>,
 }
 
 /// Whether the Animator runs.
@@ -218,6 +291,21 @@ enum Playback {
     /// the other models' clips it names have loaded.
     Starting,
     Running(Running),
+}
+
+/// How far one Base Layer clip played this frame (for root motion).
+#[derive(Clone, Debug)]
+struct MotionPiece {
+    /// The original clip.
+    clip: Handle<AnimationClip>,
+    duration: f32,
+    /// Normalized times before and after this frame.
+    from: f32,
+    to: f32,
+    looped: bool,
+    /// Its share now (crossfade x blend tree).
+    weight: f32,
+    bake: RootMotionBake,
 }
 
 /// Runtime state of an [`Animator`] (not saved).
@@ -231,6 +319,14 @@ pub struct AnimatorRuntime {
     masks: HashMap<String, Handle<AvatarMaskAsset>>,
     rig: Rig,
     playback: Playback,
+    /// The root motion settings it was set up with (another mode or bone
+    /// sets it up again).
+    root_setup: (RootMotionMode, String),
+    /// Clip copies made for it (additive layers, in-place clips), by clip.
+    variants: HashMap<(AssetId<AnimationClip>, ClipVariant), Handle<AnimationClip>>,
+    /// This frame's Base Layer clip advances, from `run_animators` to
+    /// [`move_by_root_motion`] (taken there).
+    motion: Vec<MotionPiece>,
 }
 
 impl AnimatorRuntime {
@@ -252,6 +348,7 @@ impl AnimatorRuntime {
 pub(crate) fn build(app: &mut App) {
     app.add_message::<editor_runtime::animator::AnimatorRequest>()
         .add_message::<AnimationEventFired>()
+        .add_message::<AnimatorMove>()
         .add_observer(on_model_respawned)
         .add_observer(on_runtime_removed)
         // Play starts from the default state; Stop puts the model back (or restarts the preview).
@@ -259,7 +356,7 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(OnEnter(SimulationState::Editing), restart_animators)
         .add_systems(
             Update,
-            (restart_on_rig_change, setup_animators, receive_retargeted, animator_changed, reload_controllers, run_animators)
+            (restart_on_rig_change, setup_animators, receive_retargeted, animator_changed, reload_controllers, run_animators, move_by_root_motion)
                 .chain()
                 // Script requests are sent when the scripts have run.
                 .after(editor_scripting::RunScripts),
@@ -276,6 +373,11 @@ fn should_run(sim: SimulationState, animator: &Animator) -> bool {
         SimulationState::Editing => animator.preview,
         SimulationState::Playing | SimulationState::Paused => true,
     }
+}
+
+/// The root motion settings an Animator is set up for.
+fn root_setup(animator: &Animator) -> (RootMotionMode, String) {
+    (animator.root_motion, animator.root_bone.trim().to_string())
 }
 
 /// A model (re)spawned its glTF scene: the old player is gone, set up again.
@@ -304,6 +406,28 @@ fn on_runtime_removed(
 
 type Players<'w, 's> = Query<'w, 's, (&'static mut AnimationPlayer, &'static mut AnimationGraphHandle)>;
 
+/// The assets an Animator reads and makes.
+#[derive(SystemParam)]
+struct AnimAssets<'w> {
+    asset_server: Res<'w, AssetServer>,
+    controllers: Res<'w, Assets<AnimatorControllerAsset>>,
+    masks: Res<'w, Assets<AvatarMaskAsset>>,
+    clips: ResMut<'w, Assets<AnimationClip>>,
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    gltfs: Res<'w, Assets<Gltf>>,
+    gltf_nodes: Res<'w, Assets<GltfNode>>,
+    assets_dir: Option<Res<'w, ModelAssetsDir>>,
+}
+
+/// The spawned model's entities, for the graph's masks.
+#[derive(SystemParam)]
+struct ModelTree<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    targets: Query<'w, 's, &'static AnimationTargetId>,
+    names: Query<'w, 's, &'static Name>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
 /// Stop what the Animator plays and put the model in its rest pose; the
 /// live view starts over (parameters set from now on are kept for the start).
 fn stop(rt: &mut AnimatorRuntime, live: &mut AnimatorLive, players: &mut Players, transforms: &mut Query<&mut Transform>) {
@@ -314,30 +438,25 @@ fn stop(rt: &mut AnimatorRuntime, live: &mut AnimatorLive, players: &mut Players
         restore_pose(&rig.rest_pose, transforms);
     }
     rt.playback = Playback::Stopped;
+    rt.motion.clear();
     *live = AnimatorLive::default();
 }
 
 /// What the graph build needs to know about the spawned model: every
 /// animated node's target id and its path of names from the model object
 /// down (Avatar Masks match it).
-fn target_paths(
-    model: Entity,
-    children: &Query<&Children>,
-    targets: &Query<&AnimationTargetId>,
-    names: &Query<&Name>,
-    parents: &Query<&ChildOf>,
-) -> Vec<(AnimationTargetId, String)> {
-    children
+fn target_paths(model: Entity, tree: &ModelTree) -> Vec<(AnimationTargetId, String)> {
+    tree.children
         .iter_descendants(model)
         .filter_map(|d| {
-            let id = *targets.get(d).ok()?;
+            let id = *tree.targets.get(d).ok()?;
             let mut parts: Vec<&str> = Vec::new();
             let mut at = d;
             while at != model {
-                if let Ok(n) = names.get(at) {
+                if let Ok(n) = tree.names.get(at) {
                     parts.push(n.as_str());
                 }
-                match parents.get(at) {
+                match tree.parents.get(at) {
                     Ok(p) => at = p.parent(),
                     Err(_) => break,
                 }
@@ -356,6 +475,7 @@ fn build_graph(
     rig: &ModelRig,
     masks: &HashMap<String, AvatarMask>,
     targets: &[(AnimationTargetId, String)],
+    maker: &mut ClipMaker,
     who: &str,
 ) -> (AnimationGraph, Vec<BuiltLayer>) {
     let mut g = AnimationGraph::new();
@@ -388,7 +508,11 @@ fn build_graph(
             .map(|s| {
                 s.leaves()
                     .iter()
-                    .map(|leaf| rig.clip(leaf.clip).map(|clip| (g.add_clip(clip.clone(), 1.0, node), clip.clone())))
+                    .map(|leaf| {
+                        let source = rig.clip(leaf.clip)?;
+                        let plays = maker.play_clip(source, k, blending, s);
+                        Some((g.add_clip(plays, 1.0, node), source.clone()))
+                    })
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -442,6 +566,21 @@ fn kept_state(view: LayerView<'_>, live: &AnimatorLive, k: usize) -> Option<(usi
     Some((view.state_index(&l.state)?, l.state_time))
 }
 
+/// The root motion bone for an Animator with root motion on: `Ok(None)`
+/// when it is off, an error saying why there is none.
+fn find_root(animator: &Animator, c: &AnimatorController, rig: &ModelRig, gltf: Option<&Gltf>, a: &AnimAssets) -> Result<Option<RootBone>, String> {
+    if !animator.root_motion.is_on() {
+        return Ok(None);
+    }
+    let gltf = gltf.ok_or("the model has not loaded")?;
+    let sk = Skeleton::from_gltf(gltf, &a.gltf_nodes).ok_or("the model's nodes have not loaded")?;
+    let sources: Vec<&AnimationClip> = c
+        .layer_view(0)
+        .map(|v| v.states.iter().flat_map(|s| s.leaves()).filter_map(|leaf| rig.clip(leaf.clip)).filter_map(|h| a.clips.get(h)).collect())
+        .unwrap_or_default();
+    pick_root(&sk, &sources, &animator.root_bone).map(Some)
+}
+
 /// Start (or set up again) the Animator for its controller: build and
 /// install the graph, start every layer (in `keep`'s states when given).
 #[allow(clippy::too_many_arguments)]
@@ -452,13 +591,21 @@ fn start_running(
     masks: &HashMap<String, AvatarMask>,
     targets: &[(AnimationTargetId, String)],
     keep: Option<&AnimatorLive>,
-    graphs: &mut Assets<AnimationGraph>,
+    root: Result<Option<RootBone>, String>,
+    variants: &mut HashMap<(AssetId<AnimationClip>, ClipVariant), Handle<AnimationClip>>,
+    a: &mut AnimAssets,
     player: &mut AnimationPlayer,
     graph_handle: &mut AnimationGraphHandle,
     fired: &mut MessageWriter<AnimationEventFired>,
     who: &str,
 ) -> Result<Running, String> {
-    let (mut g, built) = build_graph(c, rig, masks, targets, who);
+    if let Err(e) = &root {
+        warn!("Animator on {who}: no root motion: {e}");
+    }
+    let (mut g, built) = {
+        let mut maker = ClipMaker { clips: &mut a.clips, variants, root: root.as_ref().ok().and_then(|r| r.as_ref()) };
+        build_graph(c, rig, masks, targets, &mut maker, who)
+    };
     let mut layers = Vec::new();
     for k in 0..c.layer_count() {
         let view = c.layer_view(k).ok_or("no such layer")?;
@@ -496,9 +643,18 @@ fn start_running(
     let weights: Vec<f32> = layers.iter().map(|l| l.weight).collect();
     apply_layer_weights(&mut g, &built, &weights);
     player.stop_all();
-    let graph = graphs.add(g);
+    let graph = a.graphs.add(g);
     *graph_handle = AnimationGraphHandle(graph.clone());
-    Ok(Running { graph, built, layers })
+    Ok(Running { graph, built, layers, root })
+}
+
+/// The live view of root motion for a running Animator.
+fn root_live(running: &Running) -> editor_runtime::animator::RootMotionLive {
+    match &running.root {
+        Ok(Some(root)) => editor_runtime::animator::RootMotionLive { bone: root.path.clone(), ..default() },
+        Ok(None) => default(),
+        Err(e) => editor_runtime::animator::RootMotionLive { problem: e.clone(), ..default() },
+    }
 }
 
 /// The events at the start of a state just entered.
@@ -520,7 +676,7 @@ fn fire_start_events(entity: Entity, layer: usize, view: LayerView<'_>, state: u
 /// None while one is still loading; a mask that failed to load is left out
 /// (its layer drives every bone; said in the log).
 fn loaded_masks(
-    rt: &mut AnimatorRuntime,
+    masks_in: &mut HashMap<String, Handle<AvatarMaskAsset>>,
     c: &AnimatorController,
     asset_server: &AssetServer,
     masks: &Assets<AvatarMaskAsset>,
@@ -529,7 +685,7 @@ fn loaded_masks(
     let mut out = HashMap::new();
     let mut waiting = false;
     for path in c.masks() {
-        let handle = rt.masks.entry(path.to_string()).or_insert_with(|| asset_server.load(path.to_string())).clone();
+        let handle = masks_in.entry(path.to_string()).or_insert_with(|| asset_server.load(path.to_string())).clone();
         match masks.get(&handle) {
             Some(m) => {
                 out.insert(path.to_string(), m.0.clone());
@@ -545,16 +701,6 @@ fn loaded_masks(
     (!waiting).then_some(out)
 }
 
-/// What [`try_start`] and the reloads read from the world.
-struct World3<'a, 'w, 's> {
-    asset_server: &'a AssetServer,
-    masks: &'a Assets<AvatarMaskAsset>,
-    children: &'a Query<'w, 's, &'static Children>,
-    targets: &'a Query<'w, 's, &'static AnimationTargetId>,
-    names: &'a Query<'w, 's, &'static Name>,
-    parents: &'a Query<'w, 's, &'static ChildOf>,
-}
-
 /// Start a `Starting` Animator once its model, its controller, its masks
 /// and the other models' clips it names are there.
 #[allow(clippy::too_many_arguments)]
@@ -563,32 +709,48 @@ fn try_start(
     rt: &mut AnimatorRuntime,
     animator: &Animator,
     live: &mut AnimatorLive,
-    controllers: &Assets<AnimatorControllerAsset>,
-    w: &World3,
-    graphs: &mut Assets<AnimationGraph>,
+    a: &mut AnimAssets,
+    tree: &ModelTree,
     players: &mut Players,
     requests: &mut MessageWriter<RetargetRequest>,
     fired: &mut MessageWriter<AnimationEventFired>,
-    assets: Option<&Path>,
     name: Option<&Name>,
 ) {
     if !matches!((&rt.playback, &rt.rig), (Playback::Starting, Rig::Ready(_))) {
         return;
     }
-    let Some(c) = controllers.get(&rt.controller).map(|a| &a.0) else { return };
-    let Some(masks) = loaded_masks(rt, c, w.asset_server, w.masks, label(name)) else { return };
+    let Some(c) = a.controllers.get(&rt.controller).map(|x| x.0.clone()) else { return };
+    let Some(masks) = loaded_masks(&mut rt.masks, &c, &a.asset_server, &a.masks, label(name)) else { return };
+    let assets = a.assets_dir.as_deref().map(|d| d.0.clone());
     let Rig::Ready(rig) = &mut rt.rig else { return };
     // Other models' clips: asked for now; their answers come in later frames.
-    if rig.request_external(c, entity, assets, label(name), requests) {
+    if rig.request_external(&c, entity, assets.as_deref(), label(name), requests) {
         return;
     }
     // The graph handle goes on the player with commands: next frame.
     let Ok((mut player, mut graph_handle)) = players.get_mut(rig.player) else { return };
-    let targets = target_paths(entity, w.children, w.targets, w.names, w.parents);
-    live.parameters = AnimatorParams::for_controller(c, &live.parameters);
-    match start_running(entity, c, rig, &masks, &targets, None, graphs, &mut player, &mut graph_handle, fired, label(name)) {
+    let targets = target_paths(entity, tree);
+    live.parameters = AnimatorParams::for_controller(&c, &live.parameters);
+    let root = find_root(animator, &c, rig, a.gltfs.get(&rt.gltf), a);
+    let started = start_running(
+        entity,
+        &c,
+        rig,
+        &masks,
+        &targets,
+        None,
+        root,
+        &mut rt.variants,
+        a,
+        &mut player,
+        &mut graph_handle,
+        fired,
+        label(name),
+    );
+    match started {
         Ok(running) => {
             live.ready = true;
+            live.root_motion = root_live(&running);
             rt.playback = Playback::Running(running);
         }
         Err(e) => {
@@ -631,6 +793,9 @@ fn setup_animators(
             masks: HashMap::new(),
             rig: Rig::Loading,
             playback: if should_run(*sim.get(), animator) { Playback::Starting } else { Playback::Stopped },
+            root_setup: root_setup(animator),
+            variants: HashMap::new(),
+            motion: Vec::new(),
         });
     }
     for (entity, mut rt, name, has_model_animation, model) in &mut runtimes {
@@ -711,8 +876,9 @@ fn receive_retargeted(mut done: MessageReader<RetargetDone>, mut q: Query<(&mut 
 }
 
 /// The Inspector (or a script, or undo) changed an Animator: another
-/// controller file sets it up again; otherwise it starts or stops as its
-/// preview flag says (a new speed is read every frame).
+/// controller file or other root motion settings set it up again;
+/// otherwise it starts or stops as its preview flag says (a new speed is
+/// read every frame).
 #[allow(clippy::type_complexity)]
 fn animator_changed(
     mut commands: Commands,
@@ -723,7 +889,7 @@ fn animator_changed(
 ) {
     for (entity, animator, mut rt, mut live) in &mut q {
         let rt = &mut *rt;
-        if rt.controller_path != animator.controller.trim() {
+        if rt.controller_path != animator.controller.trim() || rt.root_setup != root_setup(animator) {
             commands.entity(entity).remove::<AnimatorRuntime>();
             continue;
         }
@@ -765,19 +931,12 @@ fn restart_animators(
 fn reload_controllers(
     mut events: MessageReader<AssetEvent<AnimatorControllerAsset>>,
     mut mask_events: MessageReader<AssetEvent<AvatarMaskAsset>>,
-    controllers: Res<Assets<AnimatorControllerAsset>>,
-    asset_server: Res<AssetServer>,
-    masks: Res<Assets<AvatarMaskAsset>>,
-    assets: Option<Res<ModelAssetsDir>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut a: AnimAssets,
     mut requests: MessageWriter<RetargetRequest>,
     mut fired: MessageWriter<AnimationEventFired>,
     mut q: Query<(Entity, &Animator, &mut AnimatorRuntime, &mut AnimatorLive, Option<&Name>)>,
     mut players: Players,
-    children: Query<&'static Children>,
-    targets: Query<&'static AnimationTargetId>,
-    names: Query<&'static Name>,
-    parents: Query<&'static ChildOf>,
+    tree: ModelTree,
 ) {
     let modified: Vec<AssetId<AnimatorControllerAsset>> = events
         .read()
@@ -796,7 +955,7 @@ fn reload_controllers(
     if modified.is_empty() && masks_modified.is_empty() {
         return;
     }
-    let w = World3 { asset_server: &asset_server, masks: &masks, children: &children, targets: &targets, names: &names, parents: &parents };
+    let assets = a.assets_dir.as_deref().map(|d| d.0.clone());
     for (entity, animator, mut rt, mut live, name) in &mut q {
         let rt = &mut *rt;
         let uses_mask = rt.masks.values().any(|h| masks_modified.contains(&h.id()));
@@ -806,24 +965,43 @@ fn reload_controllers(
         if !matches!(rt.playback, Playback::Running(_)) {
             continue;
         }
-        let Some(c) = controllers.get(&rt.controller).map(|a| &a.0) else { continue };
+        let Some(c) = a.controllers.get(&rt.controller).map(|x| x.0.clone()) else { continue };
         // Masks or clips the edited controller names now that aren't there
         // yet: it starts over once they are (Starting waits for them).
-        let Some(loaded) = loaded_masks(rt, c, w.asset_server, w.masks, label(name)) else {
+        let Some(loaded) = loaded_masks(&mut rt.masks, &c, &a.asset_server, &a.masks, label(name)) else {
             rt.playback = Playback::Starting;
             continue;
         };
         let Rig::Ready(rig) = &mut rt.rig else { continue };
-        if rig.request_external(c, entity, assets.as_deref().map(|a| a.0.as_path()), label(name), &mut requests) {
+        if rig.request_external(&c, entity, assets.as_deref(), label(name), &mut requests) {
             rt.playback = Playback::Starting;
             continue;
         }
         let Ok((mut player, mut graph_handle)) = players.get_mut(rig.player) else { continue };
-        live.parameters = AnimatorParams::for_controller(c, &live.parameters);
-        let paths = target_paths(entity, w.children, w.targets, w.names, w.parents);
+        live.parameters = AnimatorParams::for_controller(&c, &live.parameters);
+        let paths = target_paths(entity, &tree);
         let keep = live.clone();
-        match start_running(entity, c, rig, &loaded, &paths, Some(&keep), &mut graphs, &mut player, &mut graph_handle, &mut fired, label(name)) {
-            Ok(running) => rt.playback = Playback::Running(running),
+        let root = find_root(animator, &c, rig, a.gltfs.get(&rt.gltf), &a);
+        let started = start_running(
+            entity,
+            &c,
+            rig,
+            &loaded,
+            &paths,
+            Some(&keep),
+            root,
+            &mut rt.variants,
+            &mut a,
+            &mut player,
+            &mut graph_handle,
+            &mut fired,
+            label(name),
+        );
+        match started {
+            Ok(running) => {
+                live.root_motion = root_live(&running);
+                rt.playback = Playback::Running(running);
+            }
             Err(e) => warn!("Animator on {}: {}: {e}", label(name), animator.controller),
         }
     }
@@ -836,6 +1014,18 @@ struct ClipPose {
     seek: f32,
 }
 
+/// The layer a request names, in a controller (None: the Base Layer).
+fn requested_layer(c: &AnimatorController, layer: &Option<AnimatorLayerRef>) -> Option<usize> {
+    match layer {
+        None => Some(0),
+        Some(AnimatorLayerRef::Index(i)) => (*i < c.layer_count()).then_some(*i),
+        Some(AnimatorLayerRef::Name(n)) => c.layer_index(n),
+    }
+}
+
+/// A script's `anim_play` waiting for its Animator: (object, state, fade, layer).
+type PlayRequest = (Entity, String, f32, Option<AnimatorLayerRef>);
+
 /// Every frame: apply the scripts' requests, start Animators whose model,
 /// controller and masks are ready, then step each running layer: its state
 /// machine, its crossfades and times, its events, and the clip nodes' weights
@@ -846,22 +1036,14 @@ fn run_animators(
     mut requests: MessageReader<editor_runtime::animator::AnimatorRequest>,
     mut retarget_requests: MessageWriter<RetargetRequest>,
     mut fired: MessageWriter<AnimationEventFired>,
-    assets: Option<Res<ModelAssetsDir>>,
-    asset_server: Res<AssetServer>,
-    controllers: Res<Assets<AnimatorControllerAsset>>,
-    masks: Res<Assets<AvatarMaskAsset>>,
-    clips: Res<Assets<AnimationClip>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut a: AnimAssets,
     mut q: Query<(Entity, &Animator, &mut AnimatorRuntime, &mut AnimatorLive, Option<&Name>)>,
     mut players: Players,
-    children: Query<&'static Children>,
-    targets: Query<&'static AnimationTargetId>,
-    names: Query<&'static Name>,
-    parents: Query<&'static ChildOf>,
+    tree: ModelTree,
 ) {
     // Scripts' requests, in order. Parameters set before the controller has
     // loaded are kept for its start.
-    let mut plays: Vec<(Entity, String, f32)> = Vec::new();
+    let mut plays: Vec<PlayRequest> = Vec::new();
     let mut layer_weights: Vec<(Entity, AnimatorLayerRef, f32)> = Vec::new();
     for r in requests.read() {
         let Ok((_, _, _, mut live, name)) = q.get_mut(r.entity) else { continue };
@@ -872,19 +1054,18 @@ fn run_animators(
                 }
             }
             AnimatorCommand::Set { parameter, value } => live.parameters.set_unchecked(parameter, *value),
-            AnimatorCommand::Play { state, fade } => plays.push((r.entity, state.clone(), *fade)),
+            AnimatorCommand::Play { state, fade, layer } => plays.push((r.entity, state.clone(), *fade, layer.clone())),
             AnimatorCommand::SetLayerWeight { layer, weight } => layer_weights.push((r.entity, layer.clone(), *weight)),
         }
     }
     let dt = time.delta_secs();
-    let assets = assets.as_deref().map(|a| a.0.as_path());
-    let w = World3 { asset_server: &asset_server, masks: &masks, children: &children, targets: &targets, names: &names, parents: &parents };
     for (entity, animator, mut rt, mut live, name) in &mut q {
         let rt = &mut *rt;
         let live = &mut *live;
-        try_start(entity, rt, animator, live, &controllers, &w, &mut graphs, &mut players, &mut retarget_requests, &mut fired, assets, name);
+        try_start(entity, rt, animator, live, &mut a, &tree, &mut players, &mut retarget_requests, &mut fired, name);
+        rt.motion.clear();
         let (Playback::Running(running), Rig::Ready(rig)) = (&mut rt.playback, &rt.rig) else { continue };
-        let Some(c) = controllers.get(&rt.controller).map(|a| &a.0) else { continue };
+        let Some(c) = a.controllers.get(&rt.controller).map(|x| &x.0) else { continue };
         let Ok((mut player, _)) = players.get_mut(rig.player) else { continue };
 
         // Layer weights scripts set (Unity's SetLayerWeight): into the graph now.
@@ -903,23 +1084,43 @@ fn run_animators(
                 _ => warn!("anim_set_layer_weight: the Animator on {} has no layer {layer:?}", label(name)),
             }
         }
-        if weights_changed && let Some(mut g) = graphs.get_mut(&running.graph) {
+        if weights_changed && let Some(mut g) = a.graphs.get_mut(&running.graph) {
             let weights: Vec<f32> = running.layers.iter().map(|l| l.weight).collect();
             apply_layer_weights(&mut g, &running.built, &weights);
         }
 
-        let forced = plays.iter().rev().find(|(e, ..)| *e == entity);
+        // anim_play requests: the last one per layer wins.
+        let mut forced: Vec<Option<(&str, f32)>> = vec![None; running.layers.len()];
+        for (_, state, fade, layer) in plays.iter().filter(|(e, ..)| *e == entity) {
+            match requested_layer(c, layer).filter(|k| *k < forced.len()) {
+                Some(k) => forced[k] = Some((state.as_str(), *fade)),
+                None => warn!(
+                    "anim_play: the Animator on {} has no layer {:?} (it has: {})",
+                    label(name),
+                    layer,
+                    (0..c.layer_count()).filter_map(|k| c.layer_name(k)).collect::<Vec<_>>().join(", ")
+                ),
+            }
+        }
+        let root_on = matches!(running.root, Ok(Some(_)));
         let speed = animator.speed;
         let mut poses: Vec<ClipPose> = Vec::new();
         let mut layers_live: Vec<LayerLive> = Vec::new();
+        let mut motion: Vec<MotionPiece> = Vec::new();
         for (k, (run, built)) in running.layers.iter_mut().zip(&running.built).enumerate() {
             let Some(view) = c.layer_view(k) else { continue };
-            // The state machine: a script's anim_play (the Base Layer), else the transitions.
-            let enter: Option<EnterState> = match forced.filter(|_| k == 0) {
-                Some((_, state, fade)) => match view.state_index(state) {
-                    Some(i) => Some(run.machine.enter(i, *fade)),
+            // The state machine: a script's anim_play on this layer, else the transitions.
+            let enter: Option<EnterState> = match forced.get(k).copied().flatten() {
+                Some((state, fade)) => match view.state_index(state) {
+                    Some(i) => Some(run.machine.enter(i, fade)),
                     None => {
-                        warn!("anim_play: the Animator on {} has no state '{state}'", label(name));
+                        let names: Vec<&str> = view.states.iter().map(|s| s.name.as_str()).collect();
+                        warn!(
+                            "anim_play: the Animator on {} has no state '{state}' in {} (it has: {})",
+                            label(name),
+                            c.layer_name(k).unwrap_or("?"),
+                            names.join(", ")
+                        );
                         None
                     }
                 },
@@ -940,7 +1141,7 @@ fn run_animators(
                 let leaves = state.leaves();
                 let weights = state.leaf_weights(&live.parameters);
                 let durations: Vec<f32> =
-                    nodes.iter().map(|n| n.as_ref().and_then(|(_, h)| clips.get(h)).map_or(0.0, |clip| clip.duration())).collect();
+                    nodes.iter().map(|n| n.as_ref().and_then(|(_, h)| a.clips.get(h)).map_or(0.0, |clip| clip.duration())).collect();
                 let length = motion_length(weights.iter().zip(&durations).zip(&leaves).map(|((w, d), l)| (*w, *d, l.time_scale)));
                 let from = play.time;
                 if let Some(length) = length {
@@ -958,9 +1159,21 @@ fn run_animators(
                     });
                 }
                 for ((node, w), d) in nodes.iter().zip(&weights).zip(&durations) {
-                    let Some((node, _)) = node else { continue };
+                    let Some((node, source)) = node else { continue };
                     let weight = if layer_on { play.weight * w } else { 0.0 };
                     let seek = clip_seek(play.time, state.looped, *d);
+                    // Root motion: how far each Base Layer clip played this frame.
+                    if k == 0 && root_on && weight > 0.0 {
+                        motion.push(MotionPiece {
+                            clip: source.clone(),
+                            duration: *d,
+                            from,
+                            to: play.time,
+                            looped: state.looped,
+                            weight,
+                            bake: state.root_motion,
+                        });
+                    }
                     // The same state twice (a crossfade into itself): its clip nodes are
                     // shared; the larger share keeps its time.
                     match poses.iter_mut().find(|p| p.node == *node) {
@@ -974,15 +1187,7 @@ fn run_animators(
                     }
                 }
             }
-            let current = run.playback.current();
-            layers_live.push(LayerLive {
-                name: c.layer_name(k).unwrap_or_default().to_string(),
-                weight: run.weight,
-                state: view.states.get(run.machine.current).map(|s| s.name.clone()).unwrap_or_default(),
-                state_time: current.map_or(0.0, |p| p.time),
-                crossfading: run.playback.crossfading(),
-                transition: run.machine.transition_in_progress(),
-            });
+            layers_live.push(layer_live(c, k, view, run, &live.parameters));
         }
         // The player plays exactly these clip nodes, at these times.
         let stale: Vec<AnimationNodeIndex> =
@@ -1000,5 +1205,116 @@ fn run_animators(
             live.transition = base.transition;
         }
         live.layers = layers_live;
+        rt.motion = motion;
+    }
+}
+
+/// One layer's live view: its state, time, crossfade and the current
+/// state's clip weights.
+fn layer_live(c: &AnimatorController, k: usize, view: LayerView<'_>, run: &LayerRun, params: &AnimatorParams) -> LayerLive {
+    let current = run.playback.current();
+    let state = view.states.get(run.machine.current);
+    let crossfading = run.playback.crossfading();
+    let older = &run.playback.plays[..run.playback.plays.len().saturating_sub(1)];
+    let from_state = older
+        .iter()
+        .max_by(|x, y| x.weight.total_cmp(&y.weight))
+        .and_then(|p| view.states.get(p.state))
+        .map(|s| s.name.clone())
+        .filter(|_| crossfading)
+        .unwrap_or_default();
+    let blend = state
+        .map(|s| s.leaves().iter().zip(s.leaf_weights(params)).map(|(l, w)| BlendLive { clip: l.clip.to_string(), weight: w }).collect())
+        .unwrap_or_default();
+    LayerLive {
+        name: c.layer_name(k).unwrap_or_default().to_string(),
+        weight: run.weight,
+        state: state.map(|s| s.name.clone()).unwrap_or_default(),
+        state_time: current.map_or(0.0, |p| p.time),
+        crossfading,
+        transition: run.machine.transition_in_progress(),
+        from_state,
+        transition_progress: if crossfading { current.map_or(1.0, |p| p.weight) } else { 1.0 },
+        blend,
+    }
+}
+
+/// Who takes an Animator's root motion: its script ("Handled by Script"),
+/// the nearest object (itself or above it) that is a body, else its own
+/// object.
+fn receiver_of(entity: Entity, mode: RootMotionMode, bodies: &Query<(), With<RootMotionBody>>, parents: &Query<&ChildOf>) -> RootMotionReceiver {
+    if mode == RootMotionMode::HandledByScript {
+        return RootMotionReceiver::Script(entity);
+    }
+    let mut at = entity;
+    loop {
+        if bodies.contains(at) {
+            return RootMotionReceiver::Body(at);
+        }
+        match parents.get(at) {
+            Ok(p) => at = p.parent(),
+            Err(_) => return RootMotionReceiver::Transform(entity),
+        }
+    }
+}
+
+/// Right after `run_animators`, while playing: each Animator with root
+/// motion on turns how far its Base Layer clips played into one move
+/// (weighted, loop wraps without a jump), sends it as an `AnimatorMove`,
+/// and moves its object when no body or script takes it.
+#[allow(clippy::too_many_arguments)]
+fn move_by_root_motion(
+    sim: Res<State<SimulationState>>,
+    clips: Res<Assets<AnimationClip>>,
+    mut q: Query<(Entity, &Animator, &mut AnimatorRuntime, &mut AnimatorLive)>,
+    bodies: Query<(), With<RootMotionBody>>,
+    parents: Query<&ChildOf>,
+    globals: Query<&GlobalTransform>,
+    mut transforms: Query<&mut Transform>,
+    mut moves: MessageWriter<AnimatorMove>,
+    time: Res<Time>,
+) {
+    let dt = time.delta_secs();
+    let playing = *sim.get() == SimulationState::Playing;
+    for (entity, animator, mut rt, mut live) in &mut q {
+        let pieces = std::mem::take(&mut rt.motion);
+        let Playback::Running(running) = &rt.playback else { continue };
+        let Ok(Some(root)) = &running.root else { continue };
+        if !playing || pieces.is_empty() || dt <= 0.0 {
+            continue;
+        }
+        let parts: Vec<(f32, RootDelta)> = pieces
+            .iter()
+            .filter_map(|p| {
+                let clip = clips.get(&p.clip)?;
+                let sample = |t: f32| root.pose_at(clip, t);
+                Some((p.weight, clip_delta(&sample, p.duration, p.from, p.to, p.looped, p.bake)))
+            })
+            .collect();
+        let delta = blend_deltas(&parts);
+        // Into world space: the object's axes and scale, its up axis for the turn.
+        let g = globals.get(entity).copied().unwrap_or_default();
+        let (_, rotation, _) = g.to_scale_rotation_translation();
+        let world_move = g.affine().transform_vector3(delta.position);
+        let world_turn = (rotation * delta.rotation() * rotation.inverse()).normalize();
+        live.root_motion.velocity = world_move / dt;
+        live.root_motion.angular_speed_degrees = delta.yaw.to_degrees() / dt;
+        let receiver = receiver_of(entity, animator.root_motion, &bodies, &parents);
+        if let RootMotionReceiver::Transform(e) = receiver {
+            // Into the object's parent's space.
+            let parent = parents.get(e).ok().and_then(|p| globals.get(p.parent()).ok()).copied();
+            let (local_move, local_turn) = match parent {
+                Some(pg) => {
+                    let (_, pr, _) = pg.to_scale_rotation_translation();
+                    (pg.affine().inverse().transform_vector3(world_move), pr.inverse() * world_turn * pr)
+                }
+                None => (world_move, world_turn),
+            };
+            if let Ok(mut t) = transforms.get_mut(e) {
+                t.translation += local_move;
+                t.rotation = (local_turn * t.rotation).normalize();
+            }
+        }
+        moves.write(AnimatorMove { animator: entity, receiver, delta_position: world_move, delta_rotation: world_turn, dt });
     }
 }

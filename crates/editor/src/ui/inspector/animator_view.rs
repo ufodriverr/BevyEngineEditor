@@ -359,7 +359,33 @@ fn state_body(
         done.take(&ui.add(egui::DragValue::new(&mut s.speed).speed(0.01).max_decimals(2)));
         done.take(&ui.checkbox(&mut s.looped, "Loop").on_hover_text("Repeat the motion; otherwise it holds its last frame"));
     });
+    root_motion_ui(ui, &mut s.root_motion, motion_id.with("root_motion"), done);
     motion::events_ui(ui, &mut s.events, motion_id.with("events"), live_time, done);
+}
+
+/// Unity's Bake Into Pose options of a state's clips (its blend tree's
+/// too): what of the root bone's motion stays in the animation when the
+/// object's Animator applies root motion.
+fn root_motion_ui(ui: &mut egui::Ui, b: &mut editor_runtime::animator::RootMotionBake, id: egui::Id, done: &mut Done) {
+    let title = if b.is_default() { "Root Motion".to_string() } else { "Root Motion (baked parts)".to_string() };
+    egui::CollapsingHeader::new(title).id_salt(id).default_open(false).show(ui, |ui| {
+        ui.weak(
+            "Used when the object's Animator has Apply Root Motion (Base Layer only). A part baked into the pose stays in \
+             the animation and does not move the object; the others move the object and the bone stays with it.",
+        );
+        done.take(
+            &ui.checkbox(&mut b.rotation, "Rotation: Bake Into Pose")
+                .on_hover_text("Unity's Root Transform Rotation: keep the clip's turn in the pose; the object does not turn"),
+        );
+        done.take(
+            &ui.checkbox(&mut b.position_y, "Position (Y): Bake Into Pose")
+                .on_hover_text("Unity's Root Transform Position (Y): keep up and down (a walk's bob, a jump) in the pose; the object stays at its height"),
+        );
+        done.take(
+            &ui.checkbox(&mut b.position_xz, "Position (XZ): Bake Into Pose")
+                .on_hover_text("Unity's Root Transform Position (XZ): keep the move along the ground in the pose; the object stays where it is"),
+        );
+    });
 }
 
 fn states_ui(ui: &mut egui::Ui, rel: &str, c: &mut AnimatorController, cx: &ClipContext, done: &mut Done) {

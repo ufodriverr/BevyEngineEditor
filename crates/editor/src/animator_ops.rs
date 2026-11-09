@@ -32,6 +32,7 @@ use crate::state::set_status;
 
 pub mod api;
 pub mod mask;
+pub mod root_motion;
 
 fn normalize(rel: &str) -> String {
     rel.trim().replace('\\', "/")
@@ -209,6 +210,47 @@ pub fn file_restored(world: &mut World, rel: &str, text: &str) {
     }
 }
 
+/// A file or folder under assets/ moved (`asset_ops::move_asset`, before it
+/// rewrites the files): the drafts being edited name the new paths (their
+/// clips, masks and the text their undo step restores), a moved
+/// controller's draft and handle follow it, and so does the Animator window.
+pub fn paths_moved(world: &mut World, from: &str, to: &str, is_dir: bool) {
+    let moved = |rel: &str| crate::asset_ops::renamed_value(rel, from, to, is_dir);
+    if let Some(mut edits) = world.get_resource_mut::<AnimatorEdits>() {
+        let drafts: Vec<(String, Draft)> = edits.drafts.drain().collect();
+        for (rel, mut d) in drafts {
+            if let Some(text) = crate::asset_ops::rewrite_refs(&d.controller.to_ron(), from, to, is_dir)
+                && let Ok(c) = AnimatorController::from_ron(&text)
+            {
+                d.controller = c;
+            }
+            d.before = d.before.map(|b| crate::asset_ops::rewrite_refs(&b, from, to, is_dir).unwrap_or(b));
+            edits.drafts.insert(moved(rel.as_str()).unwrap_or(rel), d);
+        }
+        // A moved file loads again from its new path when asked.
+        edits.handles.retain(|rel, _| moved(rel.as_str()).is_none());
+    }
+    mask::paths_moved(world, from, to, is_dir);
+    crate::ui::animator_window::paths_moved(world, &moved);
+}
+
+/// `asset_ops` rewrote the file `rel` (paths in it moved): a controller or
+/// mask the editor has loaded takes the new text at once, recorded as the
+/// editor's own write (a reload that read the old file can't bring it back).
+pub fn file_rewritten(world: &mut World, rel: &str, text: &str) {
+    mask::file_restored(world, rel, text);
+    if !is_animator_file(rel) {
+        return;
+    }
+    let rel = normalize(rel);
+    let Ok(c) = AnimatorController::from_ron(text) else { return };
+    let h = handle(world, &rel);
+    crate::written_files::record(world, &rel, h.clone(), c.clone());
+    if let Some(mut asset) = world.resource_mut::<Assets<AnimatorControllerAsset>>().get_mut(&h) {
+        asset.0 = c;
+    }
+}
+
 /// The `controller` field of `e`'s Animator (the component belongs to the
 /// gameplay crate: read through reflection). None: no Animator.
 pub fn animator_controller_of(world: &World, e: Entity) -> Option<String> {
@@ -342,6 +384,9 @@ pub struct ClipContext {
     pub all: Arc<Vec<ModelClips>>,
     /// What `own` is, for the picker's headers ("this object's model").
     pub own_note: &'static str,
+    /// A controller's clips' root motion, by the clip as its states store
+    /// it (the ones measured so far; for Compute Thresholds).
+    pub motion: Arc<HashMap<String, editor_runtime::animator::root_motion::ClipMotionInfo>>,
 }
 
 /// A clip field's warning, and the reference that fixes it when there is one.
@@ -366,6 +411,7 @@ pub fn files_changed(world: &mut World) {
         cache.models = None;
     }
     mask::files_changed(world);
+    root_motion::files_changed(world);
 }
 
 /// The glTF JSON of a `.glb` (its first chunk) or a `.gltf` file.
@@ -470,13 +516,16 @@ pub fn clip_context(world: &mut World, own_files: &[String], own_note: &'static 
             path,
         }
     });
-    ClipContext { own, all, own_note }
+    ClipContext { own, all, own_note, motion: Arc::default() }
 }
 
-/// The clip field context of the controller `rel`: its users' models first.
+/// The clip field context of the controller `rel`: its users' models first
+/// (and its clips' root motion, for Compute Thresholds).
 pub fn controller_clip_context(world: &mut World, rel: &str) -> ClipContext {
     let own = user_models(world, rel);
-    clip_context(world, &own, "used with this controller")
+    let mut cx = clip_context(world, &own, "used with this controller");
+    cx.motion = root_motion::controller_motions(world, rel, &cx.own);
+    cx
 }
 
 /// The clip field context of an object: its own model (`GltfModel`) first.

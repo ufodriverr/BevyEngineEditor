@@ -7,3 +7,10 @@ description = "Unity-style custom WGSL shaders for Bevy Engine Editor scene obje
 [dependencies]
 bevy = { workspace = true, features = ["3d"] }
 editor_runtime = { workspace = true }
+# Shader Graph files (*.shadergraph.ron).
+serde = { workspace = true }
+ron = { workspace = true }
+# Checks a Shader Graph's generated WGSL (graph/codegen.rs) when it is
+# edited, so errors show at once on the graph. The version and the one
+# feature Bevy's shader crate already builds (nothing new is compiled).
+naga = { version = "=29.0.4", default-features = false, features = ["wgsl-in"] }

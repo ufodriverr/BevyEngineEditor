@@ -308,8 +308,10 @@ pub fn restore_session(world: &mut World) {
 }
 
 fn snapshot(world: &mut World) -> Option<String> {
+    // (While a prefab is open in Prefab Mode: the scene it was opened from.)
+    let scene_path = crate::prefab_mode::scene_path(world);
     let state = world.resource::<EditorState>();
-    let scene = match (&state.mode, &state.scene_path) {
+    let scene = match (&state.mode, &scene_path) {
         (EditorMode::Standalone { project_dir, .. }, Some(p)) => p
             .strip_prefix(editor_runtime::project::assets_dir(project_dir))
             .ok()

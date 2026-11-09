@@ -278,6 +278,22 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   Changes made inside an instance are saved as overrides (like Unity), including
   objects added to it or deleted from it, with Revert and Apply (write them into
   the prefab for every instance).
+* **Prefab Mode** – like Unity's: double-click a prefab in Assets (or Open on
+  an instance's Inspector header, or Open Prefab in the Hierarchy's
+  right-click menu) to edit it by itself. The Hierarchy shows a breadcrumb
+  (Scene › Lamp › Bulb for a nested prefab) with a back arrow; the Scene view
+  shows only the prefab, with a bar for Save and Auto Save (on by default).
+  Leaving returns to the scene exactly as it was (unsaved changes, selection,
+  camera, undo history) and every instance updates, keeping its overrides.
+  With Auto Save off, leaving asks Save / Don't Save / Cancel. Play leaves
+  Prefab Mode first.
+* **Prefab Variants** – Assets ▸ Create ▸ Prefab Variant (on a selected
+  prefab), or drag a prefab instance from the Hierarchy into Assets and pick
+  Prefab Variant: a prefab based on another plus its own overrides. Base
+  changes reach every variant except the values it overrides; variants of
+  variants chain; cycles are refused and reported. In Prefab Mode of a variant
+  its overrides show in blue with Revert and Apply to base. Variants show
+  "(variant of …)" in Assets and "Prefab Variant of <base>" in the Inspector.
 * **Models are instances like Unity's** – a placed model shows the file's
   nodes directly under it (no extra "Scene0" level). Renaming a bone, moving or
   hiding a part, adding a collider or script to a part are saved with the scene

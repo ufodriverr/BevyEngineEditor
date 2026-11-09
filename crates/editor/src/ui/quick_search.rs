@@ -157,6 +157,8 @@ fn open_asset(world: &mut World, s: &mut EditorUiState, rel: String, path: PathB
     let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
     if super::assets::is_scene(&name) && !rel.starts_with("prefabs/") {
         s.queue(move |w| super::request_open_scene(w, path));
+    } else if editor_shaders::graph::is_graph_file(&name) {
+        s.queue(move |w| super::shader_graph_window::open(w, &rel));
     } else if super::assets::is_script(&name) || editor_shaders::is_shader_file(&name) {
         s.queue(move |w| super::code::request_open(w, path, 1));
     } else {

@@ -81,7 +81,7 @@ pub struct MapScript {
 const SCRIPT_ACTIONS: &[(&str, &str, Option<&str>)] = &[
     ("set_text", "sets text of", Some("HudText")),
     ("set_bar", "sets bar", Some("HudBar")),
-    ("emit", "emits", Some("ParticleEmitter")),
+    ("emit", "emits", Some("ParticleSystem")),
     ("play_sound", "plays", None),
     ("spawn", "spawns", None),
     ("destroy", "destroys objects", None),

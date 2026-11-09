@@ -17,6 +17,7 @@ pub mod asset_field;
 pub mod camera_rig;
 pub mod create_menu;
 pub mod csg;
+pub mod curves;
 pub mod data_asset;
 pub mod effects;
 pub mod ui_rect;
@@ -30,6 +31,7 @@ pub mod material_asset;
 pub mod model_materials;
 pub mod named_fields;
 pub mod navmesh;
+pub mod particles;
 pub mod physics_debug;
 pub mod physics_material;
 pub mod physics_query;
@@ -197,6 +199,8 @@ impl Plugin for RuntimePlugin {
         ik::build(app);
         // Line and trail renderers; instantiate from code and object pools.
         effects::build(app);
+        // Particle systems (Unity's Particle System): particles/.
+        particles::build(app);
         instantiate::build(app);
         app.configure_sets(PostUpdate, RuntimeSystems::Sync.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
 

@@ -99,6 +99,42 @@ tests (`cargo test --workspace`) and the API smoke test
   so a file-watcher reload that read the file before an edit can't bring
   the old content back; the Animator window frames a graph when it first
   shows it; the UV Editor opens inside the Scene view's corner.
+- Engine parity, session 8 (five parallel agents while the owner's round-3
+  test was pending; merged, gated, checked live with synthetic input):
+  **Shader Graph** (`*.shadergraph.ron` loaded as a Bevy `Shader`, ~49
+  nodes in one data table, Unity-like type coercion, properties in the
+  ShaderMaterial's slots, readable generated WGSL with node comments, naga
+  checks on every edit, a window with Blackboard / Graph Inspector / Main
+  Preview / generated code, its own undo, `editor.shadergraph_*`, a hologram
+  demo graph); **Particle System part 2** (`ParticleSystem` in the runtime
+  with Unity's modules: bursts, shapes, over-lifetime curves and gradients,
+  noise, plane / world collision, sub-emitters, texture sheets, four render
+  and sort modes; MinMaxCurve / Gradient editors; the selected system
+  previews in the Scene view with Unity's overlay; eight presets; old
+  `ParticleEmitter`s convert; `editor.particles*`, script functions);
+  **physics** (sphere / capsule / box casts and their `_all` variants,
+  QueryTriggerInteraction, a Queries section in the Physics Debugger that
+  casts from the Scene view and draws script queries, Rigidbody Info and
+  an Apply row while playing, ForceMode / explosion / sleep / kinematic
+  moves for scripts, body interpolation); **animation** (moving or renaming
+  a model, mask, controller or folder rewrites every reference to it, also
+  in open documents; root motion with Bake Into Pose and
+  `on_animator_move`; Compute Thresholds; additive layers relative to the
+  clip's first frame; `anim_play` / `anim_crossfade` on any layer; the
+  Ragdoll card as a table of bone names; the AnimatorLive card as tables);
+  **Prefab Mode** (isolation, breadcrumbs, Auto Save, the scene comes back
+  exactly as it was) and **Prefab Variants** (base + overrides, chains,
+  cycle checks, Apply to base). Lead fixes: a particle system's two queries
+  on one component (Bevy refused the system at start-up); naga rejected
+  an unwired Lerp (scalar literals get `f`) and a zero Normalize; the
+  generated shader's input fields shared names with imported prelude
+  functions, which naga_oil renames everywhere (fields renamed, a test
+  guards it); Bevy's spawner kept prefab instances nested in a respawned
+  instance with a dead parent and panicked when their file reloaded next
+  (a variant and its base saved together): they are unregistered before
+  the respawn; a Shader Graph given through the API or the Inspector takes
+  the graph's property defaults; big graphs open readable at their Output
+  node; bevel caps at vertices with five or more edges are tested.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

@@ -34,10 +34,13 @@ pub mod model_import;
 pub mod multi_edit;
 pub mod navmesh_ops;
 pub mod ops;
+pub mod particle_preview;
 pub mod picking;
 pub mod pointer_capture;
 pub mod playmode;
+pub mod prefab_mode;
 pub mod prefab_ops;
+pub mod prefab_variants;
 pub mod presets;
 pub mod profiler;
 pub mod project_ops;
@@ -54,10 +57,12 @@ pub mod remote_ui;
 pub mod remote_core;
 pub mod remote_world;
 pub mod scene_queries;
+pub mod physics_query_debug;
 pub mod scene_watch;
 pub mod code_errors;
 pub mod render_errors;
 pub mod session;
+pub mod shadergraph_ops;
 pub mod spline_ops;
 pub mod system_profiler;
 pub mod terrain_ops;
@@ -276,6 +281,9 @@ impl Plugin for EditorPlugin {
             )
             .init_resource::<ui::inspector::InspectedAsset>()
             .init_resource::<ui::animator_window::AnimatorWindow>()
+            // Shader Graph files open in the editor (shadergraph_ops.rs, ui/shader_graph_window.rs).
+            .add_plugins(shadergraph_ops::plugin)
+            .init_resource::<ui::shader_graph_window::ShaderGraphWindow>()
             .add_systems(Last, material_ops::flush_material_edits)
             .init_schedule(game_screen::EditorUpdate)
             .add_systems(Startup, file_watch::setup)
@@ -319,6 +327,8 @@ impl Plugin for EditorPlugin {
             .init_gizmo_group::<editor_runtime::game_code::SceneGizmos>();
 
         app.add_systems(Startup, (setup_editor, helpers::configure_gizmos, helpers::setup_grid, ui::object_field::install, ui::adopt_create_items));
+        // The selected particle systems simulate in the Scene view (particle_preview.rs).
+        particle_preview::build(app);
         if standalone {
             // After a ported game's Startup world is marked (game_code::mark_game_spawned).
             // FBX models are imported first: the scene points at their GLBs.
@@ -344,6 +354,8 @@ impl Plugin for EditorPlugin {
         // Replaces bevy_egui's capture for the editor's context (see the module).
         app.add_systems(PostUpdate, pointer_capture::capture_editor_pointer);
         ui::build_hierarchy(app);
+        // Prefab Mode: its state and the guard for spawns into put-away objects.
+        prefab_mode::build(app);
         // NavMesh bakes, the Scene view overlay and agent paths.
         navmesh_ops::build(app);
         // Animation Rigging: the selected rig's chains, targets and foot rays.

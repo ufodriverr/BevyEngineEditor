@@ -174,6 +174,15 @@ pub fn file_restored(world: &mut World, rel: &str, text: &str) {
     }
 }
 
+/// A file or folder moved: a moved mask loads again from its new path when
+/// asked, and the bone trees are read again (a moved model's).
+pub fn paths_moved(world: &mut World, from: &str, to: &str, is_dir: bool) {
+    if let Some(mut m) = world.get_resource_mut::<MaskEdits>() {
+        m.handles.retain(|rel, _| crate::asset_ops::renamed_value(rel, from, to, is_dir).is_none());
+        m.bones.clear();
+    }
+}
+
 /// Write a new mask `dir/<name>.mask.ron` (numbered if taken) for the model
 /// `model` (may be empty: pick it in the Inspector), with nothing ticked.
 pub fn new_mask_file(world: &mut World, dir: &Path, name: &str, model: &str) -> Option<PathBuf> {

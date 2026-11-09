@@ -16,11 +16,12 @@ use avian3d::collision::collider::contact_query;
 use avian3d::prelude::*;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
+use editor_runtime::physics_debug::{PhysicsQueryLog, QueryRecord, QuerySource};
 use editor_runtime::physics_query::{PhysicsQueryFns, PhysicsQueryHooks};
 use editor_runtime::project::{GameSettings, PhysicsSettings};
 use editor_runtime::{EditorOnly, GltfModel, MeshPrimitive};
 
-pub use editor_runtime::physics_query::{QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
+pub use editor_runtime::physics_query::{QueryFilter, QueryHit, QueryLayers, QueryProject, QueryShape, QueryTriggers};
 use editor_runtime::hitbox::HitboxHit;
 
 use crate::shapes::{self, Built};
@@ -29,7 +30,9 @@ use crate::{BodyKind, CharacterController3d, Collider3d, PhysicsColliderApplied,
 pub(crate) fn build(app: &mut App) {
     app.world_mut().get_resource_or_init::<PhysicsQueryHooks>().physics = Some(PhysicsQueryFns {
         raycast: hook_raycast,
+        raycast_all: hook_raycast_all,
         shape_cast: hook_shape_cast,
+        shape_cast_all: hook_shape_cast_all,
         overlap: hook_overlap,
         bounds: hook_bounds,
         has_collider,
@@ -87,12 +90,27 @@ pub struct PhysicsQueries<'w, 's> {
     applied: Query<'w, 's, &'static PhysicsColliderApplied>,
     children: Query<'w, 's, &'static Children>,
     hitboxes: crate::hitbox::HitboxLookup<'w, 's>,
+    /// The Physics Debugger's "Show script queries": each query records
+    /// itself here while it is on.
+    log: Option<Res<'w, PhysicsQueryLog>>,
 }
 
 impl PhysicsQueries<'_, '_> {
     /// The project's physics settings (layers), when the app has them.
     pub fn settings(&self) -> Option<&PhysicsSettings> {
         self.settings.as_deref().map(|s| &s.physics)
+    }
+
+    /// What the project's settings mean for queries (Default layers, Queries Hit Triggers).
+    pub fn project(&self) -> QueryProject {
+        self.settings().map(QueryProject::of).unwrap_or_default()
+    }
+
+    /// Hand the query to the Physics Debugger while it records them.
+    fn note(&self, make: impl FnOnce() -> QueryRecord) {
+        if let Some(log) = self.log.as_deref() {
+            log.record(make);
+        }
     }
 
     /// Layers by name (Project Settings > Physics > Layers); an unknown name
@@ -132,7 +150,7 @@ impl PhysicsQueries<'_, '_> {
     }
 
     fn seen(&self, filter: &QueryFilter, e: Entity) -> bool {
-        filter.passes(e, self.body_of(e), self.sensors.contains(e))
+        filter.passes(e, self.body_of(e), self.sensors.contains(e), self.project().queries_hit_triggers)
     }
 
     /// The nearest collider along a ray (Unity's `Physics.Raycast`).
@@ -144,10 +162,14 @@ impl PhysicsQueries<'_, '_> {
     /// `keep` says false (e.g. dead characters).
     pub fn raycast_where(&self, origin: Vec3, dir: Vec3, max_distance: f32, filter: &QueryFilter, keep: &dyn Fn(Entity) -> bool) -> Option<QueryHit> {
         let dir = Dir3::new(dir).ok()?;
-        let pred = |e: Entity| self.seen(filter, e) && keep(e);
-        self.spatial
+        let hit_triggers = self.project().queries_hit_triggers;
+        let pred = |e: Entity| filter.passes(e, self.body_of(e), self.sensors.contains(e), hit_triggers) && keep(e);
+        let hit = self
+            .spatial
             .cast_ray_predicate(origin, dir, max_distance.max(0.0), true, &self.spatial_filter(filter), &pred)
-            .map(|h| QueryHit { entity: h.entity, body: self.body_of(h.entity), point: origin + *dir * h.distance, normal: h.normal, distance: h.distance })
+            .map(|h| QueryHit { entity: h.entity, body: self.body_of(h.entity), point: origin + *dir * h.distance, normal: h.normal, distance: h.distance });
+        self.note(|| QueryRecord::ray(origin, *dir, max_distance, hit.as_slice(), QuerySource::Game));
+        hit
     }
 
     /// Every collider along a ray, nearest first (Unity's `Physics.RaycastAll`).
@@ -161,6 +183,7 @@ impl PhysicsQueries<'_, '_> {
             true
         });
         out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        self.note(|| QueryRecord::ray(origin, *dir, max_distance, &out, QuerySource::Game));
         out
     }
 
@@ -175,11 +198,48 @@ impl PhysicsQueries<'_, '_> {
     pub fn shape_cast_where(&self, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter, keep: &dyn Fn(Entity) -> bool) -> Option<QueryHit> {
         let dir = Dir3::new(dir).ok()?;
         let (collider, center, rotation) = shape_collider(shape);
-        let pred = |e: Entity| self.seen(filter, e) && keep(e);
+        let hit_triggers = self.project().queries_hit_triggers;
+        let pred = |e: Entity| filter.passes(e, self.body_of(e), self.sensors.contains(e), hit_triggers) && keep(e);
         let config = ShapeCastConfig::from_max_distance(max_distance.max(0.0));
-        self.spatial
+        let hit = self
+            .spatial
             .cast_shape_predicate(&collider, center, rotation, dir, &config, &self.spatial_filter(filter), &pred)
-            .map(|h| QueryHit { entity: h.entity, body: self.body_of(h.entity), point: h.point1, normal: h.normal1, distance: h.distance })
+            .map(|h| QueryHit { entity: h.entity, body: self.body_of(h.entity), point: h.point1, normal: h.normal1, distance: h.distance });
+        self.note(|| QueryRecord::cast(shape, *dir, max_distance, hit.as_slice(), QuerySource::Game));
+        hit
+    }
+
+    /// Every collider a shape meets moving along `dir`, nearest first
+    /// (Unity's `SphereCastAll` / `CapsuleCastAll` / `BoxCastAll`).
+    pub fn shape_cast_all(&self, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+        let Ok(dir) = Dir3::new(dir) else { return Vec::new() };
+        let (collider, center, rotation) = shape_collider(shape);
+        let config = ShapeCastConfig::from_max_distance(max_distance.max(0.0));
+        let mut out = Vec::new();
+        self.spatial.shape_hits_callback(&collider, center, rotation, dir, &config, &self.spatial_filter(filter), |h| {
+            if self.seen(filter, h.entity) {
+                out.push(QueryHit { entity: h.entity, body: self.body_of(h.entity), point: h.point1, normal: h.normal1, distance: h.distance });
+            }
+            true
+        });
+        out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        self.note(|| QueryRecord::cast(shape, *dir, max_distance, &out, QuerySource::Game));
+        out
+    }
+
+    /// Unity's `Physics.SphereCastAll`.
+    pub fn sphere_cast_all(&self, origin: Vec3, radius: f32, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+        self.shape_cast_all(&QueryShape::Sphere { center: origin, radius }, dir, max_distance, filter)
+    }
+
+    /// Unity's `Physics.CapsuleCastAll`.
+    pub fn capsule_cast_all(&self, a: Vec3, b: Vec3, radius: f32, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+        self.shape_cast_all(&QueryShape::Capsule { a, b, radius }, dir, max_distance, filter)
+    }
+
+    /// Unity's `Physics.BoxCastAll`.
+    pub fn box_cast_all(&self, center: Vec3, half_extents: Vec3, rotation: Quat, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+        self.shape_cast_all(&QueryShape::Box { center, half_extents, rotation }, dir, max_distance, filter)
     }
 
     /// Unity's `Physics.SphereCast`.
@@ -211,6 +271,7 @@ impl PhysicsQueries<'_, '_> {
             }
             out.len() < limit
         });
+        self.note(|| QueryRecord::overlap(shape, &out, QuerySource::Game));
         out
     }
 
@@ -268,8 +329,8 @@ pub struct SnapshotCollider {
 #[derive(Clone, Debug, Default)]
 pub struct ColliderSet {
     pub colliders: Vec<SnapshotCollider>,
-    /// What [`QueryLayers::Default`] means in this project.
-    pub default_mask: u32,
+    /// What [`QueryLayers::Default`] and [`QueryTriggers::UseGlobal`] mean in this project.
+    pub project: QueryProject,
     /// The colliders that are hitboxes, and what they are.
     pub hitboxes: std::collections::HashMap<Entity, HitboxHit>,
 }
@@ -327,14 +388,14 @@ fn union(a: ColliderAabb, b: ColliderAabb) -> ColliderAabb {
 }
 
 impl ColliderSet {
-    fn project_mask(world: &World) -> (u32, PhysicsSettings) {
+    fn project_settings(world: &World) -> (QueryProject, PhysicsSettings) {
         let settings = world.get_resource::<GameSettings>().map(|s| s.physics.clone()).unwrap_or_default();
-        (default_mask(Some(&settings)), settings)
+        (QueryProject::of(&settings), settings)
     }
 
     /// avian's live colliders (Play mode).
     pub fn from_physics(world: &mut World) -> Self {
-        let mut set = Self { default_mask: Self::project_mask(world).0, ..default() };
+        let mut set = Self { project: Self::project_settings(world).0, ..default() };
         set.add_live(world, None);
         set
     }
@@ -343,8 +404,8 @@ impl ColliderSet {
     /// built them, the others built from their `Collider3d` /
     /// `CharacterController3d` (Edit mode). With `only`, just those entities'.
     pub fn from_scene(world: &mut World, only: Option<&[Entity]>) -> Self {
-        let (default_mask, settings) = Self::project_mask(world);
-        let mut set = Self { default_mask, ..default() };
+        let (project, settings) = Self::project_settings(world);
+        let mut set = Self { project, ..default() };
         set.add_live(world, only);
         let mut parts: SystemState<(Query<&Children>, Query<(&Transform, Option<&Mesh3d>, Option<&ChildOf>)>)> = SystemState::new(world);
         let authored: Vec<Entity> = world
@@ -437,7 +498,7 @@ impl ColliderSet {
     }
 
     fn seen<'a>(&'a self, filter: &'a QueryFilter) -> impl Iterator<Item = &'a SnapshotCollider> + 'a {
-        self.colliders.iter().filter(move |c| filter.accepts(c.entity, c.body, c.sensor, c.layer_bits, self.default_mask))
+        self.colliders.iter().filter(move |c| filter.accepts(c.entity, c.body, c.sensor, c.layer_bits, &self.project))
     }
 
     /// The nearest collider along a ray.
@@ -463,13 +524,19 @@ impl ColliderSet {
     /// The nearest collider a shape meets moving along `dir` (a collider it
     /// already overlaps is hit at distance 0).
     pub fn shape_cast(&self, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Option<QueryHit> {
-        let dir = dir.try_normalize()?;
+        self.shape_cast_all(shape, dir, max_distance, filter).into_iter().next()
+    }
+
+    /// Every collider a shape meets moving along `dir`, nearest first (one
+    /// hit per collider; Unity's `SphereCastAll` / `CapsuleCastAll` / `BoxCastAll`).
+    pub fn shape_cast_all(&self, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+        let Some(dir) = dir.try_normalize() else { return Vec::new() };
         let max = max_distance.max(0.0);
         let (collider, center, rotation) = shape_collider(shape);
         let start = collider.aabb(center, rotation);
         let reach = if max.is_finite() { max } else { 1.0e6 };
         let swept = union(start, collider.aabb(center + dir * reach, rotation));
-        let mut best: Option<QueryHit> = None;
+        let mut out: Vec<QueryHit> = Vec::new();
         for c in self.seen(filter) {
             if !c.aabb.intersects(&swept) {
                 continue;
@@ -487,17 +554,28 @@ impl ColliderSet {
             ) else {
                 continue;
             };
-            if best.is_none_or(|b| toi.time_of_impact < b.distance) {
-                best = Some(QueryHit {
-                    entity: c.entity,
-                    body: c.body,
-                    point: c.position + c.rotation * toi.point1,
-                    normal: (c.rotation * toi.normal1).normalize_or_zero(),
-                    distance: toi.time_of_impact,
-                });
-            }
+            out.push(QueryHit {
+                entity: c.entity,
+                body: c.body,
+                point: c.position + c.rotation * toi.point1,
+                normal: (c.rotation * toi.normal1).normalize_or_zero(),
+                distance: toi.time_of_impact,
+            });
         }
-        best
+        out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        out
+    }
+
+    /// The point on the colliders of `owner` (a collider, or a body with its
+    /// child colliders) nearest to `point`; `point` itself when it is inside
+    /// one (Unity's `Collider.ClosestPoint`). None when it has no collider in
+    /// the set.
+    pub fn closest_point(&self, owner: Entity, point: Vec3) -> Option<Vec3> {
+        self.colliders
+            .iter()
+            .filter(|c| c.entity == owner || c.body == Some(owner))
+            .map(|c| c.collider.project_point(c.position, c.rotation, point, true).0)
+            .min_by(|a, b| a.distance_squared(point).total_cmp(&b.distance_squared(point)))
     }
 
     /// The colliders a shape overlaps, at most `limit` of them.
@@ -537,8 +615,16 @@ fn hook_raycast(world: &mut World, origin: Vec3, dir: Vec3, max_distance: f32, f
     ColliderSet::from_scene(world, None).raycast(origin, dir, max_distance, filter)
 }
 
+fn hook_raycast_all(world: &mut World, origin: Vec3, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+    ColliderSet::from_scene(world, None).raycast_all(origin, dir, max_distance, filter)
+}
+
 fn hook_shape_cast(world: &mut World, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Option<QueryHit> {
     ColliderSet::from_scene(world, None).shape_cast(shape, dir, max_distance, filter)
+}
+
+fn hook_shape_cast_all(world: &mut World, shape: &QueryShape, dir: Vec3, max_distance: f32, filter: &QueryFilter) -> Vec<QueryHit> {
+    ColliderSet::from_scene(world, None).shape_cast_all(shape, dir, max_distance, filter)
 }
 
 fn hook_overlap(world: &mut World, shape: &QueryShape, filter: &QueryFilter) -> Vec<Entity> {
@@ -630,6 +716,75 @@ mod tests {
         assert_eq!(set.overlap(&sunk, &f, usize::MAX), vec![floor]);
         let above = sunk.moved(Vec3::Y * 2.0);
         assert!(set.overlap(&above, &f, usize::MAX).is_empty());
+    }
+
+    #[test]
+    fn casts_all_hit_in_order_through_layers_and_trigger_rules() {
+        let (mut world, floor, wall, trigger, body) = scene();
+        let mut set = ColliderSet::from_scene(&mut world, None);
+        let child = set.colliders.iter().find(|c| c.body == Some(body)).unwrap().entity;
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+
+        // A thin ball dropped from y = 10: the body's ball (top at 3.5), then the floor.
+        let ball = QueryShape::Sphere { center: Vec3::new(0.0, 10.0, 0.0), radius: 0.25 };
+        let hits = set.shape_cast_all(&ball, Vec3::NEG_Y, 100.0, &QueryFilter::new());
+        let order: Vec<Entity> = hits.iter().map(|h| h.entity).collect();
+        assert_eq!(order, vec![child, floor], "{hits:?}");
+        assert!(close(hits[0].distance, 6.25) && close(hits[1].distance, 9.75), "{hits:?}");
+        assert_eq!(hits[0].body, Some(body));
+        assert!(hits[1].normal.distance(Vec3::Y) < 1e-3);
+        // The nearest one alone, and a short cast that stops before the floor.
+        assert_eq!(set.shape_cast(&ball, Vec3::NEG_Y, 100.0, &QueryFilter::new()).map(|h| h.entity), Some(child));
+        assert_eq!(set.shape_cast_all(&ball, Vec3::NEG_Y, 7.0, &QueryFilter::new()).len(), 1);
+        // Rays too.
+        let ray = set.raycast_all(Vec3::new(0.0, 10.0, 0.0), Vec3::NEG_Y, 100.0, &QueryFilter::new());
+        assert_eq!(ray.iter().map(|h| h.entity).collect::<Vec<_>>(), vec![child, floor]);
+        assert!(close(ray[0].distance, 6.5) && close(ray[1].distance, 10.0));
+
+        // Layers: the wall is on Ignore Raycast. A box cast toward it along +X.
+        let cube = QueryShape::Box { center: Vec3::new(0.0, 1.0, 0.0), half_extents: Vec3::splat(0.25), rotation: Quat::IDENTITY };
+        assert!(set.shape_cast(&cube, Vec3::X, 100.0, &QueryFilter::new()).is_none(), "skipped by default");
+        let all = set.shape_cast(&cube, Vec3::X, 100.0, &QueryFilter::new().with_layers(QueryLayers::All)).unwrap();
+        assert_eq!(all.entity, wall);
+        assert!(close(all.distance, 4.25) && all.normal.distance(Vec3::NEG_X) < 1e-3, "{all:?}");
+        let ignore_raycast = QueryLayers::named(&PhysicsSettings::default(), &["Ignore Raycast"]).unwrap();
+        assert_eq!(set.shape_cast(&cube, Vec3::X, 100.0, &QueryFilter::new().with_layers(ignore_raycast)).map(|h| h.entity), Some(wall));
+        let default_only = QueryLayers::named(&PhysicsSettings::default(), &["Default"]).unwrap();
+        assert!(set.shape_cast(&cube, Vec3::X, 100.0, &QueryFilter::new().with_layers(default_only)).is_none());
+
+        // Triggers (a ball cast toward the trigger along -X): UseGlobal follows
+        // the project's Queries Hit Triggers; Collide and Ignore override it.
+        let probe = QueryShape::Sphere { center: Vec3::new(0.0, 1.0, 0.0), radius: 0.25 };
+        let toward = |set: &ColliderSet, f: QueryFilter| set.shape_cast(&probe, Vec3::NEG_X, 100.0, &f).map(|h| (h.entity, h.distance));
+        let (e, d) = toward(&set, QueryFilter::new()).unwrap();
+        assert!(e == trigger && close(d, 3.75), "{d}");
+        assert_eq!(toward(&set, QueryFilter::new().ignore_triggers()), None);
+        set.project.queries_hit_triggers = false;
+        assert_eq!(toward(&set, QueryFilter::new()), None, "the project says no");
+        assert_eq!(toward(&set, QueryFilter::new().hit_triggers()).map(|h| h.0), Some(trigger), "Collide hits anyway");
+    }
+
+    #[test]
+    fn a_rotated_box_overlaps_what_it_turns_into() {
+        let (mut world, _floor, wall, _trigger, body) = scene();
+        let set = ColliderSet::from_scene(&mut world, None);
+        let f = QueryFilter::new().with_layers(QueryLayers::All);
+        // A long thin box beside the wall (x 2..8 at z = 3): the wall spans z -2..2.
+        let beside = QueryShape::Box { center: Vec3::new(5.0, 1.0, 3.0), half_extents: Vec3::new(3.0, 0.1, 0.1), rotation: Quat::IDENTITY };
+        assert!(set.overlap(&beside, &f, usize::MAX).is_empty());
+        // Turned 90 degrees about Y it runs along Z (z 0..6) through the wall.
+        let turned = QueryShape::Box {
+            center: Vec3::new(5.0, 1.0, 3.0),
+            half_extents: Vec3::new(3.0, 0.1, 0.1),
+            rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+        };
+        assert_eq!(set.overlap(&turned, &f, usize::MAX), vec![wall]);
+        // Closest point on a body's colliders (its child ball, radius 0.5 at y = 3).
+        let p = set.closest_point(body, Vec3::new(0.0, 3.0, 5.0)).unwrap();
+        assert!(p.distance(Vec3::new(0.0, 3.0, 0.5)) < 1e-3, "{p}");
+        let inside = set.closest_point(body, Vec3::new(0.0, 3.1, 0.0)).unwrap();
+        assert!(inside.distance(Vec3::new(0.0, 3.1, 0.0)) < 1e-4, "inside: the point itself, not {inside}");
+        assert_eq!(set.closest_point(Entity::from_raw_u32(77_777).unwrap(), Vec3::ZERO), None);
     }
 
     #[test]

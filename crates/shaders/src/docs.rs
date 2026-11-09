@@ -81,6 +81,29 @@ pub struct ShaderInfo {
     pub vertex_entry: Option<String>,
     /// It has a `@fragment` entry point (without one no pipeline can use it).
     pub has_fragment: bool,
+    /// A Shader Graph's surface settings: they replace the component's
+    /// `transparent` / `unlit` / `double_sided` (Unity: the graph decides).
+    pub surface: Option<SurfaceOptions>,
+}
+
+/// Surface settings a generated Shader Graph declares in its header.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceOptions {
+    pub transparent: bool,
+    pub unlit: bool,
+    pub double_sided: bool,
+}
+
+/// The `// shader_graph: transparent unlit two_sided` line of a generated
+/// Shader Graph (None for other shaders).
+pub fn surface(source: &str) -> Option<SurfaceOptions> {
+    let line = source.lines().find_map(|l| l.trim_start().strip_prefix("// shader_graph:"))?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    Some(SurfaceOptions {
+        transparent: words.contains(&"transparent"),
+        unlit: words.contains(&"unlit"),
+        double_sided: words.contains(&"two_sided"),
+    })
 }
 
 /// Per shader asset path (kept up to date on load / hot reload).
@@ -135,6 +158,7 @@ pub fn update_shader_docs(
                 vertex_entry: vertex_entry(src),
                 // An importable module (the prelude) is not drawn with.
                 has_fragment: fragment_entry(src).is_some() || src.contains("#define_import_path"),
+                surface: surface(src),
             },
             _ => ShaderInfo { has_fragment: true, ..default() },
         };
@@ -199,6 +223,16 @@ let params.x = 3; // not a comment line
         assert_eq!(vertex_entry("@fragment fn fragment() {}"), None);
         assert_eq!(fragment_entry("@fragment\nfn frag(in: VertexOutput) {}"), Some("frag".into()));
         assert_eq!(fragment_entry("// @fragment fn fragment()\nfn helper() {}"), None);
+    }
+
+    #[test]
+    fn reads_a_shader_graph_surface_line() {
+        assert_eq!(surface("// x\n// shader_graph: opaque lit one_sided\n"), Some(SurfaceOptions::default()));
+        assert_eq!(
+            surface("// shader_graph: transparent unlit two_sided"),
+            Some(SurfaceOptions { transparent: true, unlit: true, double_sided: true })
+        );
+        assert_eq!(surface("@fragment fn fragment() {}"), None);
     }
 
     #[test]

@@ -45,6 +45,7 @@ use editor_runtime::scene::SceneAppExt;
 use editor_runtime::{GltfModel, MaterialSpec, MeshPrimitive, ReflectNamedFields, RuntimeSystems, UsesCustomMaterial};
 
 pub mod docs;
+pub mod graph;
 pub mod post_process;
 pub mod terrain;
 
@@ -258,6 +259,8 @@ impl Plugin for ShadersPlugin {
         // The terrain's splat material (terrain.rs).
         terrain::build(app);
         app.add_plugins(MaterialPlugin::<CustomShaderMaterial>::default())
+            // `*.shadergraph.ron` files load as shaders (their generated WGSL).
+            .init_asset_loader::<graph::ShaderGraphLoader>()
             .insert_resource(builtin)
             .init_resource::<docs::ShaderDocs>()
             .add_systems(Update, docs::update_shader_docs)
@@ -289,18 +292,10 @@ fn shader_handle(path: &str, asset_server: &AssetServer, builtin: &BuiltinShader
 pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: &BuiltinShaders, docs: &docs::ShaderDocs) -> CustomShaderMaterial {
     let texture_path = sm.texture.trim().replace('\\', "/");
     let texture = (!texture_path.is_empty()).then(|| asset_server.load(texture_path));
-    let mut flags = 0;
-    if sm.unlit {
-        flags |= FLAG_UNLIT;
-    }
+    let surface = surface_switches(sm, docs.get(&sm.shader));
+    let mut flags = surface.flags();
     if texture.is_some() {
         flags |= FLAG_HAS_TEXTURE;
-    }
-    if sm.double_sided {
-        flags |= FLAG_DOUBLE_SIDED;
-    }
-    if sm.transparent {
-        flags |= FLAG_TRANSPARENT;
     }
     CustomShaderMaterial {
         uniform: ShaderMaterialUniform {
@@ -319,8 +314,39 @@ pub fn build_material(sm: &ShaderMaterial, asset_server: &AssetServer, builtin: 
             _ => shader_handle(&sm.shader, asset_server, builtin),
         },
         vertex_entry: docs.get(&sm.shader).filter(|i| i.has_fragment).and_then(|i| i.vertex_entry.clone()),
-        alpha_mode: if sm.transparent { AlphaMode::Blend } else { AlphaMode::Opaque },
+        alpha_mode: surface.alpha_mode(),
+        double_sided: surface.double_sided,
+    }
+}
+
+/// The switches a material follows: a Shader Graph's own (from its
+/// generated header, Unity: the graph decides), else the component's.
+fn surface_switches(sm: &ShaderMaterial, info: Option<&docs::ShaderInfo>) -> docs::SurfaceOptions {
+    info.and_then(|i| i.surface).unwrap_or(docs::SurfaceOptions {
+        transparent: sm.transparent,
+        unlit: sm.unlit,
         double_sided: sm.double_sided,
+    })
+}
+
+impl docs::SurfaceOptions {
+    /// The material flags these switches set (FLAG_UNLIT, ...).
+    pub fn flags(&self) -> u32 {
+        let mut flags = 0;
+        if self.unlit {
+            flags |= FLAG_UNLIT;
+        }
+        if self.double_sided {
+            flags |= FLAG_DOUBLE_SIDED;
+        }
+        if self.transparent {
+            flags |= FLAG_TRANSPARENT;
+        }
+        flags
+    }
+
+    pub fn alpha_mode(&self) -> AlphaMode {
+        if self.transparent { AlphaMode::Blend } else { AlphaMode::Opaque }
     }
 }
 
@@ -369,8 +395,9 @@ fn sync_shader_materials(
 /// A shader file loaded or changed: materials using it follow its entry points.
 /// A vertex stage added, renamed or removed is used or dropped; a file without
 /// a `@fragment` entry point can't be drawn with, so its objects show the
-/// missing-shader checkerboard until it has one again. Runs only when the
-/// parsed shader info changed.
+/// missing-shader checkerboard until it has one again. A Shader Graph's
+/// surface settings (transparent, unlit, two-sided) are followed too. Runs
+/// only when the parsed shader info changed.
 fn refresh_vertex_stages(
     docs: Res<docs::ShaderDocs>,
     asset_server: Res<AssetServer>,
@@ -385,8 +412,15 @@ fn refresh_vertex_stages(
         } else {
             (builtin.missing.clone(), None)
         };
+        let surface = surface_switches(sm, Some(info));
+        let surface_flags = FLAG_UNLIT | FLAG_DOUBLE_SIDED | FLAG_TRANSPARENT;
         let Some(current) = materials.get(&handle.0) else { continue };
-        if current.shader == shader && current.vertex_entry == vertex {
+        if current.shader == shader
+            && current.vertex_entry == vertex
+            && current.alpha_mode == surface.alpha_mode()
+            && current.double_sided == surface.double_sided
+            && current.uniform.flags & surface_flags == surface.flags()
+        {
             continue;
         }
         if !info.has_fragment && current.shader != builtin.missing {
@@ -396,6 +430,9 @@ fn refresh_vertex_stages(
         if let Some(mut m) = materials.get_mut(&handle.0) {
             m.shader = shader;
             m.vertex_entry = vertex;
+            m.alpha_mode = surface.alpha_mode();
+            m.double_sided = surface.double_sided;
+            m.uniform.flags = (m.uniform.flags & !surface_flags) | surface.flags();
         }
     }
 }
@@ -533,8 +570,11 @@ fn check_pending_assets(
 // Editor helpers
 // ---------------------------------------------------------------------------
 
+/// A shader a ShaderMaterial can use: a `.wgsl` file or a Shader Graph
+/// (`.shadergraph.ron`, see [`graph`]).
 pub fn is_shader_file(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".wgsl")
+    let n = name.to_ascii_lowercase();
+    n.ends_with(".wgsl") || graph::is_graph_file(&n)
 }
 
 /// Whether a WGSL source is a full-screen effect (it imports the

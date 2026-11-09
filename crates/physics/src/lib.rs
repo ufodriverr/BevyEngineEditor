@@ -17,6 +17,7 @@
 //! Collider wireframes are drawn in the editor's Scene view (render layer 31),
 //! toggled with [`PhysicsDebugSettings::show_colliders`]. See `docs/PHYSICS.md`.
 
+pub mod body;
 mod character;
 mod debug;
 mod gizmos;
@@ -24,7 +25,9 @@ pub mod hitbox;
 mod ik_ground;
 mod joints;
 mod navigation;
+pub mod particle_collision;
 pub mod queries;
+mod root_motion;
 mod shape_edit;
 mod shapes;
 mod spline_collider;
@@ -52,7 +55,9 @@ pub use character::{
 };
 pub use third_person::{ThirdPersonCamera, ThirdPersonCameraState};
 pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
-pub use queries::{ColliderSet, PhysicsQueries, QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
+pub use queries::{ColliderSet, PhysicsQueries, QueryFilter, QueryHit, QueryLayers, QueryProject, QueryShape, QueryTriggers};
+pub use body::{KinematicMove, push_body, set_sleeping};
+pub use editor_runtime::physics_debug::{BodyPush, ForceMode};
 pub use editor_runtime::hitbox::{Hitbox, HitboxHit, Ragdoll, RagdollCommand, RagdollRequest, RagdollState};
 
 /// Render layer of the editor's own helpers (`editor::helpers::EDITOR_LAYER`):
@@ -103,6 +108,24 @@ pub struct RigidBody3d {
     pub ccd: bool,
     /// Let the body sleep when it comes to rest (saves CPU).
     pub can_sleep: bool,
+    /// Smooth its drawn motion between physics steps (Unity's Rigidbody
+    /// Interpolate). Physics steps at a fixed rate (64 a second by default),
+    /// so without it a body seen at another frame rate moves in small jerks.
+    pub interpolation: BodyInterpolation,
+}
+
+/// How a [`RigidBody3d`]'s Transform follows the physics steps between them
+/// (Unity's `RigidbodyInterpolation`).
+#[derive(Reflect, Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[reflect(Default, Debug, Clone)]
+pub enum BodyInterpolation {
+    /// The Transform jumps to each step's result.
+    #[default]
+    None,
+    /// Eased between the last two steps (smooth, one step behind).
+    Interpolate,
+    /// Predicted from the velocity (no lag, can overshoot on hits).
+    Extrapolate,
 }
 
 impl Default for RigidBody3d {
@@ -118,6 +141,7 @@ impl Default for RigidBody3d {
             lock_rotation: BVec3::FALSE,
             ccd: false,
             can_sleep: true,
+            interpolation: BodyInterpolation::None,
         }
     }
 }
@@ -249,15 +273,21 @@ impl Plugin for PhysicsPlugin {
             .init_gizmo_group::<gizmos::ColliderGizmos>()
             .init_gizmo_group::<joints::JointGizmos>();
         debug::build(app);
+        // Kinematic MovePosition / MoveRotation around the physics step.
+        body::build(app);
         third_person::build(app);
         // NavMesh bake hooks (colliders, moving bodies) and the NavMeshAgent system.
         navigation::build(app);
         // Raycasts, shape casts and overlaps (games, scripts, the editor's queries).
         queries::build(app);
+        // Particle systems' Collision ▸ World (ray casts against the colliders).
+        particle_collision::build(app);
         // Foot placement's ground rays (Animation Rigging).
         ik_ground::build(app);
         // Hitboxes on bones and ragdolls.
         hitbox::build(app);
+        // Root motion of Animators on characters and bodies.
+        root_motion::build(app);
         editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);
         editor_runtime::shape_edit::ShapeEditorAppExt::add_shape_editor::<Collider3d>(app, shape_edit::EDITOR);
 
@@ -296,7 +326,7 @@ impl Plugin for PhysicsPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders, joints::draw_joints, debug::draw_contacts),
+                (gizmos::draw_authoring_colliders, gizmos::draw_play_colliders, joints::draw_joints, debug::draw_contacts, debug::draw_queries),
             );
     }
 }
@@ -389,6 +419,17 @@ fn apply_bodies(
             ec.remove::<SleepingDisabled>();
         } else {
             ec.insert(SleepingDisabled);
+        }
+        match rb.interpolation {
+            BodyInterpolation::None => {
+                ec.remove::<(TransformInterpolation, TransformExtrapolation)>();
+            }
+            BodyInterpolation::Interpolate => {
+                ec.remove::<TransformExtrapolation>().insert(TransformInterpolation);
+            }
+            BodyInterpolation::Extrapolate => {
+                ec.remove::<TransformInterpolation>().insert(TransformExtrapolation);
+            }
         }
         if !applied {
             ec.insert(LinearVelocity(rb.initial_velocity));
@@ -636,6 +677,8 @@ fn remove_unauthored(
             NoAutoMass,
             SweptCcd,
             SleepingDisabled,
+            TransformInterpolation,
+            TransformExtrapolation,
             PhysicsBodyApplied,
         )>();
     }

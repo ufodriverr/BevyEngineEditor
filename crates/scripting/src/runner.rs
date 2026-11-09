@@ -182,8 +182,12 @@ pub fn run_scripts(world: &mut World) {
         let controller_news = physics::collect_controller_news(world);
         // Animation events Animators passed since the scripts last ran: on_anim_event(name, arg).
         let anim_events = crate::animator::collect_events(world);
+        // Root motion of Animators "Handled by Script": on_animator_move(delta_pos, delta_rot).
+        let anim_moves = crate::animator::collect_moves(world);
         // NavMesh agents starting / finishing off-mesh links.
         let link_news = crate::nav::collect_link_news(world);
+        // Particle collisions and stopped particle systems.
+        let particle_news = crate::particles::collect_news(world);
         let play_time = now - *host.play_start.get_or_insert(now);
         // Breakpoints are armed while some are set and no trace is being looked at.
         {
@@ -286,6 +290,7 @@ pub fn run_scripts(world: &mut World) {
             crate::animator::snapshot(world, &mut ctx.anim);
             crate::nav::snapshot(world, &mut ctx.nav);
             crate::effects::snapshot(world, &mut ctx.effects);
+            crate::particles::snapshot(world, &mut ctx.particles);
             #[cfg(feature = "physics")]
             physics::snapshot(world, &mut ctx, needs_colliders);
         }
@@ -362,10 +367,20 @@ pub fn run_scripts(world: &mut World) {
                 let args = (Dynamic::from(ImmutableString::from(name.as_str())), arg.clone());
                 call_hook(&mut host, &ast, &mut scope, &mut this, path, "on_anim_event", args, &mut error, &mut hit);
             }
+            // Its Animator's root motion (Unity's OnAnimatorMove): world move, turn in Euler degrees.
+            if let Some((moved, turned)) = anim_moves.get(e) {
+                let args = (Dynamic::from(*moved), Dynamic::from(*turned));
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, "on_animator_move", args, &mut error, &mut hit);
+            }
             // Its NavMeshAgent's links: on_nav_link_start(link) / on_nav_link_end(link).
             for news in link_news.get(e).into_iter().flatten() {
                 let (f, arg) = crate::nav::link_hook(news);
                 call_hook(&mut host, &ast, &mut scope, &mut this, path, f, (arg,), &mut error, &mut hit);
+            }
+            // Its particles: on_particle_collision(other, point) / on_particle_system_stopped().
+            for news in particle_news.get(e).into_iter().flatten() {
+                let (f, args) = news.hook();
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, f, args, &mut error, &mut hit);
             }
             // `after` / `every` calls that are due (also ones set this frame).
             let due = {
@@ -558,6 +573,7 @@ pub fn run_scripts(world: &mut World) {
         let nav_requests = std::mem::take(&mut ctx.nav.requests);
         let ik_requests = std::mem::take(&mut ctx.ik.requests);
         let effect_requests = std::mem::take(&mut ctx.effects.requests);
+        let particle_requests = std::mem::take(&mut ctx.particles.requests);
         let promesh_edits = std::mem::take(&mut ctx.promesh.meshes);
         drop(ctx);
         crate::player::apply(world, player_requests);
@@ -566,6 +582,7 @@ pub fn run_scripts(world: &mut World) {
         crate::nav::apply(world, nav_requests, &spawned);
         crate::ik::apply(world, ik_requests, &spawned);
         crate::effects::apply(world, effect_requests, &spawned);
+        crate::particles::apply(world, particle_requests, &spawned);
         crate::promesh::apply(world, promesh_edits, &spawned);
         // `lock_cursor(..)`: in the editor the lock only holds while the game
         // has the Game view focus (see the editor's free_cursor_without_game_focus).

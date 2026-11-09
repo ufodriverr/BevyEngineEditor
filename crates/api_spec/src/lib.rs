@@ -314,6 +314,91 @@ pub static METHODS: &[MethodSpec] = &[
         }, required: ["entity"]),
         mutates: false,
     },
+    // --- Prefab Mode and Prefab Variants ------------------------------------------
+    MethodSpec {
+        name: "editor.prefab_open",
+        help: "Open a prefab file in Prefab Mode (Unity's): only the prefab's objects are shown and edited, with \
+               their own undo history; the scene is put away exactly as it was (unsaved changes, selection, camera, \
+               undo history, entity ids) until editor.prefab_close. While a prefab is open, every object and \
+               component method (spawn, set_component, delete, scene_tree, find, undo...) works on the prefab's \
+               objects, and save_scene saves the prefab. Opening a nested prefab from inside Prefab Mode goes one \
+               level deeper (a breadcrumb: Scene > Lamp > Bulb). Play, open_scene and new_scene leave Prefab Mode \
+               first. Returns the same as editor.prefab_stage.",
+        params_schema: schema!({
+            "path": string!("The prefab file relative to assets/, e.g. 'prefabs/Lamp.scn.ron'."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_close",
+        help: "Leave Prefab Mode one level (all=true: back to the scene). With Auto Save on (the default) the prefab \
+               is saved; with it off and unsaved changes pass save=true (write the prefab file) or save=false (drop \
+               the changes). The scene comes back as it was, and every instance of the prefab spawns again from the \
+               file, keeping its own overrides. Returns the same as editor.prefab_stage.",
+        params_schema: schema!({
+            "save": boolean!("Write the prefab's unsaved changes (true) or drop them (false). Needed only when Auto Save is off and there are unsaved changes."),
+            "all": boolean!("Leave every open prefab level, back to the scene (default false: one level)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_stage",
+        help: "Where edits go: {context: 'scene' | 'prefab', prefab: the shown prefab file, stack: [{path, name}] \
+               (outermost first), breadcrumb: [scene name, prefab names...], dirty: unsaved prefab changes, \
+               auto_save, scene: the scene file}. Pass auto_save to switch Prefab Mode's Auto Save (on writes the \
+               prefab after every edit, as in Unity).",
+        params_schema: schema!({
+            "auto_save": boolean!("Switch Auto Save on or off (on also saves unsaved changes now)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_save",
+        help: "Write the prefab open in Prefab Mode to its file (Prefab Mode's Save button). Returns \
+               editor.prefab_stage plus {saved: path}.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_create_variant",
+        help: "Make a Prefab Variant (Unity's): a prefab file based on another prefab plus overrides. Its only root \
+               object is an instance of the base carrying the variant's overrides (the format of instance \
+               overrides), so instances of the variant spawn the base, then the variant's overrides, then their \
+               own; changes to the base reach every variant except its overridden values; a variant can be based \
+               on a variant (chains); cycles are refused. Pass base (a prefab file) for an empty variant, or \
+               instance (a prefab instance in the scene) to make a variant of its prefab with its overrides, which \
+               it then uses (Unity's drag of an instance into the Project window, 'Prefab Variant'). Edit the \
+               variant with editor.prefab_open. Returns editor.prefab_variant_info of the new file.",
+        params_schema: schema!({
+            "base": string!("The prefab to base it on, relative to assets/, e.g. 'prefabs/Lamp.scn.ron'."),
+            "instance": entity!("Instead of base: a prefab instance whose prefab and overrides the variant takes."),
+            "path": string!("The new file, relative to assets/ (default: next to the base, '<Base> Variant.scn.ron', numbered when taken)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_variant_info",
+        help: "What a prefab file is: {path, is_variant, base, chain: [bases, nearest first], cycle: null or the \
+               files that lead back to themselves, overrides: [{object, component, type_path, removed}] (the \
+               variant's own), removed_objects}.",
+        params_schema: schema!({
+            "path": string!("The prefab file relative to assets/, e.g. 'prefabs/Lamp Variant.scn.ron'."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.prefab_apply_override",
+        help: "Write one overridden component of a part of a prefab instance into the prefab file it comes from \
+               (Unity's Apply for one component; in Prefab Mode of a variant this is 'Apply to base': the variant's \
+               override moves into the base file). Every instance gets it; the override goes. The file edit is an \
+               undo step. Returns {applied_to: file, object, component}.",
+        params_schema: schema!({
+            "entity": entity!("The part (an object inside an instance), or the instance with 'object'."),
+            "object": string!("The part's path below the instance given as entity, e.g. 'Lamp/Bulb'."),
+            "component": string!("The overridden component: short name or type path, e.g. 'MaterialSpec'."),
+        }, required: ["entity", "component"]),
+        mutates: false,
+    },
     MethodSpec {
         name: "editor.duplicate",
         help: "Duplicate entities including their children and components; the copies get the same parent and become \
@@ -933,7 +1018,7 @@ pub static METHODS: &[MethodSpec] = &[
                view shows the game at this size), transparent_window and vsync (built game only), source_dirs \
                (more code folders indexed with the project), and Unity's Project Settings sections: physics \
                {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that \
-               don't collide}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
+               don't collide, queries_hit_triggers: queries hit triggers unless they say otherwise}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
                time_scale: game speed while playing, target_frame_rate: regular frames a second while playing (0 = \
                no limit), maximum_delta: the longest a frame counts as, seconds}, audio {volume: 0..1}, quality {shadow_resolution, \
                shadow_distance, shadow_cascades, soft_shadows} (Unity's Quality page), input {actions: [{name, kind: \
@@ -968,7 +1053,7 @@ pub static METHODS: &[MethodSpec] = &[
             "transparent_window": boolean!("The built game's window is see-through where it clears to a transparent color."),
             "source_dirs": any!("Array of code folders (absolute or relative to the project folder)."),
             "vsync": boolean!("The built game waits for the display between frames."),
-            "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix)}."),
+            "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix), queries_hit_triggers: bool (Unity's Queries Hit Triggers, default true)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
             "audio": any!("{volume: 0..1 (default 1)}."),
             "build_scenes": any!("Array of scene paths after the startup scene: File > Build Settings' Scenes In Build (build index 1, 2, …; the startup scene is 0). Scripts load them with load_scene(index)."),
@@ -1187,12 +1272,81 @@ pub static METHODS: &[MethodSpec] = &[
                show_sleeping, show_contacts for contact points and normals while playing), the simulation's size (stats: \
                dynamic / kinematic / static / sleeping bodies, colliders, triggers, pairs with overlapping bounds, \
                touching pairs, contact points, joints; zero while editing) and, with entity, that body's state (body: \
-               kind, mass, center_of_mass, linear_velocity, speed, angular_velocity, sleeping, colliders, contacts: \
+               kind, mass, center_of_mass, world_center_of_mass, inertia_tensor, inertia_tensor_rotation, \
+               linear_velocity, speed, angular_velocity, sleeping, colliders, contacts: \
                [{other, points, impulse, penetration}] hardest push first; null when it has no simulated body).",
         params_schema: schema!({
             "entity": entity!("A body, or one of its colliders (optional)."),
             "settings": any!("Object of the draw settings to change, e.g. {show_contacts: true}.")
         }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.physics_debug_query",
+        help: "Physics Debugger > Queries (Unity's): the debugger's own ray or shape cast, drawn in the Scene view until the \
+               next cast or clear, plus recording of the queries scripts and game code make. Cast settings (kept between \
+               calls): shape ray|sphere|box|capsule, radius, half_extents (or size), rotation (box, Euler degrees), height \
+               (capsule: between its end spheres' centers, upright), origin, direction, max_distance, all (every hit, \
+               nearest first; else the nearest), layers, triggers. origin (or cast: true) casts now, through colliders \
+               (Edit mode: built from Collider3d; Play: the live ones). record_script_queries: true draws every raycast, \
+               shape cast and overlap scripts and Rust game code make for frames frames (default 30). tool: true turns \
+               on the Scene view tool (a click casts from the camera through the cursor; press on a surface and drag to \
+               cast from there toward the release; works with editor.ui_click / ui_drag). Returns {settings, cast, hits \
+               (this call's: [{entity, body, point, normal, distance, hitbox}]), result {kind, source, origin, direction, \
+               max_distance, hit, hits}, tool, recording {on, frames, shown, dropped, recent: newest 20 [{kind, source, \
+               origin, direction, hit, hits, overlapped, frames_ago}]}}.",
+        params_schema: schema!({
+            "shape": enumeration!("What to cast (kept).", ["ray", "sphere", "box", "capsule"]),
+            "origin": vec3_or_entity!("Start: [x, y, z] or an object (its position). Giving it casts now."),
+            "direction": vec3!("Direction (any length)."),
+            "max_distance": number!("How far (default 100)."),
+            "radius": number!("Sphere or capsule radius."),
+            "half_extents": vec3!("Box half size."),
+            "size": vec3!("Box full size (instead of half_extents)."),
+            "rotation": vec3!("Box rotation, Euler degrees [pitch, yaw, roll]."),
+            "height": number!("Capsule: distance between its end spheres' centers."),
+            "all": boolean!("Every hit along the way (default true), not just the nearest."),
+            "layers": r#"{"type":["array","string"],"items":{"type":"string"},"description":"Only these layers, or 'all' to include Ignore Raycast too."}"#,
+            "triggers": enumeration!("Trigger colliders: use_global (Project Settings > Physics > Queries Hit Triggers), ignore or collide.", ["use_global", "ignore", "collide"]),
+            "cast": boolean!("Cast now with the kept settings (default: only when origin is given)."),
+            "clear": boolean!("Forget the drawn result."),
+            "record_script_queries": boolean!("Show script queries on or off."),
+            "frames": integer!("How many frames a recorded query stays drawn (1-600)."),
+            "tool": boolean!("Turn the Scene view cast tool on or off (opens the Physics Debugger).")
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.body_info",
+        help: "A rigid body's simulated state while playing (Unity's Rigidbody Info foldout, also shown on the \
+               RigidBody3d card in the Inspector): kind, mass, speed, linear_velocity, angular_velocity (rad/s), \
+               inertia_tensor (principal moments, kg m2) and inertia_tensor_rotation (Euler degrees), center_of_mass \
+               (local), world_center_of_mass, sleeping, colliders, contacts. An error while editing or for an object \
+               without a body.",
+        params_schema: schema!({
+            "entity": entity!("A body, or one of its colliders.")
+        }, required: ["entity"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.physics_apply",
+        help: "Push a dynamic rigid body while playing (the Inspector's Apply row; Unity's Rigidbody.AddForce / \
+               AddRelativeForce / AddForceAtPosition / AddTorque / AddRelativeTorque / AddExplosionForce). mode (Unity's \
+               ForceMode): force (default; over the next physics step, mass counts), acceleration (over the step, mass \
+               ignored), impulse (at once, mass counts) or velocity_change (at once, mass ignored). Give force and / or \
+               torque ([x, y, z], world space; relative: true for the body's own space), at_point (world point the force \
+               acts at, so it also turns the body) or explosion {force, center, radius, upwards_modifier} (full force at \
+               the center fading to none at radius; radius 0 = everywhere). Kinematic and static bodies take no forces \
+               (an error). Returns {applied, mode, body (as editor.body_info, right after: impulses already show)}.",
+        params_schema: schema!({
+            "entity": entity!("The body (or one of its colliders)."),
+            "mode": enumeration!("Unity's ForceMode (default force).", ["force", "acceleration", "impulse", "velocity_change"]),
+            "force": vec3!("Force vector."),
+            "torque": vec3!("Torque vector."),
+            "relative": boolean!("force and torque are in the body's own space (default false)."),
+            "at_point": vec3!("World point the force acts at (AddForceAtPosition)."),
+            "explosion": any!("{force: number, center: [x, y, z], radius: number, upwards_modifier: number} (Unity's AddExplosionForce).")
+        }, required: ["entity"]),
         mutates: false,
     },
     MethodSpec {
@@ -1250,6 +1404,42 @@ pub static METHODS: &[MethodSpec] = &[
         }),
         mutates: false,
     },
+    // --- Particle systems ----------------------------------------------------------------
+    MethodSpec {
+        name: "editor.particles",
+        help: "Drive a ParticleSystem (Unity's Particle System) and the particle systems below it: action play (start, or \
+               resume a paused one), pause, stop (stop emitting; clear, default true, also removes the live particles at \
+               once), restart (clear and play from the start), emit (count particles now, default 10), clear (remove the live \
+               particles). While editing this is the Scene view's preview (as when the system is selected): it simulates \
+               until the selection changes, is never saved and doesn't mark the scene changed; while playing it drives the \
+               running game. Make a system with editor.spawn {kind: 'particle_system'} or a preset kind (particle_fire, \
+               particle_smoke, particle_sparks, particle_explosion, particle_muzzle_flash, particle_dust_impact, \
+               particle_magic_swirl) and edit its modules with editor.set_component {component: 'ParticleSystem', value: \
+               {emission: {bursts: [...]}, collision: {enabled: true}}} (curves are {Constant: 5.0}, \
+               {RandomBetweenTwoConstants: {min, max}} or {Curve: {multiplier, curve: {keys: [{time, value, in_tangent, \
+               out_tangent}]}}}). Returns what editor.particles_info returns, after the action.",
+        params_schema: schema!({
+            "entity": entity!("The object with the ParticleSystem ('id' works too)."),
+            "action": enumeration!("What to do.", ["play", "pause", "stop", "restart", "emit", "clear"]),
+            "count": integer!("emit: how many particles (default 10)."),
+            "clear": boolean!("stop: also remove the live particles at once (default true; false lets them finish)."),
+            "children": boolean!("Also act on the particle systems below it (default true)."),
+            "speed": number!("While editing: the Scene view preview's playback speed (1 = normal, 0..10).")
+        }, required: ["action"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.particles_info",
+        help: "A ParticleSystem's live state: {entity, simulating (false while editing unless it is previewed: select it or \
+               call editor.particles play), state playing / paused / stopping / stopped, alive (live particles), time \
+               (seconds since it started), cycle_t (0..1 through its duration), preview_speed (while editing), modules {main, \
+               emission, shape, velocity_over_lifetime, ...: enabled}, children: [the same for each particle system below \
+               it], alive_total}.",
+        params_schema: schema!({
+            "entity": entity!("The object with the ParticleSystem ('id' works too).")
+        }),
+        mutates: false,
+    },
     // --- Scene queries (building a level) ------------------------------------------
     MethodSpec {
         name: "editor.raycast",
@@ -1267,6 +1457,7 @@ pub static METHODS: &[MethodSpec] = &[
             "max_distance": number!("How far (default 1000)."),
             "layers": r#"{"type":["array","string"],"items":{"type":"string"},"description":"Only these layers (names from Project Settings > Physics), or 'all' to include Ignore Raycast too."}"#,
             "include_triggers": boolean!("Hit trigger colliders too (default false)."),
+            "triggers": enumeration!("Instead of include_triggers: use_global (Project Settings > Physics > Queries Hit Triggers), ignore or collide.", ["use_global", "ignore", "collide"]),
             "exclude": entities!("Objects to pass through (with their children)."),
             "meshes": boolean!("Also hit render meshes of objects without a collider (default true).")
         }, required: ["origin"]),
@@ -1291,9 +1482,40 @@ pub static METHODS: &[MethodSpec] = &[
             "point2": vec3!("Capsule: center of the other end sphere."),
             "layers": r#"{"type":["array","string"],"items":{"type":"string"},"description":"Only these layers, or 'all' to include Ignore Raycast too."}"#,
             "include_triggers": boolean!("Count trigger colliders too (default false)."),
+            "triggers": enumeration!("Instead of include_triggers: use_global (Project Settings > Physics > Queries Hit Triggers), ignore or collide.", ["use_global", "ignore", "collide"]),
             "exclude": entities!("Objects to leave out (with their children)."),
             "meshes": boolean!("Also objects without a collider, by their mesh bounds (default true).")
         }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.shape_cast",
+        help: "Move a shape along a direction and see what it meets (Unity's Physics.SphereCast / CapsuleCast / BoxCast, \
+               and with all: true SphereCastAll / CapsuleCastAll / BoxCastAll): will this crate fit through the door, \
+               where does a character-sized capsule land? shape sphere (center or origin, radius), box (center or \
+               origin, half_extents or size, rotation in Euler degrees) or capsule (point1, point2: its end spheres' \
+               centers, radius). Colliders only (Edit mode: built from Collider3d; Play: the live ones). A collider \
+               the shape starts in is hit at distance 0. Layers, include_triggers / triggers (default: ignore) and \
+               exclude as editor.raycast. Returns {hit, count, nearest, hits: [{entity, body, point (on the collider), \
+               normal, distance (how far the shape moved), hitbox}] nearest first}.",
+        params_schema: schema!({
+            "shape": enumeration!("The shape.", ["sphere", "box", "capsule"]),
+            "center": vec3!("Sphere or box start (its center)."),
+            "origin": vec3_or_entity!("Same as center: [x, y, z] or an object (its position)."),
+            "radius": number!("Sphere or capsule radius."),
+            "half_extents": vec3!("Box half size."),
+            "size": vec3!("Box full size (instead of half_extents)."),
+            "rotation": vec3!("Box rotation, Euler degrees [pitch, yaw, roll] (default none)."),
+            "point1": vec3!("Capsule: center of one end sphere."),
+            "point2": vec3!("Capsule: center of the other end sphere."),
+            "direction": vec3!("Direction (any length; default [0, -1, 0], straight down)."),
+            "max_distance": number!("How far (default 1000)."),
+            "all": boolean!("Every collider along the way, nearest first (default false: only the nearest)."),
+            "layers": r#"{"type":["array","string"],"items":{"type":"string"},"description":"Only these layers, or 'all' to include Ignore Raycast too."}"#,
+            "include_triggers": boolean!("Hit trigger colliders too (default false)."),
+            "triggers": enumeration!("Instead of include_triggers: use_global, ignore or collide.", ["use_global", "ignore", "collide"]),
+            "exclude": entities!("Objects to pass through (with their children).")
+        }, required: ["shape"]),
         mutates: false,
     },
     MethodSpec {
@@ -1344,7 +1566,7 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.show_tab",
         help: "Open (or bring to front) an editor panel, e.g. before a window screenshot: the Profiler (frame timings per schedule, editor UI cost, entity and asset counts), the Code tab, the Systems list, the Console.",
-        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator", "scatter_brush"]) }, required: ["tab"]),
+        params_schema: schema!({ "tab": enumeration!("Which panel (resources: Project Settings' Resources page).", ["scene", "hierarchy", "inspector", "assets", "console", "systems", "resources", "profiler", "physics_debugger", "input_debugger", "code", "code_map", "project_settings", "animator", "scatter_brush", "shader_graph"]) }, required: ["tab"]),
         mutates: false,
     },
     MethodSpec {
@@ -1439,7 +1661,7 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.animator_state",
-        help: "Add, change or remove a state of an Animator Controller layer, or add a transition to that layer; one undo step each. action add {state, clip or blend_tree, position}, set {state, new_name, clip (with model: the clip's name in that model), blend_tree (null: back to its clip), speed, looped, default: true (the layer's default state), events}, remove {state} or add_transition {transition: {from: {State: name} or AnyState, to, conditions: [{parameter, test: IsTrue, IsFalse, {Greater: x}, {Less: x}, {Equals: x} or {NotEqual: x}}], duration, exit_time, can_transition_to_self}}. events replaces the state's animation events (Unity's AnimationEvent): [{time (0..1 of its motion), function (the name scripts get in fn on_anim_event(name, arg)), argument (a number or text), argument_type (Float, Int, String or None)}]. Blend trees as in editor.set_state_motion. Returns {controller, layer, state (as editor.animator_layers lists it), states, transitions, problems}.",
+        help: "Add, change or remove a state of an Animator Controller layer, or add a transition to that layer; one undo step each. action add {state, clip or blend_tree, position}, set {state, new_name, clip (with model: the clip's name in that model), blend_tree (null: back to its clip), speed, looped, default: true (the layer's default state), events, root_motion: {bake_rotation, bake_position_y, bake_position_xz} (Unity's Bake Into Pose for root motion)}, remove {state} or add_transition {transition: {from: {State: name} or AnyState, to, conditions: [{parameter, test: IsTrue, IsFalse, {Greater: x}, {Less: x}, {Equals: x} or {NotEqual: x}}], duration, exit_time, can_transition_to_self}}. events replaces the state's animation events (Unity's AnimationEvent): [{time (0..1 of its motion), function (the name scripts get in fn on_anim_event(name, arg)), argument (a number or text), argument_type (Float, Int, String or None)}]. Blend trees as in editor.set_state_motion. Returns {controller, layer, state (as editor.animator_layers lists it), states, transitions, problems}.",
         params_schema: schema!({
             "path": string!("Controller file relative to assets/."),
             "entity": entity!("Or: an object with an Animator (its controller)."),
@@ -1456,6 +1678,7 @@ pub static METHODS: &[MethodSpec] = &[
             "events": any!("The state's animation events: [{time, function, argument, argument_type}] (replaces them; [] clears)."),
             "position": vec2!("add: where the Animator window draws it, graph units (default: below the others)."),
             "transition": any!("add_transition: the transition object (see the help)."),
+            "root_motion": any!("set: Bake Into Pose options {bake_rotation, bake_position_y, bake_position_xz} (true / false each; only given ones change)."),
         }),
         mutates: false,
     },
@@ -1470,6 +1693,49 @@ pub static METHODS: &[MethodSpec] = &[
             "tick": any!("Array of bone paths to include, each with its subtree."),
             "untick": any!("Array of bone paths to leave out, each with its subtree."),
         }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.anim_play",
+        help: "Play (or crossfade into) a state of a running Animator's layer now, as a script's anim_play / anim_crossfade does (Unity's Animator.Play / CrossFadeInFixedTime with a layer): {entity, state, fade (seconds, 0 = cut), layer (index or name; default the Base Layer)}. The Animator must run (Play, or its preview). It takes effect on the Animator's next update: read it with editor.animator_live.",
+        params_schema: schema!({
+            "entity": entity!("The object with the running Animator."),
+            "state": string!("The state's name in that layer."),
+            "fade": number!("Crossfade seconds (0 = cut, the default)."),
+            "layer": any!("The layer: its index (0 = Base Layer, the default) or name."),
+        }, required: ["entity", "state"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.animator_live",
+        help: "A running Animator's live view, like Unity's Animator window while playing: {entity, ready, parameters: [{name, type, value}], layers: [{index, name, weight, state, normalized_time, crossfading, from_state, transition_progress (0..1), transition, blend: [{clip, weight}] (the current state's clips, a blend tree's weights)}], root_motion: {bone, problem, velocity [x, y, z] per second, angular_speed_degrees}}. set: {parameter: value} sets parameters while it runs (numbers for Float / Int, true / false for Bool / Trigger), like the Inspector card's fields.",
+        params_schema: schema!({
+            "entity": entity!("The object with the Animator."),
+            "set": any!("Parameter values to set while it runs: {name: value}, e.g. {Speed: 3.0, Jump: true}."),
+        }, required: ["entity"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.root_motion",
+        help: "Every clip of a model with its root motion, as Unity's model Import Settings > Animation shows it: {model, bone (the root motion bone measured: the highest one the clips move), clips: [{clip, reference, duration, average_velocity [x, y, z] (per second, in the clip's starting facing), speed, angular_speed_degrees, loop: {rotation_degrees, rotation_matches, position_y, position_y_matches, position_xz, position_xz_matches}}]}. An Animator with root_motion Apply moves its object by this; each state's Bake Into Pose options (editor.animator_state root_motion) keep parts in the pose. Answers still loading until the model has loaded: call again.",
+        params_schema: schema!({
+            "model": string!("Model file relative to assets/, e.g. 'models/Fox.glb' or an .fbx."),
+            "clip": string!("Only this clip (its name, or the part after an FBX take's |)."),
+        }, required: ["model"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.compute_thresholds",
+        help: "Unity's blend tree Compute Thresholds: set a 1D blend tree's thresholds from each child clip's root motion (by: speed, velocity_x, velocity_y, velocity_z, angular_speed_deg or angular_speed_rad; default speed), or a 2D tree's positions (by = X, y = Y; default velocity_x and velocity_z). One undo step. {path or entity, layer, state, tree (child indices of a nested tree, default the state's own)}. Returns {controller, layer, state, changed, blend_tree}; an error names the clips whose root motion is not known yet (still loading: call again).",
+        params_schema: schema!({
+            "path": string!("Controller file relative to assets/."),
+            "entity": entity!("Or: an object with an Animator (its controller)."),
+            "layer": any!("The state's layer: index (0 = Base Layer, the default) or name."),
+            "state": string!("A state whose Motion is a blend tree."),
+            "tree": any!("Child indices down to a nested blend tree, e.g. [1]; default the state's own tree."),
+            "by": enumeration!("1D: what each threshold is; 2D: Pos X.", ["speed", "velocity_x", "velocity_y", "velocity_z", "angular_speed_deg", "angular_speed_rad"]),
+            "y": enumeration!("2D: Pos Y.", ["speed", "velocity_x", "velocity_y", "velocity_z", "angular_speed_deg", "angular_speed_rad"]),
+        }, required: ["state"]),
         mutates: false,
     },
     MethodSpec {
@@ -1488,10 +1754,7 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.move_asset",
-        help: "Move or rename a file or folder in assets/ (like dragging it in Unity's Project window) and update \
-               what refers to it by path: scene and prefab files, materials, project.ron's startup scene and the \
-               open scene's objects. Code that names the old path is listed, not changed. Returns {from, to, \
-               rewritten, objects, startup_scene, mentioned_in_code}.",
+        help: "Move or rename a file or folder in assets/ (like dragging it in Unity's Project window) and update what refers to it by path: scene and prefab files (also clip fields 'model#clip' and values inside prefab overrides), materials, Animator Controllers (state and blend tree clips 'models/wolf.fbx#run' in every layer, layers' Avatar Masks), Avatar Masks, material remaps, rig settings, data assets, project.ron's startup scene, the open scene's objects and the controllers the editor has open (drafts, the Animator window). Code that names the old path is listed, not changed. Not an undo step: move it back to undo. Returns {from, to, rewritten, objects, startup_scene, mentioned_in_code}.",
         params_schema: schema!({
             "from": string!("Path relative to assets/, e.g. 'scripts/old.rhai' or a folder 'textures/props'."),
             "to": string!("New path relative to assets/ (same folder = rename), e.g. 'scripts/new.rhai'."),
@@ -2129,6 +2392,47 @@ pub static METHODS: &[MethodSpec] = &[
             "impulse": vec3!("With on true: an impulse (N s, world space) on the part nearest point (the root part without one)."),
             "point": vec3!("With on true: where the impulse hits (world space)."),
         }, required: ["entity"]),
+        mutates: false,
+    },
+    // --- Shader Graph (Unity's) ------------------------------------------------
+    MethodSpec {
+        name: "editor.shadergraph_create",
+        help: "Create a Shader Graph file (*.shadergraph.ron, Unity's Shader Graph: a node graph that becomes a WGSL shader). template lit (default: a Base Color property wired into Base Color, PBR lighting) or unlit. Use it on an object like a .wgsl file: ShaderMaterial.shader = the path (editor.add_component / set_component), or drop it on the object. Returns the graph as editor.shadergraph_info does. Errors if the file exists.",
+        params_schema: schema!({
+            "path": string!("File relative to assets/, e.g. 'shaders/glow.shadergraph.ron' (the extension is added when missing)."),
+            "template": enumeration!("lit (default) or unlit.", ["lit", "unlit"]),
+            "open": boolean!("Also show it in the Shader Graph window. Default false."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.shadergraph_info",
+        help: "A Shader Graph: {path, unsaved, settings {surface opaque|transparent, lighting lit|unlit, two_sided, alpha_clip}, properties [{name, reference, type, min, max, default, texture, slot (where it lives on the ShaderMaterial: color, secondary_color, params.x.., extra_params.., texture)}], nodes [{id, kind, name, category, position, options, inputs [{id, label, type, resolved, from {node, port} or value, default}], outputs [{id, label, type, resolved}]}], edges [{from, from_port, to, to_port}], output_connections {port: {node, port}}, has_vertex_stage, error {message, node, line} (graph or WGSL check problem), compile_error {message, line, node} (Bevy's, from the log), wgsl (the generated shader), undo, redo, window (when the Shader Graph window shows it: canvas, zoom, nodes [{id, rect, header}], ports [{node, port, output, center}], wires [{from, from_port, to, to_port, point}], blackboard rows, in pixels of an editor.screenshot region=window image, for ui_click / ui_drag)}. The Output node has id 'output'.",
+        params_schema: schema!({
+            "path": string!("Graph file relative to assets/, e.g. 'shaders/hologram.shadergraph.ron'."),
+            "wgsl": boolean!("Include the generated WGSL. Default true."),
+            "open": boolean!("Also show it in the Shader Graph window (its rects come from the next frame). Default false."),
+        }, required: ["path"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.shadergraph_edit",
+        help: "Edit a Shader Graph with a list of ops, applied in order as one undo step of the graph (all or none), then saved (objects using it update; save: false keeps the edit unsaved in the editor). Ops: {op: add_node, kind, id?, position? [x, y], values? {port: value}, options? {space|mask|property: ...}, property?}; {op: remove_node, id or ids}; {op: connect, from, from_port (default Out), to, to_port}; {op: disconnect, to, to_port} (or from, from_port: every wire from that output); {op: set_value, node, port, value} (a number fills every component, [x, y, z, w], or a color '#rrggbb' / CSS name for color ports); {op: set_option, node, option, value}; {op: move_node, id, position}; {op: duplicate, ids, offset?}; {op: add_property, name, type (Float, Range, Color, Vector2, Vector3, Vector4, Texture2D, Boolean), reference?, default?, min?, max?, texture?}; {op: set_property, reference (or name), new_name?, new_reference?, type?, default?, min?, max?, texture?}; {op: remove_property, reference}; {op: set_settings, surface? opaque|transparent, lighting? lit|unlit, two_sided?, alpha_clip?}. A node id written '$2' means the node op 2 of this call created. The Output node is 'output' with ports PositionOffset (vertex, object space), BaseColor, Alpha, AlphaClipThreshold, Emission, Metallic, Smoothness, NormalTS, Occlusion; port names match loosely ('base color'). Types convert like Unity (a Float fills every component, longer vectors are cut, shorter get zeros). Properties are set per object on its ShaderMaterial (the Inspector shows them by name). Returns the graph as editor.shadergraph_info (without wgsl unless wgsl: true) plus created (each op's new id or reference) and saved; an error names the op.",
+        params_schema: schema!({
+            "path": string!("Graph file relative to assets/, e.g. 'shaders/hologram.shadergraph.ron'."),
+            "ops": r#"{"type":"array","items":{"type":"object"},"description":"The edits, e.g. [{op: add_node, kind: FresnelEffect, values: {Power: 3}}, {op: connect, from: '$0', to: output, to_port: Emission}]."}"#,
+            "save": boolean!("Write the file after the edits. Default true."),
+            "wgsl": boolean!("Include the generated WGSL in the result. Default false."),
+        }, required: ["path", "ops"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.shadergraph_nodes",
+        help: "The Shader Graph node library: {nodes: [{kind, name, category, description, inputs [{id, label, type (Float, Vector2, Vector3, Vector4, Dynamic, DynamicVector, Texture2D), default (a value, or the mesh's uv / normal / view_dir when unwired), color}], outputs [{id, label, type}], options [{id, label, choices, default}]}], property_types, types, output_node}. Categories: Input (Time, UV, Position, Normal Vector, View Direction, Vertex Color, Screen Position, Property), Constant, Math, Channel, UV, Procedural, Texture, Artistic.",
+        params_schema: schema!({
+            "category": string!("Only this category, e.g. 'Math' or 'Procedural'."),
+            "kind": string!("Only this node kind, e.g. 'FresnelEffect' or 'fresnel effect'."),
+        }),
         mutates: false,
     },
 ];

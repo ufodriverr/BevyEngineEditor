@@ -246,9 +246,11 @@ the script's own object, or as a method on another one:
 | `anim_trigger("Jump")`, `anim_reset_trigger("Jump")` | Set / clear a Trigger: it stays set until a transition that tests it is taken |
 | `anim_get("Speed")` | A parameter's value (a Trigger: whether it is set) |
 | `anim_state()`, `anim_state_time()` | The current state's name (while crossfading, the one it blends into) and how far its clip has played (0 start, 1 end, 2.5 halfway through the third loop) |
-| `anim_play("Hit")`, `anim_play("Hit", 0.1)` | Go to a state now, skipping the transitions, or crossfade into it over 0.1 s (a state of the Base Layer) |
-| `anim_set_layer_weight("Upper Body", 1.0)`, `anim_set_layer_weight(1, 0.5)` | Set a layer's weight, 0..1 (Unity's `SetLayerWeight`), by name or index (0 = the Base Layer, whose weight is always 1). Until the controller is set up again (an edit of its file) it keeps this weight |
-| `anim_layer_weight("Upper Body")`, `anim_layer_state(1)` | A layer's weight now, and the name of the state it plays (`anim_layer_state(0)` is `anim_state()`); `()` until the Animator has loaded |
+| `anim_play("Hit")`, `anim_play("Hit", 0.1)` | Go to a state of the Base Layer now, skipping the transitions, or crossfade into it over 0.1 s (a number of seconds) |
+| `anim_play("Wave", "Upper Body")`, `anim_play("Wave", 1)` | The same on another layer, by name or index (a whole number is a layer, a number with a point is seconds) |
+| `anim_crossfade("Run", 0.25)`, `anim_crossfade("Wave", 0.2, "Upper Body")` | Crossfade into a state over some seconds (Unity's `CrossFadeInFixedTime`), on the Base Layer or a layer by name or index |
+| `anim_set_layer_weight("Upper Body", 1.0)`, `anim_set_layer_weight(1, 0.5)` (also `set_anim_layer_weight`) | Set a layer's weight, 0..1 (Unity's `SetLayerWeight`), by name or index (0 = the Base Layer, whose weight is always 1). Until the controller is set up again (an edit of its file) it keeps this weight |
+| `anim_layer_weight("Upper Body")`, `anim_state(1)` / `anim_layer_state(1)`, `anim_layer_time(1)` | A layer's weight now, the name of the state it plays and how far it has played (`anim_state(0)` is `anim_state()`); `()` until the Animator has loaded |
 
 Blend tree parameters are ordinary Float parameters: `anim_set_float("Speed", 2.0)`.
 
@@ -264,6 +266,18 @@ fn on_anim_event(name, arg) {
 
 Only the script on the object with the Animator gets it (Unity sends it to
 the Animator's GameObject); one on a parent can listen with `send` from there.
+
+**Root motion by script** (Unity's OnAnimatorMove): with the Animator's Root
+Motion set to *Handled by Script*, nothing moves the object by itself; its
+script gets each frame's root motion (the move in world space, the turn as
+Euler degrees, `y` = yaw) and applies it as it likes:
+
+```rhai
+fn on_animator_move(delta_pos, delta_rot) {
+    this.position += delta_pos * 1.5;   // e.g. a faster walk
+    this.rotate_y(delta_rot.y);
+}
+```
 
 Sets take effect the same frame (the Animator checks its transitions after the
 scripts ran); `anim_state()` is the state as of the start of the frame. Until
@@ -388,6 +402,41 @@ fn update(dt) {
 }
 ```
 
+## Particle systems
+
+Objects with a `ParticleSystem` (Unity's Particle System, see
+[EFFECTS.md](EFFECTS.md#particle-system)). An object without one is an error
+naming it.
+
+| Function | |
+|----------|--|
+| `e.particles_play()` | Start from the beginning, or resume a paused system (Unity's `Play`) |
+| `e.particles_pause()` | Freeze its particles (Unity's `Pause`) |
+| `e.particles_stop()`, `e.particles_stop(true)` | Stop emitting; the live particles finish, or with `true` vanish at once (Unity's `Stop`) |
+| `e.particles_emit(n)` | Emit `n` particles now, playing or not (Unity's `Emit`) |
+| `e.particles_clear()` | Remove its live particles (Unity's `Clear`) |
+| `e.particle_count()` | Live particles, as of the start of this frame |
+| `e.particles_is_playing()` | Emitting, or its last particles still live (Unity's `isPlaying`) |
+
+| Callback | When |
+|----------|------|
+| `fn on_particle_collision(other, point)` | One of its particles hit `other` at `point` (Collision ▸ Send Collision Messages). The object hit gets it too, with the particle system as `other`. At most 64 a frame per system |
+| `fn on_particle_system_stopped()` | It stopped (a non-looping system finished, or a stop and the last particle died), with Main ▸ Stop Action ▸ Callback |
+
+The requests take effect at the end of the frame, after the scripts ran.
+The older `emit("burst", #{ target: "Name", count: 40 })` and
+`emit("set_emitting", ..)` events still work.
+
+```rhai
+// A muzzle flash on each shot (its Play On Awake is off), sparks where they land.
+fn update(dt) {
+    if action_just_pressed("Attack") { find("Muzzle Flash").particles_play(); }
+}
+fn on_particle_collision(other, point) {
+    log(`hit ${other.name} at ${point}`);
+}
+```
+
 ## ProBuilder meshes
 
 Scripts can make and edit ProBuilder meshes (see [MODELING.md](MODELING.md)),
@@ -504,6 +553,24 @@ skip the Ignore Raycast layer and hit triggers, as Unity's do; the same rules
 as Rust games' `PhysicsQueries` ([PHYSICS.md](PHYSICS.md#queries-unitys-physicsraycast-spherecast-overlapsphere)). See
 [PHYSICS.md](PHYSICS.md#scripting), `scripts/launcher.rhai` and
 `scripts/click_push.rhai` (click objects to push them: `mouse_ray()` + `raycast`).
+
+More of Unity's `Physics` and `Rigidbody`:
+
+| | |
+|--|--|
+| `sphere_cast_all(o, r, dir, max)`, `capsule_cast_all(p1, p2, r, dir, max)`, `box_cast_all(center, half, rotation, dir, max)`, `raycast_all(o, dir, max, layers)` | Every hit, nearest first (`SphereCastAll`...); optional `layers` then a trigger rule |
+| `sphere_cast(o, r, dir, max, layers, triggers)`, `box_cast(center, half, rotation, dir, max, layers_or_ignore)` | A layer list in place of the object to ignore (`[]` = all but Ignore Raycast), a turned box (Euler degrees, as `this.rotation`), and a trigger rule: `"use_global"` (Project Settings ▸ Physics ▸ Queries Hit Triggers), `"ignore"` or `"collide"` (Unity's `QueryTriggerInteraction`) |
+| `overlap_box(center, half, rotation)`, `check_box(center, half, rotation)` | Turned boxes |
+| `this.add_force(v, mode)`, `this.add_relative_force(v, mode)`, `this.add_torque(v, mode)`, `this.add_relative_torque(v, mode)` | Unity's `ForceMode`: `"force"` (default; this frame, mass counts), `"acceleration"` (this frame, mass ignored), `"impulse"` (at once, mass counts), `"velocity_change"` (at once, mass ignored) |
+| `this.add_force_at_position(force, point, mode)` | A push at a world point (it also turns the body) |
+| `this.add_explosion_force(force, center, radius, upwards_modifier, mode)` | Away from `center`, fading to nothing at `radius` (0 = everywhere); `upwards_modifier` lifts things |
+| `this.sleep()`, `this.wake_up()`, `this.is_sleeping()` | Unity's `Sleep` / `WakeUp` / `IsSleeping` |
+| `this.move_position(p)`, `this.move_rotation(degrees)` | Unity's `MovePosition` / `MoveRotation`: a kinematic body travels there in the next physics step (pushing what is in the way), a dynamic one is put there |
+| `this.closest_point(p)` | The nearest point on this object's colliders (`p` when inside; `()` without a collider) |
+
+While the Physics Debugger's **Show script queries** is on, every query a
+script makes is drawn in the Scene view for a few frames
+([PHYSICS.md](PHYSICS.md#physics-debugger-unitys-window--analysis--physics-debugger)).
 
 A hit on a hitbox (a collider on a bone, [PHYSICS.md](PHYSICS.md#hitboxes-unitys-child-colliders-on-bones))
 has `hit.hitbox`: `#{ name, multiplier, bone, character }` (else `()`), e.g.

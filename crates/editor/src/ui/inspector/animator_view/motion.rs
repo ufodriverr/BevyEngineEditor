@@ -213,7 +213,55 @@ pub(super) fn blend_tree_ui(
                 t.automate_thresholds(min, max);
                 done.0 = true;
             }
+            compute_from_root_motion(ui, t, cx, done);
         });
+    }
+}
+
+/// Unity's Compute Thresholds (1D) / Compute Positions (2D) from the
+/// clips' root motion: each clip's average speed, velocity or turn rate.
+fn compute_from_root_motion(ui: &mut egui::Ui, t: &mut BlendTree, cx: &ClipContext, done: &mut Done) {
+    use crate::animator_ops::root_motion::{compute_positions_from, compute_thresholds};
+    use editor_runtime::animator::root_motion::ThresholdSource;
+    let lookup = |clip: &str| cx.motion.get(clip).copied();
+    let mut result: Option<Result<usize, String>> = None;
+    let title = if t.kind.is_2d() { "Positions from Root Motion" } else { "Compute Thresholds" };
+    ui.menu_button(title, |ui| {
+        if t.kind.is_2d() {
+            if ui.button("Velocity X / Velocity Z").on_hover_text("Pos X = the clip's sideways speed, Pos Y = its forward speed").clicked() {
+                result = Some(compute_positions_from(t, &lookup, ThresholdSource::VelocityX, ThresholdSource::VelocityZ));
+                ui.close();
+            }
+            if ui.button("Angular Speed (Deg) / Speed").on_hover_text("Pos X = the clip's turn rate, Pos Y = its speed").clicked() {
+                result = Some(compute_positions_from(t, &lookup, ThresholdSource::AngularSpeedDegrees, ThresholdSource::Speed));
+                ui.close();
+            }
+        } else {
+            for by in ThresholdSource::ALL {
+                if ui.button(by.label()).on_hover_text("Each clip's threshold from its root motion (average over one loop)").clicked() {
+                    result = Some(compute_thresholds(t, &lookup, by));
+                    ui.close();
+                }
+            }
+        }
+    })
+    .response
+    .on_hover_text("From each clip's root motion (Unity's Compute Thresholds): its average speed, velocity or turn rate");
+    let error_id = ui.id().with("root_motion_error");
+    match result {
+        Some(Ok(n)) => {
+            ui.ctx().data_mut(|d| d.remove::<String>(error_id));
+            if n > 0 {
+                done.0 = true;
+            }
+        }
+        Some(Err(e)) => ui.ctx().data_mut(|d| {
+            d.insert_temp(error_id, e);
+        }),
+        None => {}
+    }
+    if let Some(e) = ui.ctx().data(|d| d.get_temp::<String>(error_id)) {
+        ui.colored_label(super::WARNING, "⚠").on_hover_text(e);
     }
 }
 
