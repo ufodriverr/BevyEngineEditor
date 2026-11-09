@@ -166,7 +166,13 @@ tests (`cargo test --workspace`) and the API smoke test
   repeating missed frames); the merge (shared files, slider / scrollbar /
   scroll-drag pointer maths unified for game pixels); leaving Prefab Mode
   In Context emptied and refilled a light in one frame and Bevy's shadow
-  pass panicked: lights are made again instead; test fixes.
+  pass panicked: lights are made again instead; test fixes. Found while
+  recording the promo video: new sky maps went into new images, so for a
+  frame the views had no environment map and reflections flashed black
+  while the sun moved (they now replace the pixels of the images the
+  cameras use); the Lighting demo scene had entity ids Bevy rejects; files
+  in the project show relative to it (Opened / Saved / Build Settings),
+  not as full paths with the user's name.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.
