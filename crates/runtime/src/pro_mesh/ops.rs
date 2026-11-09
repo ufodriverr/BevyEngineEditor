@@ -4,12 +4,20 @@
 //! index pairs (either order), vertices by position index. Each function
 //! returns the elements that are selected afterwards (the new faces of an
 //! extrude, the new edges of a connect, ...).
+//!
+//! The newer tools (bevel, bridge, insert edge loop, fill hole, merge,
+//! triangulate, mirror, extrude methods, vertex colours) live in
+//! [`super::modeling`] and the selection helpers (loop, ring, grow, shrink,
+//! holes, similar faces) in [`super::select`]; both are re-exported here.
 
 use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
 use super::{ProFace, ProMesh, polygon_normal};
+
+pub use super::modeling::*;
+pub use super::select::*;
 
 /// An undirected edge as `[low, high]`.
 pub fn edge_key(a: u32, b: u32) -> [u32; 2] {
@@ -54,6 +62,7 @@ pub fn transform_vertices(m: &mut ProMesh, vertices: &[u32], f: impl Fn(Vec3) ->
 pub fn cleanup_faces(m: &mut ProMesh) {
     for f in &mut m.faces {
         let had_uvs = f.has_uvs();
+        let had_colors = f.has_colors();
         let mut k = 0;
         while f.indices.len() > 1 && k < f.indices.len() {
             let next = (k + 1) % f.indices.len();
@@ -62,12 +71,18 @@ pub fn cleanup_faces(m: &mut ProMesh) {
                 if had_uvs {
                     f.uvs.remove(next);
                 }
+                if had_colors {
+                    f.colors.remove(next);
+                }
             } else {
                 k += 1;
             }
         }
         if !had_uvs {
             f.uvs.clear();
+        }
+        if !had_colors {
+            f.colors.clear();
         }
     }
     m.faces.retain(|f| f.indices.len() >= 3);
@@ -98,9 +113,17 @@ pub fn extrude_faces(m: &mut ProMesh, faces: &[usize], distance: f32) -> Vec<usi
     let mut walls = Vec::new();
     for &f in &sel {
         let face = &m.faces[f];
-        for (a, b) in face.edges() {
+        let n = face.indices.len();
+        for k in 0..n {
+            let (a, b) = (face.indices[k], face.indices[(k + 1) % n]);
             if !directed.contains(&(b, a)) {
-                walls.push(ProFace { indices: vec![a, b, new_of[&b], new_of[&a]], material: face.material, ..default() });
+                let mut wall = face.like(vec![a, b, new_of[&b], new_of[&a]]);
+                wall.smoothing_group = 0;
+                if face.has_colors() {
+                    let (ca, cb) = (face.colors[k], face.colors[(k + 1) % n]);
+                    wall.colors = vec![ca, cb, cb, ca];
+                }
+                walls.push(wall);
             }
         }
     }
@@ -192,12 +215,11 @@ pub fn inset_faces(m: &mut ProMesh, faces: &[usize], amount: f32) -> Vec<usize> 
         let outer = face.indices.clone();
         for i in 0..k {
             let j = (i + 1) % k;
-            ring.push(ProFace {
-                indices: vec![outer[i], outer[j], inner[j], inner[i]],
-                material: face.material,
-                smoothing_group: face.smoothing_group,
-                uvs: Vec::new(),
-            });
+            let mut quad = face.like(vec![outer[i], outer[j], inner[j], inner[i]]);
+            if face.has_colors() {
+                quad.colors = vec![face.colors[i], face.colors[j], face.colors[j], face.colors[i]];
+            }
+            ring.push(quad);
         }
         m.faces[f].indices = inner;
     }
@@ -223,6 +245,7 @@ pub fn flip_faces(m: &mut ProMesh, faces: &[usize]) {
         let face = &mut m.faces[f];
         face.indices.reverse();
         face.uvs.reverse();
+        face.colors.reverse();
     }
 }
 
@@ -331,30 +354,80 @@ pub fn weld_vertices(m: &mut ProMesh, vertices: &[u32], distance: f32) -> usize 
     before - m.positions.len()
 }
 
-/// The corners of a face with the midpoints of `split` edges inserted
-/// (each corner: position, its UV if the face has UVs, is a midpoint).
-fn ring_with_mids(face: &ProFace, mids: &HashMap<[u32; 2], u32>) -> Vec<(u32, Option<Vec2>, bool)> {
+/// One corner of a face being rebuilt: its position index, its UV and
+/// colour when the face has them, and whether it was inserted on an edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Corner {
+    pub v: u32,
+    pub uv: Option<Vec2>,
+    pub color: Option<LinearRgba>,
+    pub inserted: bool,
+}
+
+impl Corner {
+    /// Corner `k` of a face.
+    pub(crate) fn of(face: &ProFace, k: usize) -> Corner {
+        Corner {
+            v: face.indices[k],
+            uv: face.has_uvs().then(|| face.uvs[k]),
+            color: face.has_colors().then(|| face.colors[k]),
+            inserted: false,
+        }
+    }
+
+    /// A new corner `v` at `t` from `a` to `b` (UV and colour interpolated).
+    pub(crate) fn between(a: &Corner, b: &Corner, v: u32, t: f32) -> Corner {
+        Corner {
+            v,
+            uv: a.uv.zip(b.uv).map(|(x, y)| x.lerp(y, t)),
+            color: a.color.zip(b.color).map(|(x, y)| LinearRgba::from_vec4(x.to_vec4().lerp(y.to_vec4(), t))),
+            inserted: true,
+        }
+    }
+
+    /// A new corner `v` at the average of `corners` (a face's new center).
+    pub(crate) fn center(corners: &[Corner], v: u32) -> Corner {
+        let n = corners.len().max(1) as f32;
+        let uvs: Option<Vec<Vec2>> = corners.iter().map(|c| c.uv).collect();
+        let colors: Option<Vec<LinearRgba>> = corners.iter().map(|c| c.color).collect();
+        Corner {
+            v,
+            uv: uvs.map(|u| u.iter().sum::<Vec2>() / n),
+            color: colors.map(|c| LinearRgba::from_vec4(c.iter().map(|x| x.to_vec4()).sum::<Vec4>() / n)),
+            inserted: false,
+        }
+    }
+}
+
+/// The corners of a face (UVs and colours when it has them).
+pub(crate) fn corners(face: &ProFace) -> Vec<Corner> {
+    (0..face.indices.len()).map(|k| Corner::of(face, k)).collect()
+}
+
+/// The corners of a face with the midpoints of `split` edges inserted.
+fn ring_with_mids(face: &ProFace, mids: &HashMap<[u32; 2], u32>) -> Vec<Corner> {
     let n = face.indices.len();
-    let uvs = face.has_uvs();
     let mut out = Vec::with_capacity(n * 2);
     for i in 0..n {
         let j = (i + 1) % n;
-        out.push((face.indices[i], uvs.then(|| face.uvs[i]), false));
-        if let Some(&mid) = mids.get(&edge_key(face.indices[i], face.indices[j])) {
-            out.push((mid, uvs.then(|| (face.uvs[i] + face.uvs[j]) * 0.5), true));
+        let (a, b) = (Corner::of(face, i), Corner::of(face, j));
+        out.push(a);
+        if let Some(&mid) = mids.get(&edge_key(a.v, b.v)) {
+            out.push(Corner::between(&a, &b, mid, 0.5));
         }
     }
     out
 }
 
-fn face_from(ring: &[(u32, Option<Vec2>, bool)], like: &ProFace) -> ProFace {
-    let uvs: Option<Vec<Vec2>> = ring.iter().map(|c| c.1).collect();
-    ProFace {
-        indices: ring.iter().map(|c| c.0).collect(),
-        material: like.material,
-        smoothing_group: like.smoothing_group,
-        uvs: uvs.unwrap_or_default(),
-    }
+/// A face on `ring`'s corners, like `like` (material, smoothing group, UV
+/// settings); UVs and colours when every corner has one.
+pub(crate) fn face_from(ring: &[Corner], like: &ProFace) -> ProFace {
+    let uvs: Option<Vec<Vec2>> = ring.iter().map(|c| c.uv).collect();
+    let colors: Option<Vec<LinearRgba>> = ring.iter().map(|c| c.color).collect();
+    let mut face = like.like(ring.iter().map(|c| c.v).collect());
+    face.uvs = uvs.unwrap_or_default();
+    face.colors = colors.unwrap_or_default();
+    face
 }
 
 /// A midpoint per edge, made once and shared by the faces on both sides.
@@ -394,16 +467,16 @@ pub fn subdivide_faces(m: &mut ProMesh, faces: &[usize]) -> Vec<usize> {
         let center = face.indices.iter().map(|&i| m.positions[i as usize]).sum::<Vec3>() / n as f32;
         m.positions.push(center);
         let c = m.positions.len() as u32 - 1;
-        let cuv = face.has_uvs().then(|| face.uvs.iter().sum::<Vec2>() / n as f32);
+        let mid = Corner::center(&corners(&face), c);
         // ring = corner 0, mid 0-1, corner 1, mid 1-2, ...
         let len = ring.len();
         for i in 0..len {
-            if ring[i].2 {
+            if ring[i].inserted {
                 continue;
             }
             let next_mid = ring[(i + 1) % len];
             let prev_mid = ring[(i + len - 1) % len];
-            let quad = [ring[i], next_mid, (c, cuv, false), prev_mid];
+            let quad = [ring[i], next_mid, mid, prev_mid];
             created.push(m.faces.len());
             m.faces.push(face_from(&quad, &face));
         }
@@ -438,10 +511,10 @@ pub fn connect_edges(m: &mut ProMesh, edges: &[[u32; 2]]) -> Vec<[u32; 2]> {
             m.faces.push(face_from(&ring, &face));
             continue;
         }
-        let at: Vec<usize> = (0..ring.len()).filter(|&i| ring[i].2).collect();
+        let at: Vec<usize> = (0..ring.len()).filter(|&i| ring[i].inserted).collect();
         let len = ring.len();
         // The ring from mid `a` to mid `b` (inclusive), walking forwards.
-        let span = |a: usize, b: usize| -> Vec<(u32, Option<Vec2>, bool)> {
+        let span = |a: usize, b: usize| -> Vec<Corner> {
             let mut out = Vec::new();
             let mut i = a;
             loop {
@@ -456,18 +529,18 @@ pub fn connect_edges(m: &mut ProMesh, edges: &[[u32; 2]]) -> Vec<[u32; 2]> {
         if at.len() == 2 {
             m.faces.push(face_from(&span(at[0], at[1]), &face));
             m.faces.push(face_from(&span(at[1], at[0]), &face));
-            new_edges.push(edge_key(ring[at[0]].0, ring[at[1]].0));
+            new_edges.push(edge_key(ring[at[0]].v, ring[at[1]].v));
         } else {
             let n = face.indices.len();
             let center = face.indices.iter().map(|&i| m.positions[i as usize]).sum::<Vec3>() / n as f32;
             m.positions.push(center);
             let c = m.positions.len() as u32 - 1;
-            let cuv = face.has_uvs().then(|| face.uvs.iter().sum::<Vec2>() / n as f32);
+            let mid = Corner::center(&corners(&face), c);
             for k in 0..at.len() {
                 let mut poly = span(at[k], at[(k + 1) % at.len()]);
-                poly.push((c, cuv, false));
+                poly.push(mid);
                 m.faces.push(face_from(&poly, &face));
-                new_edges.push(edge_key(ring[at[k]].0, c));
+                new_edges.push(edge_key(ring[at[k]].v, c));
             }
         }
     }

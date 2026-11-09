@@ -76,10 +76,7 @@ pub(crate) enum ExternalClip {
     /// Asked; the `RetargetDone` answer is not there yet.
     Waiting,
     /// Retargeted and added to the player's graph.
-    Ready { node: AnimationNodeIndex, clip: Handle<AnimationClip> },
-    /// The reference names the object's own model file: its own clip,
-    /// played directly (nothing retargeted).
-    Own { node: AnimationNodeIndex, clip: Handle<AnimationClip> },
+    Ready { node: AnimationNodeIndex },
     /// It can't play (said once, in the log).
     Failed,
 }
@@ -216,7 +213,7 @@ fn receive_retargeted(
         let answer = match (&d.result, graph) {
             (Ok(clip), Some(mut graph)) => {
                 let root = graph.root;
-                ExternalClip::Ready { node: graph.add_clip(clip.clone(), 1.0, root), clip: clip.clone() }
+                ExternalClip::Ready { node: graph.add_clip(clip.clone(), 1.0, root) }
             }
             (Ok(_), None) => ExternalClip::Failed,
             (Err(e), _) => {
@@ -372,7 +369,7 @@ fn apply_model_animations(
             },
             // Another model's clip: asked for once; its answer marks the state dirty.
             (ClipRef::Other { .. }, None) => match state.external.get(clip.trim()) {
-                Some(ExternalClip::Ready { node, .. } | ExternalClip::Own { node, .. }) => *node,
+                Some(ExternalClip::Ready { node }) => *node,
                 Some(ExternalClip::Waiting | ExternalClip::Failed) => continue,
                 None => {
                     state.external.insert(clip.trim().to_string(), ExternalClip::Waiting);

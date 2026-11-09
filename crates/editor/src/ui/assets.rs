@@ -62,6 +62,7 @@ pub struct AssetBrowserState {
     pub new_material_name: Option<String>,
     pub new_physics_material_name: Option<String>,
     pub new_animator_name: Option<String>,
+    pub new_mask_name: Option<String>,
     /// The file or folder being renamed (relative to assets/) and the name
     /// typed for it.
     pub renaming: Option<String>,
@@ -308,6 +309,8 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         "◎"
     } else if n.ends_with(".animator.ron") {
         "▶"
+    } else if n.ends_with(".mask.ron") {
+        "☰"
     } else if n.ends_with(".preset.ron") {
         "⚙"
     } else if n.ends_with(".scn.ron") || n.ends_with(".scn") {
@@ -499,6 +502,18 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 s.assets.invalidate();
             }
         }
+    }
+    if let Some((name, _)) = prompt_row(ui, "New Avatar Mask:", &mut s.assets.new_mask_name, &[("Create", "")]) {
+        let dir2 = dir.clone();
+        s.queue(move |w| {
+            if let Some(path) = crate::animator_ops::mask::new_mask_file(w, &dir2, &name, "")
+                && let Some(rel) = crate::project_ops::assets_relative(w, &path)
+            {
+                w.resource_mut::<crate::state::Selection>().clear();
+                w.resource_mut::<super::inspector::InspectedAsset>().0 = Some(rel);
+            }
+        });
+        s.assets.invalidate();
     }
     if let Some((name, _)) = prompt_row(ui, "New Animator Controller:", &mut s.assets.new_animator_name, &[("Create", "")]) {
         let dir2 = dir.clone();
@@ -1508,6 +1523,14 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         s.assets.new_animator_name = Some("new_animator".into());
         ui.close();
     }
+    if ui
+        .button("☰ Avatar Mask")
+        .on_hover_text("The bones an Animator layer drives (Unity's Avatar Mask): tick them in a model's bone tree")
+        .clicked()
+    {
+        s.assets.new_mask_name = Some("new_mask".into());
+        ui.close();
+    }
     if ui.button("✨ Shader").on_hover_text("An object shader or a full-screen effect (commented .wgsl templates)").clicked() {
         s.assets.new_shader_name = Some("new_shader".into());
         ui.close();
@@ -1532,7 +1555,7 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
 
 /// The project's file types whose extension has two parts.
 const COMPOUND_EXTENSIONS: &[&str] =
-    &[".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".asset.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
+    &[".scn.ron", ".material.ron", ".preset.ron", ".physics.ron", ".animator.ron", ".mask.ron", ".asset.ron", ".anim.glb", ".rig.ron", ".materials.ron", ".import.ron"];
 
 /// Characters of a file name before its extension (all of it when it has
 /// none): "wolf.animator.ron" -> 4, "idle 1.anim.glb" -> 6, "v1.2.png" -> 4.

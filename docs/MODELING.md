@@ -15,8 +15,10 @@ with the game) or export it as a `.glb`. Everything the mouse does is also an
     **counter-clockwise seen from outside**, any number of corners, concave
     allowed, no holes. Each face has a material **slot**, a **smoothing group**
     (faces sharing a non-zero group share normals where they meet; 0 = flat,
-    hard edges) and optional per-corner UVs (empty = automatic box projection,
-    1 unit = 1 UV);
+    hard edges), optional per-corner UVs (manual UVs; empty = automatic,
+    projected as the face's `uv` settings say, by default 1 unit = 1 UV, see
+    [UVs](#uvs-auto-uv-and-the-uv-editor)) and optional per-corner vertex
+    `colors`;
   * `materials`: material files (`*.material.ron`) by slot. Slot 0 empty (or
     any empty / missing slot) = the object's own material (its `MaterialSpec`
     or `SharedMaterial`).
@@ -53,6 +55,7 @@ dynamic bodies. `TrimeshFromMesh` / `ConvexFromMesh` pick one explicitly.
 | Pipe | `radius`, `thickness`, `height`, `sides`, `smooth` |
 | Prism | `size` (a triangular roof piece) |
 | Door | `size` [width, height, thickness], `opening` [width, height] |
+| Poly Shape | `points` (the outline in the object's X / Z plane), `height` (drawn with the [Poly Shape](#poly-shape) tool; not centered) |
 
 A new shape is created with ProBuilder-like defaults, sitting on the ground in
 front of the Scene camera, and selected; its parameters are in the Inspector's
@@ -90,22 +93,116 @@ Operations (toolbar buttons, keys in brackets); each is one undo step:
 
 | Mode | Operation | What it does |
 |---|---|---|
-| Face | Extrude (Ctrl+E) | the faces move out by the amount along their normals, with walls back to where they were (neighbouring faces move together) |
+| Face | Extrude (Ctrl+E) | the faces move out by the amount along their normals, with walls back to where they were. The list next to it picks how: **Group (vertex normals)** (neighbouring faces move together, each vertex along the average of its faces' normals), **Group (face normal)** (neighbouring faces move together along their average normal: the group keeps its shape) or **Individual faces** (each face on its own, with walls of its own) |
 | Face | Inset (I) | each face gets a smaller copy the amount inside it, joined by a ring of quads |
+| Face | Bevel (Shift+B) | the edges around the selected faces become chamfers the width wide (see Edge) |
 | Face | Subdivide (Alt+S) | each face becomes quads around a new center; neighbours get the edge midpoints, so nothing cracks |
+| Face | Merge (Alt+M) | neighbouring faces become one polygon (their outline; a group whose outline would have a hole stays as it is) |
+| Face | Triangulate (Alt+T) | each face becomes triangles (material, smoothing, UVs and colours kept) |
 | Face | Flip (Alt+N) | reverses the faces (their normals point the other way) |
 | Face | Delete (Delete) | removes the faces (in Vertex / Edge mode: the faces those elements touch) |
 | Face | Detach (Alt+D) | moves the faces to a new object with the same transform and material |
+| Face | Mirror (Alt+X) | copies of the faces (all of them when none are selected) mirrored across the object's own plane through its origin, normal to the axis picked (X / Y / Z). **Weld** shares the vertices on that plane and drops faces lying in it: model one half of something, Mirror, and it is one closed mesh |
 | Face | Material slot: Set | gives the faces a slot; the files are listed in the Inspector card's **Material slots** |
 | Face | Smoothing: Smooth / Hard | puts the faces in a smoothing group (soft edges between them) or in group 0 (hard edges) |
 | Edge | Extrude (Ctrl+E) | open (border) edges grow new faces, outwards in their face's plane |
+| Edge | Bevel (Shift+B) | each edge shared by two faces becomes a strip face the width wide (a chamfer, like Blender's): both faces give up that much along their other edges; where bevelled edges meet or end, the corner is closed by a cap face. A cube edge bevelled by 0.1 gives 7 faces, still closed |
 | Edge | Connect (Alt+E) | joins the midpoints of two or more selected edges of a face (two: the face is cut in two; more: they meet at a new center) |
+| Edge | Bridge (Alt+B) | faces between two open (border) edges, or two chains / loops of open edges with the same number of edges (e.g. two holes facing each other become a tunnel) |
+| Edge | Insert Edge Loop (Alt+U) | a loop cut: a new loop of edges across the ring of quads through the edge, at the position (0..1) on the slider; it stops at faces that are not quads, which get the new vertex on their edge |
 | Vertex | Collapse (Alt+C) | the vertices become one at their center; faces that lose their area go |
 | Vertex | Weld (Alt+V) | vertices closer than the distance become one |
+| Any | Fill Hole (Alt+F) | a face closes each open border the selection touches (nothing selected: every hole) |
+| Any | Vertex color: Apply (Alt+K) / Clear | paints the colour on the selected faces (or on the selected vertices: every corner there); Clear takes the faces' colours off |
+| Any | Pivot: Center (Alt+P) / To Selection (Alt+Shift+P) | moves the object's origin to the middle of its mesh / to the selection's center; the mesh (and the object's children) stay where they are in the world |
+
+**Selection commands** (the toolbar's Select row; they change only what is
+selected, no undo step):
+
+| Command | Key | Selects |
+|---|---|---|
+| Loop | Alt+L | Edges: the line of edges each one continues in, through vertices where four edges meet (along the border for a border edge). Faces: the strip of quads through two neighbouring selected faces (a face alone: along its first edge) |
+| Ring | Alt+R | Edges: the parallel edges across the quads ("rungs of the ladder"). Faces: the strip across |
+| Grow / Shrink | Alt+G / Alt+Shift+G | adds the neighbouring elements / drops the ones on the selection's rim |
+| Hole | Alt+H | the edges of the open borders the selection touches (nothing selected: all of them) |
+| Same Material / Same Smoothing | | every face with a selected face's material slot / smoothing group |
 
 A gizmo drag is one undo step, recorded when the mouse is released. All
 operations are pure functions in `editor_runtime::pro_mesh::ops` (with unit
-tests), so games and scripts can use them too.
+tests; the newer ones are in `pro_mesh::modeling` and the selection helpers
+in `pro_mesh::select`, both re-exported by `ops`), so games and scripts can
+use them too. The keys are also in Help > Controls & Shortcuts.
+
+## UVs (Auto UV and the UV Editor)
+
+Every face either projects its UVs automatically or keeps manual UVs.
+
+**Automatic UVs** (ProBuilder's Auto UV) project the face onto its own
+plane (u to the right, v up as seen from outside; a face that faces an axis
+gets the same UVs as the old box projection, a sloped roof is no longer
+stretched). With faces selected in Edit Mesh, the ProMesh Inspector card
+shows their settings:
+
+| Setting | |
+|---|---|
+| World space | project world positions: textures line up across faces *and* objects, and stay put when the object moves (the mesh is rebuilt when its object moves) |
+| Fill | **Tile** (1 unit = 1 UV, before the scale: tiling textures line up across faces), **Fit** (the face fits in 0..1, keeping its proportions), **Stretch** (the face fills 0..1) |
+| Scale | the UVs are multiplied by it: 2 = the texture repeats twice as often |
+| Offset | added last |
+| Rotation | degrees (Tile turns around the UV origin, so neighbours keep lining up; Fit / Stretch turn the face before fitting it) |
+| Flip U / V | mirror |
+
+Changing a setting makes the faces automatic again (one undo step per
+change or field drag). **Reset UVs** goes back to the defaults.
+
+**The UV Editor** (Window > UV Editor, or the Edit Mesh toolbar's UV
+Editor) shows the selected faces' UVs as outlines over their material's
+texture (the 0..1 tile, its neighbours dimmed). Drag inside them to move
+them, the white square at the corner to scale them, the round handle above
+them to rotate them; right / middle drag pans, the wheel zooms. Each drag is
+one undo step and makes the faces **manual** (their automatic UVs are baked
+first, so nothing jumps). Buttons: Reset UVs, Make Manual, Rotate -90 / +90,
+Flip U / V. UVs are saved in the ProMesh (`ProFace::uvs` for manual UVs,
+`ProFace::uv` for the settings; older scenes read with the defaults).
+
+## Vertex colours
+
+Each face can have a colour per corner (`ProFace::colors`, linear RGBA;
+none = white). The Edit Mesh toolbar's **Vertex color** picker and Apply
+paint the selected faces, or the selected vertices (every face corner at
+them, so neighbouring faces blend towards them). The render mesh gets a
+colour attribute only when some face has colours; Bevy's standard material
+(the editor's `MaterialSpec` and material files) multiplies its base colour
+and texture by it. Extrude, inset, subdivide, connect, loop cuts and the
+rest carry the colours along; a Boolean does not (its result is uncoloured).
+
+## Poly Shape
+
+ProBuilder's Poly Shape, for level blocking: **GameObject > ProBuilder >
+New Poly Shape**, then in the Scene view:
+
+1. click points on a surface (the first click picks the plane: the surface
+   under the mouse, else the ground; with snapping on, points on a level
+   plane snap to the grid). Backspace removes the last point;
+2. click the first point again (or press Enter) to close the outline;
+3. move the mouse to set the height (or type it in the bar; 0 = a flat
+   face), and click (or Enter) to make the object.
+
+The result is a prism (a bottom and a top face, walls between them; the
+outline may be concave and run either way) whose origin is the outline's
+center on the surface. It keeps a `ProShape::PolyShape { points, height }`
+until its mesh is edited: change the height or the points in the ProShape
+card, or press **Edit Poly Shape** on the ProMesh card to drag the points
+in the Scene view (click the dot in the middle of a side to add a point,
+Ctrl+click a point to remove it).
+
+## Scripts
+
+`promesh_create`, `promesh_face_count`, `promesh_vertex_count`,
+`promesh_faces("top")`, `promesh_face_center`, `promesh_op` (extrude,
+extrude_individual, inset, bevel, subdivide, triangulate, merge_faces,
+flip, delete) and `promesh_set_material` let a Rhai script build and edit
+ProBuilder meshes; see [SCRIPTING.md](SCRIPTING.md#probuilder-meshes).
 
 **Export to GLB** (Inspector card, or GameObject ▸ ProBuilder) writes
 `models/<name>.glb` (numbered when taken): one primitive per material, with
@@ -118,7 +215,9 @@ embedded).
 |---|---|
 | `editor.promesh_create {shape, params, name, position, rotation}` | a new shape object; `params` overrides the defaults by name, e.g. `{"size": [4, 3, 0.2]}` or `{"radius": 1, "sides": 24}` |
 | `editor.promesh_info {entity, positions?}` | counts, closed, volume, bounds, material slots, the shape, and every face's index, corners, center, normal, slot and smoothing group |
-| `editor.promesh_edit {entity, op, faces? / edges? / vertices?, amount?, slot?, group?, offset?}` | `extrude`, `inset`, `delete`, `flip`, `subdivide`, `detach`, `set_material`, `set_smoothing`, `connect`, `collapse`, `weld`, `move`; returns what is selected afterwards (e.g. the extruded faces, to extrude again) |
+| `editor.promesh_edit {entity, op, faces? / edges? / vertices?, amount?, method?, slot?, group?, offset?, axis?, weld?, color?}` | `extrude` (method `vertex_normal` / `face_normal` / `individual`), `inset`, `bevel`, `delete`, `flip`, `subdivide`, `merge_faces`, `triangulate`, `mirror`, `detach`, `set_material`, `set_smoothing`, `connect`, `bridge`, `insert_edge_loop`, `fill_hole`, `collapse`, `weld`, `move`, `center_pivot`, `set_pivot`, `set_color`, `clear_color`, and the selection commands `select_loop`, `select_ring`, `grow`, `shrink`, `select_hole`, `select_material`, `select_smoothing`; returns what is selected afterwards (e.g. the extruded faces, to extrude again) |
+| `editor.promesh_polyshape {points, height?, entity?, draw?}` | a Poly Shape from world points `[[x, y, z], ...]` (or local `[[x, z], ...]` at `position`); `entity` changes an existing one; `draw` turns the Scene view tool on / off |
+| `editor.promesh_uv {entity, faces?, op?, ...}` | `info`, `auto` (`world_space`, `fill`, `scale`, `offset`, `rotation`, `flip_u`, `flip_v`), `reset`, `manual`, `move` (`offset`), `scale`, `rotate` (`degrees`); returns each face's mode, settings and UVs |
 | `editor.promesh_set {entity?, positions, faces, materials?}` | write the raw data (model directly); without `entity` a new object is made |
 | `editor.probuilderize {entity}` | primitive / mesh / model to ProMesh |
 | `editor.promesh_export {entity, path?}` | the `.glb` export |

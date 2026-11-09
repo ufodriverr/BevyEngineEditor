@@ -184,7 +184,7 @@
           scale: (0.012, 0.012, 0.012),
         ),
         "editor_gameplay::animator::Animator": (
-          controller: "animators/fox.animator.ron",
+          controller: "animators/fox_blend.animator.ron",
           speed: 1.0,
           preview: false,
         ),

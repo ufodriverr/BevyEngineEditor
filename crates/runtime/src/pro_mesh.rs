@@ -17,8 +17,17 @@
 //! slots are drawn by hidden child objects ([`ProMeshPart`], editor-only, not
 //! saved) with the file's shared material.
 //!
-//! The editing operations (extrude, inset, subdivide, ...) are pure
-//! functions in [`ops`]; the shape generators are in [`shapes`].
+//! The editing operations (extrude, inset, subdivide, bevel, bridge, loop
+//! cut, ...) are pure functions in [`ops`] (the selection helpers of
+//! [`select`] and the newer tools of [`modeling`] are re-exported there);
+//! the shape generators (and the Poly Shape prism) are in [`shapes`]; face
+//! UVs (automatic projection settings, manual UVs) are in [`uv`].
+//!
+//! **Per-face extras.** A face's `uv` settings (ProBuilder's Auto UV: scale,
+//! offset, rotation, world space, fill) shape its automatic UVs while it has
+//! no manual `uvs`; its optional per-corner `colors` are vertex colours (the
+//! render mesh gets a colour attribute only when some face has them, and
+//! Bevy's standard material multiplies its base colour by it).
 
 use std::collections::HashMap;
 
@@ -30,10 +39,14 @@ use serde::{Deserialize, Serialize};
 use crate::components::{EditorOnly, MaterialSpec, UsesCustomMaterial};
 use crate::material_asset::{MaterialAsset, SharedMaterial, SharedMaterialCache};
 
+pub mod modeling;
 pub mod ops;
+pub mod select;
 pub mod shapes;
+pub mod uv;
 
 pub use shapes::ProShape;
+pub use uv::{AutoUv, UvFill};
 
 /// An editable polygon mesh stored in the scene (Unity's ProBuilderMesh).
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,8 +70,13 @@ pub struct ProFace {
     pub material: u32,
     /// Faces sharing a non-zero group share normals at shared positions; 0 = flat (hard edges).
     pub smoothing_group: u32,
-    /// Per-corner UVs, same length as `indices`; empty = automatic (box projection, 1 unit = 1 UV).
+    /// Per-corner UVs, same length as `indices` (manual UVs); empty =
+    /// automatic: projected onto the face's plane as `uv` says.
     pub uvs: Vec<Vec2>,
+    /// The automatic UV projection's settings (used while `uvs` is empty).
+    pub uv: AutoUv,
+    /// Per-corner vertex colours (linear), same length as `indices`; empty = white.
+    pub colors: Vec<LinearRgba>,
 }
 
 impl ProFace {
@@ -76,6 +94,17 @@ impl ProFace {
     /// Explicit UVs for every corner (else the face is box-projected).
     pub fn has_uvs(&self) -> bool {
         !self.uvs.is_empty() && self.uvs.len() == self.indices.len()
+    }
+
+    /// A vertex colour for every corner (else the face is white).
+    pub fn has_colors(&self) -> bool {
+        !self.colors.is_empty() && self.colors.len() == self.indices.len()
+    }
+
+    /// A face like this one (material, smoothing group, UV settings) on
+    /// other corners, with automatic UVs and no colours.
+    pub fn like(&self, indices: Vec<u32>) -> Self {
+        ProFace { indices, material: self.material, smoothing_group: self.smoothing_group, uvs: Vec::new(), uv: self.uv, colors: Vec::new() }
     }
 }
 
@@ -178,7 +207,9 @@ pub fn triangulate(points: &[Vec3], normal: Vec3) -> Vec<[usize; 3]> {
 }
 
 /// Box-projected UVs: the face is projected along its main axis, 1 unit = 1
-/// UV, oriented so a texture reads upright from outside.
+/// UV, oriented so a texture reads upright from outside. (The render mesh
+/// uses [`uv::auto_face_uvs`], which projects onto the face's own plane
+/// with these axes: the same UVs for faces that face an axis.)
 pub fn auto_uv(p: Vec3, face_normal: Vec3) -> Vec2 {
     let a = face_normal.abs();
     if a.x >= a.y && a.x >= a.z {
@@ -293,6 +324,9 @@ impl ProMesh {
             if !f.uvs.is_empty() && f.uvs.len() != f.indices.len() {
                 return Err(format!("face {i} has {} UVs for {} corners (give one per corner or none)", f.uvs.len(), f.indices.len()));
             }
+            if !f.colors.is_empty() && f.colors.len() != f.indices.len() {
+                return Err(format!("face {i} has {} colours for {} corners (give one per corner or none)", f.colors.len(), f.indices.len()));
+            }
         }
         Ok(())
     }
@@ -372,12 +406,23 @@ impl ProMesh {
     }
 
     /// A render mesh of some faces (each face's corners are its own
-    /// vertices: flat faces, seams and UVs need no splitting).
+    /// vertices: flat faces, seams and UVs need no splitting). World-space
+    /// automatic UVs are projected as if the object stood at the origin;
+    /// [`Self::build_mesh_at`] gives them the object's place.
     pub fn build_mesh(&self, faces: &[usize], normals: &[Vec<Vec3>]) -> Mesh {
+        self.build_mesh_at(faces, normals, &Mat4::IDENTITY)
+    }
+
+    /// [`Self::build_mesh`] for an object placed by `to_world` (what
+    /// world-space automatic UVs project). A colour attribute is added when
+    /// one of the faces has vertex colours (white for the others).
+    pub fn build_mesh_at(&self, faces: &[usize], normals: &[Vec<Vec3>], to_world: &Mat4) -> Mesh {
         let mut pos: Vec<[f32; 3]> = Vec::new();
         let mut nor: Vec<[f32; 3]> = Vec::new();
-        let mut uv: Vec<[f32; 2]> = Vec::new();
+        let mut tex: Vec<[f32; 2]> = Vec::new();
+        let mut col: Vec<[f32; 4]> = Vec::new();
         let mut ind: Vec<u32> = Vec::new();
+        let colored = faces.iter().any(|&f| self.faces.get(f).is_some_and(ProFace::has_colors));
         for &f in faces {
             if !self.face_is_valid(f) {
                 continue;
@@ -387,21 +432,29 @@ impl ProMesh {
             let n = polygon_normal(&pts);
             let flat = n.normalize_or(Vec3::Y);
             let base = pos.len() as u32;
+            let uvs = if face.has_uvs() { face.uvs.clone() } else { uv::auto_face_uvs(&pts, &face.uv, to_world) };
             for (k, p) in pts.iter().enumerate() {
                 pos.push(p.to_array());
                 nor.push(normals.get(f).and_then(|c| c.get(k)).copied().unwrap_or(flat).to_array());
-                let t = if face.has_uvs() { face.uvs[k] } else { auto_uv(*p, flat) };
-                uv.push(t.to_array());
+                tex.push(uvs.get(k).copied().unwrap_or_default().to_array());
+                if colored {
+                    let c = if face.has_colors() { face.colors[k] } else { LinearRgba::WHITE };
+                    col.push(c.to_f32_array());
+                }
             }
             for [a, b, c] in triangulate(&pts, n) {
                 ind.extend([base + a as u32, base + b as u32, base + c as u32]);
             }
         }
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-            .with_inserted_indices(Indices::U32(ind))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, tex)
+            .with_inserted_indices(Indices::U32(ind));
+        if colored {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+        }
+        mesh
     }
 
     /// The whole mesh, triangulated (ear clipping), with normals and UVs.
@@ -409,6 +462,17 @@ impl ProMesh {
     pub fn to_mesh(&self) -> Mesh {
         let all: Vec<usize> = (0..self.faces.len()).collect();
         self.build_mesh(&all, &self.corner_normals())
+    }
+
+    /// Some face projects its automatic UVs in world space (its render mesh
+    /// follows the object's transform).
+    pub fn has_world_space_uvs(&self) -> bool {
+        self.faces.iter().any(|f| f.uv.world_space && !f.has_uvs())
+    }
+
+    /// Some face has vertex colours.
+    pub fn has_colors(&self) -> bool {
+        self.faces.iter().any(ProFace::has_colors)
     }
 
     /// Faces grouped by what draws them: `None` = the object's own material
@@ -649,7 +713,7 @@ impl ProMesh {
                 0
             };
             let face_uvs = uvs.map(|u| o.iter().map(|&i| u[i as usize]).collect()).unwrap_or_default();
-            out.faces.push(ProFace { indices: w.clone(), material: 0, smoothing_group: group, uvs: face_uvs });
+            out.faces.push(ProFace { indices: w.clone(), material: 0, smoothing_group: group, uvs: face_uvs, ..default() });
         }
         out.drop_lone_collinear_corners();
         out.remove_unused_positions();
@@ -684,6 +748,9 @@ impl ProMesh {
                 f.indices.remove(k);
                 if f.uvs.len() == n {
                     f.uvs.remove(k);
+                }
+                if f.colors.len() == n {
+                    f.colors.remove(k);
                 }
             }
         }
@@ -739,7 +806,10 @@ pub fn sync_pro_shapes(mut commands: Commands, mut changed: Query<(Entity, &ProS
 }
 
 /// A changed [`ProMesh`] rebuilds its render meshes: the object's `Mesh3d`
-/// (faces using its own material) and a [`ProMeshPart`] child per material file.
+/// (faces using its own material) and a [`ProMeshPart`] child per material
+/// file. A mesh with world-space automatic UVs is also rebuilt when its
+/// object's world transform changed (the transform change is the event; the
+/// others skip it).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sync_pro_meshes(
     mut commands: Commands,
@@ -749,20 +819,33 @@ pub fn sync_pro_meshes(
     mut standard: ResMut<Assets<StandardMaterial>>,
     files: Res<Assets<MaterialAsset>>,
     changed: Query<
-        (Entity, &ProMesh, Option<&ProMeshRender>, Has<MaterialSpec>, Has<UsesCustomMaterial>, Has<SharedMaterial>),
-        Changed<ProMesh>,
+        (
+            Entity,
+            Ref<ProMesh>,
+            Option<&GlobalTransform>,
+            Option<&ProMeshRender>,
+            Has<MaterialSpec>,
+            Has<UsesCustomMaterial>,
+            Has<SharedMaterial>,
+        ),
+        Or<(Changed<ProMesh>, Changed<GlobalTransform>)>,
     >,
     mut removed: RemovedComponents<ProMesh>,
     leftovers: Query<(&ProMeshRender, Option<&Mesh3d>), Without<ProMesh>>,
     parts: Query<(), With<ProMeshPart>>,
 ) {
-    for (entity, pm, render, has_material, custom, shared) in &changed {
+    for (entity, pm, gt, render, has_material, custom, shared) in &changed {
+        // Only moved: its mesh depends on where it is only with world-space UVs.
+        if !pm.is_changed() && !pm.has_world_space_uvs() {
+            continue;
+        }
+        let to_world = gt.map_or(Mat4::IDENTITY, GlobalTransform::to_matrix);
         let normals = pm.corner_normals();
         let mut old_parts: Vec<(String, Entity, Handle<Mesh>)> =
             render.map(|r| r.parts.clone()).unwrap_or_default().into_iter().filter(|(_, e, _)| parts.contains(*e)).collect();
         let mut new_render = ProMeshRender::default();
         for (key, faces) in pm.render_groups() {
-            let mesh = pm.build_mesh(&faces, &normals);
+            let mesh = pm.build_mesh_at(&faces, &normals, &to_world);
             match key {
                 None => {
                     let handle = put_mesh(&mut meshes, render.and_then(|r| r.mesh.as_ref()), mesh);
@@ -838,6 +921,8 @@ pub fn build(app: &mut App) {
     app.register_hidden_scene_component::<ProMesh>("Rendering")
         .register_scene_component::<ProShape>("Rendering")
         .register_type::<ProFace>()
+        .register_type::<AutoUv>()
+        .register_type::<UvFill>()
         .add_systems(
             PostUpdate,
             (sync_pro_shapes, sync_pro_meshes)

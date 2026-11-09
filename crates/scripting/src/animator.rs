@@ -12,11 +12,19 @@
 //! Scripts read a copy of each Animator's live values (taken before they
 //! run; a script sees its own sets at once) and queue requests, sent as
 //! `AnimatorRequest` messages after they ran ([`apply`]).
+//!
+//! Layers: `anim_set_layer_weight(1, 0.5)` / `anim_set_layer_weight("Upper Body", 0.5)`,
+//! `anim_layer_weight(1)`, `anim_layer_state(1)`. Animation events the
+//! Animator passed reach the object's script next frame as
+//! `fn on_anim_event(name, arg)` ([`collect_events`]).
 
+use bevy::ecs::message::MessageCursor;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use editor_runtime::animator::{AnimatorCommand, AnimatorLive, AnimatorRequest, AnimatorValue};
-use rhai::{Dynamic, Engine, EvalAltResult};
+use editor_runtime::animator::{
+    AnimationEventFired, AnimatorCommand, AnimatorLayerRef, AnimatorLive, AnimatorRequest, AnimatorValue, EventArgument, LayerLive,
+};
+use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString};
 
 use crate::{ScriptEntity, Shared, err, lock};
 
@@ -30,6 +38,9 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("anim_state", "The name of the Animator's current state (while crossfading, the state it blends into); \"\" until its model and controller have loaded."),
     ("anim_state_time", "How far the Animator's current state has played: 0 at the start, 1 at the end of its clip, 2.5 halfway through its third loop (Unity's normalizedTime)."),
     ("anim_play", "Make the Animator play a state now, skipping its transitions (Unity's Animator.Play), or crossfade into it over some seconds: anim_play(\"Hit\", 0.1)."),
+    ("anim_set_layer_weight", "Set an Animator layer's weight, 0..1 (Unity's SetLayerWeight), by index (1 = the first layer over the Base Layer) or by name: anim_set_layer_weight(\"Upper Body\", 1.0). The Base Layer's is always 1."),
+    ("anim_layer_weight", "An Animator layer's weight now, by index or name (Unity's GetLayerWeight)."),
+    ("anim_layer_state", "The name of the state an Animator layer plays now, by index or name (0 = the Base Layer: the same as anim_state())."),
 ];
 
 pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
@@ -41,6 +52,9 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
     ("anim_get", &["parameter"]),
     ("anim_play", &["state"]),
     ("anim_play", &["state", "fade_seconds"]),
+    ("anim_set_layer_weight", &["layer", "weight"]),
+    ("anim_layer_weight", &["layer"]),
+    ("anim_layer_state", &["layer"]),
 ];
 
 /// The Animators scripts see this frame, and what they asked for.
@@ -111,6 +125,68 @@ fn play(c: &Shared, id: u64, state: &str, fade: f64) -> R<()> {
     Ok(())
 }
 
+/// "1" or "'Upper Body'", for messages.
+fn layer_text(layer: &AnimatorLayerRef) -> String {
+    match layer {
+        AnimatorLayerRef::Index(i) => i.to_string(),
+        AnimatorLayerRef::Name(n) => format!("'{n}'"),
+    }
+}
+
+/// Set a layer's weight: checked against the Animator's layers when it has
+/// loaded (before that it is sent as it is), then queued.
+fn set_layer_weight(c: &Shared, id: u64, layer: AnimatorLayerRef, weight: f64) -> R<()> {
+    let mut g = lock(c);
+    let name = object_name(&g, id);
+    let Some(live) = g.anim.animators.get_mut(&id) else {
+        return Err(err(format!("{name} has no Animator (add one: Add Component > Animation > Animator)")));
+    };
+    let weight = (weight as f32).clamp(0.0, 1.0);
+    if live.ready {
+        let Some(k) = live.find_layer(&layer) else {
+            return Err(err(format!("Animator on {name}: no layer {}; it has: {}", layer_text(&layer), live.describe_layers())));
+        };
+        if k == 0 {
+            return Err(err(format!("Animator on {name}: the Base Layer's weight is always 1")));
+        }
+        live.layers[k].weight = weight;
+    }
+    g.anim.requests.push((id, AnimatorCommand::SetLayerWeight { layer, weight }));
+    Ok(())
+}
+
+/// What `f` reads from one layer of the Animator on `id` (`()` until it has loaded).
+fn read_layer(c: &Shared, id: u64, layer: AnimatorLayerRef, f: fn(&LayerLive) -> Dynamic) -> R<Dynamic> {
+    let g = lock(c);
+    let name = object_name(&g, id);
+    let Some(live) = g.anim.animators.get(&id) else {
+        return Err(err(format!("{name} has no Animator")));
+    };
+    if !live.ready {
+        return Ok(Dynamic::UNIT);
+    }
+    match live.find_layer(&layer) {
+        Some(k) => Ok(f(&live.layers[k])),
+        None => Err(err(format!("Animator on {name}: no layer {}; it has: {}", layer_text(&layer), live.describe_layers()))),
+    }
+}
+
+fn index(i: i64) -> AnimatorLayerRef {
+    AnimatorLayerRef::Index(usize::try_from(i).unwrap_or(usize::MAX))
+}
+
+fn named(n: &str) -> AnimatorLayerRef {
+    AnimatorLayerRef::Name(n.to_string())
+}
+
+fn weight_of(l: &LayerLive) -> Dynamic {
+    Dynamic::from(l.weight as f64)
+}
+
+fn state_of(l: &LayerLive) -> Dynamic {
+    Dynamic::from(ImmutableString::from(l.state.as_str()))
+}
+
 fn me(c: &Shared) -> u64 {
     lock(c).current_entity
 }
@@ -167,6 +243,70 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
     engine.register_fn("anim_play", move |e: &mut ScriptEntity, s: &str| play(&c, e.id, s, 0.0));
     let c = ctx.clone();
     engine.register_fn("anim_play", move |e: &mut ScriptEntity, s: &str, fade: f64| play(&c, e.id, s, fade));
+
+    // Layers, by index or by name.
+    let c = ctx.clone();
+    engine.register_fn("anim_set_layer_weight", move |l: i64, w: f64| set_layer_weight(&c, me(&c), index(l), w));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_layer_weight", move |l: i64, w: i64| set_layer_weight(&c, me(&c), index(l), w as f64));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_layer_weight", move |l: &str, w: f64| set_layer_weight(&c, me(&c), named(l), w));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_layer_weight", move |l: &str, w: i64| set_layer_weight(&c, me(&c), named(l), w as f64));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_layer_weight", move |e: &mut ScriptEntity, l: i64, w: f64| set_layer_weight(&c, e.id, index(l), w));
+    let c = ctx.clone();
+    engine.register_fn("anim_set_layer_weight", move |e: &mut ScriptEntity, l: &str, w: f64| set_layer_weight(&c, e.id, named(l), w));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_weight", move |l: i64| read_layer(&c, me(&c), index(l), weight_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_weight", move |l: &str| read_layer(&c, me(&c), named(l), weight_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_weight", move |e: &mut ScriptEntity, l: i64| read_layer(&c, e.id, index(l), weight_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_weight", move |e: &mut ScriptEntity, l: &str| read_layer(&c, e.id, named(l), weight_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_state", move |l: i64| read_layer(&c, me(&c), index(l), state_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_state", move |l: &str| read_layer(&c, me(&c), named(l), state_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_state", move |e: &mut ScriptEntity, l: i64| read_layer(&c, e.id, index(l), state_of));
+    let c = ctx.clone();
+    engine.register_fn("anim_layer_state", move |e: &mut ScriptEntity, l: &str| read_layer(&c, e.id, named(l), state_of));
+}
+
+/// Where the scripts are in the Animators' event messages.
+#[derive(Resource, Default)]
+pub(crate) struct AnimEventCursor(MessageCursor<AnimationEventFired>);
+
+/// An event's argument as a script value (none: `()`).
+pub(crate) fn event_arg(arg: &EventArgument) -> Dynamic {
+    match arg {
+        EventArgument::None => Dynamic::UNIT,
+        EventArgument::Float(v) => Dynamic::from(*v as f64),
+        EventArgument::Int(v) => Dynamic::from(*v as i64),
+        EventArgument::String(s) => Dynamic::from(ImmutableString::from(s.as_str())),
+    }
+}
+
+/// The animation events Animators fired since the scripts last ran, per
+/// object: (function name, argument) for `fn on_anim_event(name, arg)`.
+pub(crate) fn collect_events(world: &mut World) -> HashMap<Entity, Vec<(String, Dynamic)>> {
+    let mut out: HashMap<Entity, Vec<(String, Dynamic)>> = HashMap::new();
+    // (Worlds without the runtime plugin, such as unit tests, have no queue.)
+    if !world.contains_resource::<Messages<AnimationEventFired>>() {
+        return out;
+    }
+    if !world.contains_resource::<AnimEventCursor>() {
+        world.init_resource::<AnimEventCursor>();
+    }
+    world.resource_scope::<AnimEventCursor, _>(|world, mut cursor| {
+        let messages = world.resource::<Messages<AnimationEventFired>>();
+        for m in cursor.0.read(messages) {
+            out.entry(m.entity).or_default().push((m.function.clone(), event_arg(&m.argument)));
+        }
+    });
+    out
 }
 
 /// Before the scripts run: every Animator's live values (a few objects).
@@ -242,6 +382,65 @@ mod tests {
             ],
             "only the calls that passed are sent"
         );
+    }
+
+    #[test]
+    fn scripts_set_and_read_layer_weights() {
+        let host = ScriptHost::new();
+        {
+            let mut g = lock(&host.ctx);
+            g.entities.insert(1, EntityData { name: "Fox".into(), ..default() });
+            g.current_entity = 1;
+            let layer = |name: &str, weight: f32, state: &str| LayerLive { name: name.into(), weight, state: state.into(), ..default() };
+            let live = AnimatorLive {
+                ready: true,
+                state: "Move".into(),
+                layers: vec![layer("Base Layer", 1.0, "Move"), layer("Head", 0.5, "Look")],
+                ..default()
+            };
+            g.anim.animators.insert(1, live);
+        }
+        let eval = |code: &str| host.engine.eval::<Dynamic>(code).map(|d| d.to_string());
+        assert_eq!(eval("anim_layer_weight(1)").unwrap(), "0.5");
+        assert_eq!(eval("anim_layer_state(\"Head\")").unwrap(), "Look");
+        assert_eq!(eval("anim_layer_state(0)").unwrap(), "Move");
+        assert_eq!(eval("anim_set_layer_weight(\"Head\", 0.25); anim_layer_weight(\"Head\")").unwrap(), "0.25");
+        assert_eq!(eval("anim_set_layer_weight(1, 3); anim_layer_weight(1)").unwrap(), "1.0", "clamped to 0..1");
+        let base = eval("anim_set_layer_weight(0, 0.5)").unwrap_err().to_string();
+        assert!(base.contains("always 1"), "{base}");
+        let unknown = eval("anim_set_layer_weight(\"Arms\", 0.5)").unwrap_err().to_string();
+        assert!(unknown.contains("no layer 'Arms'") && unknown.contains("1 Head"), "{unknown}");
+        let g = lock(&host.ctx);
+        let sent: Vec<&AnimatorCommand> = g.anim.requests.iter().map(|(_, r)| r).collect();
+        assert_eq!(
+            sent,
+            vec![
+                &AnimatorCommand::SetLayerWeight { layer: AnimatorLayerRef::Name("Head".into()), weight: 0.25 },
+                &AnimatorCommand::SetLayerWeight { layer: AnimatorLayerRef::Index(1), weight: 1.0 },
+            ]
+        );
+        assert_eq!(event_arg(&EventArgument::Int(3)).to_string(), "3");
+        assert!(event_arg(&EventArgument::None).is_unit());
+    }
+
+    #[test]
+    fn animation_events_are_collected_per_object() {
+        let mut world = World::new();
+        assert!(collect_events(&mut world).is_empty(), "no queue: nothing");
+        world.init_resource::<Messages<AnimationEventFired>>();
+        let fox = world.spawn_empty().id();
+        world.write_message(AnimationEventFired {
+            entity: fox,
+            layer: 0,
+            state: "Walk".into(),
+            function: "Footstep".into(),
+            argument: EventArgument::String("left".into()),
+        });
+        let got = collect_events(&mut world);
+        assert_eq!(got[&fox].len(), 1);
+        assert_eq!(got[&fox][0].0, "Footstep");
+        assert_eq!(got[&fox][0].1.to_string(), "left");
+        assert!(collect_events(&mut world).is_empty(), "each event once");
     }
 
     #[test]

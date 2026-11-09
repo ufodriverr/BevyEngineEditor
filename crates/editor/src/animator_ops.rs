@@ -30,6 +30,9 @@ use serde_json::{Value, json};
 use crate::ops;
 use crate::state::set_status;
 
+pub mod api;
+pub mod mask;
+
 fn normalize(rel: &str) -> String {
     rel.trim().replace('\\', "/")
 }
@@ -97,6 +100,10 @@ pub fn current(world: &mut World, rel: &str) -> Option<AnimatorController> {
     if let Some(draft) = world.get_resource::<AnimatorEdits>().and_then(|m| m.drafts.get(&key)) {
         return Some(draft.controller.clone());
     }
+    // What the editor wrote last (a reload that read the file before it may still land).
+    if let Some(c) = crate::written_files::written::<AnimatorControllerAsset>(world, &key) {
+        return Some(c);
+    }
     let h = handle(world, rel);
     world.resource::<Assets<AnimatorControllerAsset>>().get(&h).map(|a| a.0.clone())
 }
@@ -126,6 +133,16 @@ pub fn edit_as(world: &mut World, rel: &str, c: AnimatorController, finished: bo
     edit_with_label(world, rel, c, finished, Some(label.to_string()));
 }
 
+/// An edit of one layer, as `AnimatorController::layer_controller` gives it
+/// (0 = the Base Layer): put back into the controller (the draft, else the
+/// loaded file) and kept / written like [`edit_as`] (`label` None: the
+/// draft's, else "Edit <file>").
+pub fn edit_layer(world: &mut World, rel: &str, layer: usize, view: AnimatorController, finished: bool, label: Option<&str>) {
+    let Some(mut c) = current(world, rel) else { return };
+    c.set_layer_from(layer, view);
+    edit_with_label(world, rel, c, finished, label.map(str::to_string));
+}
+
 fn edit_with_label(world: &mut World, rel: &str, c: AnimatorController, finished: bool, label: Option<String>) {
     let rel = normalize(rel);
     let (before, label) = match world.get_resource::<AnimatorEdits>().and_then(|m| m.drafts.get(&rel)) {
@@ -152,6 +169,7 @@ fn save(world: &mut World, rel: &str) {
         return;
     }
     let h = handle(world, rel);
+    crate::written_files::record(world, rel, h.clone(), c.clone());
     if let Some(mut asset) = world.resource_mut::<Assets<AnimatorControllerAsset>>().get_mut(&h) {
         asset.0 = c;
     }
@@ -173,6 +191,8 @@ pub fn flush_now(world: &mut World) {
 /// Undo / redo wrote a controller file with `text`: show it at once (the
 /// file watcher reloads it a moment later).
 pub fn file_restored(world: &mut World, rel: &str, text: &str) {
+    // Avatar Masks too (their Inspector and the Animators using them).
+    mask::file_restored(world, rel, text);
     if !is_animator_file(rel) {
         return;
     }
@@ -182,6 +202,7 @@ pub fn file_restored(world: &mut World, rel: &str, text: &str) {
     }
     if let Ok(c) = AnimatorController::from_ron(text) {
         let h = handle(world, &rel);
+        crate::written_files::record(world, &rel, h.clone(), c.clone());
         if let Some(mut asset) = world.resource_mut::<Assets<AnimatorControllerAsset>>().get_mut(&h) {
             asset.0 = c;
         }
@@ -344,6 +365,7 @@ pub fn files_changed(world: &mut World) {
     if let Some(mut cache) = world.get_resource_mut::<ModelClipCache>() {
         cache.models = None;
     }
+    mask::files_changed(world);
 }
 
 /// The glTF JSON of a `.glb` (its first chunk) or a `.gltf` file.
@@ -688,41 +710,41 @@ pub fn m_clip_choices(world: &mut World, params: Option<Value>) -> Result<Value,
 /// `editor.set_state_motion`: set a state's Motion (one undo step), as the
 /// clip field does when a clip is picked, dropped or fixed.
 pub fn m_set_state_motion(world: &mut World, params: Option<Value>) -> Result<Value, String> {
-    use crate::remote::{p, p_bool, p_str, resolve_entity};
-    let rel = match (p_str(&params, "path"), p(&params, "entity").cloned()) {
-        (Some(path), _) => normalize(&path),
-        (None, Some(v)) => {
-            let e = resolve_entity(world, &v)?;
-            animator_controller_of(world, e)
-                .filter(|r| !r.is_empty())
-                .ok_or_else(|| format!("{} has no Animator with a controller", ops::entity_label(world, e)))?
-        }
-        (None, None) => return Err("give 'path' (an .animator.ron under assets/) or 'entity' (an object with an Animator)".into()),
-    };
-    if !is_animator_file(&rel) {
-        return Err(format!("'{rel}' is not an Animator Controller (*.animator.ron)"));
-    }
-    let mut c = current(world, &rel).ok_or_else(|| format!("{rel} has not loaded yet (or does not parse): call again"))?;
+    use crate::remote::{p, p_bool, p_str};
+    let rel = api::controller_rel(world, &params)?;
+    let c = current(world, &rel).ok_or_else(|| format!("{rel} has not loaded yet (or does not parse): call again"))?;
+    let k = api::layer_param(&c, &params)?;
+    let mut view = c.layer_controller(k).ok_or("no such layer")?;
     let state = p_str(&params, "state").ok_or("give 'state' (the state's name)")?;
-    let Some(i) = c.state_index(&state) else {
-        let names: Vec<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
-        return Err(format!("{rel} has no state '{state}' (it has: {})", names.join(", ")));
+    let Some(i) = view.state_index(&state) else {
+        let names: Vec<&str> = view.states.iter().map(|s| s.name.as_str()).collect();
+        return Err(format!("{rel} has no state '{state}' in {} (it has: {})", c.layer_name(k).unwrap_or("?"), names.join(", ")));
     };
     let cx = controller_clip_context(world, &rel);
+    // A blend tree as the Motion (Unity's Create > New Blend Tree in State).
+    if let Some(tree) = p(&params, "blend_tree").filter(|v| !v.is_null()) {
+        let tree = api::blend_tree_from_json(tree)?;
+        view.states[i].blend_tree = Some(tree.clone());
+        edit_layer(world, &rel, k, view, true, Some("Set Blend Tree"));
+        return Ok(json!({ "controller": rel, "layer": k, "state": state, "motion": { "blend_tree": api::blend_tree_json(&tree) } }));
+    }
     let clip = if p_bool(&params, "fix") == Some(true) {
-        check_clip(&c.states[i].clip, &cx.own, &cx.all).and_then(|k| k.fix).ok_or_else(|| {
-            format!("state '{state}': nothing to fix ('{}' is fine, or no single model has a clip of that name)", c.states[i].clip)
+        check_clip(&view.states[i].clip, &cx.own, &cx.all).and_then(|k| k.fix).ok_or_else(|| {
+            format!("state '{state}': nothing to fix ('{}' is fine, or no single model has a clip of that name)", view.states[i].clip)
         })?
     } else {
-        let clip = p_str(&params, "clip").ok_or("give 'clip' (a reference 'models/x.fbx#Run', or the clip's name with 'model'), or fix: true")?;
+        let clip = p_str(&params, "clip")
+            .ok_or("give 'clip' (a reference 'models/x.fbx#Run', or the clip's name with 'model'), blend_tree, or fix: true")?;
         match p_str(&params, "model") {
             Some(model) => clip_ref(&model, &clip),
             None => clip.trim().to_string(),
         }
     };
-    c.states[i].clip = clip.clone();
-    edit_as(world, &rel, c, true, "Set Motion");
-    Ok(json!({ "controller": rel, "state": state, "motion": clip_json(&clip, &cx) }))
+    // A clip replaces a blend tree.
+    view.states[i].clip = clip.clone();
+    view.states[i].blend_tree = None;
+    edit_layer(world, &rel, k, view, true, Some("Set Motion"));
+    Ok(json!({ "controller": rel, "layer": k, "state": state, "motion": clip_json(&clip, &cx) }))
 }
 
 #[cfg(test)]

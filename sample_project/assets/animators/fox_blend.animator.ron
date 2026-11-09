@@ -1,0 +1,60 @@
+(
+    parameters: [
+        (name: "Speed", default: Float(0.0)),
+        (name: "Grounded", default: Bool(true)),
+        (name: "Jump", default: Trigger(false)),
+    ],
+    states: [
+        (name: "Idle", clip: "models/Fox.glb#Survey", speed: 1.0, looped: true, position: Some((0.0, 0.0))),
+        (
+            name: "Locomotion",
+            clip: "",
+            speed: 1.0,
+            looped: true,
+            position: Some((260.0, 0.0)),
+            blend_tree: Some((
+                kind: Simple1D,
+                parameter: "Speed",
+                children: [
+                    (motion: Clip("models/Fox.glb#Walk"), threshold: 1.0),
+                    (motion: Clip("models/Fox.glb#Run"), threshold: 4.0),
+                ],
+            )),
+            events: [
+                (time: 0.25, function: "Footstep", argument: String("left")),
+                (time: 0.75, function: "Footstep", argument: String("right")),
+            ],
+        ),
+    ],
+    default_state: "Idle",
+    transitions: [
+        (
+            from: State("Idle"),
+            to: "Locomotion",
+            conditions: [(parameter: "Speed", test: Greater(0.1))],
+            duration: 0.2,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+        (
+            from: State("Locomotion"),
+            to: "Idle",
+            conditions: [(parameter: "Speed", test: Less(0.1))],
+            duration: 0.25,
+            exit_time: None,
+            can_transition_to_self: false,
+        ),
+    ],
+    graph: (entry: Some((-260.0, 0.0)), any_state: Some((-260.0, -90.0)), exit: Some((520.0, 0.0))),
+    layers: [
+        (
+            name: "Head",
+            weight: 1.0,
+            blending: Override,
+            mask: "animators/fox_head.mask.ron",
+            states: [(name: "Look Around", clip: "models/Fox.glb#Survey", speed: 1.0, looped: true, position: Some((0.0, 0.0)))],
+            default_state: "Look Around",
+            transitions: [],
+        ),
+    ],
+)

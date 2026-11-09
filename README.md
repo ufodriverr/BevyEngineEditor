@@ -233,7 +233,14 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   or by dropping a clip on the graph, Make Transition, drag, pan, zoom; the running state and its progress show
   live with the parameters, which can be set while playing), or as lists in
   the Inspector; every edit is undoable. Scripts set the parameters
-  (`anim_set_float("Speed", 3.0)`, `anim_trigger("Jump")`). See
+  (`anim_set_float("Speed", 3.0)`, `anim_trigger("Jump")`). **Blend trees**
+  (1D, 2D Simple Directional, 2D Freeform Directional / Cartesian, nested,
+  with Unity's weight algorithms and clips kept in sync, a line / plane
+  preview in the window), **layers** (Override / Additive, weight, an
+  **Avatar Mask** of ticked bones: legs run on the base, the head or upper
+  body plays on a masked layer; `anim_set_layer_weight`) and **animation
+  events** (a function name and argument at a time of a state, fired once per
+  loop to `fn on_anim_event(name, arg)` and as a Bevy message). See
   [docs/COMPONENTS.md](docs/COMPONENTS.md#animator--editor_gameplayanimatoranimator).
 * **Animation Rigging (IK) like Unity's** – constraints that adjust the
   animated pose every frame (also while editing, so dragging a target shows
@@ -321,20 +328,33 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   Inspector; ProBuilderize turns primitives, meshes and models into them. **Edit
   Mesh** selects vertices, edges or faces in the Scene view (hover, click,
   Shift+click, rectangle), moves / rotates / scales them with the gizmo
-  (Shift+drag extrudes), and extrudes, insets, subdivides, connects, collapses,
-  welds, flips, deletes or detaches them, sets material slots and smoothing
-  groups, each one undo step. The meshes render and collide in built games and
-  export to `.glb`; `editor.promesh_*` lets an LLM model too. See
-  [docs/MODELING.md](docs/MODELING.md).
+  (Shift+drag extrudes), and extrudes (as a group or per face), insets,
+  bevels, subdivides, merges, triangulates, mirrors, connects, bridges,
+  loop-cuts, fills holes, collapses, welds, flips, deletes or detaches them,
+  sets material slots, smoothing groups, vertex colours and the pivot, each
+  one undo step; Select Loop / Ring / Grow / Shrink / Hole help pick. Faces
+  have ProBuilder's Auto UV settings (world space, fill, scale, offset,
+  rotation) and a small **UV Editor** window drags their UVs over the
+  texture. **Poly Shape** draws an outline on a surface and pulls it up into
+  a prism (floors, walls, platforms). The meshes render and collide in built
+  games and export to `.glb`; `editor.promesh_*` and `promesh_*` script
+  functions let an LLM or a script model too. See [docs/MODELING.md](docs/MODELING.md).
 * **NavMesh** – Unity's AI Navigation: a `NavMeshSurface` (GameObject ▸ AI ▸
   NavMesh Surface) bakes the scene's meshes or colliders into a navigation
-  mesh (agent radius, height, max slope, step height; ramps, stairs, holes
-  around obstacles, bridges over the ground) saved as a `.navmesh` file that
-  built games load; the Scene view draws it in blue. A `NavMeshAgent` walks
-  to `this.set_destination(v)` along the shortest path, or steers a
+  mesh the Recast way (agent radius, height, max slope, step height; ramps,
+  stairs, holes around obstacles, bridges over the ground; big convex
+  polygons with detail heights over hills) saved as a `.navmesh` file that
+  built games load; the Scene view draws it with each area's colour.
+  Generate Links makes drop-down and jump-across links, `NavMeshLink`
+  connects any two places (a ladder, a gap), `NavMeshObstacle` carves a hole
+  where it stands (or is steered round), areas with costs come from
+  `NavMeshModifier`s and `NavMeshModifierVolume`s (Project Settings ▸
+  Navigation). A `NavMeshAgent` walks to `this.set_destination(v)` along the
+  cheapest path, crossing links with an `OnLink` state and link events
+  (`on_nav_link_start` / `on_nav_link_end`), or steers a
   `CharacterController3d`; `nav_path` / `nav_nearest` for scripts, and
-  `editor.navmesh_bake` / `navmesh_path` / `navmesh_info` for LLMs. See
-  [docs/NAVIGATION.md](docs/NAVIGATION.md).
+  `editor.navmesh_bake` / `navmesh_path` (with the links on the way) /
+  `navmesh_info` for LLMs. See [docs/NAVIGATION.md](docs/NAVIGATION.md).
 * **Third-person player in one click** – GameObject ▸ Character ▸ Third Person
   Player (like Unity's Starter Assets): a character that walks where the
   camera looks and jumps, and a `ThirdPersonCamera` that orbits it with the

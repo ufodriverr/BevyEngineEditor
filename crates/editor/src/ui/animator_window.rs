@@ -19,6 +19,12 @@
 //! edit goes through `animator_ops` (one undo step each; a node drag is one).
 //! While an Animator runs the controller (Play, or its preview), its state,
 //! progress, transition and parameters show live.
+//!
+//! Layers (Unity's): the Layers panel lists the Base Layer and the layers
+//! over it (+ adds one; each has its weight, Override / Additive blending and
+//! Avatar Mask); clicking one shows its state machine in the graph (every
+//! edit then goes to that layer). A state whose Motion is a blend tree reads
+//! "Blend Tree"; double-click it for the tree view (`tree_view.rs`).
 
 use std::collections::HashMap;
 
@@ -30,6 +36,10 @@ use serde_json::{Value, json};
 use super::{EditorTab, EditorUiState};
 use crate::animator_graph::{self as graph, GraphItem, GraphNode};
 use crate::state::Selection;
+
+mod tree_view;
+
+pub use tree_view::{DrawnTree, TreeView};
 
 const BACKGROUND: egui::Color32 = egui::Color32::from_gray(34);
 const GRID: egui::Color32 = egui::Color32::from_gray(40);
@@ -67,7 +77,7 @@ enum Gesture {
     /// Nodes being dragged: the controller when the drag began and how far
     /// they moved (graph units). Written as a draft each frame, saved (one
     /// undo step) when the button is let go.
-    Drag { rel: String, base: AnimatorController, nodes: Vec<GraphNode>, moved: Vec2 },
+    Drag { rel: String, layer: usize, base: AnimatorController, nodes: Vec<GraphNode>, moved: Vec2 },
     /// A selection rectangle from this point (screen).
     BoxSelect { from: egui::Pos2 },
     /// Make Transition: from this node to the state clicked next (Esc or a
@@ -177,6 +187,46 @@ pub struct AnimatorWindow {
     focused: bool,
     left_page: LeftPage,
     pub drawn: Option<Drawn>,
+    /// The layer shown (0 = the Base Layer) of `controller`.
+    pub layer: usize,
+    /// A blend tree view open instead of the layer's graph.
+    pub tree: Option<TreeView>,
+    /// Parameter values the tree view's point shows while no Animator runs
+    /// (Unity's preview point), by parameter name.
+    preview: HashMap<String, f32>,
+    /// The Layers panel's rows as drawn last: (layer, rect).
+    drawn_layers: Vec<(usize, egui::Rect)>,
+    /// The tree view as drawn last, with `Time<Real>` seconds when it was.
+    pub drawn_tree: Option<(f64, DrawnTree)>,
+}
+
+impl AnimatorWindow {
+    /// The layer shown for the controller `rel` with `count` layers: the one
+    /// picked when the window is on that controller, else the Base Layer.
+    fn layer_for(&self, rel: &str, count: usize) -> usize {
+        if self.controller.as_deref() == Some(rel) && self.layer < count { self.layer } else { 0 }
+    }
+
+    /// The blend tree view open for the controller `rel`, if any.
+    fn tree_for(&self, rel: &str) -> Option<&TreeView> {
+        self.tree.as_ref().filter(|_| self.controller.as_deref() == Some(rel))
+    }
+}
+
+/// The live view of one layer, in the shape the graph reads (its state,
+/// time and transition in the top-level fields).
+fn live_for_layer(live: &AnimatorLive, layer: usize) -> AnimatorLive {
+    let mut l = live.clone();
+    if let Some(ll) = live.layer(layer) {
+        l.state = ll.state.clone();
+        l.state_time = ll.state_time;
+        l.crossfading = ll.crossfading;
+        l.transition = ll.transition;
+    } else if layer > 0 {
+        l.state.clear();
+        l.transition = None;
+    }
+    l
 }
 
 fn v2(p: egui::Pos2) -> Vec2 {
@@ -197,11 +247,24 @@ pub fn open(world: &mut World, rel: &str, object: Option<Entity>) {
             win.selection.clear();
             win.gesture = Gesture::Idle;
             win.renaming = None;
+            win.layer = 0;
+            win.tree = None;
         }
         win.controller = Some(rel);
         win.object = object;
     }
     super::request(world, super::UiRequest::ShowTab(EditorTab::Animator));
+}
+
+/// [`open`] on layer `layer` of the controller (its state machine).
+pub fn open_layer(world: &mut World, rel: &str, object: Option<Entity>, layer: usize) {
+    open(world, rel, object);
+    let mut win = world.resource_mut::<AnimatorWindow>();
+    if win.layer != layer {
+        win.selection.clear();
+        win.layer = layer;
+    }
+    win.tree = None;
 }
 
 /// The controller the window shows and the object whose Animator runs it:
@@ -261,9 +324,11 @@ pub(crate) fn end_rename(world: &mut World, end: super::rename::RenameEnd) {
         return;
     }
     let Some((rel, object)) = shown(world) else { return };
-    let Some(c) = crate::animator_ops::current(world, &rel) else { return };
+    let Some(full) = crate::animator_ops::current(world, &rel) else { return };
     world.resource_scope::<AnimatorWindow, _>(|world, mut win| {
-        apply(world, &mut *win, &rel, object, &c, vec![Action::Rename(old, text)]);
+        let layer = win.layer_for(&rel, full.layer_count());
+        let Some(c) = full.layer_controller(layer) else { return };
+        apply(world, &mut win, &rel, object, &c, layer, vec![Action::Rename(old, text)]);
     });
 }
 
@@ -281,10 +346,11 @@ pub fn clear_selection(world: &mut World) {
 pub fn inspector(ui: &mut egui::Ui, world: &mut World) -> bool {
     let Some(win) = world.get_resource::<AnimatorWindow>() else { return false };
     let (Some(item), Some(rel)) = (win.selection.last().cloned(), win.controller.clone()) else { return false };
+    let layer = win.layer;
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("animator_item_scroll").show(ui, |ui| match &item {
-        GraphItem::Node(GraphNode::State(name)) => super::inspector::animator_view::state_page(ui, world, &rel, name),
+        GraphItem::Node(GraphNode::State(name)) => super::inspector::animator_view::state_page(ui, world, &rel, layer, name),
         GraphItem::Node(node) => super::inspector::animator_view::special_node_page(ui, node),
-        GraphItem::Arrow { from, to } => super::inspector::animator_view::arrow_page(ui, world, &rel, from, to),
+        GraphItem::Arrow { from, to } => super::inspector::animator_view::arrow_page(ui, world, &rel, layer, from, to),
     });
     true
 }
@@ -294,12 +360,14 @@ pub fn inspector(ui: &mut egui::Ui, world: &mut World) -> bool {
 /// step; it becomes the selection.
 pub(crate) fn create_state_from_clip(world: &mut World, rel: &str, clip: &str, at: Vec2) {
     let rel = normalize(rel);
-    let Some(c) = crate::animator_ops::current(world, &rel) else { return };
+    let Some(full) = crate::animator_ops::current(world, &rel) else { return };
     world.get_resource_or_insert_with(AnimatorWindow::default);
     world.resource_scope::<AnimatorWindow, _>(|world, mut win| {
         let object = win.object;
+        let layer = win.layer_for(&rel, full.layer_count());
+        let Some(c) = full.layer_controller(layer) else { return };
         let create = Action::CreateState { name: crate::animator_ops::state_name_for_clip(clip), clip: clip.to_string(), at };
-        apply(world, &mut win, &rel, object, &c, vec![create]);
+        apply(world, &mut win, &rel, object, &c, layer, vec![create]);
     });
 }
 
@@ -330,6 +398,8 @@ enum Action {
     Rename(String, String),
     Delete(Vec<GraphItem>),
     CreateState { name: String, clip: String, at: Vec2 },
+    /// Open the blend tree view of this state.
+    OpenTree(String),
 }
 
 pub fn animator_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState) {
@@ -352,9 +422,14 @@ pub fn animator_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState
         };
         return;
     };
-    let live = object.and_then(|e| world.get::<AnimatorLive>(e).filter(|l| l.ready).cloned());
+    let full_live = object.and_then(|e| world.get::<AnimatorLive>(e).filter(|l| l.ready).cloned());
+    let layer = world.resource::<AnimatorWindow>().layer_for(&rel, c.layer_count());
+    let live = full_live.as_ref().map(|l| live_for_layer(l, layer));
+    let full = c;
+    let Some(c) = full.layer_controller(layer) else { return };
 
     let mut page = world.resource::<AnimatorWindow>().left_page;
+    let mut layer_actions: Vec<LayerAction> = Vec::new();
     egui::Panel::left("animator_left_panel").resizable(true).default_size(240.0).size_range(150.0..=480.0).show_inside(ui, |ui| {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut page, LeftPage::Layers, "Layers");
@@ -363,8 +438,8 @@ pub fn animator_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("animator_left_scroll").show(ui, |ui| match page {
             LeftPage::Layers => {
-                ui.label(egui::RichText::new("Base Layer").strong());
-                ui.weak("A controller has one layer here (Unity's extra layers, which blend over it, are not supported yet).");
+                let rows = layers_panel(ui, world, &rel, &full, layer, full_live.as_ref(), &mut layer_actions);
+                world.resource_mut::<AnimatorWindow>().drawn_layers = rows;
             }
             LeftPage::Parameters => {
                 super::inspector::animator_view::parameters_panel(ui, world, &rel, object.filter(|_| live.is_some()));
@@ -372,9 +447,24 @@ pub fn animator_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState
         });
     });
     world.resource_mut::<AnimatorWindow>().left_page = page;
+    if page != LeftPage::Layers {
+        world.resource_mut::<AnimatorWindow>().drawn_layers.clear();
+    }
+    // (The graph below still shows this frame's layer; the next frame shows the change.)
+    apply_layer_actions(world, &rel, object, &full, layer_actions);
+
+    // A blend tree view instead of the graph.
+    let tree = world.resource::<AnimatorWindow>().tree_for(&rel).cloned();
+    if let Some(view) = tree {
+        if tree_tab(ui, world, object, &full, layer, &view, live.as_ref()) {
+            return;
+        }
+        world.resource_mut::<AnimatorWindow>().tree = None;
+    }
+    world.resource_mut::<AnimatorWindow>().drawn_tree = None;
 
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Base Layer").strong());
+        ui.label(egui::RichText::new(full.layer_name(layer).unwrap_or(editor_runtime::animator::BASE_LAYER)).strong());
         ui.weak(rel.as_str()).on_hover_text("The Animator Controller file");
         if let Some(e) = object {
             ui.weak(format!("· {}", crate::ops::entity_label(world, e))).on_hover_text("The object whose Animator plays it");
@@ -382,14 +472,266 @@ pub fn animator_tab(ui: &mut egui::Ui, world: &mut World, _s: &mut EditorUiState
         if live.is_some() {
             ui.colored_label(LIVE, "Live").on_hover_text("Its Animator runs (Play, or its preview): the blue state plays now");
         }
-        let problems = c.problems();
+        let problems = full.problems();
         if !problems.is_empty() {
             ui.colored_label(egui::Color32::from_rgb(230, 180, 90), format!("⚠ {}", problems.len())).on_hover_text(problems.join("\n"));
         }
     });
     world.resource_scope::<AnimatorWindow, _>(|world, mut win| {
-        canvas(ui, world, &mut *win, &rel, object, &c, live.as_ref());
+        canvas(ui, world, &mut win, &rel, object, &c, layer, live.as_ref());
     });
+}
+
+/// What the Layers panel asked for, done after it was drawn.
+enum LayerAction {
+    Select(usize),
+    Add,
+    Remove(usize),
+    /// A layer's settings edited (`finished`: written as one undo step).
+    Edit { layer: usize, value: editor_runtime::animator::AnimatorLayer, finished: bool },
+}
+
+/// The Layers panel: the Base Layer and the layers over it (click one to
+/// show it), each layer's weight, blending and mask; + adds a layer.
+/// Returns where each row was drawn.
+#[allow(clippy::too_many_arguments)]
+fn layers_panel(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    rel: &str,
+    c: &AnimatorController,
+    shown: usize,
+    live: Option<&AnimatorLive>,
+    actions: &mut Vec<LayerAction>,
+) -> Vec<(usize, egui::Rect)> {
+    let mut rows = Vec::new();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Layers").strong())
+            .on_hover_text("Unity's Animator layers: each runs its own states; a layer goes over the ones above it in this list by its weight, on its mask's bones");
+        if ui.small_button("+").on_hover_text("Add a layer (its own state machine over the ones above)").clicked() {
+            actions.push(LayerAction::Add);
+        }
+    });
+    for k in 0..c.layer_count() {
+        let name = c.layer_name(k).unwrap_or("?").to_string();
+        ui.push_id(("animator_layer", k), |ui| {
+            let frame = egui::Frame::group(ui.style()).fill(if k == shown { ui.visuals().selection.bg_fill.gamma_multiply(0.35) } else { egui::Color32::TRANSPARENT });
+            let r = frame
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(k == shown, egui::RichText::new(&name).strong()).on_hover_text("Show its state machine").clicked() && k != shown {
+                            actions.push(LayerAction::Select(k));
+                        }
+                        if let Some(l) = live.and_then(|l| l.layer(k)) {
+                            ui.weak(format!("{} {:.2}", l.state, l.state_time));
+                        }
+                        if k > 0 && ui.small_button("✖").on_hover_text("Remove this layer").clicked() {
+                            actions.push(LayerAction::Remove(k));
+                        }
+                    });
+                    let Some(layer) = k.checked_sub(1).and_then(|i| c.layers.get(i)) else {
+                        ui.weak("Weight 1 (the base)");
+                        return;
+                    };
+                    let mut edited = layer.clone();
+                    let mut finished = false;
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        ui.label("Weight");
+                        let r = ui.add(egui::Slider::new(&mut edited.weight, 0.0..=1.0).max_decimals(2));
+                        changed |= r.changed();
+                        finished |= r.drag_stopped() || (r.changed() && !r.dragged());
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Blending");
+                        egui::ComboBox::from_id_salt("blending").selected_text(format!("{:?}", edited.blending)).width(90.0).show_ui(ui, |ui| {
+                            for b in [editor_runtime::animator::LayerBlending::Override, editor_runtime::animator::LayerBlending::Additive] {
+                                if ui.selectable_label(edited.blending == b, format!("{b:?}")).clicked() && edited.blending != b {
+                                    edited.blending = b;
+                                    changed = true;
+                                    finished = true;
+                                }
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Mask").on_hover_text("An Avatar Mask (Assets > Create > Avatar Mask): the bones this layer drives; None: all");
+                        let text = if edited.mask.is_empty() { "None".to_string() } else { edited.mask.rsplit('/').next().unwrap_or(&edited.mask).to_string() };
+                        egui::ComboBox::from_id_salt("mask").selected_text(text).width(130.0).show_ui(ui, |ui| {
+                            if ui.selectable_label(edited.mask.is_empty(), "None").clicked() && !edited.mask.is_empty() {
+                                edited.mask.clear();
+                                changed = true;
+                                finished = true;
+                            }
+                            // (The project's masks, listed while the list is open.)
+                            let (_, files) = crate::quick_search::asset_files(world);
+                            let masks: Vec<String> = files.into_iter().filter(|f| editor_runtime::animator::is_mask_file(f)).collect();
+                            if masks.is_empty() {
+                                ui.weak("No Avatar Mask yet: Assets > Create > Avatar Mask");
+                            }
+                            for m in &masks {
+                                if ui.selectable_label(edited.mask == *m, m.as_str()).clicked() && edited.mask != *m {
+                                    edited.mask = m.clone();
+                                    changed = true;
+                                    finished = true;
+                                }
+                            }
+                        });
+                    });
+                    // The name is applied when its field is left.
+                    ui.horizontal(|ui| {
+                        ui.label("Name");
+                        let id = ui.id().with(("layer_name", rel, k));
+                        let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| edited.name.clone());
+                        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(120.0));
+                        if r.has_focus() {
+                            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+                        }
+                        if r.lost_focus() {
+                            ui.data_mut(|d| d.remove::<String>(id));
+                            let text = text.trim().to_string();
+                            if !text.is_empty() && text != edited.name && c.layer_index(&text).is_none() {
+                                edited.name = text;
+                                changed = true;
+                                finished = true;
+                            }
+                        }
+                    });
+                    if changed || finished {
+                        actions.push(LayerAction::Edit { layer: k, value: edited, finished });
+                    }
+                })
+                .response;
+            rows.push((k, r.rect));
+        });
+    }
+    rows
+}
+
+/// Do what the Layers panel asked for: show a layer, or edit the layers
+/// (each finished edit one undo step).
+fn apply_layer_actions(world: &mut World, rel: &str, object: Option<Entity>, c: &AnimatorController, actions: Vec<LayerAction>) {
+    for action in actions {
+        match action {
+            LayerAction::Select(k) => {
+                let mut win = world.resource_mut::<AnimatorWindow>();
+                win.controller = Some(rel.to_string());
+                win.object = object;
+                win.layer = k;
+                win.tree = None;
+                win.selection.clear();
+                win.gesture = Gesture::Idle;
+            }
+            LayerAction::Add => {
+                let mut edited = c.clone();
+                let base = "New Layer";
+                let name = if c.layer_index(base).is_none() {
+                    base.to_string()
+                } else {
+                    (2..).map(|n| format!("{base} {n}")).find(|n| c.layer_index(n).is_none()).unwrap_or_default()
+                };
+                edited.layers.push(editor_runtime::animator::AnimatorLayer { name, ..default() });
+                let k = edited.layer_count() - 1;
+                crate::animator_ops::edit_as(world, rel, edited, true, "Add Layer");
+                let mut win = world.resource_mut::<AnimatorWindow>();
+                win.controller = Some(rel.to_string());
+                win.object = object;
+                win.layer = k;
+                win.tree = None;
+                win.selection.clear();
+            }
+            LayerAction::Remove(k) => {
+                let mut edited = c.clone();
+                if k >= 1 && k <= edited.layers.len() {
+                    edited.layers.remove(k - 1);
+                    crate::animator_ops::edit_as(world, rel, edited, true, "Remove Layer");
+                }
+                let mut win = world.resource_mut::<AnimatorWindow>();
+                if win.layer >= k {
+                    win.layer = win.layer.saturating_sub(1);
+                    win.selection.clear();
+                    win.tree = None;
+                }
+            }
+            LayerAction::Edit { layer, value, finished } => {
+                let mut edited = c.clone();
+                if let Some(l) = layer.checked_sub(1).and_then(|i| edited.layers.get_mut(i)) {
+                    *l = value;
+                    crate::animator_ops::edit_as(world, rel, edited, finished, "Edit Layer");
+                }
+            }
+        }
+    }
+}
+
+/// The blend tree view for `view` (a state of layer `layer`). False when
+/// it can't show (the state or its tree is gone): the graph shows instead.
+#[allow(clippy::too_many_arguments)]
+fn tree_tab(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    object: Option<Entity>,
+    full: &AnimatorController,
+    layer: usize,
+    view: &TreeView,
+    live: Option<&AnimatorLive>,
+) -> bool {
+    let Some(layer_view) = full.layer_view(layer) else { return false };
+    let Some(state) = layer_view.state_index(&view.state).map(|i| &layer_view.states[i]) else { return false };
+    let Some(tree) = state.blend_tree.as_ref().and_then(|t| t.at(&view.path)) else { return false };
+    // The point: the running Animator's parameters, else the preview's (the defaults until dragged).
+    let defaults = editor_runtime::animator::AnimatorParams::for_controller(full, &Default::default());
+    let preview = &world.resource::<AnimatorWindow>().preview;
+    let value = |name: &str| -> f32 {
+        match live {
+            Some(l) => l.parameters.float(name),
+            None => preview.get(name).copied().unwrap_or_else(|| defaults.float(name)),
+        }
+    };
+    let point = Vec2::new(value(&tree.parameter), if tree.kind.is_2d() { value(&tree.parameter_y) } else { 0.0 });
+    let mut crumbs = vec![full.layer_name(layer).unwrap_or("?").to_string(), view.state.clone()];
+    crumbs.extend(view.path.iter().map(|i| format!("Blend Tree {}", i + 1)));
+    let (action, drawn) = tree_view::draw(ui, tree, view, &crumbs, point);
+    let tree_kind_2d = tree.kind.is_2d();
+    let (px, py) = (tree.parameter.clone(), tree.parameter_y.clone());
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    world.resource_mut::<AnimatorWindow>().drawn_tree = Some((now, drawn));
+    match action {
+        Some(tree_view::TreeAction::Back) => world.resource_mut::<AnimatorWindow>().tree = None,
+        Some(tree_view::TreeAction::Up(depth)) => {
+            if let Some(t) = world.resource_mut::<AnimatorWindow>().tree.as_mut() {
+                t.path.truncate(depth);
+            }
+        }
+        Some(tree_view::TreeAction::Open(i)) => {
+            if let Some(t) = world.resource_mut::<AnimatorWindow>().tree.as_mut() {
+                t.path.push(i);
+            }
+        }
+        Some(tree_view::TreeAction::Point(p)) => {
+            let set = [(px, p.x), (py, p.y)];
+            for (name, v) in set.into_iter().take(if tree_kind_2d { 2 } else { 1 }) {
+                if name.is_empty() {
+                    continue;
+                }
+                match (live, object) {
+                    (Some(_), Some(e)) => {
+                        let value = match full.parameter(&name).map(|p| p.default) {
+                            Some(editor_runtime::animator::AnimatorValue::Int(_)) => editor_runtime::animator::AnimatorValue::Int(v.round() as i32),
+                            _ => editor_runtime::animator::AnimatorValue::Float(v),
+                        };
+                        crate::animator_ops::set_live_parameter(world, e, &name, value);
+                    }
+                    _ => {
+                        world.resource_mut::<AnimatorWindow>().preview.insert(name, v);
+                    }
+                }
+            }
+        }
+        None => {}
+    }
+    true
 }
 
 /// Unity's arrowhead: a filled triangle in the middle of the line.
@@ -427,6 +769,7 @@ fn canvas(
     rel: &str,
     object: Option<Entity>,
     c: &AnimatorController,
+    layer: usize,
     live: Option<&AnimatorLive>,
 ) {
     let (canvas, bg) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -441,8 +784,9 @@ fn canvas(
         }
     }
 
-    // Pan and zoom.
-    let view = *win.views.entry(rel.to_string()).or_insert_with(|| {
+    // Pan and zoom (one view per controller and layer).
+    let view_key = format!("{rel}#{layer}");
+    let view = *win.views.entry(view_key.clone()).or_insert_with(|| {
         let b = graph::bounds(c, &layout);
         View { pan: if b.is_empty() { Vec2::ZERO } else { b.center() }, zoom: 1.0 }
     });
@@ -680,11 +1024,14 @@ fn canvas(
                 }
             }
         } else if text_size >= 4.0 {
-            let has_clip = state.is_some_and(|s| !s.clip.is_empty()) && view.zoom >= 0.5;
+            let has_clip = state.is_some_and(|s| s.blend_tree.is_some() || !s.clip.is_empty()) && view.zoom >= 0.5;
             let name_at = if has_clip { n.rect.center() - egui::vec2(0.0, 6.0 * view.zoom) } else { n.rect.center() };
             painter.text(name_at, egui::Align2::CENTER_CENTER, n.node.label(), egui::FontId::proportional(text_size), TEXT);
             if let Some(s) = state.filter(|_| has_clip) {
-                let clip = crate::animator_ops::clip_label(&s.clip);
+                let clip = match &s.blend_tree {
+                    Some(t) => format!("Blend Tree ({})", t.kind.label()),
+                    None => crate::animator_ops::clip_label(&s.clip),
+                };
                 painter.text(
                     n.rect.center() + egui::vec2(0.0, 9.0 * view.zoom),
                     egui::Align2::CENTER_CENTER,
@@ -714,6 +1061,12 @@ fn canvas(
         } else if resp.secondary_clicked() && !selected_here(&item) {
             actions.push(Action::Select(item.clone(), false));
         }
+        // Unity: double-click a blend-tree state to open its tree.
+        if resp.double_clicked()
+            && let Some(s) = state.filter(|s| s.blend_tree.is_some())
+        {
+            actions.push(Action::OpenTree(s.name.clone()));
+        }
         if resp.drag_started_by(egui::PointerButton::Primary) && !modifiers.alt && matches!(win.gesture, Gesture::Idle) {
             let mut moving: Vec<GraphNode> = win
                 .selection
@@ -727,9 +1080,9 @@ fn canvas(
                 moving = vec![n.node.clone()];
                 actions.push(Action::Select(item.clone(), false));
             }
-            win.gesture = Gesture::Drag { rel: rel.to_string(), base: c.clone(), nodes: moving, moved: Vec2::ZERO };
+            win.gesture = Gesture::Drag { rel: rel.to_string(), layer, base: c.clone(), nodes: moving, moved: Vec2::ZERO };
         }
-        if let Gesture::Drag { rel: drag_rel, base, nodes: moving, moved } = &mut win.gesture
+        if let Gesture::Drag { rel: drag_rel, layer: drag_layer, base, nodes: moving, moved } = &mut win.gesture
             && moving.contains(&n.node)
             && (resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped())
         {
@@ -738,11 +1091,11 @@ fn canvas(
             graph::move_nodes(&mut edited, moving, *moved);
             let finished = resp.drag_stopped();
             let label = if moving.len() == 1 { "Move State" } else { "Move States" };
-            let drag_rel = drag_rel.clone();
+            let (drag_rel, drag_layer) = (drag_rel.clone(), *drag_layer);
             if finished {
                 win.gesture = Gesture::Idle;
             }
-            crate::animator_ops::edit_as(world, &drag_rel, edited, finished, label);
+            crate::animator_ops::edit_layer(world, &drag_rel, drag_layer, edited, finished, Some(label));
         }
         match &n.node {
             GraphNode::State(name) => {
@@ -842,17 +1195,18 @@ fn canvas(
         }
     }
 
-    win.views.insert(rel.to_string(), new_view);
+    win.views.insert(view_key, new_view);
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     win.drawn = Some(Drawn { controller: rel.to_string(), object, at: now, canvas, zoom: view.zoom, nodes, arrows });
-    apply(world, win, rel, object, c, actions);
+    apply(world, win, rel, object, c, layer, actions);
 }
 
 /// Make a graph click the selection the Inspector shows (like Unity: the
 /// object or asset shown before is let go; the window keeps its controller).
-fn take_inspector(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<Entity>) {
+fn take_inspector(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<Entity>, layer: usize) {
     win.controller = Some(rel.to_string());
     win.object = object;
+    win.layer = layer;
     if !world.resource::<Selection>().entities.is_empty() {
         world.resource_mut::<Selection>().clear();
     }
@@ -869,11 +1223,23 @@ fn pinned(c: &AnimatorController) -> AnimatorController {
     edited
 }
 
-fn apply(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<Entity>, c: &AnimatorController, actions: Vec<Action>) {
+/// Do the graph's actions on layer `layer` (`c`: that layer as a controller
+/// of its own); each edit goes back into the controller as one undo step.
+#[allow(clippy::too_many_arguments)]
+fn apply(
+    world: &mut World,
+    win: &mut AnimatorWindow,
+    rel: &str,
+    object: Option<Entity>,
+    c: &AnimatorController,
+    layer: usize,
+    actions: Vec<Action>,
+) {
+    let edit = |world: &mut World, edited: AnimatorController, label: &str| crate::animator_ops::edit_layer(world, rel, layer, edited, true, Some(label));
     for action in actions {
         match action {
             Action::Select(item, toggle) => {
-                take_inspector(world, win, rel, object);
+                take_inspector(world, win, rel, object, layer);
                 if toggle {
                     match win.selection.iter().position(|i| *i == item) {
                         Some(k) => {
@@ -886,7 +1252,7 @@ fn apply(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<
                 }
             }
             Action::SelectAll(items, add) => {
-                take_inspector(world, win, rel, object);
+                take_inspector(world, win, rel, object, layer);
                 if !add {
                     win.selection.clear();
                 }
@@ -901,14 +1267,14 @@ fn apply(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<
             Action::AddTransition(from, to) => {
                 let mut edited = pinned(c);
                 graph::add_transition(&mut edited, from.clone(), &to);
-                crate::animator_ops::edit_as(world, rel, edited, true, "Make Transition");
-                take_inspector(world, win, rel, object);
+                edit(world, edited, "Make Transition");
+                take_inspector(world, win, rel, object, layer);
                 win.selection = vec![GraphItem::Arrow { from, to }];
             }
             Action::SetDefault(name) => {
                 let mut edited = pinned(c);
                 edited.default_state = name;
-                crate::animator_ops::edit_as(world, rel, edited, true, "Set Default State");
+                edit(world, edited, "Set Default State");
             }
             Action::StartRename(name) => win.renaming = Some((name.clone(), name)),
             Action::Rename(old, new) => {
@@ -923,7 +1289,7 @@ fn apply(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<
                 }
                 let mut edited = pinned(c);
                 edited.rename_state(&old, &new);
-                crate::animator_ops::edit_as(world, rel, edited, true, "Rename State");
+                edit(world, edited, "Rename State");
                 for item in win.selection.iter_mut() {
                     if *item == GraphItem::Node(GraphNode::State(old.clone())) {
                         *item = GraphItem::Node(GraphNode::State(new.clone()));
@@ -938,14 +1304,21 @@ fn apply(world: &mut World, win: &mut AnimatorWindow, rel: &str, object: Option<
                 let mut edited = pinned(c);
                 graph::delete(&mut edited, &items);
                 let label = if items.len() == 1 { "Delete" } else { "Delete Selection" };
-                crate::animator_ops::edit_as(world, rel, edited, true, label);
+                edit(world, edited, label);
                 win.selection.retain(|i| !items.contains(i));
             }
             Action::CreateState { name, clip, at } => {
                 let mut edited = pinned(c);
                 let name = graph::add_state(&mut edited, &name, &clip, at);
-                crate::animator_ops::edit_as(world, rel, edited, true, "Create State");
-                take_inspector(world, win, rel, object);
+                edit(world, edited, "Create State");
+                take_inspector(world, win, rel, object, layer);
+                win.selection = vec![GraphItem::Node(GraphNode::State(name))];
+            }
+            Action::OpenTree(name) => {
+                take_inspector(world, win, rel, object, layer);
+                win.layer = layer;
+                win.tree = Some(TreeView { state: name.clone(), path: Vec::new() });
+                // The Inspector shows the state: its blend tree's motions are edited there.
                 win.selection = vec![GraphItem::Node(GraphNode::State(name))];
             }
         }
@@ -1001,8 +1374,39 @@ pub fn m_open_animator(world: &mut World, params: Option<Value>) -> Result<Value
         (None, None) => return Err("give 'path' (an .animator.ron under assets/) or 'entity' (an object with an Animator)".into()),
     };
     open(world, &rel, object);
+    // A layer and a blend tree view (checked against the file when it has loaded).
+    let c = crate::animator_ops::current(world, &rel);
+    let mut layer = world.resource::<AnimatorWindow>().layer;
+    if let Some(v) = crate::remote::p(&params, "layer").filter(|v| !v.is_null()) {
+        let c = c.as_ref().ok_or_else(|| format!("{rel} has not loaded yet: call again"))?;
+        layer = match v {
+            Value::Number(n) => n.as_u64().map(|k| k as usize).filter(|k| *k < c.layer_count()),
+            Value::String(s) => c.layer_index(s),
+            _ => None,
+        }
+        .ok_or_else(|| format!("no layer {v}; it has {} layers (0 = {})", c.layer_count(), editor_runtime::animator::BASE_LAYER))?;
+        open_layer(world, &rel, object, layer);
+    }
+    if let Some(state) = crate::remote::p_str(&params, "blend_tree") {
+        let state = state.trim().to_string();
+        if state.is_empty() {
+            world.resource_mut::<AnimatorWindow>().tree = None;
+        } else {
+            let c = c.as_ref().ok_or_else(|| format!("{rel} has not loaded yet: call again"))?;
+            let view = c.layer_view(layer).ok_or("no such layer")?;
+            let s = view.state_index(&state).map(|i| &view.states[i]).ok_or_else(|| format!("no state '{state}' in layer {layer}"))?;
+            if s.blend_tree.is_none() {
+                return Err(format!("state '{state}' plays a clip, not a blend tree"));
+            }
+            let mut win = world.resource_mut::<AnimatorWindow>();
+            win.layer = layer;
+            win.tree = Some(TreeView { state: state.clone(), path: Vec::new() });
+            win.selection = vec![GraphItem::Node(GraphNode::State(state))];
+        }
+    }
     Ok(json!({
         "controller": rel,
+        "layer": layer,
         "object": object.map(|e| crate::remote::entity_ref_json(world, e)),
         "note": "The Animator tab shows it from the next frame; editor.animator_graph lists its nodes. The selected object's Animator wins while it has one.",
     }))
@@ -1022,11 +1426,50 @@ pub fn m_animator_graph(world: &mut World, params: Option<Value>) -> Result<Valu
     let Some((rel, object)) = shown(world) else {
         return Err("The Animator window shows no controller: editor.open_animator {path} or select an object with an Animator".into());
     };
-    let c = crate::animator_ops::current(world, &rel).ok_or_else(|| format!("{rel} has not loaded (or does not parse)"))?;
+    let full = crate::animator_ops::current(world, &rel).ok_or_else(|| format!("{rel} has not loaded (or does not parse)"))?;
     let win = world.get_resource::<AnimatorWindow>().ok_or("the Animator window has not been opened")?;
-    let live = object.and_then(|e| world.get::<AnimatorLive>(e).filter(|l| l.ready).cloned());
+    let layer = win.layer_for(&rel, full.layer_count());
+    let c = full.layer_controller(layer).ok_or("no such layer")?;
+    let full_live = object.and_then(|e| world.get::<AnimatorLive>(e).filter(|l| l.ready).cloned());
+    let live = full_live.as_ref().map(|l| live_for_layer(l, layer));
     let drawn = win.drawn.as_ref().filter(|d| d.controller == rel);
-    let visible = drawn.is_some_and(|d| now - d.at < 0.5);
+    let tree = win.drawn_tree.as_ref().filter(|(at, _)| win.tree_for(&rel).is_some() && now - at < 0.5).map(|(_, t)| t);
+    let visible = drawn.is_some_and(|d| now - d.at < 0.5) || tree.is_some();
+    let layers: Vec<Value> = (0..full.layer_count())
+        .map(|k| {
+            let l = k.checked_sub(1).and_then(|i| full.layers.get(i));
+            json!({
+                "index": k,
+                "name": full.layer_name(k),
+                "weight": l.map_or(1.0, |l| l.weight),
+                "blending": format!("{:?}", l.map_or(editor_runtime::animator::LayerBlending::Override, |l| l.blending)),
+                "mask": l.map(|l| l.mask.clone()).unwrap_or_default(),
+                "selected": k == layer,
+                "rect": win.drawn_layers.iter().find(|(i, _)| *i == k).map(|(_, r)| rect_json(*r, ppp)),
+            })
+        })
+        .collect();
+    let tree_json = tree.map(|t| {
+        json!({
+            "state": t.state,
+            "path": t.path,
+            "kind": format!("{:?}", t.kind),
+            "parameter": t.parameter,
+            "parameter_y": t.parameter_y,
+            "point": [t.point.x, t.point.y],
+            "plane": rect_json(t.plane, ppp),
+            "back": rect_json(t.back, ppp),
+            "children": t.children.iter().map(|ch| json!({
+                "label": ch.label,
+                "clip": ch.clip,
+                "threshold": ch.threshold,
+                "position": [ch.position.x, ch.position.y],
+                "weight": ch.weight,
+                "rect": rect_json(ch.rect, ppp),
+                "dot": point_json(ch.dot, ppp),
+            })).collect::<Vec<_>>(),
+        })
+    });
     let nodes: Vec<Value> = drawn
         .map(|d| {
             d.nodes
@@ -1040,7 +1483,11 @@ pub fn m_animator_graph(world: &mut World, params: Option<Value>) -> Result<Valu
                         "kind": n.node.kind(),
                         "name": n.node.label(),
                         "clip": state.map(|s| s.clip.clone()),
-                        "clip_label": state.map(|s| crate::animator_ops::clip_label(&s.clip)),
+                        "clip_label": state.map(|s| match &s.blend_tree {
+                            Some(t) => format!("Blend Tree ({})", t.kind.label()),
+                            None => crate::animator_ops::clip_label(&s.clip),
+                        }),
+                        "motion": state.map(|s| if s.blend_tree.is_some() { "blend_tree" } else { "clip" }),
                         "default": matches!(&n.node, GraphNode::State(s) if *s == c.default_state),
                         "selected": win.selection.contains(&GraphItem::Node(n.node.clone())),
                         "current": live.as_ref().is_some_and(|l| matches!(&n.node, GraphNode::State(s) if *s == l.state)),
@@ -1108,7 +1555,17 @@ pub fn m_animator_graph(world: &mut World, params: Option<Value>) -> Result<Valu
             "state_time": l.state_time,
             "crossfading": l.crossfading,
             "transition": l.transition,
+            "layers": l.layers.iter().map(|ll| json!({
+                "name": ll.name,
+                "weight": ll.weight,
+                "state": ll.state,
+                "state_time": ll.state_time,
+                "crossfading": ll.crossfading,
+            })).collect::<Vec<_>>(),
         })),
-        "problems": c.problems(),
+        "layer": layer,
+        "layers": layers,
+        "tree": tree_json,
+        "problems": full.problems(),
     }))
 }

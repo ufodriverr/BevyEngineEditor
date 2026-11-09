@@ -110,6 +110,7 @@ const CALLBACKS: &[(&str, &str)] = &[
     ("on_landed", "fn on_landed(fall_speed) — this object's character controller touched down"),
     ("on_left_ground", "fn on_left_ground(jumped) — this object's character controller left the ground (jumped = false: walked off a ledge)"),
     ("on_controller_hit", "fn on_controller_hit(hit) — this object's character controller pushed into a collider: hit.other, hit.point, hit.normal, hit.move_direction"),
+    ("on_anim_event", "fn on_anim_event(name, arg) — this object's Animator passed an animation event (its function name; its float / int / string argument, or ())"),
 ];
 
 impl Source {

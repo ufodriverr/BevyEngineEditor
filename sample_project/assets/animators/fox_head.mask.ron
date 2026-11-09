@@ -1,0 +1,7 @@
+(
+    model: "models/Fox.glb",
+    bones: [
+        "root/_rootJoint/b_Root_00/b_Hip_01/b_Spine01_02/b_Spine02_03/b_Neck_04",
+        "root/_rootJoint/b_Root_00/b_Hip_01/b_Spine01_02/b_Spine02_03/b_Neck_04/b_Head_05",
+    ],
+)

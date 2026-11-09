@@ -58,6 +58,9 @@ pub enum AssetField {
     /// A data asset file (`*.asset.ron`, see `data_asset`). The field of a
     /// `DataRef<T>`: the editor only offers files holding a `T`.
     DataAsset,
+    /// A navigation area's name (Project Settings ▸ Navigation ▸ Areas:
+    /// Walkable, Not Walkable, Jump and the project's own).
+    NavArea,
 }
 
 /// How the editor's Inspector lays out a struct (a type-level attribute:
@@ -156,6 +159,7 @@ impl AssetField {
             AssetField::AnimationClip => "Animation Clip",
             AssetField::Bone => "Bone",
             AssetField::DataAsset => "Data Asset",
+            AssetField::NavArea => "Navigation Area",
         }
     }
 
@@ -178,6 +182,7 @@ impl AssetField {
             AssetField::AnimationClip => "▶",
             AssetField::Bone => "▣",
             AssetField::DataAsset => "📄",
+            AssetField::NavArea => "📑",
         }
     }
 
@@ -200,7 +205,7 @@ impl AssetField {
             AssetField::DataAsset => kind == FileKind::DataAsset,
             // A model dropped on a clip field gives its first clip.
             AssetField::AnimationClip => kind == FileKind::Model,
-            AssetField::Object | AssetField::Layer | AssetField::ScriptFunction | AssetField::Bone => false,
+            AssetField::Object | AssetField::Layer | AssetField::ScriptFunction | AssetField::Bone | AssetField::NavArea => false,
         }
     }
 

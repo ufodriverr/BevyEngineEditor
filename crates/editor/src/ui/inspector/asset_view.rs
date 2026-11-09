@@ -128,6 +128,8 @@ pub(super) fn asset_inspector(ui: &mut egui::Ui, world: &mut World, s: &mut Edit
             ui.weak("Drag it onto an object with a Collider3d, or pick it in the collider's Material field.");
         } else if editor_runtime::animator::is_animator_file(&name) {
             super::animator_view::controller_editor(ui, world, rel);
+        } else if editor_runtime::animator::is_mask_file(&name) {
+            super::animator_view::mask_editor(ui, world, rel);
         } else if editor_runtime::data_asset::is_data_asset_file(&name) {
             super::data_asset_view::data_asset_editor(ui, world, rel);
         } else if crate::ui::assets::is_image(&name) {

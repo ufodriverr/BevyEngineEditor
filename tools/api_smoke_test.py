@@ -2038,13 +2038,35 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             r = call("navmesh_path", {"from": [296, 0, 300], "to": [304, 0, 300]})
             far = max(abs(p[2] - 300) for p in r["path"]) if r["path"] else 0
             ok("navmesh_path", r["found"] and r["corners"] >= 3 and far > 2.5 and r["length"] > 8.5, f"around the wall: {r}")
+            ok("navmesh_path", r["links"] == [], f"no links round the wall: {r['links']}")
             r = call("navmesh_path", {"from": [296, 0, 300], "to": [380, 0, 300]})
             ok("navmesh_path", r["found"] is False and r["path"] == [], f"off the mesh: {r}")
+            ok("navmesh_path", "not areas" in call_err("navmesh_path", {"from": [296, 0, 300], "to": [304, 0, 300],
+                                                                       "avoid_areas": ["NoSuchArea"]}), "unknown area")
+            # A NavMeshLink over the wall: the path hops over it (the link snaps when the next frame runs).
+            link = call("spawn", {"kind": "navmesh_link", "name": "SmokeNavLink", "position": [300, 0, 300], "parent": surface})["id"]
+            call("set_component", {"entity": link, "component": "NavMeshLink",
+                                   "value": {"start": [-1.6, 0, 0], "end": [1.6, 0, 0], "motion": "Straight"}})
+            hop = {}
+
+            def hops():
+                hop["r"] = call("navmesh_path", {"from": [296, 0, 300], "to": [304, 0, 300]})
+                return len(hop["r"]["links"]) == 1
+            ok("navmesh_path", wait_for(hops) and hop["r"]["links"][0]["kind"] == "placed"
+               and hop["r"]["links"][0]["object"]["id"] == link and hop["r"]["length"] < 9.0, f"over the link: {hop.get('r')}")
+            avoided = call("navmesh_path", {"from": [296, 0, 300], "to": [304, 0, 300], "avoid_areas": ["Walkable"]})
+            ok("navmesh_path", avoided["found"] is False, f"every area avoided: {avoided}")
             info = call("navmesh_info", {"show": True, "point": [296, 0, 300]})
             mine = [s for s in info["surfaces"] if s["entity"]["id"] == surface]
             ok("navmesh_info", info["show"] is True and mine and mine[0]["loaded"] and mine[0]["polygons"] == b["polygons"]
                and info["point"]["on_mesh"] is True, f"{info['show']} {mine} {info['point']}")
             ok("navmesh_info", call("navmesh_info", {"show": False})["show"] is False, "Show NavMesh off again")
+            info = call("navmesh_info", {})
+            mine = [s for s in info["surfaces"] if s["entity"]["id"] == surface]
+            linked = [lo for lo in info["link_objects"] if lo["entity"]["id"] == link]
+            ok("navmesh_info", mine and any(lk["kind"] == "placed" for lk in mine[0]["links"]) and linked
+               and linked[0]["connected_surfaces"] and [a["name"] for a in info["areas"]][:3] == ["Walkable", "Not Walkable", "Jump"],
+               f"links and areas: {mine and mine[0]['links']} {linked} {info['areas']}")
         finally:
             if surface is not None:
                 try:
@@ -2373,6 +2395,199 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 f.write(original)
             call("refresh")
     step("create_hitboxes", hitboxes)
+
+    # --- Animator layers, blend trees, avatar masks and events -----------------------------
+    def animator_layers_blend():
+        import shutil
+        d = os.path.join(assets_dir, "_smoke_anim7")
+        ctrl, mask = "_smoke_anim7/fox.animator.ron", "_smoke_anim7/head.mask.ron"
+        fox = None
+        moved_to = None
+
+        def loaded(name, params, timeout=20.0):
+            # The controller loads through the asset server the first time it is asked for.
+            end = time.time() + timeout
+            while True:
+                try:
+                    return call(name, params)
+                except RpcError as e:
+                    if "loaded" not in str(e) or time.time() > end:
+                        raise
+                    time.sleep(0.25)
+
+        try:
+            call("select", {"entities": []})
+            os.makedirs(d, exist_ok=True)
+            shutil.copy(os.path.join(assets_dir, "animators", "fox.animator.ron"), os.path.join(d, "fox.animator.ron"))
+
+            # An Avatar Mask for the Fox: tick the neck (the head under it comes along).
+            r = call("avatar_mask", {"path": mask, "create": True, "model": "models/Fox.glb"})
+            ok("avatar_mask", r["created"] and r["bones"] == [] and any(n["name"] == "b_Head_05" for n in r["tree"]), f"{ {k: r[k] for k in ('created', 'bones')} }")
+            neck = next(n["path"] for n in r["tree"] if n["name"] == "b_Neck_04")
+            r = call("avatar_mask", {"path": mask, "tick": [neck]})
+            ticked = sorted(n["name"] for n in r["tree"] if n["included"])
+            ok("avatar_mask", ticked == ["b_Head_05", "b_Neck_04"] and len(r["bones"]) == 2, f"{ticked} {r['bones']}")
+            ok("avatar_mask", "not an Avatar Mask" in call_err("avatar_mask", {"path": "_smoke_anim7/head.ron"}), "a wrong file type is refused")
+
+            # Layers: a Head layer over the base, on the mask.
+            r = loaded("animator_layers", {"path": ctrl})
+            ok("animator_layers", [l["name"] for l in r["layers"]] == ["Base Layer"], f"{r['layers']}")
+            r = call("animator_layers", {"path": ctrl, "action": "add", "name": "Head", "weight": 0.5, "mask": mask})
+            ok("animator_layers", r["layer"] == 1 and r["layers"][1]["mask"] == mask and abs(r["layers"][1]["weight"] - 0.5) < 1e-6, f"{r['layers']}")
+            ok("animator_layers", "always 1" in call_err("animator_layers", {"path": ctrl, "action": "set", "layer": 0, "weight": 0.2}), "the Base Layer can't change")
+
+            # States in the layer, a blend tree on the base, events, a transition.
+            r = call("animator_state", {"path": ctrl, "layer": "Head", "action": "add", "state": "Look", "clip": "models/Fox.glb#Survey"})
+            ok("animator_state", r["state"]["name"] == "Look" and r["state"]["default"] and r["states"] == ["Look"], f"{r}")
+            tree = {"kind": "1D", "parameter": "Speed", "children": [{"clip": "Walk", "model": "models/Fox.glb"}, {"clip": "models/Fox.glb#Run"}],
+                    "automate_thresholds": [0.5, 4.0]}
+            r = call("set_state_motion", {"path": ctrl, "state": "Walk", "blend_tree": tree})
+            bt = r["motion"]["blend_tree"]
+            ok("set_state_motion", bt["kind"] == "Simple1D" and [c["threshold"] for c in bt["children"]] == [0.5, 4.0]
+               and bt["children"][0]["clip"] == "models/Fox.glb#Walk", f"{bt}")
+            r = call("animator_state", {"path": ctrl, "state": "Walk", "events": [{"time": 0.25, "function": "Footstep", "argument": "left"},
+                                                                               {"time": 0.75, "function": "Footstep", "argument": 2}]})
+            ev = r["state"]["events"]
+            ok("animator_state", r["state"]["motion"] == "blend_tree" and [e["argument_type"] for e in ev] == ["String", "Int"], f"{r['state']}")
+            r = call("animator_state", {"path": ctrl, "layer": 1, "action": "add_transition",
+                                        "transition": {"from": "AnyState", "to": "Look", "conditions": [{"parameter": "Jump", "test": "IsTrue"}]}})
+            ok("animator_state", r["transitions"] == 1 and not any("Look" in p for p in r["problems"]), f"{r}")
+            ok("animator_state", "no state 'Nope'" in call_err("animator_state", {"path": ctrl, "state": "Nope", "speed": 2}), "an unknown state")
+            r = call("animator_layers", {"path": ctrl, "action": "set", "layer": "Head", "blending": "Additive", "weight": 3})
+            ok("animator_layers", r["layers"][1]["blending"] == "Additive" and r["layers"][1]["weight"] == 1.0, f"{r['layers'][1]}")
+            call("animator_layers", {"path": ctrl, "action": "set", "layer": "Head", "blending": "Override", "weight": 0.5})
+            with open(os.path.join(d, "fox.animator.ron"), encoding="utf-8") as f:
+                text = f.read()
+            ok("animator_layers", "layers:" in text and "blend_tree:" in text and '"Footstep"' in text and mask in text, "saved in the file")
+
+            # The window: the Head layer's graph, then the Walk blend tree's view.
+            call("show_tab", {"tab": "animator"})
+            r = call("open_animator", {"path": ctrl, "layer": "Head"})
+            ok("open_animator", r["layer"] == 1, f"{r}")
+            g = lambda: call("animator_graph", {"path": ctrl})
+            ok("animator_graph", wait_for(lambda: g().get("visible") is True and g().get("layer") == 1, 5), "the Head layer is drawn")
+            names = [n["name"] for n in g()["nodes"] if n["kind"] == "state"]
+            ok("animator_graph", names == ["Look"] and [l["name"] for l in g()["layers"]] == ["Base Layer", "Head"], f"{names}")
+            call("open_animator", {"path": ctrl, "layer": 0, "blend_tree": "Walk"})
+            ok("animator_graph", wait_for(lambda: (g().get("tree") or {}).get("state") == "Walk", 5), "the blend tree view shows")
+            t = g()["tree"]
+            ok("animator_graph", len(t["children"]) == 2 and abs(sum(c["weight"] for c in t["children"]) - 1.0) < 1e-3, f"{t}")
+            call("open_animator", {"path": ctrl, "blend_tree": ""})
+
+            # It runs: the Fox with this controller, previewed in the editor.
+            fox = call("spawn", {"kind": "model", "path": "models/Fox.glb", "name": "SmokeLayeredFox", "position": [70, 0, -70], "select": False})["id"]
+            call("add_component", {"entity": fox, "component": "Animator", "value": {"controller": ctrl, "preview": True}})
+
+            def live():
+                c = comp(entity(fox), "AnimatorLive")
+                return (c or {}).get("value") or {}
+
+            ok("animator_layers", wait_for(lambda: live().get("ready") is True and len(live().get("layers", [])) == 2, 20), f"the layered Animator runs: {live()}")
+            lv = live()
+            ok("animator_layers", lv["layers"][1]["state"] == "Look" and abs(lv["layers"][1]["weight"] - 0.5) < 1e-6, f"{lv.get('layers')}")
+
+            # Remove the layer again.
+            r = call("animator_layers", {"path": ctrl, "action": "remove", "layer": "Head"})
+            ok("animator_layers", [l["name"] for l in r["layers"]] == ["Base Layer"], f"{r['layers']}")
+        finally:
+            if fox is not None:
+                call("delete", {"entity": fox})
+            call("open_animator", {"path": "animators/fox.animator.ron"})
+            call("show_tab", {"tab": "scene"})
+            if os.path.isdir(d):
+                r = call("delete_asset", {"path": "_smoke_anim7"})
+                moved_to = r["moved_to"]
+            if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
+                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+    step("animator_layers", animator_layers_blend)
+
+    # --- ProBuilder, part 2: more operations, selection commands, vertex colours, UVs, Poly Shape ----
+    def promesh_more():
+        made = []
+
+        def cube(name, x):
+            r = call("promesh_create", {"shape": "cube", "name": name, "position": [x, 0.5, 44], "select": False})
+            made.append(r["id"])
+            info = call("promesh_info", {"entity": r["id"]})
+            along = lambda axis, sign: [f for f in info["face_list"] if f["normal"][axis] * sign > 0.99][0]
+            return r["id"], info, along
+
+        try:
+            # Bevel the top's outline: four strips, still closed; Grow / Select Ring leave the mesh alone.
+            a, info, along = cube("SmokePB2Bevel", 30)
+            top = along(1, 1)
+            b = call("promesh_edit", {"entity": a, "op": "bevel", "faces": [top["index"]], "amount": 0.1})
+            ok("promesh_edit", b["faces"] == 10 and b["closed"] and len(b["selected"]["faces"]) == 4, f"bevel: {b}")
+            g = call("promesh_edit", {"entity": a, "op": "grow", "faces": [top["index"]]})
+            ok("promesh_edit", len(g["selected"]["faces"]) == 5 and g["faces"] == 10, f"grow: {g}")
+            # Insert Edge Loop and Select Ring across the side band of a fresh cube.
+            c, info, along = cube("SmokePB2Loop", 32)
+            v = along(1, 1)["vertices"]
+            ring = call("promesh_edit", {"entity": c, "op": "select_ring", "edges": [[v[0], v[1]]]})
+            ok("promesh_edit", len(ring["selected"]["edges"]) == 4, f"select_ring: {ring['selected']}")
+            lc = call("promesh_edit", {"entity": c, "op": "insert_edge_loop", "edges": [[v[0], v[1]]], "amount": 0.25})
+            ok("promesh_edit", lc["faces"] == 10 and lc["vertices"] == 12 and lc["closed"] and len(lc["selected"]["edges"]) == 4, f"loop cut: {lc}")
+            # Pivot to the -X face, then Mirror X welded: a closed 2 x 1 x 1 box.
+            m, info, along = cube("SmokePB2Mirror", 34)
+            left = along(0, -1)
+            call("promesh_edit", {"entity": m, "op": "set_pivot", "faces": [left["index"]]})
+            mi = call("promesh_info", {"entity": m, "face_list": False})
+            ok("promesh_edit", abs(mi["bounds"]["min"][0]) < 1e-3, f"set_pivot: {mi['bounds']}")
+            mr = call("promesh_edit", {"entity": m, "op": "mirror", "axis": "x", "weld": True})
+            mi = call("promesh_info", {"entity": m, "face_list": False})
+            ok("promesh_edit", mr["faces"] == 10 and mi["closed"] and abs(mi["volume"] - 2.0) < 1e-3, f"mirror: {mr} {mi.get('volume')}")
+            # Delete the top: Select Hole finds it, Bridge two of its sides closes it; vertex colours on and off.
+            h, info, along = cube("SmokePB2Hole", 36)
+            t = along(1, 1)
+            corners = t["vertices"]
+            d = call("promesh_edit", {"entity": h, "op": "delete", "faces": [t["index"]]})
+            ok("promesh_edit", not d["closed"], f"delete: {d}")
+            hole = call("promesh_edit", {"entity": h, "op": "select_hole"})
+            ok("promesh_edit", len(hole["selected"]["edges"]) == 4, f"select_hole: {hole['selected']}")
+            br = call("promesh_edit", {"entity": h, "op": "bridge", "edges": [[corners[0], corners[1]], [corners[2], corners[3]]]})
+            ok("promesh_edit", br["faces"] == 6 and br["closed"], f"bridge: {br}")
+            col = call("promesh_edit", {"entity": h, "op": "set_color", "faces": [0, 1], "color": [1, 0, 0]})
+            hi = call("promesh_info", {"entity": h})
+            ok("promesh_edit", hi["vertex_colors"] and hi["face_list"][0]["colors"] and col["selected"]["faces"] == [0, 1], "set_color")
+            call("promesh_edit", {"entity": h, "op": "clear_color", "faces": [0, 1]})
+            ok("promesh_edit", not call("promesh_info", {"entity": h})["vertex_colors"], "clear_color")
+            ok("promesh_edit", "unknown op" in call_err("promesh_edit", {"entity": h, "op": "explode"}), "bad op error")
+
+            # UVs: all automatic; Fit puts the top in 0..1; a move makes it manual; Reset makes it automatic again.
+            u = call("promesh_uv", {"entity": a})
+            ok("promesh_uv", len(u["faces"]) == 10 and all(f["mode"] == "auto" for f in u["faces"]), f"info: {len(u['faces'])}")
+            fit = call("promesh_uv", {"entity": a, "faces": [top["index"]], "op": "auto", "fill": "fit", "rotation": 30})
+            uvs = fit["faces"][0]["uvs"]
+            ok("promesh_uv", fit["faces"][0]["auto"]["fill"] == "fit" and all(-1e-3 <= x <= 1 + 1e-3 for p in uvs for x in p), f"fit: {uvs}")
+            mv = call("promesh_uv", {"entity": a, "faces": [top["index"]], "op": "move", "offset": [0.5, 0]})
+            ok("promesh_uv", mv["faces"][0]["mode"] == "manual" and abs(mv["bounds"]["min"][0] - fit["bounds"]["min"][0] - 0.5) < 1e-3, f"move: {mv['bounds']}")
+            call("undo")
+            ok("promesh_uv", call("promesh_uv", {"entity": a, "faces": [top["index"]]})["faces"][0]["mode"] == "auto", "a UV change is one undo step")
+            rs = call("promesh_uv", {"entity": a, "faces": [top["index"]], "op": "reset"})
+            ok("promesh_uv", rs["faces"][0]["auto"]["fill"] == "tile", f"reset: {rs['faces'][0]['auto']}")
+            ok("promesh_uv", "unknown fill" in call_err("promesh_uv", {"entity": a, "op": "auto", "fill": "wrap"}), "bad fill error")
+
+            # Poly Shape: an L outline on the ground, 2 high; then 3 high; the Scene view tool on and off.
+            ps = call("promesh_polyshape", {"name": "SmokePoly", "height": 2,
+                                            "points": [[40, 0, 40], [42, 0, 40], [42, 0, 41], [41, 0, 41], [41, 0, 42], [40, 0, 42]]})
+            made.append(ps["id"])
+            ok("promesh_polyshape", ps["faces"] == 8 and ps["closed"] and ps["height"] == 2 and len(ps["points"]) == 6, f"{ps}")
+            pi = call("promesh_info", {"entity": ps["id"], "face_list": False})
+            ok("promesh_polyshape", abs(pi["volume"] - 6.0) < 1e-3 and pi["shape"]["shape"] == "poly_shape", f"{pi.get('volume')} {pi.get('shape')}")
+            ps2 = call("promesh_polyshape", {"entity": ps["id"], "height": 3})
+            ok("promesh_polyshape", abs(call("promesh_info", {"entity": ps["id"], "face_list": False})["volume"] - 9.0) < 1e-3 and ps2["height"] == 3, f"{ps2}")
+            ok("promesh_polyshape", "at least three" in call_err("promesh_polyshape", {"points": [[0, 0], [1, 0]]}), "too few points")
+            call("show_tab", {"tab": "scene"})
+            ok("promesh_polyshape", call("promesh_polyshape", {"draw": True})["tool"] == "drawing", "the tool starts")
+            ok("promesh_polyshape", call("promesh_polyshape", {"draw": False})["tool"] == "off", "the tool ends")
+        finally:
+            call("promesh_polyshape", {"draw": False})
+            for e in made:
+                try:
+                    call("delete", {"entity": e})
+                except RpcError:
+                    pass
+    step("promesh_polyshape", promesh_more)
 
     def build():
         if args.skip_build:

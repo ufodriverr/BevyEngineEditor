@@ -117,6 +117,8 @@ const ROOT_ID: &str = "object_field_assets_root";
 const FBX_SOURCES_ID: &str = "object_field_fbx_sources";
 /// The project's collision layers, for Layer fields (set by [`begin`]).
 const LAYERS_ID: &str = "object_field_layers";
+/// The project's navigation areas, for NavMesh area fields (set by [`begin`]).
+const NAV_AREAS_ID: &str = "object_field_nav_areas";
 
 fn actions_id() -> egui::Id {
     egui::Id::new("object_field_actions")
@@ -192,6 +194,7 @@ fn string_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egu
     let value = value.downcast_mut::<String>().expect("a String");
     match options.downcast_ref::<ObjectFieldOptions>() {
         Some(o) if o.0 == AssetField::Layer => layer_field(ui, value, id),
+        Some(o) if o.0 == AssetField::NavArea => nav_area_field(ui, value, id),
         // Outside an event row: the inspected object's script.
         Some(o) if o.0 == AssetField::ScriptFunction => function_field(ui, value, id, "", 160.0),
         Some(o) if o.0 == AssetField::AnimationClip => super::clip_field::reflected_field(ui, value, id),
@@ -563,6 +566,30 @@ fn layer_field(ui: &mut egui::Ui, value: &mut String, id: egui::Id) -> bool {
     changed
 }
 
+/// A navigation area: a list of the project's areas (Project Settings >
+/// Navigation). A name not in the list shows in red (it counts as Walkable).
+fn nav_area_field(ui: &mut egui::Ui, value: &mut String, id: egui::Id) -> bool {
+    let areas = ui.ctx().data(|d| d.get_temp::<Vec<String>>(egui::Id::new(NAV_AREAS_ID))).unwrap_or_default();
+    let known = areas.iter().any(|a| a.eq_ignore_ascii_case(value.trim()));
+    let shown = if known {
+        egui::RichText::new(value.as_str())
+    } else {
+        egui::RichText::new(format!("{value} (not an area)")).color(ui.visuals().error_fg_color)
+    };
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id.with("nav_area")).selected_text(shown).show_ui(ui, |ui| {
+        for (i, a) in areas.iter().enumerate() {
+            if ui.selectable_label(a == value, format!("{i}: {a}")).clicked() && a != value {
+                *value = a.clone();
+                changed = true;
+            }
+        }
+        ui.separator();
+        ui.weak("Edit > Project Settings > Navigation adds areas.");
+    });
+    changed
+}
+
 // ---- event rows ----------------------------------------------------------------
 
 /// The struct behind a drawer's `&mut dyn Any` (bevy-inspector-egui hands
@@ -801,6 +828,11 @@ pub fn begin(ctx: &egui::Context, world: &mut World) {
     super::ik_fields::begin(ctx, world);
     let layers = world.get_resource::<editor_runtime::project::GameSettings>().map(|s| s.physics.layers.clone()).unwrap_or_default();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAYERS_ID), layers));
+    let areas: Vec<String> = world
+        .get_resource::<editor_runtime::project::GameSettings>()
+        .map(|s| s.navigation.areas.iter().map(|a| a.name.clone()).collect())
+        .unwrap_or_else(|| editor_runtime::navmesh::BUILT_IN_AREAS.iter().map(|a| a.to_string()).collect());
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(NAV_AREAS_ID), areas));
     let sources = world.get_resource::<crate::model_import::FbxImports>().map(|i| i.sources()).unwrap_or_default();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(FBX_SOURCES_ID), std::sync::Arc::new(sources)));
     let root = world.resource::<crate::state::EditorState>().mode.assets_dir();
