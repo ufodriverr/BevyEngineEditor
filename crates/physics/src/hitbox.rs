@@ -668,7 +668,8 @@ mod tests {
         let child = parent.mul_transform(solved).mul_transform(child_local);
         let (_, r, t) = child.to_scale_rotation_translation();
         assert!(t.distance(position) < 1e-4, "{t} vs {position}");
-        assert!(r.angle_between(rotation) < 1e-4);
+        // (Component-wise: angle_between's acos near 1 is only good to ~1e-3 in f32.)
+        assert!(r.abs_diff_eq(rotation, 1e-4) || r.abs_diff_eq(-rotation, 1e-4), "{r} vs {rotation}");
         assert_eq!(solved.scale, bone_local.scale);
     }
 

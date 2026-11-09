@@ -183,6 +183,16 @@ align_to_normal?}`, which is also the Scene view's End key (Move To Ground). The
 **D3. No movement reach check.** Whether a ledge is reachable (jump height 1.6 m, wall jump about
 3.9 m with these numbers) was worked out on paper. A NavMesh bake with agent jump settings, or an
 `editor.simulate_jump` helper, would let an LLM check a layout.
+**Done (session 7):** the NavMesh Surface's Generate Links (Unity's, plus a jump-up height): the
+arena's surface has `generate_links` on with `drop_height` 4, `jump_distance` 1.5 and
+`jump_up_height` 1.5 (the fighters jump 1.6 m). The bake makes one-way drop links off the deck (2 m)
+and the ledge (3.5 m); no jump-up links, as both are higher than a jump. `editor.navmesh_path
+{from, to}` answers the question for any two points: `found`, and `links` lists each drop or jump
+the way needs (its start, end, `drop`); from the floor to the deck the path goes up a ramp, from
+the deck to the floor it drops off the side facing the goal. The bot follows these paths
+(`bot::next_step`): at a link it walks off the edge (its "no walking off a ledge" probe lets it),
+and it would jump for a link that goes up or over a gap. The wall jump (3.9 m) is the game's own
+move and has no link: a NavMeshLink object placed up the east wall would give the bot that route.
 
 **D4. Not needed for this flat level, would be for a real one:** terrain (hills, a sunken yard),
 splines (bot patrol and roam routes, jump-pad arcs, rails), the scatter brush (debris, crates
@@ -345,3 +355,6 @@ built).
 Session 6 (from this list): #2 / B1 (the bot on the NavMesh), #3 / D2 (physics queries for games,
 scripts and the API; the End key), D1 (`editor.place_between`, `from` / `to` on spawn), D5
 (`components` on spawn). See the **Done** notes above.
+
+Session 7: D3 (NavMesh Generate Links: the reach check through `editor.navmesh_path`, and the bot
+drops off the deck and the ledge instead of walking round to a ramp).

@@ -23,6 +23,7 @@ mod glyph_check;
 pub mod object_field;
 pub mod scene_tools;
 pub mod shape_handles;
+pub mod uv_editor;
 pub mod input_settings;
 pub mod project_settings_tab;
 mod input_debugger;
@@ -505,6 +506,7 @@ pub fn editor_ui_system(world: &mut World) {
         quick_search::show(&ctx, world, &mut ui_state);
         object_field::picker_window(&ctx, world, &mut ui_state);
         mesh_boolean::window(&ctx, world, &mut ui_state);
+        uv_editor::window(&ctx, world, &mut ui_state);
         clip_field::picker_window(&ctx, world);
         ui_state.tab_ms.push(("Quick search", ms_since(t)));
         let t = std::time::Instant::now();

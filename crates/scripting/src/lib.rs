@@ -35,6 +35,7 @@ mod effects;
 mod debug;
 pub mod params;
 mod player;
+mod promesh;
 mod spline;
 mod watch;
 #[cfg(feature = "physics")]
@@ -308,6 +309,8 @@ struct Ctx {
     ik: ik::IkCtx,
     /// Lines, trails and pools, and the scripts' requests (`set_line_points`, `pool_release`).
     effects: effects::EffectsCtx,
+    /// ProBuilder meshes scripts made or edited this frame (`promesh_create`, `promesh_op`).
+    promesh: promesh::ProMeshCtx,
     mouse_down: Vec<String>,
     mouse_just: Vec<String>,
     /// Mouse movement this frame in pixels (zero without the Game view focus).
@@ -506,6 +509,8 @@ impl ScriptHost {
         docs.extend_from_slice(ik::DOCS);
         names.extend_from_slice(effects::PARAM_NAMES);
         docs.extend_from_slice(effects::DOCS);
+        names.extend_from_slice(promesh::PARAM_NAMES);
+        docs.extend_from_slice(promesh::DOCS);
         #[cfg(feature = "physics")]
         {
             names.extend_from_slice(physics::PARAM_NAMES);
@@ -834,6 +839,7 @@ mod api_tests {
         names.extend_from_slice(nav::PARAM_NAMES);
         names.extend_from_slice(ik::PARAM_NAMES);
         names.extend_from_slice(effects::PARAM_NAMES);
+        names.extend_from_slice(promesh::PARAM_NAMES);
         #[cfg(feature = "physics")]
         names.extend_from_slice(physics::PARAM_NAMES);
         for (n, args) in names {
@@ -857,6 +863,7 @@ mod api_tests {
         docs.extend_from_slice(nav::DOCS);
         docs.extend_from_slice(ik::DOCS);
         docs.extend_from_slice(effects::DOCS);
+        docs.extend_from_slice(promesh::DOCS);
         #[cfg(feature = "physics")]
         docs.extend_from_slice(physics::DOCS);
         for (n, doc) in docs {

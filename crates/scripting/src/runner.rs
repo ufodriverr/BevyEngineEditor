@@ -180,6 +180,10 @@ pub fn run_scripts(world: &mut World) {
         let collisions = physics::collect_collisions(world);
         #[cfg(feature = "physics")]
         let controller_news = physics::collect_controller_news(world);
+        // Animation events Animators passed since the scripts last ran: on_anim_event(name, arg).
+        let anim_events = crate::animator::collect_events(world);
+        // NavMesh agents starting / finishing off-mesh links.
+        let link_news = crate::nav::collect_link_news(world);
         let play_time = now - *host.play_start.get_or_insert(now);
         // Breakpoints are armed while some are set and no trace is being looked at.
         {
@@ -351,6 +355,16 @@ pub fn run_scripts(world: &mut World) {
             #[cfg(feature = "physics")]
             for news in controller_news.get(e).into_iter().flatten() {
                 let (f, arg) = news.hook();
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, f, (arg,), &mut error, &mut hit);
+            }
+            // Animation events of its Animator (Unity's AnimationEvent): on_anim_event(name, arg).
+            for (name, arg) in anim_events.get(e).into_iter().flatten() {
+                let args = (Dynamic::from(ImmutableString::from(name.as_str())), arg.clone());
+                call_hook(&mut host, &ast, &mut scope, &mut this, path, "on_anim_event", args, &mut error, &mut hit);
+            }
+            // Its NavMeshAgent's links: on_nav_link_start(link) / on_nav_link_end(link).
+            for news in link_news.get(e).into_iter().flatten() {
+                let (f, arg) = crate::nav::link_hook(news);
                 call_hook(&mut host, &ast, &mut scope, &mut this, path, f, (arg,), &mut error, &mut hit);
             }
             // `after` / `every` calls that are due (also ones set this frame).
@@ -544,6 +558,7 @@ pub fn run_scripts(world: &mut World) {
         let nav_requests = std::mem::take(&mut ctx.nav.requests);
         let ik_requests = std::mem::take(&mut ctx.ik.requests);
         let effect_requests = std::mem::take(&mut ctx.effects.requests);
+        let promesh_edits = std::mem::take(&mut ctx.promesh.meshes);
         drop(ctx);
         crate::player::apply(world, player_requests);
         crate::animator::apply(world, anim_requests, &spawned);
@@ -551,6 +566,7 @@ pub fn run_scripts(world: &mut World) {
         crate::nav::apply(world, nav_requests, &spawned);
         crate::ik::apply(world, ik_requests, &spawned);
         crate::effects::apply(world, effect_requests, &spawned);
+        crate::promesh::apply(world, promesh_edits, &spawned);
         // `lock_cursor(..)`: in the editor the lock only holds while the game
         // has the Game view focus (see the editor's free_cursor_without_game_focus).
         if let Some(on) = cursor_lock {

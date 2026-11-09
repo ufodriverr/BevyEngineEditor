@@ -120,6 +120,10 @@ impl Plugin for RuntimePlugin {
             .register_type::<animator::AnimatorController>()
             .register_type::<animator::AnimatorLive>()
             .add_message::<animator::AnimatorRequest>()
+            // Avatar Masks (`*.mask.ron`, an Animator layer's bones) and fired animation events.
+            .init_asset::<animator::AvatarMaskAsset>()
+            .init_asset_loader::<animator::AvatarMaskLoader>()
+            .add_message::<animator::AnimationEventFired>()
             // Other models' clips retargeted onto a model (ModelAnimation, Animator, the editor's preview).
             .init_resource::<retarget::RetargetCache>()
             .add_message::<retarget::RetargetRequest>()

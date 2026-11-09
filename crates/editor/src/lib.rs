@@ -76,6 +76,7 @@ pub mod type_uses;
 pub mod source_index;
 pub mod state;
 pub mod ui;
+pub mod written_files;
 
 use std::path::PathBuf;
 
@@ -255,6 +256,10 @@ impl Plugin for EditorPlugin {
             .init_resource::<session::TrackedWindow>()
             .init_resource::<material_ops::MaterialEdits>()
             .init_resource::<animator_ops::AnimatorEdits>()
+            .add_plugins((
+                written_files::plugin::<editor_runtime::animator::AnimatorControllerAsset>,
+                written_files::plugin::<editor_runtime::animator::AvatarMaskAsset>,
+            ))
             // An Animator Controller edit still being typed is written when the editor closes.
             .add_systems(Last, animator_ops::flush_now.run_if(on_message::<AppExit>).after(playmode::stop_on_game_exit))
             .init_resource::<model_import::FbxImports>()

@@ -95,6 +95,16 @@ pub enum ProShape {
         size: Vec3,
         opening: Vec2,
     },
+    /// ProBuilder's Poly Shape: an outline drawn on a surface, pulled up
+    /// into a prism (floors, walls, platforms). `points` are the outline's
+    /// corners in the object's X / Z plane (y = 0, either winding, may be
+    /// concave); `height` pulls it along +Y (negative: down; 0: a flat,
+    /// one-sided face). Not centered: the object's origin stays where the
+    /// outline was drawn.
+    PolyShape {
+        points: Vec<Vec2>,
+        height: f32,
+    },
 }
 
 impl Default for ProShape {
@@ -145,7 +155,32 @@ impl ProShape {
             ProShape::Pipe { .. } => "Pipe",
             ProShape::Prism { .. } => "Prism",
             ProShape::Door { .. } => "Door",
+            ProShape::PolyShape { .. } => "Poly Shape",
         }
+    }
+
+    /// `name`'s default shape with `params` laid over its parameters by
+    /// name (`{"size": [2, 1, 1]}`; one number for a vector sets all its
+    /// components). The API's and scripts' way to make a shape.
+    pub fn from_name_and_params(name: &str, params: Option<&serde_json::Value>) -> Result<ProShape, String> {
+        use serde_json::Value;
+        let shape = ProShape::from_name(name).ok_or_else(|| format!("unknown shape '{name}' (shapes: {})", ProShape::NAMES.join(", ")))?;
+        let Some(given) = params.filter(|p| !p.is_null()) else { return Ok(shape) };
+        let given = given.as_object().ok_or("'params' must be an object, e.g. {\"size\": [2, 1, 1]}")?;
+        let mut v = serde_json::to_value(&shape).map_err(|e| e.to_string())?;
+        let inner = v.as_object_mut().and_then(|o| o.values_mut().next()).and_then(|i| i.as_object_mut()).ok_or("shape has no parameters")?;
+        for (k, value) in given {
+            let Some(slot) = inner.get_mut(k) else {
+                let known: Vec<&String> = inner.keys().collect();
+                return Err(format!("unknown parameter '{k}' for {name} (its parameters: {known:?})"));
+            };
+            // One number for a vector parameter means all its components.
+            *slot = match (slot.as_array().map(Vec::len), value.as_f64()) {
+                (Some(n), Some(x)) => Value::Array(vec![serde_json::json!(x); n]),
+                _ => value.clone(),
+            };
+        }
+        serde_json::from_value(v).map_err(|e| format!("bad parameters for {name}: {e}"))
     }
 
     /// The API name ("curved_stairs").
@@ -163,6 +198,7 @@ impl ProShape {
             ProShape::Pipe { .. } => "pipe",
             ProShape::Prism { .. } => "prism",
             ProShape::Door { .. } => "door",
+            ProShape::PolyShape { .. } => "poly_shape",
         }
     }
 
@@ -337,6 +373,8 @@ impl ProShape {
                 ];
                 b.extrude_profile(&profile, -s.z * 0.5, s.z * 0.5, |p, t| Vec3::new(p.x, p.y, t), |_| 0);
             }
+            // Drawn where it stands: not centered.
+            ProShape::PolyShape { ref points, height } => return poly_shape_mesh(points, height),
         }
         let mut m = b.m;
         // Centered on the bounds, like the primitives (the plane stays at y = 0).
@@ -358,6 +396,49 @@ fn angle(j: u32, n: u32) -> f32 {
 /// A point on a horizontal circle (angle from +X towards +Z).
 fn ring_point(r: f32, a: f32, y: f32) -> Vec3 {
     Vec3::new(r * a.cos(), y, r * a.sin())
+}
+
+/// A Poly Shape's outline without repeated points (also the last one
+/// repeating the first).
+pub fn poly_outline(points: &[Vec2]) -> Vec<Vec2> {
+    let mut out: Vec<Vec2> = Vec::with_capacity(points.len());
+    for p in points {
+        if p.is_finite() && out.last().is_none_or(|q| q.distance(*p) > 1e-5) {
+            out.push(*p);
+        }
+    }
+    while out.len() > 1 && out[0].distance(out[out.len() - 1]) <= 1e-5 {
+        out.pop();
+    }
+    out
+}
+
+/// The signed area of an outline in the X / Z plane (positive when it runs
+/// counter-clockwise seen from above, +Y).
+pub fn poly_area(points: &[Vec2]) -> f32 {
+    let n = points.len();
+    // Seen from +Y, x to the right and z towards the viewer's bottom: the
+    // usual 2D formula on (x, -z).
+    -(0..n).map(|i| points[i].perp_dot(points[(i + 1) % n])).sum::<f32>() * 0.5
+}
+
+/// ProBuilder's Poly Shape mesh: the outline (X / Z, either winding,
+/// concave allowed) as a bottom and a top face joined by walls, `height` up
+/// (+Y; negative goes down). A height near 0 gives one face facing up. Fewer
+/// than three distinct points: an empty mesh.
+pub fn poly_shape_mesh(points: &[Vec2], height: f32) -> ProMesh {
+    let outline = poly_outline(points);
+    let mut b = Builder::default();
+    if outline.len() < 3 {
+        return b.m;
+    }
+    if height.abs() < 1e-4 {
+        let idx: Vec<u32> = outline.iter().map(|p| b.v(Vec3::new(p.x, 0.0, p.y))).collect();
+        b.face(idx, Vec3::Y, 0);
+        return b.m;
+    }
+    b.extrude_profile(&outline, 0.0, height, |p, t| Vec3::new(p.x, t, p.y), |_| 0);
+    b.m
 }
 
 #[derive(Default)]
@@ -604,6 +685,58 @@ mod tests {
         }
         assert_eq!(ProShape::from_name("Curved Stairs").unwrap().kind_name(), "Curved Stairs");
         assert!(ProShape::from_name("teapot").is_none());
+    }
+
+    #[test]
+    fn poly_shapes_are_closed_prisms_either_way_round() {
+        let square = vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(0.0, 2.0)];
+        // An L (concave), area 3.
+        let l_shape = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        for (outline, area) in [(square, 4.0), (l_shape, 3.0)] {
+            for reversed in [false, true] {
+                let pts: Vec<Vec2> = if reversed { outline.iter().rev().copied().collect() } else { outline.clone() };
+                assert!((poly_area(&pts).abs() - area).abs() < 1e-5);
+                for height in [1.5f32, -0.5] {
+                    let shape = ProShape::PolyShape { points: pts.clone(), height };
+                    let m = shape.to_pro_mesh();
+                    let what = format!("{} points, reversed {reversed}, height {height}", pts.len());
+                    m.validate().unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert_eq!(m.faces.len(), pts.len() + 2, "{what}");
+                    assert!(m.is_closed(), "{what}");
+                    assert!((m.signed_volume() - area * height.abs()).abs() < 1e-4, "{what}: volume {}", m.signed_volume());
+                    let (lo, hi) = m.bounds().unwrap();
+                    assert!((lo.y - height.min(0.0)).abs() < 1e-5 && (hi.y - height.max(0.0)).abs() < 1e-5, "{what}: stays where drawn");
+                    for f in 0..m.faces.len() {
+                        assert!(max_plane_error(&m, f) < 1e-4);
+                    }
+                }
+            }
+        }
+        // Flat: one face up. Too few points (or repeats): nothing.
+        let flat = ProShape::PolyShape { points: vec![Vec2::ZERO, Vec2::X, Vec2::ONE], height: 0.0 }.to_pro_mesh();
+        assert_eq!(flat.faces.len(), 1);
+        assert!(flat.face_normal(0).y > 0.99);
+        let few = poly_shape_mesh(&[Vec2::ZERO, Vec2::X, Vec2::X, Vec2::ZERO], 1.0);
+        assert!(few.faces.is_empty());
+        assert_eq!(poly_outline(&[Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::ZERO]).len(), 3, "the closing repeat goes");
+        assert!(poly_area(&[Vec2::ZERO, Vec2::new(0.0, 1.0), Vec2::ONE]) > 0.0, "counter-clockwise from above is positive");
+    }
+
+    #[test]
+    fn shapes_from_names_and_params() {
+        let s = ProShape::from_name_and_params("cube", Some(&serde_json::json!({ "size": 2 }))).unwrap();
+        assert_eq!(s, ProShape::Cube { size: Vec3::splat(2.0) });
+        assert!(ProShape::from_name_and_params("cube", Some(&serde_json::json!({ "radius": 1 }))).unwrap_err().contains("size"));
+        assert!(ProShape::from_name_and_params("teapot", None).is_err());
+        let v = serde_json::to_value(ProShape::PolyShape { points: vec![Vec2::ZERO], height: 1.0 }).unwrap();
+        assert!(v["PolyShape"]["points"].is_array(), "{v}");
     }
 
     #[test]

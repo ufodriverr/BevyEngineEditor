@@ -49,6 +49,9 @@ pub struct ProjectConfig {
     /// before (negative) or after (positive) the others (0, Unity's Default
     /// Time). See [`script_run_order`].
     pub script_order: Vec<ScriptOrder>,
+    /// Navigation areas and their costs (Unity's Navigation ▸ Areas): see
+    /// `navmesh::NavigationSettings`.
+    pub navigation: crate::navmesh::NavigationSettings,
 }
 
 /// One script's place in Project Settings ▸ Script Execution Order.
@@ -220,6 +223,8 @@ pub struct GameSettings {
     pub scenes_in_build: Vec<String>,
     /// Script Execution Order (see [`script_run_order`]).
     pub script_order: Vec<ScriptOrder>,
+    /// Navigation areas and their costs (NavMesh paths).
+    pub navigation: crate::navmesh::NavigationSettings,
 }
 
 impl ProjectConfig {
@@ -253,6 +258,7 @@ impl From<&ProjectConfig> for GameSettings {
             quality: config.quality.clone(),
             scenes_in_build: config.scenes_in_build(),
             script_order: config.script_order.clone(),
+            navigation: config.navigation.clone(),
         }
     }
 }
@@ -275,6 +281,7 @@ impl Default for ProjectConfig {
             quality: QualitySettings::default(),
             build_scenes: Vec::new(),
             script_order: Vec::new(),
+            navigation: crate::navmesh::NavigationSettings::default(),
         }
     }
 }

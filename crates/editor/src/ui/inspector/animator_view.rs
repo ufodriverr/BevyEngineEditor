@@ -16,6 +16,11 @@ use crate::animator_graph::{GraphItem, GraphNode};
 use crate::animator_ops::{ClipContext, check_clip};
 use crate::state::Selection;
 
+mod mask;
+mod motion;
+
+pub(crate) use mask::mask_editor;
+
 const ERROR: egui::Color32 = egui::Color32::from_rgb(230, 110, 110);
 const WARNING: egui::Color32 = egui::Color32::from_rgb(230, 180, 90);
 /// Unity's orange for the default state.
@@ -109,6 +114,35 @@ fn commit(world: &mut World, rel: &str, before: &AnimatorController, c: Animator
     }
 }
 
+/// The controller and its layer `layer` as a controller of its own (what
+/// the state and transition pages edit), or why there is none (shown).
+fn load_layer(ui: &mut egui::Ui, world: &mut World, rel: &str, layer: usize) -> Option<(AnimatorController, AnimatorController)> {
+    let full = load(ui, world, rel)?;
+    match full.layer_controller(layer) {
+        Some(view) => Some((full, view)),
+        None => {
+            ui.weak(format!("There is no layer {layer} any more."));
+            None
+        }
+    }
+}
+
+/// [`commit`] for an edit of one layer.
+fn commit_layer(world: &mut World, rel: &str, layer: usize, before: &AnimatorController, c: AnimatorController, done: &Done) {
+    if c != *before || (done.0 && crate::animator_ops::has_draft(world, rel)) {
+        crate::animator_ops::edit_layer(world, rel, layer, c, done.0, None);
+    }
+}
+
+/// Layer `layer` of the Animator the Animator window shows live for `rel`.
+fn live_layer(world: &World, rel: &str, layer: usize) -> Option<editor_runtime::animator::LayerLive> {
+    let (shown, object) = crate::ui::animator_window::shown(world)?;
+    if shown != rel {
+        return None;
+    }
+    world.get::<AnimatorLive>(object?).filter(|l| l.ready).and_then(|l| l.layer(layer).cloned())
+}
+
 pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str) {
     let Some(mut c) = load(ui, world, rel) else { return };
     let users = crate::animator_ops::users(world, rel);
@@ -148,6 +182,7 @@ pub(super) fn controller_editor(ui: &mut egui::Ui, world: &mut World, rel: &str)
     ui.add_space(4.0);
     parameters_ui(ui, &mut c, &mut done, None, &mut None);
     ui.add_space(6.0);
+    layers_summary(ui, world, rel, &c);
     states_ui(ui, rel, &mut c, &cx, &mut done);
     ui.add_space(6.0);
     transitions_ui(ui, &mut c, &mut done);
@@ -251,15 +286,43 @@ fn parameters_ui(
 /// The clip field id of state `i` of the controller `rel` (the same in the
 /// Inspector's list and on the state's own page; the picker hands its pick
 /// back by it).
-fn motion_id(rel: &str, i: usize, name: &str) -> egui::Id {
-    egui::Id::new(("state_motion", rel, i, name))
+fn motion_id(rel: &str, layer: usize, i: usize, name: &str) -> egui::Id {
+    egui::Id::new(("state_motion", rel, layer, i, name))
+}
+
+/// The controller's layers over the Base Layer, one line each, with a
+/// button that shows the layer in the Animator window (where its states,
+/// weight, blending and mask are edited).
+fn layers_summary(ui: &mut egui::Ui, world: &mut World, rel: &str, c: &AnimatorController) {
+    if c.layers.is_empty() {
+        return;
+    }
+    ui.label(egui::RichText::new("Layers").strong())
+        .on_hover_text("Unity's Animator layers: each runs its own states over the Base Layer (below), by its weight, on its mask's bones");
+    for (i, l) in c.layers.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mask = if l.mask.is_empty() { "all bones".to_string() } else { l.mask.rsplit('/').next().unwrap_or(&l.mask).to_string() };
+            ui.label(format!("{} {}", i + 1, l.name));
+            ui.weak(format!("{:.2} {:?}, {mask}, {} states", l.weight, l.blending, l.states.len()));
+            if ui.small_button("Open").on_hover_text("Show this layer in the Animator window").clicked() {
+                crate::ui::animator_window::open_layer(world, rel, None, i + 1);
+            }
+        });
+    }
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(format!("{} (below)", editor_runtime::animator::BASE_LAYER)).strong());
 }
 
 /// The plain clip names the models using the controller don't have, all
 /// turned into references at once (see `animator_ops::check_clip`).
 fn fix_all_ui(ui: &mut egui::Ui, c: &mut AnimatorController, cx: &ClipContext, done: &mut Done) {
     let fixes: Vec<(usize, String)> =
-        c.states.iter().enumerate().filter_map(|(i, s)| check_clip(&s.clip, &cx.own, &cx.all)?.fix.map(|f| (i, f))).collect();
+        c.states
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.blend_tree.is_none())
+            .filter_map(|(i, s)| check_clip(&s.clip, &cx.own, &cx.all)?.fix.map(|f| (i, f)))
+            .collect();
     if fixes.is_empty() {
         return;
     }
@@ -277,19 +340,26 @@ fn fix_all_ui(ui: &mut egui::Ui, c: &mut AnimatorController, cx: &ClipContext, d
     }
 }
 
-/// A state's Motion (the clip field, `ui/clip_field.rs`), Speed and Loop.
-fn state_body(ui: &mut egui::Ui, s: &mut ControllerState, motion_id: egui::Id, cx: &ClipContext, done: &mut Done) {
-    ui.horizontal(|ui| {
-        ui.label("Motion").on_hover_text("The clip it plays (Unity's Motion): a clip of any model; another model's plays on this one by its bone names");
-        if crate::ui::clip_field::clip_field(ui, &mut s.clip, motion_id, cx) {
-            done.0 = true;
-        }
-    });
+/// A state's Motion (the clip field, `ui/clip_field.rs`, or a blend tree),
+/// Speed, Loop and its animation events (`live_time`: how far it has played
+/// while it runs, for the events' playhead).
+#[allow(clippy::too_many_arguments)]
+fn state_body(
+    ui: &mut egui::Ui,
+    s: &mut ControllerState,
+    motion_id: egui::Id,
+    cx: &ClipContext,
+    params: &[(String, AnimatorValue)],
+    live_time: Option<f32>,
+    done: &mut Done,
+) {
+    motion::motion_ui(ui, s, motion_id, cx, params, done);
     ui.horizontal(|ui| {
         ui.label("Speed");
         done.take(&ui.add(egui::DragValue::new(&mut s.speed).speed(0.01).max_decimals(2)));
-        done.take(&ui.checkbox(&mut s.looped, "Loop").on_hover_text("Repeat the clip; otherwise it holds its last frame"));
+        done.take(&ui.checkbox(&mut s.looped, "Loop").on_hover_text("Repeat the motion; otherwise it holds its last frame"));
     });
+    motion::events_ui(ui, &mut s.events, motion_id.with("events"), live_time, done);
 }
 
 fn states_ui(ui: &mut egui::Ui, rel: &str, c: &mut AnimatorController, cx: &ClipContext, done: &mut Done) {
@@ -310,6 +380,7 @@ fn states_ui(ui: &mut egui::Ui, rel: &str, c: &mut AnimatorController, cx: &Clip
     let mut rename: Option<(String, String)> = None;
     let mut make_default: Option<String> = None;
     let count = c.states.len();
+    let params: Vec<(String, AnimatorValue)> = c.parameters.iter().map(|p| (p.name.clone(), p.default)).collect();
     for i in 0..count {
         let is_default = c.states[i].name == c.default_state;
         ui.push_id(("anim_state", i), |ui| {
@@ -325,8 +396,8 @@ fn states_ui(ui: &mut egui::Ui, rel: &str, c: &mut AnimatorController, cx: &Clip
                     }
                     row_menu(ui, i, count, "state", &mut action);
                 });
-                let id = motion_id(rel, i, &c.states[i].name);
-                state_body(ui, &mut c.states[i], id, cx, done);
+                let id = motion_id(rel, 0, i, &c.states[i].name);
+                state_body(ui, &mut c.states[i], id, cx, &params, None, done);
             });
         });
     }
@@ -493,8 +564,8 @@ pub(crate) fn parameters_panel(ui: &mut egui::Ui, world: &mut World, rel: &str, 
 
 /// The Inspector for a state selected in the Animator window: its name,
 /// Motion, Speed, Loop and its transitions.
-pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: &str) {
-    let Some(mut c) = load(ui, world, rel) else { return };
+pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, layer: usize, name: &str) {
+    let Some((full, mut c)) = load_layer(ui, world, rel, layer) else { return };
     let Some(i) = c.state_index(name) else {
         ui.weak(format!("There is no state '{name}' any more."));
         return;
@@ -506,6 +577,9 @@ pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: 
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("State").strong().size(15.0));
         ui.weak(file).on_hover_text(rel);
+        if layer > 0 {
+            ui.weak(format!("· {}", full.layer_name(layer).unwrap_or("?"))).on_hover_text("Its layer");
+        }
     });
     if c.default_state == name {
         ui.colored_label(DEFAULT_STATE, "Layer Default State").on_hover_text("The Animator starts in it");
@@ -538,7 +612,9 @@ pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: 
             ui.colored_label(WARNING, "⚠").on_hover_text("Another state has this name");
         }
     });
-    state_body(ui, &mut c.states[i], motion_id(rel, i, name), &cx, &mut done);
+    let params: Vec<(String, AnimatorValue)> = c.parameters.iter().map(|p| (p.name.clone(), p.default)).collect();
+    let live_time = live_layer(world, rel, layer).filter(|l| l.state == name).map(|l| l.state_time);
+    state_body(ui, &mut c.states[i], motion_id(rel, layer, i, name), &cx, &params, live_time, &mut done);
     ui.separator();
     ui.label(egui::RichText::new("Transitions").strong()).on_hover_text("Leaving this state, checked top to bottom (after Any State's)");
     let own: Vec<usize> =
@@ -573,7 +649,7 @@ pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: 
         c.rename_state(&old, &new);
         crate::ui::animator_window::state_renamed(world, &old, &new);
     }
-    commit(world, rel, &before, c, &done);
+    commit_layer(world, rel, layer, &before, c, &done);
     if let Some(item) = select {
         crate::ui::animator_window::select(world, item);
     }
@@ -581,8 +657,8 @@ pub(crate) fn state_page(ui: &mut egui::Ui, world: &mut World, rel: &str, name: 
 
 /// The Inspector for an arrow selected in the Animator window: each of its
 /// transitions (usually one) with its settings and conditions.
-pub(crate) fn arrow_page(ui: &mut egui::Ui, world: &mut World, rel: &str, from: &TransitionFrom, to: &str) {
-    let Some(mut c) = load(ui, world, rel) else { return };
+pub(crate) fn arrow_page(ui: &mut egui::Ui, world: &mut World, rel: &str, layer: usize, from: &TransitionFrom, to: &str) {
+    let Some((_, mut c)) = load_layer(ui, world, rel, layer) else { return };
     let indices: Vec<usize> = c.transitions.iter().enumerate().filter(|(_, t)| t.from == *from && t.to == to).map(|(i, _)| i).collect();
     let label = format!("{} -> {to}", from_label(from));
     if indices.is_empty() {
@@ -625,7 +701,7 @@ pub(crate) fn arrow_page(ui: &mut egui::Ui, world: &mut World, rel: &str, from: 
         c.transitions.remove(ti);
         done.0 = true;
     }
-    commit(world, rel, &before, c, &done);
+    commit_layer(world, rel, layer, &before, c, &done);
 }
 
 /// The Inspector for Entry, Any State or Exit selected in the Animator window.

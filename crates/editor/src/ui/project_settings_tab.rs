@@ -38,6 +38,8 @@ pub enum SettingsCategory {
     Tags,
     Time,
     Audio,
+    /// Unity's Navigation ▸ Areas: NavMesh areas and their costs.
+    Navigation,
     Editor,
     /// Unity's Script Execution Order.
     ScriptOrder,
@@ -46,7 +48,7 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 10] = [
+    pub const ALL: [SettingsCategory; 11] = [
         SettingsCategory::Player,
         SettingsCategory::Quality,
         SettingsCategory::Input,
@@ -54,6 +56,7 @@ impl SettingsCategory {
         SettingsCategory::Tags,
         SettingsCategory::Time,
         SettingsCategory::Audio,
+        SettingsCategory::Navigation,
         SettingsCategory::Editor,
         SettingsCategory::ScriptOrder,
         SettingsCategory::Resources,
@@ -68,6 +71,7 @@ impl SettingsCategory {
             SettingsCategory::Physics => "Physics",
             SettingsCategory::Time => "Time",
             SettingsCategory::Audio => "Audio",
+            SettingsCategory::Navigation => "Navigation",
             SettingsCategory::Editor => "Editor",
             SettingsCategory::ScriptOrder => "Script Order",
             SettingsCategory::Resources => "Resources",
@@ -83,6 +87,8 @@ impl SettingsCategory {
             SettingsCategory::Physics => "The physics world (avian3d) in Play and in the built game.",
             SettingsCategory::Time => "How time runs while the game plays: the regular frame (Update, rendering) and the fixed step (physics, FixedUpdate).",
             SettingsCategory::Audio => "Sound for the whole game.",
+            SettingsCategory::Navigation => "NavMesh areas (Unity's Navigation > Areas): what modifiers, volumes and links mark, \
+                 and what a meter of each costs a path. Agents can be set to avoid areas.",
             SettingsCategory::Editor => "How the editor works with this project's code.",
             SettingsCategory::ScriptOrder => "Unity's Script Execution Order: which scripts' start() and update() run first each frame. \
                  Lower runs first; 0 is the default. Same order: by file name, then by when the object was made.",
@@ -292,6 +298,7 @@ fn page_ui(
             false
         }
         SettingsCategory::ScriptOrder => script_order_ui(ui, world, st.scripts.as_deref().unwrap_or_default(), &mut shown.script_order),
+        SettingsCategory::Navigation => crate::navmesh_ops::areas_page(ui, &mut shown.navigation),
         _ => category_ui(ui, st, shown),
     }
 }
@@ -517,7 +524,7 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ui.end_row();
         }
         // Their own pages (input_settings.rs, script_order_ui, world_panels.rs).
-        SettingsCategory::Input | SettingsCategory::ScriptOrder | SettingsCategory::Resources => {}
+        SettingsCategory::Input | SettingsCategory::ScriptOrder | SettingsCategory::Resources | SettingsCategory::Navigation => {}
         SettingsCategory::Tags => {
             ui.label("Tags").on_hover_text(
                 "Unity's Tags: pick one in the Inspector under an object's name; scripts use find_with_tag(\"Enemy\") and this.tag",

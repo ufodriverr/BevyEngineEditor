@@ -1,7 +1,10 @@
 //! Mesh element editing in the Scene view (Unity's ProBuilder): vertex /
 //! edge / face selection, move / rotate / scale with the transform gizmo,
 //! Shift+drag on the gizmo to extrude, and the operations (extrude, inset,
-//! subdivide, connect, collapse, weld, detach, material slot, smoothing).
+//! bevel, subdivide, merge, triangulate, mirror, connect, bridge, insert edge
+//! loop, fill hole, collapse, weld, detach, material slot, smoothing, vertex
+//! colour, pivot) and selection commands (loop, ring, grow, shrink, hole,
+//! same material / smoothing group). Keys: [`KEY_HELP`].
 //!
 //! The tool is on while `SceneTool::MeshEdit(entity)` (the ProMesh card's
 //! Edit Mesh button, GameObject > ProBuilder > Edit Mesh, or
@@ -87,10 +90,20 @@ pub struct MeshEditState {
     /// Where the primary button went down in the view (a click or a rectangle).
     press: Option<egui::Pos2>,
     pub extrude: f32,
+    pub extrude_method: mesh_ops::ExtrudeMethod,
     pub inset: f32,
     pub weld: f32,
     pub slot: u32,
     pub group: u32,
+    /// Bevel width.
+    pub bevel: f32,
+    /// Where Insert Edge Loop cuts the ring's edges (0..1).
+    pub loop_position: f32,
+    /// Mirror: the object axis (0 = X, 1 = Y, 2 = Z) and whether the seam is welded.
+    pub mirror_axis: u8,
+    pub mirror_weld: bool,
+    /// The vertex colour Apply paints (sRGB, as the colour picker shows it).
+    pub color: egui::Rgba,
     /// The selection's center on screen last frame (egui points), for the API.
     pub pivot_screen: Option<egui::Pos2>,
 }
@@ -105,12 +118,35 @@ impl Default for MeshEditState {
             drag: None,
             press: None,
             extrude: 0.5,
+            extrude_method: mesh_ops::ExtrudeMethod::VertexNormal,
             inset: 0.1,
             weld: 0.01,
             slot: 1,
             group: 1,
+            bevel: 0.1,
+            loop_position: 0.5,
+            mirror_axis: 0,
+            mirror_weld: true,
+            color: egui::Rgba::from_rgb(1.0, 0.5, 0.2),
             pivot_screen: None,
         }
+    }
+}
+
+impl MeshEditState {
+    /// The object whose elements are selected.
+    pub fn entity(&self) -> Option<Entity> {
+        self.entity
+    }
+
+    /// The colour Apply paints, as the mesh stores it (linear).
+    pub fn paint_color(&self) -> LinearRgba {
+        // egui's Rgba is linear already.
+        LinearRgba::new(self.color.r(), self.color.g(), self.color.b(), self.color.a())
+    }
+
+    fn extrude_op(&self) -> MeshOp {
+        MeshOp::Extrude(self.extrude, self.extrude_method)
     }
 }
 
@@ -430,6 +466,8 @@ enum Action {
     Op(MeshOp),
     /// Delete in vertex / edge mode: the faces those elements touch.
     DeleteTouching,
+    /// Open the UV window (Window > UV Editor).
+    OpenUvEditor,
 }
 
 fn gizmo_to_bevy(g: &GTransform) -> Transform {
@@ -500,6 +538,7 @@ fn edit(
                 run_op(world, mesh, MeshOp::Delete, st);
             }
         }
+        Some(Action::OpenUvEditor) => crate::ui::uv_editor::open(world),
         None => {}
     }
     // An operation may have changed the mesh.
@@ -573,17 +612,27 @@ fn faces_touching(pm: &ProMesh, st: &MeshEditState) -> Vec<usize> {
     }
 }
 
-/// Run an operation on the selection: one undo step, the selection becomes its result.
+/// Run an operation on the selection: one undo step (none for a selection
+/// command), the selection becomes its result (and the mode follows it).
 fn run_op(world: &mut World, mesh: Entity, op: MeshOp, st: &mut MeshEditState) {
     match promesh_ops::apply_op(world, mesh, op, &st.selection) {
         Ok(r) => {
             st.selection = r.selected;
             st.drag = None;
+            if !st.selection.faces.is_empty() {
+                st.mode = ElementMode::Face;
+            } else if !st.selection.edges.is_empty() {
+                st.mode = ElementMode::Edge;
+            } else if !st.selection.vertices.is_empty() {
+                st.mode = ElementMode::Vertex;
+            }
             if let Some(n) = r.new_object {
                 let name = crate::ops::entity_label(world, n);
                 set_status(world, format!("Detached the faces to '{name}'"));
             }
-            crate::history::commit(world, op.label());
+            if !op.is_selection() {
+                crate::history::commit(world, op.label());
+            }
         }
         Err(e) => set_status(world, e),
     }
@@ -789,10 +838,76 @@ fn draw(painter: &egui::Painter, pm: &ProMesh, geo: &Geometry, st: &MeshEditStat
     }
 }
 
+/// The tool's keys for the Shortcuts window (Help > Controls & Shortcuts).
+pub const KEY_HELP: &[(&str, &str)] = &[
+    ("ProBuilder: 1 / 2 / 3 / 4", "Object (leave Edit Mesh) / Vertex / Edge / Face mode"),
+    ("ProBuilder: Ctrl+A / Delete", "Select all elements / delete the faces"),
+    ("ProBuilder: Ctrl+E / Shift+drag gizmo", "Extrude faces or open edges"),
+    ("ProBuilder: I / Alt+S / Alt+N / Alt+D", "Inset / Subdivide / Flip / Detach faces"),
+    ("ProBuilder: Shift+B", "Bevel edges (face mode: the faces' outline)"),
+    ("ProBuilder: Alt+M / Alt+T / Alt+X", "Merge / Triangulate / Mirror faces"),
+    ("ProBuilder: Alt+E / Alt+B / Alt+U", "Connect / Bridge edges / Insert Edge Loop"),
+    ("ProBuilder: Alt+C / Alt+V", "Collapse / Weld vertices"),
+    ("ProBuilder: Alt+L / Alt+R", "Select Loop / Select Ring"),
+    ("ProBuilder: Alt+G / Alt+Shift+G", "Grow / Shrink the selection"),
+    ("ProBuilder: Alt+H / Alt+F", "Select Hole / Fill Hole"),
+    ("ProBuilder: Alt+K", "Paint the vertex colour on the selection"),
+    ("ProBuilder: Alt+P / Alt+Shift+P", "Center Pivot / Pivot to the selection"),
+    ("Poly Shape: click / Enter / Backspace", "Add a point (on the first point: close) / close or finish / remove the last point"),
+];
+
 /// Keys while the tool is on (when no text field has the keyboard).
+/// (egui ignores extra Shift / Alt when matching, so the keys with more
+/// modifiers are checked first.)
 fn keys(ui: &mut egui::Ui, mode: ElementMode, st: &MeshEditState) -> Option<Action> {
     use egui::{Key, Modifiers};
     let k = |m: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(m, key));
+    let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
+    // Selection commands and the pivot, in every mode.
+    if k(alt_shift, Key::G) {
+        return Some(Action::Op(MeshOp::Select(promesh_ops::SelectOp::Shrink)));
+    }
+    if k(alt_shift, Key::P) {
+        return Some(Action::Op(MeshOp::SetPivot(promesh_ops::PivotTo::Selection)));
+    }
+    for (key, op) in [
+        (Key::G, MeshOp::Select(promesh_ops::SelectOp::Grow)),
+        (Key::L, MeshOp::Select(promesh_ops::SelectOp::Loop)),
+        (Key::R, MeshOp::Select(promesh_ops::SelectOp::Ring)),
+        (Key::H, MeshOp::Select(promesh_ops::SelectOp::Hole)),
+        (Key::F, MeshOp::FillHole),
+        (Key::K, MeshOp::SetColor(st.paint_color())),
+        (Key::P, MeshOp::SetPivot(promesh_ops::PivotTo::Center)),
+    ] {
+        if k(Modifiers::ALT, key) {
+            return Some(Action::Op(op));
+        }
+    }
+    if mode != ElementMode::Vertex && k(Modifiers::SHIFT, Key::B) {
+        return Some(Action::Op(MeshOp::Bevel(st.bevel)));
+    }
+    match mode {
+        ElementMode::Face => {
+            for (key, op) in [
+                (Key::M, MeshOp::MergeFaces),
+                (Key::T, MeshOp::Triangulate),
+                (Key::X, MeshOp::Mirror { axis: st.mirror_axis, weld: st.mirror_weld }),
+            ] {
+                if k(Modifiers::ALT, key) {
+                    return Some(Action::Op(op));
+                }
+            }
+        }
+        ElementMode::Edge => {
+            if k(Modifiers::ALT, Key::B) {
+                return Some(Action::Op(MeshOp::Bridge));
+            }
+            if k(Modifiers::ALT, Key::U) {
+                return Some(Action::Op(MeshOp::InsertEdgeLoop(st.loop_position)));
+            }
+        }
+        ElementMode::Vertex => {}
+    }
     if k(Modifiers::NONE, Key::Num1) {
         return Some(Action::Exit);
     }
@@ -809,7 +924,7 @@ fn keys(ui: &mut egui::Ui, mode: ElementMode, st: &MeshEditState) -> Option<Acti
         return Some(if mode == ElementMode::Face { Action::Op(MeshOp::Delete) } else { Action::DeleteTouching });
     }
     if mode != ElementMode::Vertex && k(Modifiers::COMMAND, Key::E) {
-        return Some(Action::Op(MeshOp::Extrude(st.extrude)));
+        return Some(Action::Op(st.extrude_op()));
     }
     match mode {
         ElementMode::Face => {
@@ -881,49 +996,119 @@ fn toolbar(ui: &mut egui::Ui, view: egui::Rect, st: &mut MeshEditState, pm: &Pro
                          W / E / R: move / rotate / scale · Shift+drag the move arrows: extrude",
                     );
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let amount = |ui: &mut egui::Ui, v: &mut f32, tip: &str| {
                         ui.add(egui::DragValue::new(v).speed(0.01).range(0.0..=100.0).max_decimals(3)).on_hover_text(tip);
                     };
+                    let mut button = |ui: &mut egui::Ui, label: &str, tip: &str, op: MeshOp| {
+                        if ui.button(label).on_hover_text(tip).clicked() {
+                            action = Some(Action::Op(op));
+                        }
+                    };
                     match st.mode {
                         ElementMode::Face => {
-                            if ui.button("Extrude").on_hover_text("Extrude the faces (Ctrl+E; or Shift+drag the gizmo)").clicked() {
-                                action = Some(Action::Op(MeshOp::Extrude(st.extrude)));
-                            }
+                            button(ui, "Extrude", "Extrude the faces (Ctrl+E; or Shift+drag the gizmo)", st.extrude_op());
                             amount(ui, &mut st.extrude, "Extrude distance");
-                            if ui.button("Inset").on_hover_text("A smaller copy of each face inside it (I)").clicked() {
-                                action = Some(Action::Op(MeshOp::Inset(st.inset)));
-                            }
+                            egui::ComboBox::from_id_salt("pb_extrude_method")
+                                .selected_text(st.extrude_method.label())
+                                .width(150.0)
+                                .show_ui(ui, |ui| {
+                                    for m in mesh_ops::ExtrudeMethod::ALL {
+                                        ui.selectable_value(&mut st.extrude_method, m, m.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Group: neighbouring faces move together. Individual: each face on its own, along its normal");
+                            button(ui, "Inset", "A smaller copy of each face inside it (I)", MeshOp::Inset(st.inset));
                             amount(ui, &mut st.inset, "Inset amount");
+                            button(ui, "Bevel", "Chamfer the edges around the faces (Shift+B)", MeshOp::Bevel(st.bevel));
+                            amount(ui, &mut st.bevel, "Bevel width");
                             for (label, tip, op) in [
                                 ("Subdivide", "Split each face into quads around its center (Alt+S)", MeshOp::Subdivide),
+                                ("Merge", "Neighbouring faces become one polygon (Alt+M)", MeshOp::MergeFaces),
+                                ("Triangulate", "Split the faces into triangles (Alt+T)", MeshOp::Triangulate),
                                 ("Flip", "Flip the faces' normals (Alt+N)", MeshOp::Flip),
                                 ("Delete", "Delete the faces (Delete)", MeshOp::Delete),
                                 ("Detach", "Move the faces to a new object (Alt+D)", MeshOp::Detach),
                             ] {
-                                if ui.button(label).on_hover_text(tip).clicked() {
-                                    action = Some(Action::Op(op));
-                                }
+                                button(ui, label, tip, op);
                             }
                         }
                         ElementMode::Edge => {
-                            if ui.button("Extrude").on_hover_text("New faces off open edges (Ctrl+E; or Shift+drag the gizmo)").clicked() {
-                                action = Some(Action::Op(MeshOp::Extrude(st.extrude)));
-                            }
+                            button(ui, "Extrude", "New faces off open edges (Ctrl+E; or Shift+drag the gizmo)", st.extrude_op());
                             amount(ui, &mut st.extrude, "Extrude distance");
-                            if ui.button("Connect").on_hover_text("Join the midpoints of selected edges across their faces (Alt+E)").clicked() {
-                                action = Some(Action::Op(MeshOp::Connect));
-                            }
+                            button(ui, "Bevel", "Chamfer the edges: a strip face the width wide (Shift+B)", MeshOp::Bevel(st.bevel));
+                            amount(ui, &mut st.bevel, "Bevel width");
+                            button(ui, "Connect", "Join the midpoints of selected edges across their faces (Alt+E)", MeshOp::Connect);
+                            button(ui, "Bridge", "Faces between two open edges or open edge loops (Alt+B)", MeshOp::Bridge);
+                            button(
+                                ui,
+                                "Insert Edge Loop",
+                                "A new loop across the ring of quads through the edge (Alt+U)",
+                                MeshOp::InsertEdgeLoop(st.loop_position),
+                            );
+                            ui.add(egui::Slider::new(&mut st.loop_position, 0.05..=0.95).max_decimals(2))
+                                .on_hover_text("Where the loop crosses the ring's edges (0.5 = the middle)");
                         }
                         ElementMode::Vertex => {
-                            if ui.button("Collapse").on_hover_text("Merge the vertices into one at their center (Alt+C)").clicked() {
-                                action = Some(Action::Op(MeshOp::Collapse));
-                            }
-                            if ui.button("Weld").on_hover_text("Merge vertices closer than the distance (Alt+V)").clicked() {
-                                action = Some(Action::Op(MeshOp::Weld(st.weld)));
-                            }
+                            button(ui, "Collapse", "Merge the vertices into one at their center (Alt+C)", MeshOp::Collapse);
+                            button(ui, "Weld", "Merge vertices closer than the distance (Alt+V)", MeshOp::Weld(st.weld));
                             amount(ui, &mut st.weld, "Weld distance");
                         }
+                    }
+                    button(ui, "Fill Hole", "Close the open borders the selection touches; nothing selected: all of them (Alt+F)", MeshOp::FillHole);
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Select");
+                    use promesh_ops::SelectOp;
+                    let mut sel = |ui: &mut egui::Ui, label: &str, tip: &str, op: SelectOp| {
+                        if ui.small_button(label).on_hover_text(tip).clicked() {
+                            action = Some(Action::Op(MeshOp::Select(op)));
+                        }
+                    };
+                    if st.mode != ElementMode::Vertex {
+                        sel(ui, "Loop", "Edges: the loop they continue in. Faces: the strip through them (Alt+L)", SelectOp::Loop);
+                        sel(ui, "Ring", "Edges: the parallel edges across the quads. Faces: the strip across (Alt+R)", SelectOp::Ring);
+                    }
+                    sel(ui, "Grow", "Add the neighbouring elements (Alt+G)", SelectOp::Grow);
+                    sel(ui, "Shrink", "Drop the elements on the selection's rim (Alt+Shift+G)", SelectOp::Shrink);
+                    sel(ui, "Hole", "The open borders the selection touches; nothing selected: all (Alt+H)", SelectOp::Hole);
+                    if st.mode == ElementMode::Face {
+                        sel(ui, "Same Material", "Every face with a selected face's material slot", SelectOp::SameMaterial);
+                        sel(ui, "Same Smoothing", "Every face with a selected face's smoothing group", SelectOp::SameSmoothing);
+                    }
+                    ui.separator();
+                    ui.label("Pivot");
+                    if ui.small_button("Center").on_hover_text("The object's origin to the middle of its mesh (Alt+P)").clicked() {
+                        action = Some(Action::Op(MeshOp::SetPivot(promesh_ops::PivotTo::Center)));
+                    }
+                    if ui.small_button("To Selection").on_hover_text("The object's origin to the selection's center (Alt+Shift+P)").clicked() {
+                        action = Some(Action::Op(MeshOp::SetPivot(promesh_ops::PivotTo::Selection)));
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Vertex color");
+                    egui::widgets::color_picker::color_edit_button_rgba(ui, &mut st.color, egui::widgets::color_picker::Alpha::Opaque)
+                        .on_hover_text("The colour Apply paints (the material multiplies its colour by it)");
+                    if ui.small_button("Apply").on_hover_text("Paint the selected faces (or vertices) (Alt+K)").clicked() {
+                        action = Some(Action::Op(MeshOp::SetColor(st.paint_color())));
+                    }
+                    if ui.small_button("Clear").on_hover_text("No vertex colours on the selected faces").clicked() {
+                        action = Some(Action::Op(MeshOp::ClearColor));
+                    }
+                    if st.mode == ElementMode::Face {
+                        ui.separator();
+                        if ui.small_button("Mirror").on_hover_text("Mirror the faces (all when none are selected) across the object's axis (Alt+X)").clicked() {
+                            action = Some(Action::Op(MeshOp::Mirror { axis: st.mirror_axis, weld: st.mirror_weld }));
+                        }
+                        for (axis, label) in [(0u8, "X"), (1, "Y"), (2, "Z")] {
+                            ui.selectable_value(&mut st.mirror_axis, axis, label).on_hover_text("Mirror across the object's plane normal to this axis");
+                        }
+                        ui.checkbox(&mut st.mirror_weld, "Weld").on_hover_text("Share the vertices on the mirror plane (one closed mesh)");
+                    }
+                    ui.separator();
+                    if ui.small_button("UV Editor").on_hover_text("The selected faces' UVs over the material's texture (Window > UV Editor)").clicked() {
+                        action = Some(Action::OpenUvEditor);
                     }
                 });
                 if st.mode == ElementMode::Face {
@@ -979,9 +1164,25 @@ pub fn inspector_card(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
             });
         }
     });
-    if world.get::<ProShape>(e).is_some() {
+    if let Some(shape) = world.get::<ProShape>(e) {
+        let poly = matches!(shape, ProShape::PolyShape { .. });
         ui.weak("Made from a shape: its parameters are in the ProShape card. Editing the mesh keeps it as it is (the shape is baked).");
+        if poly {
+            let on = s.scene_tool == SceneTool::PolyShape;
+            if ui
+                .add(egui::Button::new("Edit Poly Shape").selected(on))
+                .on_hover_text("Drag the outline's points in the Scene view; click a gap's middle dot to add a point, Ctrl+click a point to remove it")
+                .clicked()
+            {
+                if on {
+                    s.scene_tool = SceneTool::None;
+                } else {
+                    super::poly_shape::edit(world, s, e);
+                }
+            }
+        }
     }
+    crate::ui::uv_editor::card_section(ui, world, s, e);
     ui.label("Material slots");
     let mut changed = false;
     if slots.is_empty() {
@@ -1027,6 +1228,13 @@ pub fn probuilder_menu(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             }
         }
     });
+    if ui
+        .button("New Poly Shape")
+        .on_hover_text("Click points on surfaces in the Scene view to draw an outline, then pull it up into a prism (floors, walls, platforms)")
+        .clicked()
+    {
+        super::poly_shape::start(world, s);
+    }
     let primary = world.resource::<Selection>().primary();
     let can = primary.is_some_and(|e| promesh_ops::can_probuilderize(world, e));
     let r = ui
@@ -1119,7 +1327,11 @@ pub fn m_promesh_selection(world: &mut World, params: Option<Value>) -> Result<V
         "selected": promesh_ops::elements_json(&st.selection),
         // Screenshot pixels, like editor.info's scene_view_rect (updated each frame the tool draws).
         "pivot_screen": st.pivot_screen.filter(|_| target.is_some()).map(|p| [p.x * ppp, p.y * ppp]),
-        "amounts": { "extrude": st.extrude, "inset": st.inset, "weld": st.weld, "slot": st.slot, "group": st.group },
+        "amounts": {
+            "extrude": st.extrude, "extrude_method": st.extrude_method.name(), "inset": st.inset, "weld": st.weld,
+            "slot": st.slot, "group": st.group, "bevel": st.bevel, "loop_position": st.loop_position,
+            "mirror_axis": st.mirror_axis, "mirror_weld": st.mirror_weld,
+        },
     });
     world.insert_resource(st);
     result.map(|_| out)

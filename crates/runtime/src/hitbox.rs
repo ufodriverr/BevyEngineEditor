@@ -431,8 +431,22 @@ impl BoneTree {
 /// none of the main bones (hands, feet, fingers, tails, ends, helpers).
 pub fn role_by_name(name: &str) -> Option<HitboxRole> {
     let n = name.rsplit([':', '|']).next().unwrap_or(name).to_ascii_lowercase();
-    let helper = ["armature", "end", "top", "nub", "tip", "twist", "ik", "pole", "target", "ctrl", "helper", "socket", "roll", "finger", "thumb", "toe", "hand", "foot", "paw", "hoof", "tail", "eye", "jaw", "ear", "root"];
+    // Helper and end bones, hands, feet, tails and face parts are not hit parts.
+    let helper = ["armature", "twist", "pole", "target", "ctrl", "helper", "socket", "finger", "thumb", "hand", "foot", "paw", "hoof", "tail", "root"];
     if helper.iter().any(|w| n.contains(w)) {
+        return None;
+    }
+    // Short words only at the edge of a name part (after a side prefix), not
+    // inside a word: "forearm" and "RearLeg" hold "ear", "spike" holds "ik".
+    // End-bone words at either end ("HeadTop", "UpperArmRoll"), face and IK
+    // words at the start ("LeftEye", "Toe_Base", "IK_Foot").
+    let end_words = ["end", "nub", "tip", "top", "roll"];
+    let start_words = ["ik", "toe", "eye", "jaw", "ear"];
+    let parts = n.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty());
+    let unsided = |p: &str| p.strip_prefix("left").or_else(|| p.strip_prefix("right")).unwrap_or(p).to_string();
+    if parts.map(unsided).any(|p| {
+        end_words.iter().any(|w| p.starts_with(w) || p.ends_with(w)) || start_words.iter().any(|w| p.starts_with(w))
+    }) {
         return None;
     }
     if n.contains("head") {

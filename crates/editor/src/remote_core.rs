@@ -67,6 +67,33 @@ fn spawn_object_from_params(world: &mut World, params: Option<Value>) -> Result<
             None => None,
         };
         let e = ops::spawn_menu_item(world, item, parent);
+        // An entry that doesn't use its context (NavMesh objects) still goes
+        // under the asked parent, as the built-in kinds do.
+        if let Some(p) = parent
+            && world.get::<ChildOf>(e).is_none()
+            && world.get_entity(p).is_ok()
+        {
+            let p = editor_runtime::prefab_overrides::content_root(world, p);
+            world.entity_mut(e).insert(ChildOf(p));
+        }
+        // position / rotation / scale: its local transform, as for the built-in kinds.
+        let mut transform = world.get::<Transform>(e).copied().unwrap_or_default();
+        let mut moved = false;
+        if let Some(v) = p(&params, "position") {
+            transform.translation = json_vec3(v)?;
+            moved = true;
+        }
+        if let Some(v) = p(&params, "rotation") {
+            transform.rotation = euler_to_quat(json_vec3(v)?);
+            moved = true;
+        }
+        if let Some(v) = p(&params, "scale") {
+            transform.scale = json_vec3(v)?;
+            moved = true;
+        }
+        if moved {
+            world.entity_mut(e).insert(transform);
+        }
         if let Some(name) = p_str(&params, "name") {
             world.entity_mut(e).insert(Name::new(name));
         }

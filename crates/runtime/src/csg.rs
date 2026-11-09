@@ -283,12 +283,15 @@ impl Plane {
     }
 }
 
-/// What a face carries besides its shape.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a face carries besides its shape. (Vertex colours are not carried
+/// through a boolean.)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct FaceInfo {
     /// Slot in the result's `materials`.
     material: u32,
     smoothing_group: u32,
+    /// The automatic UV settings (faces with different ones don't merge).
+    auto_uv: crate::pro_mesh::AutoUv,
 }
 
 /// A convex polygon in the BSP stage.
@@ -317,7 +320,7 @@ impl Poly {
 fn polygons(pos: &[DVec3], mesh: &ProMesh, material: &dyn Fn(u32) -> u32, flip: bool, eps: f64) -> Vec<Poly> {
     let mut out = Vec::new();
     for face in &mesh.faces {
-        let info = FaceInfo { material: material(face.material), smoothing_group: face.smoothing_group };
+        let info = FaceInfo { material: material(face.material), smoothing_group: face.smoothing_group, auto_uv: face.uv };
         let has_uvs = !face.uvs.is_empty() && face.uvs.len() == face.indices.len();
         let mut verts: Vec<DVec3> = Vec::with_capacity(face.indices.len());
         let mut uvs: Vec<DVec2> = Vec::new();
@@ -1073,6 +1076,8 @@ fn to_pro_mesh(points: &[DVec3], faces: Vec<Face>, materials: Vec<String>) -> Pr
             material: f.info.material,
             smoothing_group: f.info.smoothing_group,
             uvs: f.uvs.map(|u| u.iter().map(|uv| uv.as_vec2()).collect()).unwrap_or_default(),
+            uv: f.info.auto_uv,
+            colors: Vec::new(),
         });
     }
     ProMesh { positions, faces: out, materials }
@@ -1093,7 +1098,7 @@ mod tests {
             positions,
             faces: quads
                 .iter()
-                .map(|q| ProFace { indices: q.to_vec(), material, smoothing_group: 0, uvs: Vec::new() })
+                .map(|q| ProFace { indices: q.to_vec(), material, smoothing_group: 0, uvs: Vec::new(), ..Default::default() })
                 .collect(),
             materials: materials.iter().map(|s| s.to_string()).collect(),
         }
@@ -1355,7 +1360,7 @@ mod tests {
             let base = tris.positions.len() as u32;
             tris.positions.extend(f.indices.iter().map(|&i| quads.positions[i as usize]));
             for [i, j, k] in [[0, 1, 2], [0, 2, 3]] {
-                tris.faces.push(ProFace { indices: vec![base + i, base + j, base + k], material: 0, smoothing_group: 0, uvs: Vec::new() });
+                tris.faces.push(ProFace { indices: vec![base + i, base + j, base + k], material: 0, smoothing_group: 0, uvs: Vec::new(), ..Default::default() });
             }
         }
         let r = run(&tris, &unit(Vec3::splat(0.5)), CsgOp::Subtract);

@@ -152,6 +152,8 @@ pub fn check(project_dir: &Path, config: &ProjectConfig) -> Vec<String> {
             problems.push(format!("input action {e}"));
         }
     }
+    // Navigation areas (the built-in three first, costs at least 1).
+    problems.extend(config.navigation.problems());
     problems
 }
 
@@ -183,6 +185,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("quality", a.quality != b.quality);
     diff("input", a.input != b.input);
     diff("tags", a.tags != b.tags);
+    diff("navigation", a.navigation != b.navigation);
     out
 }
 
@@ -265,6 +268,10 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
             "Scripts and game code read the {} input actions right away (also while playing).",
             config.input.actions.len()
         ));
+    }
+    if changed.contains(&"navigation") {
+        let list: Vec<String> = config.navigation.areas.iter().enumerate().map(|(i, a)| format!("{i} {} (cost {})", a.name, a.cost)).collect();
+        out.push(format!("Navigation areas: {}. Paths use the new costs at once; agents plan again.", list.join(", ")));
     }
     out
 }

@@ -7,12 +7,12 @@
 use std::path::Path;
 
 use bevy::prelude::*;
-use editor_runtime::pro_mesh::{ProFace, ProMesh, ProShape, ops as mesh_ops};
+use editor_runtime::pro_mesh::{AutoUv, ProFace, ProMesh, ProShape, UvFill, ops as mesh_ops, uv};
 use editor_runtime::{EditorOnly, GltfModel, MaterialSpec, MeshAsset, MeshPrimitive, SharedMaterial};
 use serde_json::{Value, json};
 
 use crate::model_import::glb_writer;
-use crate::remote::{entity_param, entity_ref_json, json_vec3, p, p_bool, p_f32, p_str, resolve_entity, vec3_json};
+use crate::remote::{entity_param, entity_ref_json, json_vec2, json_vec3, p, p_bool, p_f32, p_str, resolve_entity, vec3_json};
 use crate::state::Selection;
 
 fn euler_to_quat(deg: Vec3) -> Quat {
@@ -84,6 +84,7 @@ fn append(dst: &mut ProMesh, src: &ProMesh, to_dst: Mat4) {
         if mirrored {
             f.indices.reverse();
             f.uvs.reverse();
+            f.colors.reverse();
         }
         dst.faces.push(f);
     }
@@ -147,11 +148,52 @@ pub fn probuilderize(world: &mut World, e: Entity) -> Result<ProMesh, String> {
     Ok(pm)
 }
 
+/// A selection command of the element tool (it changes what is selected,
+/// not the mesh: no undo step).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectOp {
+    /// Edges: the loop they continue in. Faces: the strip through them.
+    Loop,
+    /// Edges: the parallel edges across the quads. Faces: the strip across them.
+    Ring,
+    Grow,
+    Shrink,
+    /// The open borders (holes) the selection touches; all of them when nothing is selected.
+    Hole,
+    /// Faces with the same material slot as a selected face.
+    SameMaterial,
+    /// Faces with the same smoothing group as a selected face.
+    SameSmoothing,
+}
+
+impl SelectOp {
+    pub fn label(self) -> &'static str {
+        match self {
+            SelectOp::Loop => "Select Loop",
+            SelectOp::Ring => "Select Ring",
+            SelectOp::Grow => "Grow Selection",
+            SelectOp::Shrink => "Shrink Selection",
+            SelectOp::Hole => "Select Hole",
+            SelectOp::SameMaterial => "Select by Material",
+            SelectOp::SameSmoothing => "Select by Smoothing Group",
+        }
+    }
+}
+
+/// Where Set Pivot puts the object's origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PivotTo {
+    /// The center of the mesh's bounds (ProBuilder's Center Pivot).
+    Center,
+    /// The center of the selected elements.
+    Selection,
+}
+
 /// A mesh operation (the element tool's buttons and keys, `editor.promesh_edit`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MeshOp {
     /// Faces (or, given only edges, open edges) out by this distance.
-    Extrude(f32),
+    Extrude(f32, mesh_ops::ExtrudeMethod),
     Inset(f32),
     Delete,
     Flip,
@@ -167,13 +209,35 @@ pub enum MeshOp {
     Weld(f32),
     /// Move the elements by this local offset.
     Move(Vec3),
+    /// Chamfer the edges (in face mode: the edges around the faces) this wide.
+    Bevel(f32),
+    /// Faces between two open edges or edge loops.
+    Bridge,
+    /// A loop cut across the ring of quads through each edge, this far along (0..1).
+    InsertEdgeLoop(f32),
+    /// Close the holes the selection touches (all holes when nothing is selected).
+    FillHole,
+    /// Neighbouring faces become one polygon.
+    MergeFaces,
+    Triangulate,
+    /// Mirror the faces (all when none are selected) across the object's
+    /// plane normal to this axis (0 = X, 1 = Y, 2 = Z); weld the seam.
+    Mirror { axis: u8, weld: bool },
+    /// Move the object's origin (the mesh stays where it is in the world).
+    SetPivot(PivotTo),
+    /// Vertex colour on the faces (or on the selected vertices / edges' vertices).
+    SetColor(LinearRgba),
+    /// No vertex colours on the faces (or on the faces the vertices touch).
+    ClearColor,
+    /// Change the selection only.
+    Select(SelectOp),
 }
 
 impl MeshOp {
     /// The undo step's name.
     pub fn label(&self) -> &'static str {
         match self {
-            MeshOp::Extrude(_) => "Extrude",
+            MeshOp::Extrude(..) => "Extrude",
             MeshOp::Inset(_) => "Inset Faces",
             MeshOp::Delete => "Delete Faces",
             MeshOp::Flip => "Flip Normals",
@@ -185,7 +249,24 @@ impl MeshOp {
             MeshOp::Collapse => "Collapse Vertices",
             MeshOp::Weld(_) => "Weld Vertices",
             MeshOp::Move(_) => "Move Elements",
+            MeshOp::Bevel(_) => "Bevel",
+            MeshOp::Bridge => "Bridge Edges",
+            MeshOp::InsertEdgeLoop(_) => "Insert Edge Loop",
+            MeshOp::FillHole => "Fill Hole",
+            MeshOp::MergeFaces => "Merge Faces",
+            MeshOp::Triangulate => "Triangulate Faces",
+            MeshOp::Mirror { .. } => "Mirror",
+            MeshOp::SetPivot(PivotTo::Center) => "Center Pivot",
+            MeshOp::SetPivot(PivotTo::Selection) => "Set Pivot to Selection",
+            MeshOp::SetColor(_) => "Vertex Color",
+            MeshOp::ClearColor => "Clear Vertex Colors",
+            MeshOp::Select(s) => s.label(),
         }
+    }
+
+    /// It changes only the selection (no undo step, the mesh stays).
+    pub fn is_selection(&self) -> bool {
+        matches!(self, MeshOp::Select(_))
     }
 }
 
@@ -228,15 +309,107 @@ pub fn apply_op(world: &mut World, e: Entity, op: MeshOp, sel: &Elements) -> Res
     let need_faces = || if faces.is_empty() { Err(format!("{}: select faces first", op.label())) } else { Ok(()) };
     let mut out = OpResult::default();
     match op {
-        MeshOp::Extrude(d) if faces.is_empty() && !sel.edges.is_empty() => {
+        MeshOp::Select(s) => {
+            out.selected = select(&pm, s, sel)?;
+            // Only the selection changes: the mesh (and its shape) stay.
+            return Ok(out);
+        }
+        MeshOp::Extrude(d, _) if faces.is_empty() && !sel.edges.is_empty() => {
             out.selected.edges = mesh_ops::extrude_edges(&mut pm, &sel.edges, d);
             if out.selected.edges.is_empty() {
                 return Err("Extrude Edges works on open edges (edges with a face on one side only)".into());
             }
         }
-        MeshOp::Extrude(d) => {
+        MeshOp::Extrude(d, method) => {
             need_faces()?;
-            out.selected.faces = mesh_ops::extrude_faces(&mut pm, &faces, d);
+            out.selected.faces = mesh_ops::extrude_faces_by(&mut pm, &faces, d, method);
+        }
+        MeshOp::Bevel(d) => {
+            let made = if !faces.is_empty() {
+                mesh_ops::bevel_faces(&mut pm, &faces, d.abs())
+            } else if !sel.edges.is_empty() {
+                mesh_ops::bevel_edges(&mut pm, &sel.edges, d.abs())
+            } else {
+                return Err("Bevel: select edges (or faces: their outline is bevelled) first".into());
+            };
+            if made.is_empty() {
+                return Err("Bevel works on edges with a face on both sides (and a distance above 0)".into());
+            }
+            out.selected.faces = made;
+        }
+        MeshOp::Bridge => {
+            out.selected.faces = mesh_ops::bridge_edges(&mut pm, &sel.edges)?;
+        }
+        MeshOp::InsertEdgeLoop(t) => {
+            if sel.edges.is_empty() {
+                return Err("Insert Edge Loop: select an edge the loop should cross".into());
+            }
+            out.selected.edges = mesh_ops::insert_edge_loop(&mut pm, &sel.edges, t);
+            if out.selected.edges.is_empty() {
+                return Err("Insert Edge Loop needs an edge between quads (four-sided faces)".into());
+            }
+        }
+        MeshOp::FillHole => {
+            let touch = sel.all_vertices(&pm);
+            out.selected.faces = mesh_ops::fill_holes(&mut pm, &touch);
+            if out.selected.faces.is_empty() {
+                return Err("Fill Hole: no open border (hole) here".into());
+            }
+        }
+        MeshOp::MergeFaces => {
+            if faces.len() < 2 {
+                return Err("Merge Faces: select two or more neighbouring faces".into());
+            }
+            out.selected.faces = mesh_ops::merge_faces(&mut pm, &faces);
+            if out.selected.faces.is_empty() {
+                return Err("Merge Faces: the faces must share edges, and their outline must be one loop (no hole)".into());
+            }
+        }
+        MeshOp::Triangulate => {
+            need_faces()?;
+            out.selected.faces = mesh_ops::triangulate_faces(&mut pm, &faces);
+        }
+        MeshOp::Mirror { axis, weld } => {
+            out.selected.faces = mesh_ops::mirror_faces(&mut pm, &faces, axis as usize, weld);
+        }
+        MeshOp::SetPivot(to) => {
+            let origin = match to {
+                PivotTo::Center => mesh_ops::bounds_center(&pm),
+                PivotTo::Selection => {
+                    let verts = sel.all_vertices(&pm);
+                    if verts.is_empty() {
+                        return Err("Set Pivot to Selection: select faces, edges or vertices first".into());
+                    }
+                    verts.iter().map(|&v| pm.positions[v as usize]).sum::<Vec3>() / verts.len() as f32
+                }
+            };
+            move_origin(world, e, &mut pm, origin);
+            out.selected = sel.clone();
+        }
+        MeshOp::SetColor(color) => {
+            if !faces.is_empty() {
+                mesh_ops::set_face_colors(&mut pm, &faces, color);
+            } else {
+                let verts = sel.all_vertices(&pm);
+                if verts.is_empty() {
+                    return Err("Vertex Color: select faces, edges or vertices first".into());
+                }
+                mesh_ops::set_vertex_colors(&mut pm, &verts, color);
+            }
+            out.selected = sel.clone();
+        }
+        MeshOp::ClearColor => {
+            let target = if faces.is_empty() {
+                let verts: std::collections::HashSet<u32> = sel.all_vertices(&pm).into_iter().collect();
+                (0..pm.faces.len()).filter(|&f| pm.faces[f].indices.iter().any(|v| verts.contains(v))).collect()
+            } else {
+                faces.clone()
+            };
+            if target.is_empty() {
+                return Err("Clear Vertex Colors: select faces, edges or vertices first".into());
+            }
+            mesh_ops::clear_colors(&mut pm, &target);
+            out.selected = sel.clone();
         }
         MeshOp::Inset(a) => {
             need_faces()?;
@@ -306,6 +479,73 @@ pub fn apply_op(world: &mut World, e: Entity, op: MeshOp, sel: &Elements) -> Res
     Ok(out)
 }
 
+/// The selection after a selection command (faces first, then edges, then
+/// vertices: the element tool selects one kind at a time).
+fn select(pm: &ProMesh, op: SelectOp, sel: &Elements) -> Result<Elements, String> {
+    let faces = mesh_ops::valid_faces(pm, &sel.faces);
+    let mut out = Elements::default();
+    let need = || Err(format!("{}: select something first", op.label()));
+    match op {
+        SelectOp::Loop | SelectOp::Ring => {
+            let ring = op == SelectOp::Ring;
+            if !faces.is_empty() {
+                out.faces = mesh_ops::face_loop(pm, &faces, ring);
+            } else if !sel.edges.is_empty() {
+                out.edges = if ring { mesh_ops::edge_ring(pm, &sel.edges) } else { mesh_ops::edge_loop(pm, &sel.edges) };
+            } else {
+                return Err(format!("{}: select edges (or faces) first", op.label()));
+            }
+        }
+        SelectOp::Grow | SelectOp::Shrink => {
+            let grow = op == SelectOp::Grow;
+            if !faces.is_empty() {
+                out.faces = if grow { mesh_ops::grow_faces(pm, &faces) } else { mesh_ops::shrink_faces(pm, &faces) };
+            } else if !sel.edges.is_empty() {
+                out.edges = if grow { mesh_ops::grow_edges(pm, &sel.edges) } else { mesh_ops::shrink_edges(pm, &sel.edges) };
+            } else if !sel.vertices.is_empty() {
+                out.vertices = if grow { mesh_ops::grow_vertices(pm, &sel.vertices) } else { mesh_ops::shrink_vertices(pm, &sel.vertices) };
+            } else {
+                return need();
+            }
+        }
+        SelectOp::Hole => {
+            out.edges = mesh_ops::hole_edges(pm, &sel.all_vertices(pm));
+            if out.edges.is_empty() {
+                return Err("Select Hole: the mesh has no open border (hole) there".into());
+            }
+        }
+        SelectOp::SameMaterial | SelectOp::SameSmoothing => {
+            if faces.is_empty() {
+                return Err(format!("{}: select a face first", op.label()));
+            }
+            let by = if op == SelectOp::SameMaterial { mesh_ops::SimilarBy::Material } else { mesh_ops::SimilarBy::SmoothingGroup };
+            out.faces = mesh_ops::similar_faces(pm, &faces, by);
+        }
+    }
+    Ok(out)
+}
+
+/// Center Pivot / Set Pivot: `origin` (mesh space) becomes the object's
+/// origin; the transform moves the other way so the mesh stays where it is
+/// in the world, and so do the object's children.
+fn move_origin(world: &mut World, e: Entity, pm: &mut ProMesh, origin: Vec3) {
+    mesh_ops::shift_origin(pm, origin);
+    if let Some(mut t) = world.get_mut::<Transform>(e) {
+        let shift = t.rotation * (t.scale * origin);
+        t.translation += shift;
+    }
+    let children: Vec<Entity> = world.get::<Children>(e).map(|c| c.iter().collect()).unwrap_or_default();
+    for c in children {
+        // (The render parts draw the mesh in the object's space: they follow it.)
+        if world.get::<editor_runtime::pro_mesh::ProMeshPart>(c).is_some() || world.get::<EditorOnly>(c).is_some() {
+            continue;
+        }
+        if let Some(mut t) = world.get_mut::<Transform>(c) {
+            t.translation -= origin;
+        }
+    }
+}
+
 /// A new object with `pm`, placed and drawn like `src` (Detach Faces).
 fn spawn_detached(world: &mut World, src: Entity, pm: ProMesh) -> Entity {
     let base = format!("{} (detached)", crate::ops::entity_label(world, src));
@@ -366,7 +606,8 @@ pub fn mesh_glb(world: &World, e: Entity, assets: &Path) -> Result<Vec<u8>, Stri
     let mut doc = glb_writer::ModelDoc::default();
     let mut mesh = glb_writer::DocMesh { name: name.clone(), ..default() };
     for (key, faces) in pm.render_groups() {
-        let m = pm.build_mesh(&faces, &normals);
+        // (World-space UVs as the object stands now.)
+        let m = pm.build_mesh_at(&faces, &normals, &object_matrix(world, e));
         let (Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)), Some(bevy::mesh::VertexAttributeValues::Float32x3(nor)), Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)), Some(bevy::mesh::Indices::U32(ind))) = (
             m.attribute(Mesh::ATTRIBUTE_POSITION),
             m.attribute(Mesh::ATTRIBUTE_NORMAL),
@@ -479,24 +720,7 @@ fn shape_json(shape: &ProShape) -> Value {
 
 /// `name` with `params` laid over its default parameters.
 fn shape_from_params(name: &str, params: Option<&Value>) -> Result<ProShape, String> {
-    let shape = ProShape::from_name(name)
-        .ok_or_else(|| format!("unknown shape '{name}' (shapes: {})", ProShape::NAMES.join(", ")))?;
-    let Some(given) = params else { return Ok(shape) };
-    let given = given.as_object().ok_or("'params' must be an object, e.g. {\"size\": [2, 1, 1]}")?;
-    let mut v = serde_json::to_value(&shape).map_err(|e| e.to_string())?;
-    let inner = v.as_object_mut().and_then(|o| o.values_mut().next()).and_then(|i| i.as_object_mut()).ok_or("shape has no parameters")?;
-    for (k, value) in given {
-        let Some(slot) = inner.get_mut(k) else {
-            let known: Vec<&String> = inner.keys().collect();
-            return Err(format!("unknown parameter '{k}' for {name} (its parameters: {known:?})"));
-        };
-        // One number for a vector parameter means all its components.
-        *slot = match (slot.as_array().map(Vec::len), value.as_f64()) {
-            (Some(n), Some(x)) => Value::Array(vec![json!(x); n]),
-            _ => value.clone(),
-        };
-    }
-    serde_json::from_value(v).map_err(|e| format!("bad parameters for {name}: {e}"))
+    ProShape::from_name_and_params(name, params)
 }
 
 fn mesh_summary(world: &World, e: Entity) -> Value {
@@ -555,6 +779,8 @@ pub fn m_promesh_info(world: &mut World, params: Option<Value>) -> Result<Value,
     out["volume"] = if closed { json!((pm.signed_volume() * 10000.0).round() / 10000.0) } else { Value::Null };
     out["bounds"] = pm.bounds().map_or(Value::Null, |(lo, hi)| json!({ "min": vec3_json(lo), "max": vec3_json(hi) }));
     out["materials"] = json!(pm.materials);
+    out["vertex_colors"] = json!(pm.has_colors());
+    out["world_space_uvs"] = json!(pm.has_world_space_uvs());
     out["shape"] = world.get::<ProShape>(e).map_or(Value::Null, shape_json);
     out["editing"] = json!(
         world.get_resource::<crate::ui::EditorUiState>().is_some_and(|s| s.scene_tool == crate::ui::scene_tools::SceneTool::MeshEdit(e))
@@ -570,6 +796,8 @@ pub fn m_promesh_info(world: &mut World, params: Option<Value>) -> Result<Value,
                     "normal": vec3_json(pm.face_normal(f)),
                     "material": face.material,
                     "smoothing_group": face.smoothing_group,
+                    "uv": if face.has_uvs() { "manual" } else { "auto" },
+                    "colors": face.has_colors(),
                 })
             })
             .collect();
@@ -582,13 +810,69 @@ pub fn m_promesh_info(world: &mut World, params: Option<Value>) -> Result<Value,
     Ok(out)
 }
 
+/// A colour from the API: [r, g, b] or [r, g, b, a] (sRGB, 0..1) or "#rrggbb".
+pub fn color_param(v: &Value) -> Result<LinearRgba, String> {
+    if let Some(s) = v.as_str() {
+        return Srgba::hex(s.trim()).map(LinearRgba::from).map_err(|e| format!("'{s}' is not a colour: {e:?} (use \"#ff8800\" or [1, 0.5, 0])"));
+    }
+    let a = v.as_array().ok_or("a colour is [r, g, b], [r, g, b, a] (0..1, sRGB) or \"#rrggbb\"")?;
+    let c: Vec<f32> = a.iter().map(|x| x.as_f64().map(|f| f as f32).ok_or("colour components are numbers 0..1")).collect::<Result<_, _>>()?;
+    match c.as_slice() {
+        [r, g, b] => Ok(Srgba::new(*r, *g, *b, 1.0).into()),
+        [r, g, b, alpha] => Ok(Srgba::new(*r, *g, *b, *alpha).into()),
+        _ => Err("a colour is [r, g, b] or [r, g, b, a]".into()),
+    }
+}
+
+/// The mirror axis from the API: "x" / "y" / "z" or 0 / 1 / 2.
+fn axis_param(v: Option<&Value>) -> Result<u8, String> {
+    let Some(v) = v else { return Ok(0) };
+    if let Some(n) = v.as_u64().filter(|n| *n < 3) {
+        return Ok(n as u8);
+    }
+    match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("x") => Ok(0),
+        Some("y") => Ok(1),
+        Some("z") => Ok(2),
+        _ => Err(format!("'axis' is x, y or z (got {v})")),
+    }
+}
+
 /// The op name and its numbers from the params.
 fn op_param(params: &Option<Value>) -> Result<MeshOp, String> {
     let op = p_str(params, "op").ok_or("missing 'op'")?.to_ascii_lowercase().replace([' ', '-'], "_");
     let amount = p_f32(params, "amount");
     let uint = |key: &str| p(params, key).and_then(Value::as_u64).map(|v| v as u32);
     Ok(match op.as_str() {
-        "extrude" => MeshOp::Extrude(amount.unwrap_or(0.5)),
+        "extrude" => {
+            let method = match p_str(params, "method") {
+                Some(m) => mesh_ops::ExtrudeMethod::from_name(&m)
+                    .ok_or_else(|| format!("unknown extrude method '{m}' (vertex_normal, face_normal, individual)"))?,
+                None => mesh_ops::ExtrudeMethod::VertexNormal,
+            };
+            MeshOp::Extrude(amount.unwrap_or(0.5), method)
+        }
+        "extrude_individual" => MeshOp::Extrude(amount.unwrap_or(0.5), mesh_ops::ExtrudeMethod::Individual),
+        "bevel" | "chamfer" => MeshOp::Bevel(amount.unwrap_or(0.1)),
+        "bridge" | "bridge_edges" => MeshOp::Bridge,
+        "insert_edge_loop" | "loop_cut" | "edge_loop" => MeshOp::InsertEdgeLoop(amount.unwrap_or(0.5)),
+        "fill_hole" | "fill" => MeshOp::FillHole,
+        "merge_faces" => MeshOp::MergeFaces,
+        "triangulate" => MeshOp::Triangulate,
+        "mirror" => MeshOp::Mirror { axis: axis_param(p(params, "axis"))?, weld: p_bool(params, "weld").unwrap_or(true) },
+        "center_pivot" => MeshOp::SetPivot(PivotTo::Center),
+        "set_pivot" | "pivot_to_selection" => MeshOp::SetPivot(PivotTo::Selection),
+        "set_color" | "color" | "vertex_color" => {
+            MeshOp::SetColor(color_param(p(params, "color").ok_or("set_color needs 'color' ([r, g, b] 0..1 or \"#rrggbb\")")?)?)
+        }
+        "clear_color" | "clear_colors" => MeshOp::ClearColor,
+        "select_loop" => MeshOp::Select(SelectOp::Loop),
+        "select_ring" => MeshOp::Select(SelectOp::Ring),
+        "grow" | "grow_selection" => MeshOp::Select(SelectOp::Grow),
+        "shrink" | "shrink_selection" => MeshOp::Select(SelectOp::Shrink),
+        "select_hole" => MeshOp::Select(SelectOp::Hole),
+        "select_material" | "select_by_material" => MeshOp::Select(SelectOp::SameMaterial),
+        "select_smoothing" | "select_by_smoothing" => MeshOp::Select(SelectOp::SameSmoothing),
         "inset" => MeshOp::Inset(amount.unwrap_or(0.1)),
         "delete" => MeshOp::Delete,
         "flip" | "flip_normals" => MeshOp::Flip,
@@ -603,7 +887,9 @@ fn op_param(params: &Option<Value>) -> Result<MeshOp, String> {
         "move" | "translate" => MeshOp::Move(json_vec3(p(params, "offset").ok_or("move needs 'offset' [x, y, z]")?)?),
         other => {
             return Err(format!(
-                "unknown op '{other}' (extrude, inset, delete, flip, subdivide, detach, set_material, set_smoothing, connect, collapse, weld, move)"
+                "unknown op '{other}' (extrude, inset, delete, flip, subdivide, detach, set_material, set_smoothing, connect, collapse, \
+                 weld, move, bevel, bridge, insert_edge_loop, fill_hole, merge_faces, triangulate, mirror, center_pivot, set_pivot, \
+                 set_color, clear_color, select_loop, select_ring, grow, shrink, select_hole, select_material, select_smoothing)"
             ));
         }
     })
@@ -690,6 +976,315 @@ pub fn m_promesh_export(world: &mut World, params: Option<Value>) -> Result<Valu
     Ok(json!({ "path": rel, "bytes": bytes }))
 }
 
+// ---------------------------------------------------------------------------
+// Poly Shape
+// ---------------------------------------------------------------------------
+
+/// The frame of a Poly Shape drawn through world `points`: at their center,
+/// its Y along their plane's normal (the side `up` is on; level outlines
+/// are exactly level), and the points in its X / Z plane. None for fewer
+/// than three points.
+pub fn poly_frame(points: &[Vec3], up: Vec3) -> Option<(Transform, Vec<Vec2>)> {
+    if points.len() < 3 {
+        return None;
+    }
+    let mut n = editor_runtime::pro_mesh::polygon_normal(points).normalize_or(Vec3::Y);
+    if n.dot(up) < 0.0 {
+        n = -n;
+    }
+    if n.dot(Vec3::Y) > 0.999 {
+        n = Vec3::Y;
+    }
+    let center = points.iter().sum::<Vec3>() / points.len() as f32;
+    let rotation = Quat::from_rotation_arc(Vec3::Y, n);
+    let inv = rotation.inverse();
+    let local = points
+        .iter()
+        .map(|p| {
+            let l = inv * (*p - center);
+            Vec2::new(l.x, l.z)
+        })
+        .collect();
+    Some((Transform::from_translation(center).with_rotation(rotation), local))
+}
+
+/// Make a Poly Shape object (ProBuilder's Poly Shape tool): the outline
+/// `points` (the object's X / Z plane) pulled `height` along its Y, placed
+/// by `transform`, with a default material. The caller records the undo step.
+pub fn create_poly_shape(world: &mut World, points: Vec<Vec2>, height: f32, transform: Transform, name: Option<String>) -> Result<Entity, String> {
+    let outline = editor_runtime::pro_mesh::shapes::poly_outline(&points);
+    if outline.len() < 3 {
+        return Err("a Poly Shape needs at least three different points".into());
+    }
+    let shape = ProShape::PolyShape { points: outline, height };
+    let pm = shape.to_pro_mesh();
+    let name = crate::ops::unique_name(world, &name.unwrap_or_else(|| "Poly Shape".into()));
+    Ok(world.spawn((Name::new(name), transform, Visibility::default(), shape, pm, MaterialSpec::default())).id())
+}
+
+fn points_param(v: &Value) -> Result<Vec<Value>, String> {
+    v.as_array().cloned().ok_or_else(|| "'points' must be an array of [x, y, z] (world) or [x, z] (local) points".to_string())
+}
+
+/// `editor.promesh_polyshape`: a new Poly Shape from world points (or local
+/// [x, z] points at `position`), or new points / height for an existing one.
+pub fn m_promesh_polyshape(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    use crate::ui::scene_tools::{SceneTool, poly_shape};
+    // The Scene view's tool: draw=true starts it (clicks then add points), draw=false ends it.
+    match p_bool(&params, "draw") {
+        Some(true) => world.resource_scope::<crate::ui::EditorUiState, _>(|w, mut s| poly_shape::start(w, &mut s)),
+        Some(false) => {
+            let mut s = world.resource_mut::<crate::ui::EditorUiState>();
+            if s.scene_tool == SceneTool::PolyShape {
+                s.scene_tool = SceneTool::None;
+            }
+        }
+        None => {}
+    }
+    if p(&params, "points").is_none() && p(&params, "entity").is_none() {
+        let on = world.resource::<crate::ui::EditorUiState>().scene_tool == SceneTool::PolyShape;
+        let state = match poly_shape::phase(world) {
+            _ if !on => json!({ "tool": "off" }),
+            poly_shape::PolyPhase::Idle => json!({ "tool": "off" }),
+            poly_shape::PolyPhase::Drawing { points, .. } => json!({ "tool": "drawing", "points": points.iter().map(|p| vec3_json(*p)).collect::<Vec<_>>() }),
+            poly_shape::PolyPhase::Height { points, height, .. } => json!({ "tool": "height", "points": points.len(), "height": height }),
+            poly_shape::PolyPhase::Editing { entity, .. } => json!({ "tool": "editing", "entity": entity_ref_json(world, entity) }),
+        };
+        return Ok(state);
+    }
+    let height = p_f32(&params, "height");
+    let points = match p(&params, "points") {
+        Some(v) => Some(points_param(v)?),
+        None => None,
+    };
+    let three_d = points.as_ref().is_some_and(|l| l.first().and_then(Value::as_array).is_some_and(|a| a.len() == 3));
+    let e = if let Some(v) = p(&params, "entity").cloned() {
+        // Edit an existing Poly Shape (its transform stays).
+        let e = resolve_entity(world, &v)?;
+        let Some(ProShape::PolyShape { points: old_points, height: old_height }) = world.get::<ProShape>(e).cloned() else {
+            return Err("the object is not a Poly Shape (or its mesh was edited, which bakes the shape)".into());
+        };
+        let new_points = match &points {
+            None => old_points,
+            Some(list) if three_d => {
+                let inv = crate::ops::compute_global_transform(world, e).affine().inverse();
+                list.iter()
+                    .map(|p| json_vec3(p).map(|w| inv.transform_point3(w)).map(|l| Vec2::new(l.x, l.z)))
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+            Some(list) => list.iter().map(json_vec2).collect::<Result<Vec<_>, _>>()?,
+        };
+        if editor_runtime::pro_mesh::shapes::poly_outline(&new_points).len() < 3 {
+            return Err("a Poly Shape needs at least three different points".into());
+        }
+        world.entity_mut(e).insert(ProShape::PolyShape { points: new_points, height: height.unwrap_or(old_height) });
+        e
+    } else {
+        let list = points.ok_or("missing 'points': [[x, y, z], ...] in the world (or [[x, z], ...] with 'position')")?;
+        let (transform, local) = if three_d {
+            let world_points: Vec<Vec3> = list.iter().map(json_vec3).collect::<Result<_, _>>()?;
+            poly_frame(&world_points, Vec3::Y).ok_or("a Poly Shape needs at least three points")?
+        } else {
+            let local: Vec<Vec2> = list.iter().map(json_vec2).collect::<Result<_, _>>()?;
+            let mut t = Transform::default();
+            if let Some(v) = p(&params, "position") {
+                t.translation = json_vec3(v)?;
+            }
+            if let Some(v) = p(&params, "rotation") {
+                t.rotation = euler_to_quat(json_vec3(v)?);
+            }
+            (t, local)
+        };
+        let e = create_poly_shape(world, local, height.unwrap_or(1.0), transform, p_str(&params, "name"))?;
+        if p_bool(&params, "select").unwrap_or(true) {
+            world.resource_mut::<Selection>().set(e);
+        }
+        e
+    };
+    // The mesh follows the shape now (the sync system would do it next frame).
+    if let Some(shape) = world.get::<ProShape>(e).cloned() {
+        let mut pm = shape.to_pro_mesh();
+        if let Some(old) = world.get::<ProMesh>(e) {
+            pm.materials = old.materials.clone();
+        }
+        world.entity_mut(e).insert(pm);
+    }
+    let mut out = mesh_summary(world, e);
+    if let Some(ProShape::PolyShape { points, height }) = world.get::<ProShape>(e) {
+        out["points"] = json!(points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
+        out["height"] = json!(height);
+    }
+    out["position"] = vec3_json(world.get::<Transform>(e).map_or(Vec3::ZERO, |t| t.translation));
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// UVs
+// ---------------------------------------------------------------------------
+
+/// A UV change on faces (the Inspector's Auto UV fields, the UV window,
+/// `editor.promesh_uv`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UvOp {
+    /// Automatic UVs with these settings (manual UVs are dropped).
+    Auto(AutoUv),
+    /// Automatic, default settings.
+    Reset,
+    /// Bake the automatic UVs into manual ones.
+    Manual,
+    /// Manual UVs moved by this (UV units).
+    Move(Vec2),
+    /// Manual UVs scaled around their center.
+    Scale(Vec2),
+    /// Manual UVs turned counter-clockwise around their center (degrees).
+    Rotate(f32),
+}
+
+impl UvOp {
+    pub fn label(&self) -> &'static str {
+        match self {
+            UvOp::Auto(_) => "Auto UVs",
+            UvOp::Reset => "Reset UVs",
+            UvOp::Manual => "Manual UVs",
+            UvOp::Move(_) => "Move UVs",
+            UvOp::Scale(_) => "Scale UVs",
+            UvOp::Rotate(_) => "Rotate UVs",
+        }
+    }
+}
+
+/// The object's local-to-world matrix as of now (world-space UVs).
+pub fn object_matrix(world: &World, e: Entity) -> Mat4 {
+    crate::ops::compute_global_transform(world, e).to_matrix()
+}
+
+/// Apply `op` to the faces' UVs (baking the shape). The caller records the
+/// undo step. Returns the faces changed.
+pub fn apply_uv(world: &mut World, e: Entity, op: UvOp, faces: &[usize]) -> Result<Vec<usize>, String> {
+    let mut pm = world.get::<ProMesh>(e).cloned().ok_or("the object is not a ProBuilder mesh")?;
+    let faces = mesh_ops::valid_faces(&pm, faces);
+    if faces.is_empty() {
+        return Err(format!("{}: select faces first", op.label()));
+    }
+    let to_world = object_matrix(world, e);
+    match op {
+        UvOp::Auto(s) => uv::set_auto(&mut pm, &faces, s),
+        UvOp::Reset => uv::reset(&mut pm, &faces),
+        UvOp::Manual => uv::make_manual(&mut pm, &faces, &to_world),
+        UvOp::Move(d) => {
+            uv::translate(&mut pm, &faces, &to_world, d);
+        }
+        UvOp::Scale(s) => {
+            uv::scale(&mut pm, &faces, &to_world, s, None);
+        }
+        UvOp::Rotate(deg) => {
+            uv::rotate(&mut pm, &faces, &to_world, deg, None);
+        }
+    }
+    write_mesh(world, e, pm);
+    Ok(faces)
+}
+
+fn auto_uv_json(s: &AutoUv) -> Value {
+    json!({
+        "world_space": s.world_space,
+        "fill": s.fill.name(),
+        "scale": [s.scale.x, s.scale.y],
+        "offset": [s.offset.x, s.offset.y],
+        "rotation": s.rotation,
+        "flip_u": s.flip_u,
+        "flip_v": s.flip_v,
+    })
+}
+
+/// `base` with the settings the params give.
+fn auto_uv_param(params: &Option<Value>, base: AutoUv) -> Result<AutoUv, String> {
+    let mut s = base;
+    if let Some(b) = p_bool(params, "world_space") {
+        s.world_space = b;
+    }
+    if let Some(f) = p_str(params, "fill") {
+        s.fill = UvFill::from_name(&f).ok_or_else(|| format!("unknown fill '{f}' (tile, fit, stretch)"))?;
+    }
+    if let Some(v) = p(params, "scale") {
+        s.scale = match v.as_f64() {
+            Some(x) => Vec2::splat(x as f32),
+            None => json_vec2(v)?,
+        };
+    }
+    if let Some(v) = p(params, "offset") {
+        s.offset = json_vec2(v)?;
+    }
+    if let Some(r) = p_f32(params, "rotation") {
+        s.rotation = r;
+    }
+    if let Some(b) = p_bool(params, "flip_u") {
+        s.flip_u = b;
+    }
+    if let Some(b) = p_bool(params, "flip_v") {
+        s.flip_v = b;
+    }
+    Ok(s)
+}
+
+/// The faces' UV state: mode, automatic settings, the UV rectangle they cover.
+pub fn uv_json(pm: &ProMesh, faces: &[usize], to_world: &Mat4) -> Value {
+    let list: Vec<Value> = mesh_ops::valid_faces(pm, faces)
+        .into_iter()
+        .map(|f| {
+            let uvs = uv::face_uvs(pm, f, to_world);
+            json!({
+                "index": f,
+                "mode": if uv::is_manual(pm, f) { "manual" } else { "auto" },
+                "auto": auto_uv_json(&pm.faces[f].uv),
+                "uvs": uvs.iter().map(|u| [u.x, u.y]).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let bounds = uv::uv_bounds(pm, faces, to_world).map_or(Value::Null, |(lo, hi)| json!({ "min": [lo.x, lo.y], "max": [hi.x, hi.y] }));
+    json!({ "faces": list, "bounds": bounds })
+}
+
+/// `editor.promesh_uv`: read or change faces' UVs.
+pub fn m_promesh_uv(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    let e = entity_param(world, &params)?;
+    let pm = world.get::<ProMesh>(e).cloned().ok_or("the object is not a ProBuilder mesh")?;
+    let faces: Vec<usize> = match p(&params, "faces") {
+        Some(_) => elements_param(&params)?.faces,
+        None => (0..pm.faces.len()).collect(),
+    };
+    let op = p_str(&params, "op").unwrap_or_else(|| "info".into()).to_ascii_lowercase();
+    let change = match op.as_str() {
+        "info" | "get" => None,
+        "auto" => {
+            let base = faces.first().and_then(|&f| pm.faces.get(f)).map_or(AutoUv::default(), |f| f.uv);
+            Some(UvOp::Auto(auto_uv_param(&params, base)?))
+        }
+        "reset" => Some(UvOp::Reset),
+        "manual" => Some(UvOp::Manual),
+        "move" | "translate" => Some(UvOp::Move(json_vec2(p(&params, "offset").ok_or("move needs 'offset' [u, v]")?)?)),
+        "scale" => {
+            let v = p(&params, "scale").ok_or("scale needs 'scale' (a number or [u, v])")?;
+            Some(UvOp::Scale(match v.as_f64() {
+                Some(x) => Vec2::splat(x as f32),
+                None => json_vec2(v)?,
+            }))
+        }
+        "rotate" => Some(UvOp::Rotate(p_f32(&params, "degrees").ok_or("rotate needs 'degrees'")?)),
+        other => return Err(format!("unknown op '{other}' (info, auto, reset, manual, move, scale, rotate)")),
+    };
+    if let Some(op) = change {
+        apply_uv(world, e, op, &faces)?;
+    }
+    let pm = world.get::<ProMesh>(e).cloned().ok_or("the object is not a ProBuilder mesh")?;
+    let mut out = entity_ref_json(world, e);
+    out["op"] = json!(op);
+    let detail = uv_json(&pm, &faces, &object_matrix(world, e));
+    out["faces"] = detail["faces"].clone();
+    out["bounds"] = detail["bounds"].clone();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,18 +1303,77 @@ mod tests {
 
     #[test]
     fn ops_parse_and_detach_needs_survivors() {
-        assert_eq!(op_param(&Some(json!({ "op": "extrude", "amount": 2 }))).unwrap(), MeshOp::Extrude(2.0));
+        assert_eq!(
+            op_param(&Some(json!({ "op": "extrude", "amount": 2 }))).unwrap(),
+            MeshOp::Extrude(2.0, mesh_ops::ExtrudeMethod::VertexNormal)
+        );
+        assert_eq!(
+            op_param(&Some(json!({ "op": "extrude", "method": "individual" }))).unwrap(),
+            MeshOp::Extrude(0.5, mesh_ops::ExtrudeMethod::Individual)
+        );
         assert_eq!(op_param(&Some(json!({ "op": "hard edges" }))).unwrap(), MeshOp::SetSmoothing(0));
         assert!(op_param(&Some(json!({ "op": "set_material" }))).is_err());
+        assert_eq!(op_param(&Some(json!({ "op": "mirror", "axis": "z", "weld": false }))).unwrap(), MeshOp::Mirror { axis: 2, weld: false });
+        assert_eq!(op_param(&Some(json!({ "op": "loop cut" }))).unwrap(), MeshOp::InsertEdgeLoop(0.5));
+        assert_eq!(op_param(&Some(json!({ "op": "set_color", "color": [1, 0, 0] }))).unwrap(), MeshOp::SetColor(LinearRgba::RED));
+        assert_eq!(op_param(&Some(json!({ "op": "set_color", "color": "#ffffff" }))).unwrap(), MeshOp::SetColor(LinearRgba::WHITE));
+        assert!(op_param(&Some(json!({ "op": "mirror", "axis": "w" }))).is_err());
+        assert!(MeshOp::Select(SelectOp::Grow).is_selection() && !MeshOp::Bridge.is_selection());
         let sel = elements_param(&Some(json!({ "faces": [0, 2], "edges": [[3, 1]], "vertices": [5] }))).unwrap();
         assert_eq!(sel.edges, vec![[1, 3]]);
         let mut world = World::new();
         let e = world.spawn(ProShape::Cube { size: Vec3::ONE }.to_pro_mesh()).id();
         let all = Elements { faces: (0..6).collect(), ..default() };
         assert!(apply_op(&mut world, e, MeshOp::Detach, &all).is_err());
-        let r = apply_op(&mut world, e, MeshOp::Extrude(1.0), &Elements { faces: vec![0], ..default() }).unwrap();
+        let r = apply_op(&mut world, e, MeshOp::Extrude(1.0, mesh_ops::ExtrudeMethod::VertexNormal), &Elements { faces: vec![0], ..default() })
+            .unwrap();
         assert_eq!(r.selected.faces, vec![0]);
         assert_eq!(world.get::<ProMesh>(e).unwrap().faces.len(), 10);
+        // A selection command changes the selection, not the mesh.
+        let r = apply_op(&mut world, e, MeshOp::Select(SelectOp::Grow), &Elements { faces: vec![0], ..default() }).unwrap();
+        assert_eq!(r.selected.faces.len(), 5);
+        assert_eq!(world.get::<ProMesh>(e).unwrap().faces.len(), 10);
+    }
+
+    #[test]
+    fn pivots_keep_the_mesh_in_place() {
+        let mut world = World::new();
+        let e = world.spawn((ProShape::Cube { size: Vec3::ONE }.to_pro_mesh(), Transform::from_xyz(5.0, 0.0, 0.0).with_scale(Vec3::splat(2.0)))).id();
+        let child = world.spawn((Transform::from_xyz(1.0, 0.0, 0.0), ChildOf(e))).id();
+        let top: Vec<usize> = {
+            let pm = world.get::<ProMesh>(e).unwrap();
+            (0..pm.faces.len()).filter(|&f| pm.face_normal(f).y > 0.99).collect()
+        };
+        let world_before = |w: &World, v: usize| {
+            let t = w.get::<Transform>(e).unwrap();
+            t.transform_point(w.get::<ProMesh>(e).unwrap().positions[v])
+        };
+        let before = world_before(&world, 0);
+        apply_op(&mut world, e, MeshOp::SetPivot(PivotTo::Selection), &Elements { faces: top, ..default() }).unwrap();
+        assert!((world_before(&world, 0) - before).length() < 1e-4, "the mesh stays in the world");
+        assert!((world.get::<Transform>(e).unwrap().translation - Vec3::new(5.0, 1.0, 0.0)).length() < 1e-4, "the origin is at the top");
+        assert!((world.get::<Transform>(child).unwrap().translation - Vec3::new(1.0, -0.5, 0.0)).length() < 1e-4, "the child stays put");
+        apply_op(&mut world, e, MeshOp::SetPivot(PivotTo::Center), &Elements::default()).unwrap();
+        assert!((world.get::<Transform>(e).unwrap().translation - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn poly_frames_lie_on_the_outline() {
+        let pts = [Vec3::new(0.0, 2.0, 0.0), Vec3::new(4.0, 2.0, 0.0), Vec3::new(4.0, 2.0, 2.0), Vec3::new(0.0, 2.0, 2.0)];
+        let (t, local) = poly_frame(&pts, Vec3::Y).unwrap();
+        assert!((t.translation - Vec3::new(2.0, 2.0, 1.0)).length() < 1e-5);
+        assert!(t.rotation.angle_between(Quat::IDENTITY) < 1e-4, "a level outline stays level");
+        for (p, l) in pts.iter().zip(&local) {
+            assert!((t.transform_point(Vec3::new(l.x, 0.0, l.y)) - *p).length() < 1e-4);
+        }
+        // A wall outline (vertical): the shape's Y points out of the wall.
+        let wall = [Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
+        let (t, _) = poly_frame(&wall, Vec3::Z).unwrap();
+        assert!((t.rotation * Vec3::Y - Vec3::Z).length() < 1e-4);
+        let mut world = World::new();
+        let e = create_poly_shape(&mut world, local, 3.0, Transform::default(), None).unwrap();
+        assert!(world.get::<ProMesh>(e).unwrap().is_closed());
+        assert!(create_poly_shape(&mut world, vec![Vec2::ZERO, Vec2::X], 1.0, Transform::default(), None).is_err());
     }
 
     #[test]

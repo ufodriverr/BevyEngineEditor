@@ -577,30 +577,49 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "editor.promesh_edit",
         help: "Edit a ProBuilder mesh like ProBuilder's element tools (one undo step). op: extrude (faces move out \
-               by amount along their normals, default 0.5, with walls to where they were; given only edges, open \
-               border edges grow new faces), inset (each face gets a smaller copy amount inside it, default 0.1), \
-               delete (faces), flip (the faces' normals), subdivide (faces into quads around their centers), detach \
-               (faces to a new object), set_material (faces get material slot `slot`), set_smoothing (faces get \
-               smoothing group `group`; 0 = hard edges), connect (edges: new edges join the midpoints of two or \
-               more selected edges of a face), collapse (vertices merge into one at their center), weld (vertices \
-               closer than amount, default 0.01, merge; no vertices = all), move (faces / edges / vertices move by \
-               offset, local space). Faces are indices from editor.promesh_info, edges are [a, b] position index \
-               pairs, vertices are position indices. Editing bakes the shape (removes ProShape). Returns {id, name, \
-               vertices, faces, closed, op, selected (the elements selected afterwards, e.g. the extruded faces), \
-               new_object (detach)}.",
+               by amount along their normals, default 0.5, with walls to where they were; method vertex_normal \
+               (default: neighbouring faces move together), face_normal (the group moves along its average normal) \
+               or individual (each face on its own); given only edges, open border edges grow new faces), inset \
+               (each face gets a smaller copy amount inside it, default 0.1), delete (faces), flip (the faces' \
+               normals), subdivide (faces into quads around their centers), detach (faces to a new object), \
+               set_material (faces get material slot `slot`), set_smoothing (faces get smoothing group `group`; 0 = \
+               hard edges), connect (edges: new edges join the midpoints of two or more selected edges of a face), \
+               collapse (vertices merge into one at their center), weld (vertices closer than amount, default 0.01, \
+               merge; no vertices = all), move (faces / edges / vertices move by offset, local space), bevel (edges \
+               shared by two faces, or the outline of the faces, become a chamfer amount wide, default 0.1), bridge \
+               (faces between two open edges or two open edge loops with the same number of edges), \
+               insert_edge_loop (a loop cut across the ring of quads through each edge, amount = where along the \
+               edges, default 0.5), fill_hole (a face closes each open border the elements touch; none given: all), \
+               merge_faces (neighbouring faces become one polygon), triangulate (faces), mirror (copies of the faces, \
+               all when none are given, mirrored across the object's plane normal to axis x / y / z, weld true \
+               shares the seam so a half model closes), center_pivot / set_pivot (the object's origin moves to the \
+               mesh's center / the elements' center; the mesh stays in place), set_color (vertex colour `color` \
+               [r, g, b] 0..1 or \"#rrggbb\" on the faces, or on the vertices / edges' vertices), clear_color, and \
+               selection commands that leave the mesh as it is: select_loop, select_ring (edges; faces: the quad \
+               strip through / across them), grow, shrink, select_hole (the open borders' edges), select_material, \
+               select_smoothing (faces like the given ones). Faces are indices from editor.promesh_info, edges are \
+               [a, b] position index pairs, vertices are position indices. Editing bakes the shape (removes \
+               ProShape). Returns {id, name, vertices, faces, closed, op, selected (the elements selected \
+               afterwards, e.g. the extruded faces or the bevel's strips), new_object (detach)}.",
         params_schema: schema!({
             "entity": entity!("The ProBuilder mesh object."),
             "op": enumeration!("The operation.", [
                 "extrude", "inset", "delete", "flip", "subdivide", "detach", "set_material", "set_smoothing",
-                "connect", "collapse", "weld", "move"
+                "connect", "collapse", "weld", "move", "bevel", "bridge", "insert_edge_loop", "fill_hole",
+                "merge_faces", "triangulate", "mirror", "center_pivot", "set_pivot", "set_color", "clear_color",
+                "select_loop", "select_ring", "grow", "shrink", "select_hole", "select_material", "select_smoothing"
             ]),
             "faces": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Face indices (editor.promesh_info face_list)."}"#,
             "edges": r#"{"type":"array","items":{"type":"array","items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"description":"Edges as [a, b] position index pairs."}"#,
             "vertices": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Position indices."}"#,
-            "amount": number!("extrude distance (default 0.5), inset amount (default 0.1) or weld distance (default 0.01)."),
+            "amount": number!("extrude distance (default 0.5), inset amount (default 0.1), weld distance (default 0.01), bevel width (default 0.1) or insert_edge_loop position 0..1 (default 0.5)."),
+            "method": enumeration!("extrude: how the faces move.", ["vertex_normal", "face_normal", "individual"]),
             "slot": integer!("set_material: the material slot (0 = the object's own material)."),
             "group": integer!("set_smoothing: the smoothing group (0 = flat, hard edges)."),
             "offset": vec3!("move: local offset [x, y, z]."),
+            "axis": enumeration!("mirror: the object axis the mirror plane is normal to (default x).", ["x", "y", "z"]),
+            "weld": boolean!("mirror: share the vertices on the mirror plane and drop faces lying in it (default true)."),
+            "color": any!("set_color: [r, g, b] or [r, g, b, a] (sRGB 0..1) or a hex string like '#ff8800'."),
         }, required: ["entity", "op"]),
         mutates: true,
     },
@@ -659,6 +678,56 @@ pub static METHODS: &[MethodSpec] = &[
             "vertices": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Select these vertices."}"#,
         }),
         mutates: false,
+    },
+    MethodSpec {
+        name: "editor.promesh_polyshape",
+        help: "ProBuilder's Poly Shape: an outline pulled up into a prism (floors, walls, platforms). points as \
+               [[x, y, z], ...] world positions on a plane (the object goes to their center, its Y along the plane's \
+               normal, upwards for a level outline), or [[x, z], ...] in the object's own X / Z plane at position \
+               (rotation optional); either winding, concave allowed. height (default 1) pulls it along the object's \
+               Y (negative: down; 0: one flat face). The object keeps its ProShape (PolyShape {points, height}) until \
+               its mesh is edited; entity with points and / or height changes an existing Poly Shape. draw=true turns \
+               on the Scene view's Poly Shape tool (clicks add points, Enter closes the outline, then the mouse or \
+               Enter sets the height), draw=false turns it off; without points or entity it returns the tool's state \
+               {tool: off / drawing / height / editing, points}. Returns {id, name, vertices, faces, closed, points \
+               (local [x, z]), height, position}.",
+        params_schema: schema!({
+            "points": r#"{"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":3},"description":"The outline: [x, y, z] world points or [x, z] local points."}"#,
+            "height": number!("How far the outline is pulled along the object's Y (default 1; negative goes down)."),
+            "entity": entity!("An existing Poly Shape to change (its transform stays)."),
+            "name": string!("Name of a new object (default 'Poly Shape')."),
+            "position": vec3!("With local [x, z] points: the object's position."),
+            "rotation": vec3!("With local [x, z] points: Euler degrees [pitch, yaw, roll], applied YXZ."),
+            "select": boolean!("Select the new object (default true)."),
+            "draw": boolean!("true: turn on the Scene view's Poly Shape tool; false: turn it off."),
+        }),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.promesh_uv",
+        help: "Read or change the UVs of a ProBuilder mesh's faces (ProBuilder's UV Editor; one undo step). faces \
+               (default: all). op: info (default; nothing changes), auto (automatic UVs: projected onto each face's \
+               plane, with the settings given laid over the first face's: world_space (project world positions, so \
+               textures line up across objects), fill tile / fit / stretch, scale (a number or [u, v]: the texture \
+               repeats that much more), offset [u, v], rotation (degrees), flip_u, flip_v; manual UVs are dropped), \
+               reset (automatic, default settings), manual (bake the automatic UVs into manual ones), move (manual UVs \
+               by offset [u, v]), scale (manual UVs around their center by scale, a number or [u, v]), rotate (manual \
+               UVs around their center by degrees, counter-clockwise). move / scale / rotate bake automatic UVs first. \
+               Returns {id, name, op, faces: [{index, mode (auto / manual), auto (settings), uvs}], bounds {min, max}}.",
+        params_schema: schema!({
+            "entity": entity!("The ProBuilder mesh object."),
+            "op": enumeration!("What to do.", ["info", "auto", "reset", "manual", "move", "scale", "rotate"]),
+            "faces": r#"{"type":"array","items":{"type":"integer","minimum":0},"description":"Face indices (default: all)."}"#,
+            "world_space": boolean!("auto: project world positions."),
+            "fill": enumeration!("auto: how the UVs fill the face.", ["tile", "fit", "stretch"]),
+            "scale": any!("auto / scale: a number or [u, v]."),
+            "offset": any!("auto / move: [u, v]."),
+            "rotation": number!("auto: degrees."),
+            "flip_u": boolean!("auto: mirror u."),
+            "flip_v": boolean!("auto: mirror v."),
+            "degrees": number!("rotate: degrees, counter-clockwise."),
+        }, required: ["entity"]),
+        mutates: true,
     },
     // --- Selection / camera / screenshots ---------------------------------------
     MethodSpec {
@@ -905,7 +974,8 @@ pub static METHODS: &[MethodSpec] = &[
             "build_scenes": any!("Array of scene paths after the startup scene: File > Build Settings' Scenes In Build (build index 1, 2, …; the startup scene is 0). Scripts load them with load_scene(index)."),
             "quality": any!("{shadow_resolution: Low | Medium | High | VeryHigh (512..4096, default High), shadow_distance: metres (default 150), shadow_cascades: 1..4 (default 4), soft_shadows: bool (default true)} (Unity's Quality page; anti-aliasing is per camera: CameraEffects)."),
             "input": any!("{actions: [{name, kind, bindings, interactions, binding_interactions}], dead_zone}: the whole input action list (see editor.project_settings); interactions are checked (times and press points above 0, binding indexes that exist)."),
-            "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag).")
+            "tags": any!("Array of tag names, starting with 'Untagged' (Unity's Tags; objects pick one with the Tag component, scripts use find_with_tag)."),
+            "navigation": any!("{areas: [{name, cost}]}: the NavMesh areas (Unity's Navigation Areas), the whole list: 0 Walkable, 1 Not Walkable, 2 Jump (built in, names fixed), then your own, max 32; cost per meter at least 1. NavMeshModifier, NavMeshModifierVolume, NavMeshLink and agents' avoid_areas name them.")
         }),
         mutates: false,
     },
@@ -1129,14 +1199,18 @@ pub static METHODS: &[MethodSpec] = &[
         name: "editor.navmesh_bake",
         help: "Bake the NavMesh of a NavMeshSurface (Unity's AI Navigation Bake), or of every surface when entity is \
                omitted, and save it to the surface's data file (default <scene folder>/<scene>.navmesh in assets/; \
-               built games load it). The surface's settings (agent_radius, agent_height, max_slope, step_height, \
-               cell_size, cell_height, min_region_area, collect All/Children, use_geometry RenderMeshes/PhysicsColliders, \
-               include_layers) are its component fields (editor.set_component NavMeshSurface). Objects with a \
-               non-Static RigidBody3d, a CharacterController3d or a NavMeshAgent are left out; a NavMeshModifier \
-               ignores an object or makes it not walkable. Make a surface with editor.spawn {kind: 'navmesh_surface'} \
-               (GameObject > AI > NavMesh Surface). Edit mode only. Returns {baked: [{entity, file, polygons, \
-               vertices, regions, walkable_cells, area, triangles, objects, moving_left_out, meshes_loading, grid, \
-               milliseconds}]}.",
+               built games load it). Recast's polygons: convex, up to 6 corners, few and big on open ground, with \
+               detail heights over uneven ground. The surface's settings (agent_radius, agent_height, max_slope, \
+               step_height, cell_size, cell_height, min_region_area, collect All/Children, use_geometry \
+               RenderMeshes/PhysicsColliders, include_layers, and Unity's Generate Links: generate_links, drop_height, \
+               jump_distance, plus jump_up_height: drops no higher than it get links both ways) are its component fields \
+               (editor.set_component NavMeshSurface). Objects with a non-Static RigidBody3d, a CharacterController3d, a \
+               NavMeshAgent or a NavMeshObstacle are left out; a NavMeshModifier ignores an object or gives its surfaces \
+               an area (Not Walkable, Jump, or a project area: editor.set_project_settings {navigation: {areas: [{name, \
+               cost}]}}), a NavMeshModifierVolume does it for a box (spawn kind 'navmesh_modifier_volume'). Make a \
+               surface with editor.spawn {kind: 'navmesh_surface'} (GameObject > AI > NavMesh Surface). Edit mode only. \
+               Returns {baked: [{entity, file, polygons, vertices, regions, links (generated), walkable_cells, area, \
+               triangles, objects, volumes, moving_left_out, meshes_loading, unknown_areas, grid, milliseconds}]}.",
         params_schema: schema!({
             "entity": entity!("The NavMeshSurface to bake (default: all).")
         }),
@@ -1144,23 +1218,32 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.navmesh_path",
-        help: "A path along the loaded NavMesh (Unity's NavMesh.CalculatePath): A* over its polygons, then the \
-               straightest line through them. from / to are points or objects (their position); each end snaps to \
-               the nearest point on the mesh. Returns {found, path: [[x, y, z]...] corners from start to end, \
-               corners, length, from_on_mesh, to_on_mesh} (found false and an empty path when the end can't be reached).",
+        help: "A path along the loaded NavMesh (Unity's NavMesh.CalculatePath): A* over its polygons and off-mesh \
+               links (generated drops and jumps, NavMeshLink objects: spawn kind 'navmesh_link'), each meter times its \
+               area's cost, then the straightest line through them. from / to are points or objects (their position); \
+               each end snaps to the nearest point on the mesh. Answers 'can an agent get from A to B, and does it need \
+               a jump or a drop'. Returns {found, path: [[x, y, z]...] corners from start to end, corners, length, links: \
+               [{index (path[index] is the link's start, path[index + 1] its end), start, end, kind generated|placed, \
+               object, area, bidirectional, motion Jump|Straight, drop}], from_on_mesh, to_on_mesh} (found false and an \
+               empty path when the end can't be reached).",
         params_schema: schema!({
             "from": vec3_or_entity!("Start: [x, y, z] or an object."),
-            "to": vec3_or_entity!("End: [x, y, z] or an object.")
+            "to": vec3_or_entity!("End: [x, y, z] or an object."),
+            "avoid_areas": any!("Optional array of area names the path never crosses (an agent's avoid_areas), e.g. ['Jump'].")
         }, required: ["from", "to"]),
         mutates: false,
     },
     MethodSpec {
         name: "editor.navmesh_info",
-        help: "The scene's NavMeshSurfaces and their baked meshes (file, loaded, polygons, vertices, regions, area, \
-               bounds, settings, state: baking / baked / {failed}), the NavMeshAgents (status Idle / Pending / \
-               Following / Arrived / Unreachable, destination, remaining_distance, has_path, stopped, path; live while \
-               playing) and Window > AI > Show NavMesh (show: true draws every baked mesh in the Scene view, else \
-               only the selected surface's). With point: whether it is on the mesh and the nearest point on it.",
+        help: "The scene's NavMeshSurfaces and their baked meshes (file, loaded, outdated (baked by an older version), \
+               polygons, vertices, regions, area, carved (carving obstacles stand on it), links: every off-mesh link on it, bounds, \
+               settings, state: baking / baked / {failed}), the NavMeshAgents (status Idle / Pending / Following / OnLink \
+               / Arrived / Unreachable, destination, remaining_distance, has_path, on_link {start, end, elapsed, \
+               duration}, stopped, path, path_links; live while playing), the NavMeshObstacles (shape, carve, carving: \
+               not carving / waiting / carved), the NavMeshLink objects (start, end, activated, area, connected_surfaces), \
+               the project's areas [{index, name, cost}] and Window > AI > Show NavMesh (show: true draws every baked \
+               mesh, its links, obstacles and volumes in the Scene view, else only the selected ones). With point: \
+               whether it is on the mesh and the nearest point on it.",
         params_schema: schema!({
             "show": boolean!("Turn Show NavMesh on or off."),
             "point": vec3_or_entity!("A point (or object) to test against the mesh.")
@@ -1269,10 +1352,13 @@ pub static METHODS: &[MethodSpec] = &[
         help: "Open the Animator window (Unity's Animator: an Animator Controller as a node graph) on a controller file \
                or on an object's Animator, and bring it to front. While an object with an Animator is selected the \
                window shows that one's controller instead. Returns {controller, object}; the graph is drawn from the \
-               next frame (read it with editor.animator_graph).",
+               next frame (read it with editor.animator_graph). \
+               layer shows that layer's state machine; blend_tree opens that state's blend tree view (a 1D line or 2D plane of its motions).",
         params_schema: schema!({
             "path": string!("Controller file relative to assets/, e.g. 'animators/fox.animator.ron'."),
             "entity": entity!("Or: an object with an Animator (its controller; its live state shows while it runs)."),
+            "layer": any!("The layer to show: its index (0 = Base Layer) or name (default: the one shown last)."),
+            "blend_tree": string!("A state of that layer whose Motion is a blend tree: open its tree view (empty string: back to the state machine)."),
         }),
         mutates: false,
     },
@@ -1291,7 +1377,8 @@ pub static METHODS: &[MethodSpec] = &[
                / Rename / Delete then click the menu item by text, right-click empty canvas for Create State (Empty, \
                or From Clip... which opens the clip picker), ui_drag a clip row (or a model) from the Assets panel \
                onto the canvas to make a state that plays it, drag a node center to move it, middle-drag to pan, \
-               ui_scroll over it to zoom, ui_key Delete / F2 / Escape.",
+               ui_scroll over it to zoom, ui_key Delete / F2 / Escape. \
+               Layers: layer (the index shown), layers [{index, name, weight, blending, mask, rect (its row in the Layers panel), selected}]; a state node has motion (clip or blend_tree); live has layers [{name, weight, state, state_time, crossfading}]. Double-click a blend-tree state to open its tree view: then tree {state, path, kind, parameter, parameter_y, point [x, y] (the parameters now: live, else the preview point), children [{label, clip, threshold, position, weight, rect, dot [x, y]}], plane (the 1D line or 2D plane rect), back (the Base Layer link rect)}.",
         params_schema: schema!({
             "path": string!("Open this controller first if the window shows another (then call again after a frame)."),
         }),
@@ -1321,7 +1408,8 @@ pub static METHODS: &[MethodSpec] = &[
                'models/creature_wolf_corrupted.fbx#WolfCorrupted_Rig|idle': it plays on any model, retargeted when the object shows another model. Give clip as a full reference, or the \
                clip's name with model; or fix: true to apply the field's suggested fix (a plain clip name the \
                objects' models lack becomes the reference to the one model that has it). Returns {controller, state, \
-               motion: {clip, text, warning, fix}}.",
+               motion: {clip, text, warning, fix}}. \
+               layer picks the state in another layer; blend_tree (instead of clip) makes the Motion a blend tree: {kind: Simple1D, SimpleDirectional2D, FreeformDirectional2D or FreeformCartesian2D, parameter, parameter_y, children: [{clip (a reference, or a name with model) or tree: {...}, threshold, position: [x, y], time_scale}], automate_thresholds: [min, max], compute_positions: radius}; a clip replaces a blend tree.",
         params_schema: schema!({
             "path": string!("Controller file relative to assets/, e.g. 'animators/wolf.animator.ron'."),
             "entity": entity!("Or: an object with an Animator (its controller)."),
@@ -1329,7 +1417,59 @@ pub static METHODS: &[MethodSpec] = &[
             "clip": string!("A reference 'models/x.fbx#Run', or with model the clip's name in that model ('run' also finds an FBX take named 'Armature|run')."),
             "model": string!("The model the clip comes from, relative to assets/, e.g. 'models/creature_wolf_corrupted.fbx'."),
             "fix": boolean!("Apply the suggested fix of the state's clip (see editor.clip_choices) instead of clip."),
+            "layer": any!("The state's layer: its index (0 = Base Layer, the default) or name."),
+            "blend_tree": any!("Instead of clip: a blend tree object (see the help) as the state's Motion."),
         }, required: ["state"]),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.animator_layers",
+        help: "An Animator Controller's layers (Unity's Animator layers: each its own state machine on the shared parameters, blended over the layers below by its weight, Override or Additive, limited to the bones of its Avatar Mask). action list (default), add {name, weight, blending, mask}, remove {layer} or set {layer, name, weight, blending, mask}; one undo step each. Returns {controller, layer (the added or changed index), layers: [{index, name, weight, blending, mask, default_state, states: [{name, default, motion (clip or blend_tree), clip, blend_tree, speed, looped, events}], transitions (count)}], problems}. The Base Layer is index 0 (weight always 1). Add states to a layer with editor.animator_state.",
+        params_schema: schema!({
+            "path": string!("Controller file relative to assets/, e.g. 'animators/fox_blend.animator.ron'."),
+            "entity": entity!("Or: an object with an Animator (its controller)."),
+            "action": enumeration!("What to do (default list).", ["list", "add", "remove", "set"]),
+            "layer": any!("remove / set: the layer's index (1 = the first over the Base Layer) or name."),
+            "name": string!("add: its name (default New Layer); set: a new name."),
+            "weight": number!("0..1: how much it counts (default 1 for a new layer)."),
+            "blending": enumeration!("Override (its pose replaces the ones below by its weight) or Additive (added to them).", ["Override", "Additive"]),
+            "mask": string!("An Avatar Mask file (*.mask.ron, see editor.avatar_mask): the bones it drives; empty string: all bones."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.animator_state",
+        help: "Add, change or remove a state of an Animator Controller layer, or add a transition to that layer; one undo step each. action add {state, clip or blend_tree, position}, set {state, new_name, clip (with model: the clip's name in that model), blend_tree (null: back to its clip), speed, looped, default: true (the layer's default state), events}, remove {state} or add_transition {transition: {from: {State: name} or AnyState, to, conditions: [{parameter, test: IsTrue, IsFalse, {Greater: x}, {Less: x}, {Equals: x} or {NotEqual: x}}], duration, exit_time, can_transition_to_self}}. events replaces the state's animation events (Unity's AnimationEvent): [{time (0..1 of its motion), function (the name scripts get in fn on_anim_event(name, arg)), argument (a number or text), argument_type (Float, Int, String or None)}]. Blend trees as in editor.set_state_motion. Returns {controller, layer, state (as editor.animator_layers lists it), states, transitions, problems}.",
+        params_schema: schema!({
+            "path": string!("Controller file relative to assets/."),
+            "entity": entity!("Or: an object with an Animator (its controller)."),
+            "layer": any!("The layer: its index (0 = Base Layer, the default) or name."),
+            "action": enumeration!("What to do (default set).", ["add", "set", "remove", "add_transition"]),
+            "state": string!("The state's name (add: the new one's name, default New State)."),
+            "new_name": string!("set: rename it (transitions follow)."),
+            "clip": string!("Its Motion: a clip reference 'models/Fox.glb#Walk', or the clip's name with model."),
+            "model": string!("The model the clip comes from, relative to assets/."),
+            "blend_tree": any!("Its Motion as a blend tree object (see editor.set_state_motion); null turns it back to its clip."),
+            "speed": number!("Playback speed (1 = normal)."),
+            "looped": boolean!("Repeat its motion (Unity's Loop Time)."),
+            "default": boolean!("true: make it the layer's default state."),
+            "events": any!("The state's animation events: [{time, function, argument, argument_type}] (replaces them; [] clears)."),
+            "position": vec2!("add: where the Animator window draws it, graph units (default: below the others)."),
+            "transition": any!("add_transition: the transition object (see the help)."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.avatar_mask",
+        help: "Read, create or change an Avatar Mask file (*.mask.ron, Unity's Avatar Mask: the bones an Animator layer drives, by path of node names from the model's top node, e.g. root/_rootJoint/b_Root_00/b_Hip_01/b_Spine01_02/b_Spine02_03/b_Neck_04). create: true makes the file; model sets the model whose bone tree it shows; bones sets the included paths exactly; tick / untick add or remove bones with everything under them (as ticking in the Inspector's tree does). One undo step per change. Returns {path, created, model, bones, tree: [{path, name, depth, included}] (the model's nodes in order; a text when the model can't be read)}. Put it on a layer with editor.animator_layers {action: set, mask}.",
+        params_schema: schema!({
+            "path": string!("Mask file relative to assets/, e.g. 'animators/fox_head.mask.ron'."),
+            "create": boolean!("Make the file when there is none."),
+            "model": string!("The model whose bones it lists, relative to assets/, e.g. 'models/Fox.glb'."),
+            "bones": any!("Array of bone paths: the included bones, exactly."),
+            "tick": any!("Array of bone paths to include, each with its subtree."),
+            "untick": any!("Array of bone paths to leave out, each with its subtree."),
+        }, required: ["path"]),
         mutates: false,
     },
     MethodSpec {

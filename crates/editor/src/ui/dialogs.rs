@@ -260,6 +260,12 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                         ui.label(v);
                         ui.end_row();
                     }
+                    // The Edit Mesh (ProBuilder) and Poly Shape tools' own keys.
+                    for (k, v) in super::scene_tools::mesh_edit::KEY_HELP {
+                        ui.strong(*k);
+                        ui.label(*v);
+                        ui.end_row();
+                    }
                 });
                 if ui.button("Close").clicked() {
                     ui.close();

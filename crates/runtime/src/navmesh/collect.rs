@@ -1,14 +1,18 @@
 //! What a [`NavMeshSurface`] bakes: the world's render meshes or physics
 //! colliders as world-space triangles, filtered like Unity's NavMeshSurface
-//! (Collect Objects, Include Layers, NavMeshModifiers; objects that move in
-//! Play are left out).
+//! (Collect Objects, Include Layers, NavMeshModifiers with their areas;
+//! objects that move in Play and NavMeshObstacles are left out), and the
+//! NavMeshModifierVolumes.
 
 use bevy::math::Affine3A;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
-use super::{NavArea, NavCollectObjects, NavMeshAgent, NavMeshGeometry, NavMeshHooks, NavMeshInput, NavMeshModifier, NavMeshSurface};
+use super::{
+    AREA_WALKABLE, NavAreaVolume, NavCollectObjects, NavMeshAgent, NavMeshGeometry, NavMeshHooks, NavMeshInput, NavMeshModifier,
+    NavMeshModifierVolume, NavMeshObstacle, NavMeshSurface, NavigationSettings,
+};
 use crate::EditorOnly;
 
 /// A surface's geometry and what was left out.
@@ -21,6 +25,11 @@ pub struct Collected {
     pub moving: usize,
     /// Meshes not loaded yet (a model still loading): bake again when it shows.
     pub not_loaded: usize,
+    /// Modifier volumes taken.
+    pub volumes: usize,
+    /// Area names modifiers or volumes give that the project doesn't have
+    /// (Project Settings ▸ Navigation); those count as Walkable.
+    pub unknown_areas: Vec<String>,
 }
 
 /// `e`, its parent, its parent's parent...
@@ -106,8 +115,19 @@ pub fn collect_geometry(world: &mut World, surface: Entity) -> Result<Collected,
             world.query_filtered::<Entity, (With<GlobalTransform>, Without<EditorOnly>)>().iter(world).collect()
         }
     };
+    let volume_candidates: Vec<Entity> = world.query_filtered::<Entity, With<NavMeshModifierVolume>>().iter(world).collect();
     let world: &World = world;
     let mut out = Collected::default();
+    let nav: NavigationSettings = world.get_resource::<crate::project::GameSettings>().map(|s| s.navigation.clone()).unwrap_or_default();
+    let area_of = |name: &str, out: &mut Collected| match nav.area_index(name) {
+        Some(a) => a,
+        None => {
+            if !out.unknown_areas.iter().any(|u| u == name) {
+                out.unknown_areas.push(name.to_string());
+            }
+            AREA_WALKABLE
+        }
+    };
     let meshes = world.get_resource::<Assets<Mesh>>();
     for e in candidates {
         let chain = ancestors(world, e);
@@ -125,7 +145,9 @@ pub fn collect_geometry(world: &mut World, surface: Entity) -> Result<Collected,
             continue;
         }
         let moves = chain.iter().any(|a| {
-            world.get::<NavMeshAgent>(*a).is_some() || hooks.physics.is_some_and(|h| (h.moves)(world, *a))
+            world.get::<NavMeshAgent>(*a).is_some()
+                || world.get::<NavMeshObstacle>(*a).is_some()
+                || hooks.physics.is_some_and(|h| (h.moves)(world, *a))
         });
         if moves {
             out.moving += 1;
@@ -140,7 +162,10 @@ pub fn collect_geometry(world: &mut World, surface: Entity) -> Result<Collected,
                 continue;
             }
         }
-        let walkable = !modifier.is_some_and(|m| m.override_area && m.area == NavArea::NotWalkable);
+        let area = match modifier.filter(|m| m.override_area) {
+            Some(m) => area_of(&m.area, &mut out),
+            None => AREA_WALKABLE,
+        };
         let mut tris: Vec<[Vec3; 3]> = Vec::new();
         match settings.use_geometry {
             NavMeshGeometry::RenderMeshes => {
@@ -163,8 +188,23 @@ pub fn collect_geometry(world: &mut World, surface: Entity) -> Result<Collected,
         }
         out.objects += 1;
         for t in tris {
-            out.input.push(t, walkable);
+            out.input.push_area(t, area);
         }
+    }
+    // Modifier volumes (Unity's NavMeshModifierVolume), in the same objects.
+    for e in volume_candidates {
+        let chain = ancestors(world, e);
+        if settings.collect == NavCollectObjects::Children && !chain.contains(&surface) {
+            continue;
+        }
+        if chain.iter().any(|a| world.get::<EditorOnly>(*a).is_some()) {
+            continue;
+        }
+        let (Some(v), Some(global)) = (world.get::<NavMeshModifierVolume>(e), world.get::<GlobalTransform>(e)) else { continue };
+        let area = area_of(&v.area, &mut out);
+        let to_world = global.affine() * Affine3A::from_translation(v.center);
+        out.input.volumes.push(NavAreaVolume { to_local: to_world.inverse(), half_size: v.size.abs() * 0.5, area });
+        out.volumes += 1;
     }
     Ok(out)
 }

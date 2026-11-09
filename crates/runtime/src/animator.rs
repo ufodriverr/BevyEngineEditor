@@ -8,6 +8,15 @@
 //! state machine ([`AnimatorMachine`]) and the messages between them live
 //! here, so those crates share them without depending on each other.
 //!
+//! Like Unity's, a controller has **layers**: the Base Layer is the
+//! top-level `states` / `transitions` / `default_state` (older files are
+//! just that), the others ([`AnimatorLayer`], in `layers`) each run their
+//! own state machine on the same parameters, blended over the layers below
+//! by their weight (Override or Additive), limited to the bones of their
+//! Avatar Mask (`*.mask.ron`, [`mask`]). A state plays a clip or a
+//! **blend tree** ([`blend`]), and may have **animation events**
+//! ([`events`]). [`playback`] has the per-layer crossfade and time rules.
+//!
 //! ```ron
 //! (
 //!     parameters: [(name: "Speed", default: Float(0.0)), (name: "Jump", default: Trigger(false))],
@@ -29,6 +38,15 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::components::ReflectLiveState;
+
+pub mod blend;
+pub mod events;
+pub mod mask;
+pub mod playback;
+
+pub use blend::{BlendChild, BlendLeaf, BlendMotion, BlendTree, BlendTreeKind};
+pub use events::{AnimationEventFired, EventArgument, StateEvent};
+pub use mask::{AvatarMask, AvatarMaskAsset, AvatarMaskLoader, is_mask_file};
 
 /// File extension of Animator Controllers (without the leading dot).
 pub const ANIMATOR_EXTENSION: &str = "animator.ron";
@@ -73,7 +91,7 @@ pub struct AnimatorParameter {
     pub default: AnimatorValue,
 }
 
-/// A state: plays one clip of the model.
+/// A state: plays one clip of the model, or a blend tree of clips.
 #[derive(Serialize, Deserialize, Reflect, Clone, Debug, PartialEq)]
 #[serde(default)]
 #[reflect(Default, Debug, PartialEq, Clone)]
@@ -92,11 +110,166 @@ pub struct ControllerState {
     /// None: not placed yet (older files), the window lays it out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<Vec2>,
+    /// Unity's Motion set to a Blend Tree: Some: the state plays this tree
+    /// (all its clips, weighted by its parameters) and `clip` is not used;
+    /// None: it plays `clip`. Read it through [`Self::motion`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[reflect(ignore)]
+    pub blend_tree: Option<BlendTree>,
+    /// Animation events on its motion (Unity's AnimationEvent), at
+    /// normalized times.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<StateEvent>,
 }
 
 impl Default for ControllerState {
     fn default() -> Self {
-        Self { name: String::new(), clip: String::new(), speed: 1.0, looped: true, position: None }
+        Self { name: String::new(), clip: String::new(), speed: 1.0, looped: true, position: None, blend_tree: None, events: Vec::new() }
+    }
+}
+
+/// What a state plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StateMotion<'a> {
+    Clip(&'a str),
+    Tree(&'a BlendTree),
+}
+
+impl ControllerState {
+    /// What it plays: its blend tree when it has one, else its clip.
+    pub fn motion(&self) -> StateMotion<'_> {
+        match &self.blend_tree {
+            Some(t) => StateMotion::Tree(t),
+            None => StateMotion::Clip(&self.clip),
+        }
+    }
+
+    /// Every clip it plays (one, or a blend tree's leaves), with time scales.
+    pub fn leaves(&self) -> Vec<BlendLeaf<'_>> {
+        match self.motion() {
+            StateMotion::Clip(clip) => vec![BlendLeaf { clip, time_scale: 1.0 }],
+            StateMotion::Tree(t) => t.leaves(),
+        }
+    }
+
+    /// The weight of each of [`Self::leaves`] for these parameter values.
+    pub fn leaf_weights(&self, params: &AnimatorParams) -> Vec<f32> {
+        match self.motion() {
+            StateMotion::Clip(_) => vec![1.0],
+            StateMotion::Tree(t) => t.leaf_weights(&|name| params.float(name)),
+        }
+    }
+}
+
+/// How a layer goes over the layers below it (Unity's Blending).
+#[derive(Serialize, Deserialize, Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[reflect(Debug, PartialEq, Clone, Default)]
+pub enum LayerBlending {
+    /// Its pose replaces theirs, by its weight.
+    #[default]
+    Override,
+    /// Its pose is added to theirs, by its weight. (Bevy adds the clips'
+    /// values as they are: use clips made as additive ones, not the
+    /// difference to their first frame Unity computes.)
+    Additive,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// A layer over the Base Layer (Unity's Animator layer): its own state
+/// machine on the controller's parameters, its weight, how it blends and
+/// which bones it drives.
+#[derive(Serialize, Deserialize, Reflect, Clone, Debug, PartialEq)]
+#[serde(default)]
+#[reflect(Default, Debug, PartialEq, Clone)]
+pub struct AnimatorLayer {
+    pub name: String,
+    /// How much it counts, 0..1 (scripts: `anim_set_layer_weight`).
+    #[serde(default = "one")]
+    pub weight: f32,
+    pub blending: LayerBlending,
+    /// An Avatar Mask file (`*.mask.ron`): the bones it drives. Empty: all.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mask: String,
+    pub states: Vec<ControllerState>,
+    pub default_state: String,
+    pub transitions: Vec<AnimatorTransition>,
+    #[serde(skip_serializing_if = "GraphPositions::is_unset")]
+    pub graph: GraphPositions,
+}
+
+impl Default for AnimatorLayer {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            weight: 1.0,
+            blending: LayerBlending::Override,
+            mask: String::new(),
+            states: Vec::new(),
+            default_state: String::new(),
+            transitions: Vec::new(),
+            graph: GraphPositions::default(),
+        }
+    }
+}
+
+/// One layer's state machine, borrowed from the controller (the Base Layer
+/// or one of `layers`): what [`AnimatorMachine`] runs.
+#[derive(Clone, Copy, Debug)]
+pub struct LayerView<'a> {
+    pub states: &'a [ControllerState],
+    pub transitions: &'a [AnimatorTransition],
+    pub default_state: &'a str,
+}
+
+impl<'a> From<&'a AnimatorController> for LayerView<'a> {
+    fn from(c: &'a AnimatorController) -> Self {
+        LayerView { states: &c.states, transitions: &c.transitions, default_state: &c.default_state }
+    }
+}
+
+impl<'a> From<&'a AnimatorLayer> for LayerView<'a> {
+    fn from(l: &'a AnimatorLayer) -> Self {
+        LayerView { states: &l.states, transitions: &l.transitions, default_state: &l.default_state }
+    }
+}
+
+impl LayerView<'_> {
+    pub fn state_index(&self, name: &str) -> Option<usize> {
+        self.states.iter().position(|s| s.name == name)
+    }
+
+    /// The transition to take now from state `current` whose motion has
+    /// played `normalized` far: Any State transitions first, then the
+    /// state's own, each in file order; the first whose conditions all hold
+    /// (and whose exit time has come) wins. A transition with neither
+    /// conditions nor an exit time is never taken (as in Unity).
+    pub fn pick_transition(&self, current: usize, normalized: f32, params: &AnimatorParams) -> Option<usize> {
+        let state = self.states.get(current)?;
+        let any = self.transitions.iter().enumerate().filter(|(_, t)| t.from == TransitionFrom::AnyState);
+        let own = self
+            .transitions
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches!(&t.from, TransitionFrom::State(s) if *s == state.name));
+        for (i, t) in any.chain(own) {
+            let Some(to) = self.state_index(&t.to) else { continue };
+            if t.from == TransitionFrom::AnyState && to == current && !t.can_transition_to_self {
+                continue;
+            }
+            if t.conditions.is_empty() && t.exit_time.is_none() {
+                continue;
+            }
+            if t.exit_time.is_some_and(|x| !exit_time_reached(x, normalized, state.looped)) {
+                continue;
+            }
+            if t.conditions.iter().all(|c| c.met(params)) {
+                return Some(i);
+            }
+        }
+        None
     }
 }
 
@@ -269,7 +442,13 @@ pub struct AnimatorController {
     /// states keep their own in [`ControllerState::position`]).
     #[serde(skip_serializing_if = "GraphPositions::is_unset")]
     pub graph: GraphPositions,
+    /// The layers over the Base Layer (layer 1, 2...), Unity's Animator layers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<AnimatorLayer>,
 }
+
+/// The Base Layer's name (layer 0: the controller's own states).
+pub const BASE_LAYER: &str = "Base Layer";
 
 /// Whether a state's exit time has come: `normalized` is how far its clip
 /// has played (0 = start, 1 = end, 2.5 = halfway through the third loop).
@@ -293,7 +472,7 @@ impl AnimatorController {
     /// Idle / Run / Jump driven by Speed, Grounded and a Jump trigger
     /// (`scripts/character_animator.rhai` feeds them).
     pub fn starter() -> Self {
-        let state = |name: &str, looped: bool| ControllerState { name: name.into(), clip: name.into(), speed: 1.0, looped, position: None };
+        let state = |name: &str, looped: bool| ControllerState { name: name.into(), clip: name.into(), looped, ..default() };
         let cond = |parameter: &str, test: ConditionTest| TransitionCondition { parameter: parameter.into(), test };
         let from = |s: &str| TransitionFrom::State(s.into());
         Self {
@@ -333,6 +512,7 @@ impl AnimatorController {
                 },
             ],
             graph: GraphPositions::default(),
+            layers: Vec::new(),
         }
     }
 
@@ -350,50 +530,115 @@ impl AnimatorController {
     /// exit time has come) wins. A transition with neither conditions nor an
     /// exit time is never taken (as in Unity; see [`Self::problems`]).
     pub fn pick_transition(&self, current: usize, normalized: f32, params: &AnimatorParams) -> Option<usize> {
-        let state = self.states.get(current)?;
-        let any = self.transitions.iter().enumerate().filter(|(_, t)| t.from == TransitionFrom::AnyState);
-        let own = self
-            .transitions
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| matches!(&t.from, TransitionFrom::State(s) if *s == state.name));
-        for (i, t) in any.chain(own) {
-            let Some(to) = self.state_index(&t.to) else { continue };
-            if t.from == TransitionFrom::AnyState && to == current && !t.can_transition_to_self {
-                continue;
+        LayerView::from(self).pick_transition(current, normalized, params)
+    }
+
+    /// How many layers it has (the Base Layer and `layers`).
+    pub fn layer_count(&self) -> usize {
+        1 + self.layers.len()
+    }
+
+    /// Layer `k`'s name ("Base Layer" for 0).
+    pub fn layer_name(&self, k: usize) -> Option<&str> {
+        match k {
+            0 => Some(BASE_LAYER),
+            k => self.layers.get(k - 1).map(|l| l.name.as_str()),
+        }
+    }
+
+    /// The layer named `name` (0 = the Base Layer).
+    pub fn layer_index(&self, name: &str) -> Option<usize> {
+        if name == BASE_LAYER {
+            return Some(0);
+        }
+        self.layers.iter().position(|l| l.name == name).map(|i| i + 1)
+    }
+
+    /// Layer `k`'s state machine (0: the Base Layer).
+    pub fn layer_view(&self, k: usize) -> Option<LayerView<'_>> {
+        match k {
+            0 => Some(LayerView::from(self)),
+            k => self.layers.get(k - 1).map(LayerView::from),
+        }
+    }
+
+    /// Layer `k` as a controller of its own (its states, transitions and
+    /// graph, the parameters shared), so the editor's graph and lists edit
+    /// any layer the same way; [`Self::set_layer_from`] puts it back.
+    pub fn layer_controller(&self, k: usize) -> Option<AnimatorController> {
+        let (states, transitions, default_state, graph) = match k {
+            0 => (&self.states, &self.transitions, &self.default_state, &self.graph),
+            k => {
+                let l = self.layers.get(k - 1)?;
+                (&l.states, &l.transitions, &l.default_state, &l.graph)
             }
-            if t.conditions.is_empty() && t.exit_time.is_none() {
-                continue;
+        };
+        Some(AnimatorController {
+            parameters: self.parameters.clone(),
+            states: states.clone(),
+            default_state: default_state.clone(),
+            transitions: transitions.clone(),
+            graph: graph.clone(),
+            layers: Vec::new(),
+        })
+    }
+
+    /// Put an edited [`Self::layer_controller`] back as layer `k` (with its
+    /// parameters, which every layer shares).
+    pub fn set_layer_from(&mut self, k: usize, edited: AnimatorController) {
+        self.parameters = edited.parameters;
+        match k {
+            0 => {
+                self.states = edited.states;
+                self.transitions = edited.transitions;
+                self.default_state = edited.default_state;
+                self.graph = edited.graph;
             }
-            if t.exit_time.is_some_and(|x| !exit_time_reached(x, normalized, state.looped)) {
-                continue;
-            }
-            if t.conditions.iter().all(|c| c.met(params)) {
-                return Some(i);
+            k => {
+                if let Some(l) = self.layers.get_mut(k - 1) {
+                    l.states = edited.states;
+                    l.transitions = edited.transitions;
+                    l.default_state = edited.default_state;
+                    l.graph = edited.graph;
+                }
             }
         }
-        None
+    }
+
+    /// Every clip reference its states play, in every layer (blend tree
+    /// leaves too), each once.
+    pub fn all_clips(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        let layers = std::iter::once(self.states.as_slice()).chain(self.layers.iter().map(|l| l.states.as_slice()));
+        for states in layers {
+            for s in states {
+                for leaf in s.leaves() {
+                    let clip = leaf.clip.trim();
+                    if !clip.is_empty() && !out.contains(&clip) {
+                        out.push(clip);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The Avatar Mask files its layers use, each once.
+    pub fn masks(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for l in &self.layers {
+            let m = l.mask.trim();
+            if !m.is_empty() && !out.contains(&m) {
+                out.push(m);
+            }
+        }
+        out
     }
 
     /// What is wrong with the controller, in words for the Inspector (empty
     /// when it is fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.states.is_empty() {
-            out.push("It has no states: add one.".to_string());
-        } else if self.state_index(&self.default_state).is_none() {
-            out.push(format!("The default state '{}' is not one of its states.", self.default_state));
-        }
-        for (i, s) in self.states.iter().enumerate() {
-            if s.name.trim().is_empty() {
-                out.push(format!("State {} has no name.", i + 1));
-            } else if self.states[..i].iter().any(|o| o.name == s.name) {
-                out.push(format!("Two states are named '{}'.", s.name));
-            }
-            if s.clip.trim().is_empty() {
-                out.push(format!("State '{}' has no clip.", s.name));
-            }
-        }
         for (i, p) in self.parameters.iter().enumerate() {
             if p.name.trim().is_empty() {
                 out.push(format!("Parameter {} has no name.", i + 1));
@@ -401,14 +646,61 @@ impl AnimatorController {
                 out.push(format!("Two parameters are named '{}'.", p.name));
             }
         }
-        for t in &self.transitions {
+        for k in 0..self.layer_count() {
+            let Some(view) = self.layer_view(k) else { continue };
+            // The Base Layer's problems read as before; another layer's name it.
+            let prefix = if k == 0 { String::new() } else { format!("Layer '{}': ", self.layer_name(k).unwrap_or("?")) };
+            let mut layer = self.layer_problems(view);
+            if k > 0 {
+                let l = &self.layers[k - 1];
+                if l.name.trim().is_empty() {
+                    out.push(format!("Layer {} has no name.", k + 1));
+                } else if l.name == BASE_LAYER || self.layers[..k - 1].iter().any(|o| o.name == l.name) {
+                    out.push(format!("Two layers are named '{}'.", l.name));
+                }
+                if !l.mask.trim().is_empty() && !is_mask_file(&l.mask) {
+                    layer.push(format!("its mask '{}' is not an Avatar Mask (*.mask.ron).", l.mask));
+                }
+            }
+            out.extend(layer.into_iter().map(|p| format!("{prefix}{p}")));
+        }
+        out
+    }
+
+    /// One layer's problems (states, transitions, blend trees, events).
+    fn layer_problems(&self, view: LayerView<'_>) -> Vec<String> {
+        let mut out = Vec::new();
+        if view.states.is_empty() {
+            out.push("It has no states: add one.".to_string());
+        } else if view.state_index(view.default_state).is_none() {
+            out.push(format!("The default state '{}' is not one of its states.", view.default_state));
+        }
+        let kind_of = |name: &str| self.parameter(name).map(|p| p.default.kind_name());
+        for (i, s) in view.states.iter().enumerate() {
+            if s.name.trim().is_empty() {
+                out.push(format!("State {} has no name.", i + 1));
+            } else if view.states[..i].iter().any(|o| o.name == s.name) {
+                out.push(format!("Two states are named '{}'.", s.name));
+            }
+            match s.motion() {
+                StateMotion::Clip(clip) if clip.trim().is_empty() => out.push(format!("State '{}' has no clip.", s.name)),
+                StateMotion::Clip(_) => {}
+                StateMotion::Tree(t) => t.problems(&format!("State '{}'", s.name), &kind_of, &mut out),
+            }
+            for (k, e) in s.events.iter().enumerate() {
+                if e.function.trim().is_empty() {
+                    out.push(format!("State '{}': event {} has no function name.", s.name, k + 1));
+                }
+            }
+        }
+        for t in view.transitions {
             let label = transition_label(t);
             if let TransitionFrom::State(s) = &t.from
-                && self.state_index(s).is_none()
+                && view.state_index(s).is_none()
             {
                 out.push(format!("{label}: there is no state '{s}'."));
             }
-            if self.state_index(&t.to).is_none() {
+            if view.state_index(&t.to).is_none() {
                 out.push(format!("{label}: there is no state '{}'.", t.to));
             }
             if t.conditions.is_empty() && t.exit_time.is_none() {
@@ -448,13 +740,20 @@ impl AnimatorController {
         }
     }
 
-    /// Rename a parameter and every condition testing it.
+    /// Rename a parameter and every condition and blend tree reading it (in every layer).
     pub fn rename_parameter(&mut self, old: &str, new: &str) {
         for p in self.parameters.iter_mut().filter(|p| p.name == old) {
             p.name = new.to_string();
         }
-        for c in self.transitions.iter_mut().flat_map(|t| t.conditions.iter_mut()).filter(|c| c.parameter == old) {
-            c.parameter = new.to_string();
+        let layers = std::iter::once((&mut self.states, &mut self.transitions))
+            .chain(self.layers.iter_mut().map(|l| (&mut l.states, &mut l.transitions)));
+        for (states, transitions) in layers {
+            for c in transitions.iter_mut().flat_map(|t| t.conditions.iter_mut()).filter(|c| c.parameter == old) {
+                c.parameter = new.to_string();
+            }
+            for t in states.iter_mut().filter_map(|s| s.blend_tree.as_mut()) {
+                t.rename_parameter(old, new);
+            }
         }
     }
 }
@@ -501,6 +800,17 @@ impl AnimatorParams {
 
     pub fn get(&self, name: &str) -> Option<AnimatorValue> {
         self.values.iter().find(|v| v.name == name).map(|v| v.value)
+    }
+
+    /// A parameter as a number, for blend trees: a Float, an Int as a
+    /// number, a Bool / Trigger 1 or 0; 0 when there is none.
+    pub fn float(&self, name: &str) -> f32 {
+        match self.get(name) {
+            Some(AnimatorValue::Float(v)) => v,
+            Some(AnimatorValue::Int(v)) => v as f32,
+            Some(AnimatorValue::Bool(v) | AnimatorValue::Trigger(v)) => f32::from(u8::from(v)),
+            None => 0.0,
+        }
     }
 
     /// Set a parameter; it must exist and have the value's type.
@@ -575,10 +885,11 @@ pub struct AnimatorMachine {
 }
 
 impl AnimatorMachine {
-    /// Start in the controller's default state.
-    pub fn start(c: &AnimatorController) -> Result<(Self, EnterState), String> {
+    /// Start in the layer's default state (a controller: its Base Layer's).
+    pub fn start<'a>(layer: impl Into<LayerView<'a>>) -> Result<(Self, EnterState), String> {
+        let c: LayerView<'a> = layer.into();
         let state = c
-            .state_index(&c.default_state)
+            .state_index(c.default_state)
             .ok_or_else(|| format!("the default state '{}' is not one of its states", c.default_state))?;
         Ok((Self { current: state, phase: AnimatorPhase::Playing }, EnterState { state, fade: 0.0 }))
     }
@@ -587,7 +898,8 @@ impl AnimatorMachine {
     /// transition whose conditions hold is taken (its triggers used up).
     /// `normalized`: how far the current state's clip has played. Returns the
     /// state to play when it changed.
-    pub fn step(&mut self, c: &AnimatorController, params: &mut AnimatorParams, normalized: f32, dt: f32) -> Option<EnterState> {
+    pub fn step<'a>(&mut self, layer: impl Into<LayerView<'a>>, params: &mut AnimatorParams, normalized: f32, dt: f32) -> Option<EnterState> {
+        let c: LayerView<'a> = layer.into();
         if let AnimatorPhase::Crossfading { remaining, transition } = self.phase {
             let remaining = remaining - dt;
             if remaining > 0.0 {
@@ -645,6 +957,48 @@ pub struct AnimatorLive {
     /// controller's transitions (the Animator window marks its arrow).
     pub transition: Option<usize>,
     pub parameters: AnimatorParams,
+    /// Every layer (0 = the Base Layer, the same as the fields above).
+    pub layers: Vec<LayerLive>,
+}
+
+/// One layer of a running Animator.
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default, Debug, PartialEq, Clone)]
+pub struct LayerLive {
+    pub name: String,
+    /// Its weight now (the file's, or what a script set).
+    pub weight: f32,
+    pub state: String,
+    pub state_time: f32,
+    pub crossfading: bool,
+    pub transition: Option<usize>,
+}
+
+impl AnimatorLive {
+    /// Layer `k`'s live view (0: the Base Layer).
+    pub fn layer(&self, k: usize) -> Option<&LayerLive> {
+        self.layers.get(k)
+    }
+
+    /// The layer a script names: its index or its name.
+    pub fn find_layer(&self, layer: &AnimatorLayerRef) -> Option<usize> {
+        match layer {
+            AnimatorLayerRef::Index(i) => (*i < self.layers.len()).then_some(*i),
+            AnimatorLayerRef::Name(n) => self.layers.iter().position(|l| l.name == *n),
+        }
+    }
+
+    /// "0 Base Layer, 1 Upper Body", for error messages.
+    pub fn describe_layers(&self) -> String {
+        self.layers.iter().enumerate().map(|(i, l)| format!("{i} {}", l.name)).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// A layer as a script names it: by index (0 = the Base Layer) or by name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnimatorLayerRef {
+    Index(usize),
+    Name(String),
 }
 
 /// What a script asks an Animator to do.
@@ -655,6 +1009,9 @@ pub enum AnimatorCommand {
     /// Go to a state now, crossfading over `fade` seconds (Unity's
     /// Animator.Play / CrossFadeInFixedTime).
     Play { state: String, fade: f32 },
+    /// Set a layer's weight (Unity's Animator.SetLayerWeight); the Base
+    /// Layer's is always 1.
+    SetLayerWeight { layer: AnimatorLayerRef, weight: f32 },
 }
 
 /// Sent by the scripting crate after the scripts ran; the gameplay crate's
@@ -851,5 +1208,135 @@ mod tests {
         let problems = c.problems();
         assert!(problems.iter().any(|p| p.contains("can't be tested")), "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("no state 'Nowhere'")), "{problems:?}");
+    }
+
+    #[test]
+    fn older_files_load_unchanged() {
+        // The sample's Fox controller, written before layers, blend trees and events.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample_project/assets/animators/fox.animator.ron");
+        let c = AnimatorController::from_ron(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(c.layers.is_empty());
+        assert_eq!(c.layer_count(), 1);
+        assert!(c.states.iter().all(|s| s.blend_tree.is_none() && s.events.is_empty()));
+        assert_eq!(c.states[1].motion(), StateMotion::Clip("Walk"));
+        let text = c.to_ron();
+        assert!(!text.contains("layers") && !text.contains("blend_tree") && !text.contains("events"), "{text}");
+        assert_eq!(AnimatorController::from_ron(&text).unwrap(), c);
+    }
+
+    /// The demo: Walk / Run on a 1D tree, a head layer playing Survey.
+    fn layered() -> AnimatorController {
+        let mut c = AnimatorController::from_ron(
+            r#"(
+            parameters: [(name: "Speed", default: Float(0.0)), (name: "Look", default: Bool(false))],
+            states: [
+                (name: "Idle", clip: "models/Fox.glb#Survey"),
+                (name: "Move", blend_tree: Some((parameter: "Speed", children: [
+                    (motion: Clip("models/Fox.glb#Walk"), threshold: 0.5),
+                    (motion: Clip("models/Fox.glb#Run"), threshold: 4.0),
+                ])), events: [(time: 0.25, function: "Footstep", argument: String("left")), (time: 0.75, function: "Footstep")]),
+            ],
+            default_state: "Idle",
+            transitions: [(from: State("Idle"), to: "Move", conditions: [(parameter: "Speed", test: Greater(0.1))])],
+            layers: [(
+                name: "Head",
+                weight: 0.8,
+                mask: "animators/fox_head.mask.ron",
+                states: [(name: "Empty", clip: "models/Fox.glb#Walk"), (name: "Look", clip: "models/Fox.glb#Survey")],
+                default_state: "Empty",
+                transitions: [(from: AnyState, to: "Look", conditions: [(parameter: "Look", test: IsTrue)])],
+            )],
+        )"#,
+        )
+        .unwrap();
+        c.states[0].position = Some(Vec2::new(10.0, 20.0));
+        c
+    }
+
+    #[test]
+    fn layers_blend_trees_and_events_round_trip() {
+        let c = layered();
+        assert_eq!(AnimatorController::from_ron(&c.to_ron()).unwrap(), c);
+        assert_eq!(c.layers[0].blending, LayerBlending::Override);
+        assert_eq!(c.layers[0].weight, 0.8);
+        assert_eq!(c.layer_count(), 2);
+        assert_eq!(c.layer_name(1), Some("Head"));
+        assert_eq!(c.layer_index("Head"), Some(1));
+        assert_eq!(c.layer_index(BASE_LAYER), Some(0));
+        assert_eq!(c.masks(), vec!["animators/fox_head.mask.ron"]);
+        assert_eq!(c.all_clips(), vec!["models/Fox.glb#Survey", "models/Fox.glb#Walk", "models/Fox.glb#Run"]);
+        assert_eq!(c.states[1].events[0].argument, EventArgument::String("left".into()));
+        assert!(c.problems().is_empty(), "{:?}", c.problems());
+        // A layer missing its weight gets 1 (Unity's new layer has 0, but 1 is what one adds a layer for).
+        let l: AnimatorLayer = ron::from_str(r#"(name: "Arms")"#).unwrap();
+        assert_eq!(l.weight, 1.0);
+        // Blend tree weights through the live parameters.
+        let mut p = params(&c);
+        p.set("Speed", AnimatorValue::Float(2.25)).unwrap();
+        let w = c.states[1].leaf_weights(&p);
+        assert!((w[0] - 0.5).abs() < 1e-5 && (w[1] - 0.5).abs() < 1e-5, "{w:?}");
+        assert_eq!(c.states[0].leaf_weights(&p), vec![1.0]);
+        assert_eq!(p.float("Look"), 0.0);
+        assert_eq!(p.float("Nope"), 0.0);
+    }
+
+    #[test]
+    fn each_layer_runs_its_own_machine() {
+        let c = layered();
+        let mut p = params(&c);
+        let head = c.layer_view(1).unwrap();
+        let (mut m, enter) = AnimatorMachine::start(head).unwrap();
+        assert_eq!(enter.state, 0);
+        assert_eq!(m.step(head, &mut p, 0.1, 0.016), None);
+        p.set("Look", AnimatorValue::Bool(true)).unwrap();
+        assert_eq!(m.step(head, &mut p, 0.1, 0.016).map(|e| e.state), Some(1));
+        // The base layer is not touched by the head's transitions.
+        let (base, _) = AnimatorMachine::start(&c).unwrap();
+        assert_eq!(base.current, 0);
+        assert!(c.layer_view(2).is_none());
+    }
+
+    #[test]
+    fn the_fox_blend_demo_loads() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample_project/assets/animators");
+        let c = AnimatorController::from_ron(&std::fs::read_to_string(dir.join("fox_blend.animator.ron")).unwrap()).unwrap();
+        assert!(c.problems().is_empty(), "{:?}", c.problems());
+        assert_eq!(c.layers[0].mask, "animators/fox_head.mask.ron");
+        assert!(matches!(c.states[1].motion(), StateMotion::Tree(t) if t.children.len() == 2));
+        assert_eq!(c.states[1].events.len(), 2);
+        let m = AvatarMask::from_ron(&std::fs::read_to_string(dir.join("fox_head.mask.ron")).unwrap()).unwrap();
+        assert!(m.includes("root/_rootJoint/b_Root_00/b_Hip_01/b_Spine01_02/b_Spine02_03/b_Neck_04/b_Head_05"));
+        assert!(!m.includes("root/_rootJoint/b_Root_00/b_Hip_01/b_LeftLeg01_015"));
+    }
+
+    #[test]
+    fn layers_are_edited_as_controllers_of_their_own() {
+        let mut c = layered();
+        let mut head = c.layer_controller(1).unwrap();
+        assert_eq!(head.states.len(), 2);
+        assert_eq!(head.parameters, c.parameters, "the parameters are shared");
+        head.rename_state("Look", "Glance");
+        head.parameters.push(AnimatorParameter { name: "Aim".into(), default: AnimatorValue::Float(0.0) });
+        c.set_layer_from(1, head);
+        assert_eq!(c.layers[0].states[1].name, "Glance");
+        assert_eq!(c.layers[0].transitions[0].to, "Glance");
+        assert_eq!(c.states.len(), 2, "the Base Layer keeps its states");
+        assert!(c.parameter("Aim").is_some());
+        let base = c.layer_controller(0).unwrap();
+        assert_eq!(base.states, c.states);
+        assert!(base.layers.is_empty());
+        // Renaming a parameter follows it into blend trees.
+        c.rename_parameter("Speed", "MoveSpeed");
+        assert_eq!(c.states[1].blend_tree.as_ref().unwrap().parameter, "MoveSpeed");
+        // Layer problems name the layer.
+        c.layers[0].default_state = "Nope".into();
+        c.layers[0].mask = "head.txt".into();
+        c.states[1].events[1].function.clear();
+        let problems = c.problems();
+        assert!(problems.iter().any(|p| p.starts_with("Layer 'Head': The default state 'Nope'")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("not an Avatar Mask")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("event 2 has no function name")), "{problems:?}");
+        c.layers.push(AnimatorLayer { name: "Head".into(), ..default() });
+        assert!(c.problems().iter().any(|p| p.contains("Two layers are named 'Head'")));
     }
 }

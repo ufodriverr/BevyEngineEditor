@@ -72,6 +72,10 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                     commands::run(world, s, Cmd::Panel(tab));
                 }
             }
+            // ProBuilder's UV window (a floating window, like Mesh Boolean).
+            if ui.button("UV Editor").on_hover_text("UVs of the faces selected with Edit Mesh, over their texture").clicked() {
+                super::uv_editor::open(world);
+            }
             ui.separator();
             menu_item(ui, world, s, Cmd::ResetLayout);
             if !standalone {

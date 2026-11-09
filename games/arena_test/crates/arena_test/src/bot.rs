@@ -5,13 +5,15 @@
 //! an error renewed every 0.35 s, the reaction pause on a new target, the weapon by range, the
 //! range band per weapon with strafing that flips and the odd hop, bursts with pauses, the stuck
 //! check and the "no walking off a ledge" probe. The source's nav-graph routes are the engine's
-//! NavMesh here: `steer_to` follows a path's corners when the scene has a baked mesh, and walks
-//! straight with a little obstacle avoidance when it has none. Its rays are the engine's
+//! NavMesh here: `steer_to` follows a path's corners when the scene has a baked mesh (and its
+//! off-mesh links: the surface's Generate Links makes drops off the deck and the ledge, so the bot
+//! jumps down instead of walking round to a ramp), and walks straight with a little obstacle
+//! avoidance when it has none. Its rays are the engine's
 //! `PhysicsQueries`. New here: taking cover (`CoverPoint` objects) when hurt or out of ammo.
 
 use bevy::prelude::*;
 use editor_physics::{CharacterController3d, CharacterState, PhysicsQueries, QueryFilter};
-use editor_runtime::navmesh::{bake, collect, NavMeshSurface, NavMeshes};
+use editor_runtime::navmesh::{bake, collect, NavMeshSurface, NavMeshes, NavPath, OffMeshLink};
 use editor_runtime::components::Tag;
 
 use crate::actor::{rules_or, Actor, Intent, St};
@@ -23,6 +25,9 @@ const MEMORY: f32 = 2.5;
 const SWAP_TIME: f32 = 0.8;
 /// After leaving cover, this long before it takes cover again.
 const COVER_COOLDOWN: f32 = 8.0;
+/// Within this (flat) distance of an off-mesh link's start on its path, the bot heads for the
+/// link's end (it may already stand past the mesh's edge, on the ledge's last half metre).
+const LINK_COMMIT: f32 = 1.0;
 
 /// The source's xorshift.
 #[derive(Clone, Copy, Debug)]
@@ -193,23 +198,44 @@ pub fn next_corner(path: &[Vec3], pos: Vec3) -> Option<Vec3> {
     path.iter().skip(1).map(|c| (*c - pos).with_y(0.0)).find(|d| d.length() > 0.3).map(|d| d.normalize())
 }
 
-/// THE bot movement function: the world direction to walk toward `goal`.
+/// The way along a NavMesh path from `pos`: the direction (flat, unit length) and, when the bot
+/// is at an off-mesh link of the path (within [`LINK_COMMIT`] of its start), that link: then the
+/// direction is to the link's end, off the ledge or over the gap. None at the path's end.
+pub fn next_step(path: &NavPath, pos: Vec3) -> Option<(Vec3, Option<OffMeshLink>)> {
+    if let Some(l) = path.links.iter().find(|l| (l.link.start - pos).with_y(0.0).length() < LINK_COMMIT) {
+        let d = (l.link.end - pos).with_y(0.0);
+        if d.length() > 0.05 {
+            return Some((d.normalize(), Some(l.link)));
+        }
+    }
+    next_corner(&path.points, pos).map(|d| (d, None))
+}
+
+/// THE bot movement function: the world direction to walk toward `goal`, and the off-mesh link
+/// the bot is taking when it is at one (the caller then lets it walk off the edge, or jumps).
 ///
 /// With a baked NavMesh in the scene (the arena's "NavMesh Surface"; `bake_missing_navmesh`
 /// bakes it when Play starts if it was never baked) it follows the path's corners: round the
-/// crates, up the right ramp to the deck or the ledge. The path is planned again every frame (an
-/// A* over a few hundred polygons, for one bot), so it follows a moving target without
-/// remembering anything. Without a mesh, or when `goal` is off it (a cover point hugging a crate
-/// closer than the mesh's agent radius), it walks straight and turns up to 100 degrees either
-/// way round something in its way (knee- and chest-high rays 1.5 m ahead; a ramp's slope doesn't
-/// count as a wall).
-pub fn steer_to(physics: &PhysicsQueries, navmeshes: &NavMeshes, me: Entity, pos: Vec3, goal: Vec3, skip: &dyn Fn(Entity) -> bool) -> Vec3 {
+/// crates, up the right ramp to the deck or the ledge, down off them by the generated links. The
+/// path is planned again every frame (an A* over a few hundred polygons, for one bot), so it
+/// follows a moving target without remembering anything. Without a mesh, or when `goal` is off
+/// it (a cover point hugging a crate closer than the mesh's agent radius), it walks straight and
+/// turns up to 100 degrees either way round something in its way (knee- and chest-high rays
+/// 1.5 m ahead; a ramp's slope doesn't count as a wall).
+pub fn steer_to(
+    physics: &PhysicsQueries,
+    navmeshes: &NavMeshes,
+    me: Entity,
+    pos: Vec3,
+    goal: Vec3,
+    skip: &dyn Fn(Entity) -> bool,
+) -> (Vec3, Option<OffMeshLink>) {
     let flat = (goal - pos).with_y(0.0);
     if flat.length() < 0.3 {
-        return Vec3::ZERO;
+        return (Vec3::ZERO, None);
     }
-    if let Some(dir) = navmeshes.find_path(pos, goal).and_then(|path| next_corner(&path, pos)) {
-        return dir;
+    if let Some(step) = navmeshes.find_path_detailed(pos, goal, 0).and_then(|path| next_step(&path, pos)) {
+        return step;
     }
     let dir = flat.normalize();
     let filter = walls().excluding([me]);
@@ -223,10 +249,10 @@ pub fn steer_to(physics: &PhysicsQueries, navmeshes: &NavMeshes, me: Entity, pos
     for deg in [0.0f32, 35.0, -35.0, 70.0, -70.0, 100.0, -100.0] {
         let d = Quat::from_rotation_y(deg.to_radians()) * dir;
         if free(d) {
-            return d;
+            return (d, None);
         }
     }
-    dir
+    (dir, None)
 }
 
 /// Play started with a `NavMeshSurface` that was never baked (its `data` is empty): bake it now,
@@ -362,6 +388,8 @@ pub fn bot_think(
         let d = (tpos - pos).with_y(0.0).length();
         let dir = (tpos - pos).with_y(0.0).normalize_or_zero();
         let mut want_dir = Vec3::ZERO;
+        // The off-mesh link the path takes here (a drop off the deck or the ledge), if any.
+        let mut link: Option<OffMeshLink> = None;
         let mut face = None;
         let mode = bot.mode;
         match mode {
@@ -372,7 +400,7 @@ pub fn bot_think(
                     bot.roam_t = 0.0;
                 }
                 if let Some(g) = bot.roam {
-                    want_dir = steer_to(&physics, &navmeshes, me, pos, g, &skip);
+                    (want_dir, link) = steer_to(&physics, &navmeshes, me, pos, g, &skip);
                     if want_dir != Vec3::ZERO {
                         face = Some(yaw_to(want_dir));
                     }
@@ -382,7 +410,7 @@ pub fn bot_think(
             Mode::Cover { at, t } => {
                 face = Some(yaw_to(dir));
                 if (at - pos).with_y(0.0).length() > 0.8 {
-                    want_dir = steer_to(&physics, &navmeshes, me, pos, at, &skip);
+                    (want_dir, link) = steer_to(&physics, &navmeshes, me, pos, at, &skip);
                 } else {
                     // there: reload, wait, come out when the time is up or the enemy walks round
                     let t = t + dt;
@@ -429,7 +457,11 @@ pub fn bot_think(
                 let kind = spec.map_or(WeaponKind::Auto, |s| s.kind);
                 if kind == WeaponKind::Blade {
                     // close in and swing: taps, now and then the heavy
-                    want_dir = if d > 1.8 { steer_to(&physics, &navmeshes, me, pos, tpos, &skip) } else { Vec3::new(-dir.z, 0.0, dir.x) * bot.strafe * 0.3 };
+                    (want_dir, link) = if d > 1.8 {
+                        steer_to(&physics, &navmeshes, me, pos, tpos, &skip)
+                    } else {
+                        (Vec3::new(-dir.z, 0.0, dir.x) * bot.strafe * 0.3, None)
+                    };
                     if d < 3.0 && a.free() && bot.press.is_none() && bot.action_t <= 0.0 && bot.pause_t <= 0.0 {
                         let heavy = bot.rng.f() < 0.25;
                         bot.press = Some(Press { t: 0.0, hold: if heavy { 0.3 } else { 0.0 } });
@@ -456,7 +488,7 @@ pub fn bot_think(
                     let side = Vec3::new(-dir.z, 0.0, dir.x);
                     want_dir = (dir * fwd + side * bot.strafe).normalize_or_zero();
                     if !bot.visible || d > far + 8.0 {
-                        want_dir = steer_to(&physics, &navmeshes, me, pos, tpos, &skip);
+                        (want_dir, link) = steer_to(&physics, &navmeshes, me, pos, tpos, &skip);
                     }
                     if roll {
                         // a dodge: Jump with only the sideways key
@@ -532,8 +564,19 @@ pub fn bot_think(
         } else {
             i.yaw = a.yaw;
         }
-        // no walking (or rolling) off a ledge
-        if want_dir != Vec3::ZERO && a.grounded && !ground_ahead(&physics, me, pos, want_dir, 1.4, &skip) {
+        // an off-mesh link of the path: a drop is walked off; up a ledge or over a gap, it jumps
+        if let Some(l) = link
+            && a.grounded
+            && a.free()
+        {
+            let up = l.end.y > l.start.y + 0.3;
+            let gap = (l.end - l.start).with_y(0.0).length() > 1.2 && l.end.y > l.start.y - 0.5;
+            if up || gap {
+                i.jump = true;
+            }
+        }
+        // no walking (or rolling) off a ledge, unless the path takes a link off it
+        if want_dir != Vec3::ZERO && a.grounded && link.is_none() && !ground_ahead(&physics, me, pos, want_dir, 1.4, &skip) {
             want_dir = Vec3::ZERO;
             bot.strafe = -bot.strafe;
             bot.roam = None;
@@ -596,6 +639,22 @@ mod tests {
         let d = next_corner(&path, Vec3::ZERO).unwrap();
         assert!(d.distance(Vec3::NEG_Z) < 1e-5, "flat, unit length, at the first corner further than 0.3 m: {d}");
         assert_eq!(next_corner(&path[..2], Vec3::ZERO), None, "at the end of the path");
+    }
+
+    #[test]
+    fn at_a_link_the_bot_heads_for_its_end() {
+        use editor_runtime::navmesh::NavPathLink;
+        let drop = OffMeshLink { start: Vec3::new(3.6, 2.0, 0.0), end: Vec3::new(5.2, 0.0, 0.0), ..default() };
+        let path = NavPath {
+            points: vec![Vec3::new(0.0, 2.0, 0.0), drop.start, drop.end, Vec3::new(9.0, 0.0, 0.0)],
+            links: vec![NavPathLink { index: 1, link: drop }],
+        };
+        // Far from the link: to its start, no link yet.
+        let (d, l) = next_step(&path, Vec3::new(0.0, 2.0, 0.0)).unwrap();
+        assert!(d.distance(Vec3::X) < 1e-5 && l.is_none());
+        // At it (even a little past the mesh's edge): off the ledge toward its end.
+        let (d, l) = next_step(&path, Vec3::new(3.9, 2.0, 0.5)).unwrap();
+        assert!(l.is_some() && d.x > 0.8, "{d}");
     }
 
     #[test]

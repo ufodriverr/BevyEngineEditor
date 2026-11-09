@@ -502,7 +502,8 @@ An **Animator Controller** (Assets ▸ Create ▸ Animator Controller; Unity's
 
 Every frame Any State transitions are checked first, then the current state's,
 top to bottom; the first whose conditions all hold (and whose exit time has
-come) is taken and crossfades into its state (Bevy's `AnimationTransitions`).
+come) is taken and crossfades into its state (the old state's weight goes
+to 0 while the new one's goes to 1 over the transition's duration).
 No transition is checked while a crossfade runs. A Trigger stays set until a
 transition that tests it is taken, which clears it. A transition with neither
 conditions nor an exit time is never taken. An Any State transition does not
@@ -535,7 +536,16 @@ selected object's Animator's controller, else the one opened last.
   Time**, **Exit Time**, **Transition Duration**, **Can Transition To Self**
   (Any State) and the **Conditions** (parameter, test, value; + Condition, ✖).
 * The left panel has the **Parameters** (name, type, default; + adds a Float,
-  Int, Bool or Trigger; ☰ moves or removes one) and **Layers** (one Base Layer).
+  Int, Bool or Trigger; ☰ moves or removes one) and **Layers** (the Base
+  Layer and the layers over it, see [Layers](#animator-layers-and-avatar-masks);
+  click one to show and edit its state machine in the graph).
+* A state whose Motion is a [blend tree](#blend-trees) reads `Blend Tree (1D)`;
+  **double-click** it for the tree view: the tree with lines to its motions
+  (each with its weight now as a blue bar), and Unity's preview, a line (1D)
+  with the thresholds or a plane (2D) with the motions' positions and the red
+  point of the parameters now. Drag the point to try other values (while the
+  Animator runs that sets its parameters). The layer name at the top goes
+  back; a nested tree opens with a double-click.
 * **Live**: while playing, or with the Animator's `preview` on, and the
   window shows that object's Animator, the current state has a blue outline
   and a blue progress bar (how far its clip has played), the transition being
@@ -586,6 +596,106 @@ with `anim_set_float`, `anim_set_bool`, `anim_trigger`, `anim_state()`…
 (Idle / Run / Jump on Speed, Grounded and a Jump trigger) with
 `scripts/character_animator.rhai`, which feeds them from a
 `CharacterController3d`.
+
+#### Blend trees
+A state's **Motion** is a clip or a **Blend Tree** (Unity's): several clips
+played at once, weighted by one or two Float (or Int) parameters. In the
+state's Inspector set Motion to *Blend Tree*, then:
+
+* **Blend Type** – **1D** (one parameter; the motions sit on a line at their
+  **thresholds**: a value between two neighbours blends those two linearly,
+  beyond the ends the end one plays alone), **2D Simple Directional** (two
+  parameters; motions are directions, one per direction, one may sit in the
+  middle: the point blends the two directions around it and the middle one),
+  **2D Freeform Directional** (directions at several speeds, e.g. walk and run
+  forward) and **2D Freeform Cartesian** (two parameters that are not a
+  direction). The 2D Freeform kinds use Unity's gradient band interpolation.
+* **Motions** – each a clip (the [clip field](#the-clip-field)) or a nested
+  blend tree, its threshold (1D) or position (2D) and its **time scale**.
+  **Automate Thresholds** spreads the thresholds evenly from the smallest to
+  the largest; **Compute Positions** puts the motions around a circle (the
+  first in the middle, then forward, right, back, left).
+
+The clips of a blend tree play in sync like Unity's: they share one
+normalized time, and one loop lasts the clips' lengths (each divided by its
+time scale) averaged by their weights. Transitions' exit times and
+`anim_state_time()` use that normalized time.
+
+```ron
+(name: "Locomotion", clip: "", blend_tree: Some((
+    kind: Simple1D,
+    parameter: "Speed",
+    children: [
+        (motion: Clip("models/Fox.glb#Walk"), threshold: 1.0),
+        (motion: Clip("models/Fox.glb#Run"), threshold: 4.0, time_scale: 1.2),
+    ],
+)))
+```
+
+#### Animator layers and Avatar Masks
+Like Unity's, a controller has **layers**: the **Base Layer** (the top-level
+`states` / `transitions` / `default_state`; a file without layers is just
+that) and the layers over it, each its own state machine on the same
+parameters. A layer has a **weight** (0..1; scripts: `anim_set_layer_weight`),
+**Blending** – *Override* (its pose replaces the layers below it by its
+weight) or *Additive* (added to them by its weight; Bevy adds a clip's values
+as they are, so use clips made as additive ones, not regular clips, which
+Unity turns into differences to their first frame) – and an **Avatar Mask**:
+the bones it drives. The typical use: legs run on the Base Layer, the upper
+body aims or shoots on a masked layer.
+
+An **Avatar Mask** (Assets ▸ Create ▸ Avatar Mask, `*.mask.ron`) lists bone
+paths (node names from the model's top node down, joined by `/`). Its
+Inspector shows a model's nodes as a tree: tick a bone and everything under
+it is ticked (as in Unity); All / None; each click is one undo step. In the
+Animator window's Layers panel pick the mask, the weight and the blending;
+**+** adds a layer, **✖** removes one, and clicking a layer shows its graph.
+
+```ron
+layers: [(
+    name: "Head",
+    weight: 1.0,
+    blending: Override,
+    mask: "animators/fox_head.mask.ron",
+    states: [(name: "Look Around", clip: "models/Fox.glb#Survey")],
+    default_state: "Look Around",
+    transitions: [],
+)],
+```
+
+How it plays: the Animator builds its own Bevy `AnimationGraph` for the
+controller (rebuilt when the controller or a mask changes): one blend node
+per layer with a clip node for each clip of each state, the layers stacked
+(`blend(base, layer 1)` or `add(base, layer 1)`, then layer 2 over that...),
+each layer's node masked to the bones its mask leaves out (Bevy mask groups,
+one per layer, 64 at most). It drives every clip's time itself (so blend
+tree clips stay in sync and events fire exactly) and sets each clip's
+weight (crossfade x blend tree) every frame.
+
+#### Animation events
+A state can have **events** (Unity's AnimationEvent; kept in the controller
+per state, like Unity's events in a model's import settings, so a clip of a
+read-only model can have them): a **time** (0 = the start of the state's
+motion, 1 = its end), a **function** name and an optional **argument** (a
+Float, Int or String). In the state's Inspector: **+ Event** (at the playhead
+while it plays), a strip with a mark per event and the blue playhead, then
+each event's time slider, name and argument.
+
+While the Animator runs, playback passing an event's time fires it once per
+loop (a looping state wraps: 0.75 of one loop, then 0.25 of the next; a
+state that doesn't loop fires each once; an event at 0 fires when the state
+is entered). It goes to the object's script next frame as
+`fn on_anim_event(name, arg)` (`arg` is the number or text, `()` without
+one; the script on the object with the Animator, like Unity's SendMessage to
+its GameObject) and to Rust as the Bevy message
+`editor_runtime::animator::AnimationEventFired { entity, layer, state,
+function, argument }`. A layer with weight 0 fires none.
+
+**Demo**: `animators/fox_blend.animator.ron` (the Fox in
+`scenes/prototype_demo.scn.ron` uses it): *Idle* (Survey) and *Locomotion*,
+a 1D blend tree Walk (1) / Run (4) on `Speed` with *Footstep* events at 0.25
+and 0.75; a *Head* layer playing Survey on `animators/fox_head.mask.ron`
+(the neck and the head), so the fox looks around while it walks or runs.
 
 ### The clip field
 Wherever a clip is chosen (an Animator state's Motion, `ModelAnimation.clip`)

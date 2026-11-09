@@ -21,6 +21,9 @@ While the game is playing (▶ Play in the editor, or in a built game):
 * on a `CharacterController3d`: `fn on_landed(fall_speed)`,
   `fn on_left_ground(jumped)` and `fn on_controller_hit(hit)` after the
   controller's move that saw it happen (see [Physics](#physics)),
+* on a `NavMeshAgent`: `fn on_nav_link_start(link)` and
+  `fn on_nav_link_end(link)` when it starts and finishes crossing an
+  off-mesh link (see [Navigation](#navigation-navmesh)),
 * `this` is the entity the script is attached to.
 
 Scripts reload automatically when you save the file. Errors appear in the
@@ -243,7 +246,24 @@ the script's own object, or as a method on another one:
 | `anim_trigger("Jump")`, `anim_reset_trigger("Jump")` | Set / clear a Trigger: it stays set until a transition that tests it is taken |
 | `anim_get("Speed")` | A parameter's value (a Trigger: whether it is set) |
 | `anim_state()`, `anim_state_time()` | The current state's name (while crossfading, the one it blends into) and how far its clip has played (0 start, 1 end, 2.5 halfway through the third loop) |
-| `anim_play("Hit")`, `anim_play("Hit", 0.1)` | Go to a state now, skipping the transitions, or crossfade into it over 0.1 s |
+| `anim_play("Hit")`, `anim_play("Hit", 0.1)` | Go to a state now, skipping the transitions, or crossfade into it over 0.1 s (a state of the Base Layer) |
+| `anim_set_layer_weight("Upper Body", 1.0)`, `anim_set_layer_weight(1, 0.5)` | Set a layer's weight, 0..1 (Unity's `SetLayerWeight`), by name or index (0 = the Base Layer, whose weight is always 1). Until the controller is set up again (an edit of its file) it keeps this weight |
+| `anim_layer_weight("Upper Body")`, `anim_layer_state(1)` | A layer's weight now, and the name of the state it plays (`anim_layer_state(0)` is `anim_state()`); `()` until the Animator has loaded |
+
+Blend tree parameters are ordinary Float parameters: `anim_set_float("Speed", 2.0)`.
+
+**Animation events**: when the Animator passes an event of the state it
+plays (set in the state's Inspector: a time, a function name, an optional
+argument), the object's script gets it next frame:
+
+```rhai
+fn on_anim_event(name, arg) {
+    if name == "Footstep" { print(`step: ${arg}`); }   // arg: the event's number or text, () without one
+}
+```
+
+Only the script on the object with the Animator gets it (Unity sends it to
+the Animator's GameObject); one on a parent can listen with `send` from there.
 
 Sets take effect the same frame (the Animator checks its transitions after the
 scripts ran); `anim_state()` is the state as of the start of the frame. Until
@@ -303,13 +323,16 @@ it has left. The queries work from any script once a NavMesh is baked.
 | `this.set_destination(v)` | Walk to `v` along the shortest path (Unity's `SetDestination`); also on another agent: `find("Guard").set_destination(p)`. An object without a `NavMeshAgent` is an error |
 | `this.nav_stop()`, `this.nav_resume()` | Brake and wait / walk on (Unity's `isStopped`) |
 | `this.remaining_distance` | Distance left along the path (0 without one) |
-| `this.has_path` | True while it has a path (walking it, or arrived at its end) |
+| `this.has_path` | True while it has a path (walking it, crossing a link of it, or arrived at its end) |
+| `this.is_on_link()` | True while it crosses an off-mesh link: a drop or jump the bake generated, or a `NavMeshLink` (Unity's `isOnOffMeshLink`) |
+| `fn on_nav_link_start(link)`, `fn on_nav_link_end(link)` | Called on the agent's own script when it starts / finishes a link: `link.start`, `link.end` (points), `link.jump` (true for an arc, false for a straight link such as a ladder), `link.object` (the `NavMeshLink` object, or `()` for a generated link). Play the jump or climb animation here |
 | `nav_path(from, to)` | The path's corners as an array of points from `from` to `to`, or `()` when `to` can't be reached |
 | `nav_nearest(p)`, `nav_nearest(p, max_distance)` | The nearest point on the NavMesh within 5 (or `max_distance`) units (Unity's `NavMesh.SamplePosition`), or `()` |
 
 `set_destination` takes effect the same frame (the agents move after the
-scripts ran); `has_path` and `remaining_distance` are as of the start of the
-frame.
+scripts ran); `has_path`, `remaining_distance` and `is_on_link()` are as of
+the start of the frame. `nav_path` goes over the off-mesh links too (their
+ends are corners of the path).
 
 ```rhai
 // A guard that walks between two waypoints.
@@ -323,6 +346,11 @@ fn update(dt) {
         let next = if (this.position - a).length() < 1.0 { find("PointB").position } else { a };
         this.set_destination(next);
     }
+}
+
+// Jumping down a ledge on the way (the surface's Generate Links, or a NavMeshLink).
+fn on_nav_link_start(link) {
+    if link.jump { print("jumping down"); }
 }
 ```
 
@@ -357,6 +385,39 @@ fn update(dt) {
         b.rotation = this.rotation;
         play_clip_at_point("audio/shot.ogg", this.position, 0.7);
     }
+}
+```
+
+## ProBuilder meshes
+
+Scripts can make and edit ProBuilder meshes (see [MODELING.md](MODELING.md)),
+e.g. to build a level piece. Faces are given as an array of indices, one
+index, or a direction in the object's own space: `"top"`, `"bottom"`,
+`"left"`, `"right"`, `"forward"` (-Z), `"back"` (+Z) or a `vec3` (faces
+within about 25 degrees of it).
+
+| Function | |
+|----------|--|
+| `promesh_create(shape, pos)`, `promesh_create(shape, params, pos)` | A new shape object (cube, plane, cylinder, cone, sphere, torus, stairs, curved_stairs, arch, pipe, prism, door), parameters by name as in the editor (`#{ size: vec3(4.0, 1.0, 4.0) }`, `#{ steps: 8 }`) |
+| `e.promesh_face_count()`, `e.promesh_vertex_count()` | Its counts |
+| `e.promesh_faces(direction)` | The indices of the faces pointing that way |
+| `e.promesh_face_center(i)` | A face's center (object space) |
+| `e.promesh_op(op, faces)`, `e.promesh_op(op, faces, amount)` | `extrude` (0.5), `extrude_individual`, `inset` (0.1), `bevel` (0.1, the faces' outline), `subdivide`, `triangulate`, `merge_faces`, `flip`, `delete`; returns the faces selected afterwards (the extruded faces, the bevel's strips...) |
+| `e.promesh_set_material(faces, slot)`, `e.promesh_set_material(faces, slot, file)` | Give the faces a material slot (and name the slot's material file) |
+
+A script's edits are kept for the frame, so counts and faces read back at
+once (also on a shape made this frame), and are written to the objects after
+the scripts ran: one mesh rebuild per frame. An edited mesh loses its shape
+(baked), as in the editor. A mesh changed every frame rebuilds every frame,
+so build pieces in `start()`.
+
+```rhai
+// A basin: a block, its top inset and pushed down, grass on what faces up (the rim and the floor).
+fn start() {
+    let block = promesh_create("cube", #{ size: vec3(4.0, 1.0, 4.0) }, this.position);
+    let inner = block.promesh_op("inset", "top", 0.4);
+    block.promesh_op("extrude", inner, -0.8);
+    block.promesh_set_material("top", 1, "materials/grass.material.ron");
 }
 ```
 

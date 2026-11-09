@@ -7,16 +7,24 @@
 //! this.nav_stop(); this.nav_resume();
 //! let path = nav_path(this.position, target);    // [corners] or ()
 //! let p = nav_nearest(point);                    // a point on the mesh or ()
+//! if this.is_on_link() { /* jumping */ }
+//! fn on_nav_link_start(link) { play("jump"); }  // link.start, link.end, link.jump, link.object
+//! fn on_nav_link_end(link) { play("land"); }
 //! ```
 //!
 //! Scripts read a copy of each agent's state (taken before they run) and
 //! queue requests, sent as `NavAgentRequest` messages after they ran
-//! ([`apply`]); the agent system applies them the same frame.
+//! ([`apply`]); the agent system applies them the same frame. The agents'
+//! `NavLinkEvent`s become `on_nav_link_start` / `on_nav_link_end` calls on
+//! the agent's own script ([`collect_link_news`]).
 
+use bevy::ecs::message::MessageCursor;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use editor_runtime::navmesh::{NavAgentCommand, NavAgentRequest, NavAgentState, NavMeshAgent, NavMeshes};
-use rhai::{Dynamic, Engine, EvalAltResult};
+use editor_runtime::navmesh::{
+    NavAgentCommand, NavAgentRequest, NavAgentState, NavLinkEvent, NavLinkMotion, NavLinkPhase, NavMeshAgent, NavMeshes,
+};
+use rhai::{Dynamic, Engine, EvalAltResult, Map};
 
 use crate::{ScriptEntity, Shared, err, lock};
 
@@ -25,7 +33,8 @@ pub(crate) const DOCS: &[(&str, &str)] = &[
     ("nav_stop", "NavMeshAgent: brake and wait where it is (Unity's isStopped = true)."),
     ("nav_resume", "NavMeshAgent: walk on after nav_stop()."),
     ("remaining_distance", "NavMeshAgent: the distance left along its path (0 without one)."),
-    ("has_path", "NavMeshAgent: true while it has a path (walking it, or arrived at its end)."),
+    ("has_path", "NavMeshAgent: true while it has a path (walking it, crossing a link of it, or arrived at its end)."),
+    ("is_on_link", "NavMeshAgent: true while it crosses an off-mesh link (a drop, a jump, a NavMeshLink; Unity's isOnOffMeshLink). Its script also gets on_nav_link_start(link) and on_nav_link_end(link), link = #{start, end, jump, object}."),
     ("nav_path", "A path along the baked NavMesh: an array of corner points from start to end, or () when the end can't be reached."),
     ("nav_nearest", "The nearest point on the baked NavMesh, within 5 units or the given distance (Unity's NavMesh.SamplePosition), or () when there is none."),
 ];
@@ -42,6 +51,7 @@ pub(crate) const PARAM_NAMES: &[(&str, &[&str])] = &[
 pub(crate) struct AgentView {
     pub remaining_distance: f32,
     pub has_path: bool,
+    pub on_link: bool,
 }
 
 /// The agents and meshes scripts see this frame, and what they asked for.
@@ -91,6 +101,8 @@ pub(crate) fn register(engine: &mut Engine, ctx: &Shared) {
     let c = ctx.clone();
     engine.register_get("has_path", move |e: &mut ScriptEntity| lock(&c).nav.agents.get(&e.id).is_some_and(|a| a.has_path));
     let c = ctx.clone();
+    engine.register_fn("is_on_link", move |e: &mut ScriptEntity| lock(&c).nav.agents.get(&e.id).is_some_and(|a| a.on_link));
+    let c = ctx.clone();
     engine.register_fn("nav_path", move |from: Vec3, to: Vec3| match lock(&c).nav.meshes.find_path(from, to) {
         Some(points) => Dynamic::from_array(points.into_iter().map(Dynamic::from).collect()),
         None => Dynamic::UNIT,
@@ -113,9 +125,46 @@ pub(crate) fn snapshot(world: &mut World, n: &mut NavCtx) {
         let view = AgentView {
             remaining_distance: s.map_or(0.0, |s| s.remaining_distance),
             has_path: s.is_some_and(|s| s.has_path()),
+            on_link: s.is_some_and(|s| s.is_on_link()),
         };
         n.agents.insert(e.to_bits(), view);
     }
+}
+
+/// The link messages not yet delivered to scripts.
+#[derive(Resource, Default)]
+pub(crate) struct NavLinkCursor(MessageCursor<NavLinkEvent>);
+
+/// The agents' link messages since the scripts last ran, per agent.
+pub(crate) fn collect_link_news(world: &mut World) -> HashMap<Entity, Vec<NavLinkEvent>> {
+    let mut out: HashMap<Entity, Vec<NavLinkEvent>> = HashMap::new();
+    if !world.contains_resource::<Messages<NavLinkEvent>>() {
+        return out;
+    }
+    world.init_resource::<NavLinkCursor>();
+    world.resource_scope::<NavLinkCursor, _>(|world, mut cursor| {
+        let messages = world.resource::<Messages<NavLinkEvent>>();
+        for m in cursor.0.read(messages) {
+            out.entry(m.entity).or_default().push(*m);
+        }
+    });
+    out
+}
+
+/// The script callback for a link message and its argument:
+/// `#{start, end, jump, object}` (`object`: the NavMeshLink, or () for a
+/// link the bake made).
+pub(crate) fn link_hook(news: &NavLinkEvent) -> (&'static str, Dynamic) {
+    let mut m = Map::new();
+    m.insert("start".into(), Dynamic::from(news.start));
+    m.insert("end".into(), Dynamic::from(news.end));
+    m.insert("jump".into(), Dynamic::from(news.motion == NavLinkMotion::Jump));
+    m.insert("object".into(), news.link.map_or(Dynamic::UNIT, |l| Dynamic::from(ScriptEntity { id: l.to_bits() })));
+    let f = match news.phase {
+        NavLinkPhase::Started => "on_nav_link_start",
+        NavLinkPhase::Finished => "on_nav_link_end",
+    };
+    (f, Dynamic::from(m))
 }
 
 /// After the scripts ran: their requests, as messages for the agents.
@@ -156,7 +205,7 @@ mod tests {
             g.entities.insert(1, EntityData { name: "Walker".into(), ..default() });
             g.entities.insert(2, EntityData { name: "Rock".into(), ..default() });
             g.current_entity = 1;
-            g.nav.agents.insert(1, AgentView { remaining_distance: 2.5, has_path: true });
+            g.nav.agents.insert(1, AgentView { remaining_distance: 2.5, has_path: true, on_link: true });
             g.nav.meshes.insert(Entity::PLACEHOLDER, "x.navmesh".into(), Arc::new(data));
         }
         let mut scope = rhai::Scope::new();
@@ -167,6 +216,8 @@ mod tests {
         assert_eq!(eval(&mut scope, "walker.remaining_distance").unwrap(), "2.5");
         assert_eq!(eval(&mut scope, "walker.has_path").unwrap(), "true");
         assert_eq!(eval(&mut scope, "rock.has_path").unwrap(), "false");
+        assert_eq!(eval(&mut scope, "walker.is_on_link()").unwrap(), "true");
+        assert_eq!(eval(&mut scope, "rock.is_on_link()").unwrap(), "false");
         let none = eval(&mut scope, "rock.set_destination(vec3(0.0, 0.0, 0.0))").unwrap_err().to_string();
         assert!(none.contains("'Rock' has no NavMeshAgent"), "{none}");
         assert_eq!(eval(&mut scope, "nav_path(vec3(-3.0, 0.0, 0.0), vec3(3.0, 0.0, 0.0)).len()").unwrap(), "2");
@@ -179,5 +230,27 @@ mod tests {
             sent,
             vec![NavAgentCommand::SetDestination(Vec3::new(3.0, 0.0, 1.0)), NavAgentCommand::Stop, NavAgentCommand::Resume]
         );
+    }
+
+    #[test]
+    fn link_messages_call_the_agents_link_hooks() {
+        let news = NavLinkEvent {
+            entity: Entity::from_bits(5),
+            phase: NavLinkPhase::Started,
+            start: Vec3::new(0.0, 2.0, 0.0),
+            end: Vec3::new(1.0, 0.0, 0.0),
+            motion: NavLinkMotion::Jump,
+            link: None,
+        };
+        let (f, arg) = link_hook(&news);
+        assert_eq!(f, "on_nav_link_start");
+        let m = arg.cast::<Map>();
+        assert!(m["jump"].as_bool().unwrap());
+        assert!(m["object"].is_unit());
+        assert_eq!(m["end"].clone().cast::<Vec3>(), Vec3::new(1.0, 0.0, 0.0));
+        let done = NavLinkEvent { phase: NavLinkPhase::Finished, link: Some(Entity::from_bits(9)), ..news };
+        let (f, arg) = link_hook(&done);
+        assert_eq!(f, "on_nav_link_end");
+        assert_eq!(arg.cast::<Map>()["object"].clone().cast::<ScriptEntity>().id, Entity::from_bits(9).to_bits());
     }
 }

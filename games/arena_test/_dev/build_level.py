@@ -327,11 +327,15 @@ def main():
     # ---- the bot's paths: the engine's NavMeshSurface over the level's colliders, sized for the
     # fighters (radius 0.4, 1.8 tall). While `data` is empty the game bakes it in memory when Play
     # starts (bot.rs); pressing Bake on it in the editor saves arena.navmesh next to the scene.
+    # Generate Links: drops off the deck (2 m) and the ledge (3.5 m) become links the bot jumps
+    # down; a jump up is only linked when no higher than 1.5 m (the fighters jump 1.6 m), so the
+    # deck and the ledge are reached by their ramps (GAPS.md D3).
     s.add("NavMesh Surface", comps=[(
         "editor_runtime::navmesh::NavMeshSurface",
         "(\n          agent_radius: 0.4,\n          agent_height: 1.8,\n          max_slope: 45.0,\n          step_height: 0.4,"
         "\n          cell_size: 0.2,\n          cell_height: 0.1,\n          min_region_area: 2.0,\n          collect: All,"
-        "\n          use_geometry: PhysicsColliders,\n          include_layers: [],\n          data: \"\",\n        )",
+        "\n          use_geometry: PhysicsColliders,\n          include_layers: [],\n          generate_links: true,"
+        "\n          drop_height: 4.0,\n          jump_distance: 1.5,\n          jump_up_height: 1.5,\n          data: \"\",\n        )",
     )])
     s.write(OUT)
     print("wrote", os.path.normpath(OUT), len(s.entities), "objects")
