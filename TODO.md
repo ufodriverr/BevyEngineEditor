@@ -49,12 +49,25 @@ merged, compiled, checked live in the stock editor and the arena game):
    numbers, hit marker).
 6. ☑ Input interactions (Tap / MultiTap / Hold / SlowTap with phases), the
    mouse wheel as a button, per-direction presses on 2D composites.
-Known follow-ups: ProMesh has no Rhai functions; moving a model doesn't
-rewrite "model#clip" refs in `.animator.ron`; a `.gltf` with an external
-texture that has a `.meta` logged a settings-type error (now muted with a
-reason: the texture's import settings win, as in Unity); the NavMesh
-bake splits open ground into thin strips (watershed regions like Recast
-would give fewer, larger polygons).
+Follow-ups of session 6 since done: ProMesh script functions and the
+NavMesh's thin strips (session 7). Still open: moving a model doesn't
+rewrite "model#clip" refs in `.animator.ron` (blend-tree children too).
+
+**Session 7: characters, level building, AI** (four parallel agents from
+the final-test list; merged, gated, checked live with synthetic input):
+1. ☑ Hitboxes and ragdolls (Ragdoll Wizard, Hitbox layer, hit parts).
+2. ☑ Animator blend trees, layers with Avatar Masks, animation events.
+3. ☑ ProBuilder part 2: bevel / bridge / edge loop / fill hole / merge /
+   mirror / pivot, selection commands, UVs and the UV Editor, vertex
+   colours, Poly Shape, script functions.
+4. ☑ NavMesh part 2: Recast-style polygons, off-mesh links, carving
+   obstacles, areas and costs.
+Known follow-ups: additive layers add clip values as they are (Unity
+subtracts each clip's first frame); thresholds from clip speeds need root
+motion; `anim_play` only reaches Base Layer states; the Ragdoll card lists
+full bone paths (cut off: show bone names); the AnimatorLive card prints
+raw values (a table would read better); bevel caps at a vertex with five
+or more edges are untested.
 
 **Owner's test session 4** (`TestingFeedbackHistory/FeedbackSession4`; five
 parallel agents, merged, checked live with synthetic input). Items:

@@ -133,11 +133,19 @@ pub fn window(ctx: &egui::Context, world: &mut World, s: &mut EditorUiState) {
         return;
     }
     let target = target(world, s);
+    // First opened inside the Scene view's top-right corner (the Edit Mesh
+    // toolbar is on its left), else the middle of the window.
+    let at = match world.resource::<crate::state::EditorState>().viewport_rect {
+        Some(r) => (egui::Align2::RIGHT_TOP, egui::pos2(r.max.x - 12.0, r.min.y + 40.0)),
+        None => (egui::Align2::CENTER_CENTER, ctx.content_rect().center()),
+    };
     world.resource_scope::<UvEditorWindow, _>(|world, mut win| {
         let win: &mut UvEditorWindow = &mut win;
         let mut open = true;
         egui::Window::new("UV Editor")
             .id(egui::Id::new("uv_editor_window"))
+            .pivot(at.0)
+            .default_pos(at.1)
             .open(&mut open)
             .default_size([420.0, 460.0])
             .resizable(true)

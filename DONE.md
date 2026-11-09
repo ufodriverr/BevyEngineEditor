@@ -78,6 +78,27 @@ tests (`cargo test --workspace`) and the API smoke test
   orbit requests; HUD centred offsets, world follow offsets, damage numbers,
   hit marker; input interactions (Press / Hold / Tap / SlowTap / MultiTap
   with phases), the wheel as a button, per-direction presses.
+- Characters, level building and AI, session 7 (four parallel agents,
+  merged, gated and checked live with synthetic input): hitboxes on bones
+  and a Ragdoll Wizard (kinematic hitboxes following the pose, a Hitbox
+  layer, hit part and damage multiplier in raycast hits, joints and masses,
+  one RagdollState enum, `this.ragdoll(on, impulse, point)`); Animator blend
+  trees (1D, 2D simple / freeform directional / freeform cartesian, nested),
+  layers with Avatar Masks (Override / Additive), animation events
+  (`on_anim_event`, AnimationEventFired), a Layers panel and a blend-tree
+  view in the Animator window; ProBuilder bevel, bridge, insert edge loop,
+  fill hole, merge, triangulate, mirror, pivot, loop / ring / grow / shrink
+  selection, Auto UV settings per face, vertex colours, a UV Editor window,
+  the Poly Shape tool, promesh_* script functions; NavMesh with Recast-style
+  regions (a few big convex polygons), detail heights, off-mesh links
+  (NavMeshLink objects and generated drops / jumps), carving obstacles,
+  areas with costs (Project Settings > Navigation, modifier volumes,
+  avoid_areas), agents crossing links. Lead fixes: `editor.spawn` applies
+  parent / position / rotation / scale to Create-menu kinds; the editor
+  keeps what it last wrote to a controller or mask file (`written_files`),
+  so a file-watcher reload that read the file before an edit can't bring
+  the old content back; the Animator window frames a graph when it first
+  shows it; the UV Editor opens inside the Scene view's corner.
 - Scene view: translate / rotate / scale gizmo, snapping, click and rectangle
   selection, F to frame, retained grid and axes, picture-in-picture preview of a
   selected game camera.

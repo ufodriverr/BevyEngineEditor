@@ -786,9 +786,16 @@ fn canvas(
 
     // Pan and zoom (one view per controller and layer).
     let view_key = format!("{rel}#{layer}");
+    // A graph seen first is framed: all of it in view (zoomed out if it is
+    // bigger than the panel, never in), as Unity opens a state machine.
     let view = *win.views.entry(view_key.clone()).or_insert_with(|| {
         let b = graph::bounds(c, &layout);
-        View { pan: if b.is_empty() { Vec2::ZERO } else { b.center() }, zoom: 1.0 }
+        if b.is_empty() {
+            return View { pan: Vec2::ZERO, zoom: 1.0 };
+        }
+        const MARGIN: f32 = 40.0;
+        let fit = (canvas.width() / (b.width() + 2.0 * MARGIN)).min(canvas.height() / (b.height() + 2.0 * MARGIN));
+        View { pan: b.center(), zoom: fit.clamp(MIN_ZOOM, 1.0) }
     });
     let mut new_view = view;
     if bg.contains_pointer() {
