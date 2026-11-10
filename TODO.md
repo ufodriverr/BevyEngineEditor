@@ -9,58 +9,54 @@ What is being worked on and what comes next. Finished items move to
 branch `rust-scripting`). Rust replaces Rhai as the way to write game code;
 Rhai stays in the build as an optional extra until the owner says remove it.
 
-**Where it stands (read this first after a break).** Built, merged and
-checked live: see DONE.md, "Scripting in Rust". What is left, in order:
-1. ☑ The gate (2026-11-10 evening): `RUST_TEST_THREADS=2 cargo test
-   --workspace --release --no-fail-fast` (the debug cache is gone, so
-   release; without `--no-fail-fast` it stops at the first failing crate):
-   970 passed, 0 failed, 29 ignored, after two fixes it found (a "●" the UI
-   font can't draw in the status bar; the stale method table, regenerated
-   with `bevy-editor-mcp docs`). Still to run: `tools/api_smoke_test.py
-   --url http://127.0.0.1:15799` on a hidden editor (its `game_code` step
-   covers recompile / scripts / create_script / preferences).
-2. ☑ The project graph with the `Start` schedule: `sample_project` and
-   `hello_rust` build; the scripts compile with `#[system(Start)]`.
-3. ◐ Build Game with a project's code: the shipping command
-   (`--no-default-features` + the per-package shipping profile) builds
-   `sample_project`'s `player.exe` in 33 s (155 MB, engine inside, no Bevy
-   rebuild). Still to do: `editor.build` through the API, and run the
-   built game hidden (`player.exe --hidden`, new flag) on
-   `scenes/physics_demo` to see the Launcher's log lines there.
-   Lesson: stop every test editor first (`rs_loop.py stop` now matches
-   `--hidden --port 15799`, not the path): a forgotten hidden editor on
-   `sample_project` auto-recompiled for half an hour and blocked the gate.
-4. Not yet seen live: reload-on-focus with a focused window (needs the
-   owner), `--no-game-code`, a file saved during Play compiling at Stop.
-5. ◐ dist (2026-11-10 evening): the four release exes copied; smoke test
-   175/175 on the sample project's own editor (Build Game through the API
-   included: `sample_project/build/Sample_Project/SampleProject.exe`, and
-   the built game run with `--hidden` logs the Launcher's lines);
-   `tools/engine_snapshot.py` wrote `dist/BevyEngineEditor/engine`;
-   `tools/dist_rust_sample.py` wrote `dist/BevyEngineEditor/rust_sample`
-   (package and scene type paths renamed to `rust_sample`) and
-   "Open Rust Sample.bat"; TEST_CHECKLIST.txt and README.txt have the Rust
-   part on top. Running: the dist's own stock editor, hidden, on
-   `rust_sample`, building the dist engine cache from nothing (about
-   30 to 40 min). After it: `cargo check --workspace --all-targets` in
-   `dist/BevyEngineEditor/rust_sample` (warms rust-analyzer's build), an
-   `editor.build` there (warms the shipping link), stop the editor, measure
-   `engine/target-physics` and put the real size in dist's README.txt (it
-   says "about 10 GB" for now). Never touch
-   `dist/BevyEngineEditor/sample_project`.
-   Every later dist refresh: exes, `engine_snapshot.py`,
-   `dist_rust_sample.py`, then this warm-up again (else the owner's first
-   build after the refresh compiles the changed engine crates for minutes).
-6. Remove `%APPDATA%/BevyEditor/preferences.ron` (made by a test, holds the
-   defaults) with saferm.
-7. From `sample_project/RUST_PORT_NOTES.md`, "Still clumsy" (next API
-   round): reset `#[reflect(ignore)]` fields at Play; `SceneObjects::get`
-   / `named`; a `UiTexts` param; `#[ui_callback(Component)]`; an
-   `AnimatorStateEntered` event; a `Clips` param and an animation-event
-   entity event; a `Sounds` param; `MaterialSpec`, `Rotator` in the
-   prelude; `OnDestroy` / `OnEnable` rows for the guide's Unity table.
-8. Hot-patching experiment (step 9 below), last.
-9. Ask the owner: remove Rhai, or keep it as the optional extra it is now.
+**Where it stands (read this first after a break).** Built, merged, gated
+and in the owner's build: see DONE.md, "Scripting in Rust". Last gate
+(2026-11-10, 21:00): `RUST_TEST_THREADS=2 cargo test --workspace --release
+--no-fail-fast`, 974 passed, 0 failed, 30 ignored. Nothing is pushed
+(branch `rust-scripting` is local; a push needs the owner's OK).
+
+Rules learned this session:
+- cargo only with `--workspace` here. `cargo test -p editor_runtime` started
+  a full Bevy rebuild (another feature set); narrow with the test-name
+  filter after `--` instead.
+- No engine source edits while a gate or a build runs (it compiles a mix),
+  and stop every test editor first (`rs_loop.py stop` matches `--hidden
+  --port 15799`).
+- Scripts that hold backslashes or Rust raw strings go through the Write
+  tool, not a heredoc.
+
+A dist refresh, every time (else the owner's first build compiles the
+changed engine crates for minutes): copy the four release exes; `python
+tools/engine_snapshot.py`; `python tools/dist_rust_sample.py`; start the
+dist's `bevy-editor.exe` hidden on `dist/BevyEngineEditor/rust_sample`
+(`rs_loop.py start`), wait until `editor.game_code` says `up_to_date` with
+`loaded: true` (`wait_loaded.py`; about 13 min when runtime changed, 56 min
+from nothing); `editor.build` there (warms the shipping link, 33 s); stop
+the editor; `cargo check --workspace --all-targets` in `rust_sample` (warms
+rust-analyzer's build, 4 min 45 s from nothing). Never touch
+`dist/BevyEngineEditor/sample_project` (the owner's own work).
+
+What is left, in order:
+1. The owner's test of the build (`dist/BevyEngineEditor/TEST_CHECKLIST.txt`,
+   parts A to D). Their notes come first.
+2. Not seen live yet: reload-on-focus with a focused window (needs the
+   owner; hidden runs reload at once), `--no-game-code`, a file saved
+   during Play compiling at Stop, opening VS Code / Cursor (never triggered
+   on purpose), rust-analyzer on a project, "right-click > Add to lib.rs".
+3. Next API round, from `sample_project/RUST_PORT_NOTES.md` "Still clumsy":
+   `SceneObjects::get(&query, name)`; a `UiTexts` parameter (set a UI text
+   by object name, like `Hud`); `#[ui_callback(Component)]` (a callback
+   that gets the target's component, as a UnityEvent calls a method of a
+   script); an `AnimatorStateEntered` entity event; a `Clips` parameter
+   and an `AnimationEvent` entity event for property clips; `OnDestroy` /
+   `OnEnable` rows for the guide's Unity table.
+4. A project's editor that sees the engine change under it only says so
+   (`ENGINE_CHANGED` in `editor/src/game_build.rs`). It could rebuild in
+   place: a loaded DLL can be renamed on Windows, so move
+   `engine_dylib.dll` / `engine_bevy.dll` aside, drop the build record (so
+   the launcher never pairs an old exe with new DLLs), build, restart.
+5. Hot-patching experiment (step 9 below), last.
+6. Ask the owner: remove Rhai, or keep it as the optional extra it is now.
 
 Measured on this machine (2026-11-10, release build, 2 cargo jobs):
 - One changed file in `games/arena_test` (3.5k lines): 44.6 s. Of that

@@ -253,6 +253,14 @@ otherwise.
   it hands over to the project's own editor (API up after 1.9 s); without a
   build it opens, builds and restarts. `--hidden` (no window at all, still
   renders and screenshots) for automated runs.
+- Editor updates: a build's record (`.editor/game_code.json`) holds the
+  engine's source stamp and the DLLs the editor loads; the launcher hands
+  over only when the stamp matches the engine now and the DLLs exist, else
+  the stock editor rebuilds the project. Seen on the real case: after the
+  engine snapshot in `dist` changed, the launcher opened `rust_sample`
+  itself and compiled (15.2 min, the engine's own crates) instead of
+  starting the stale editor, which could not have replaced the DLLs it had
+  loaded; the next start handed over again (API up after 2.2 s).
 - In the editor: a Scripts root in the Assets panel (⚠ on a file `lib.rs`
   doesn't declare), a script row dragged on an object adds its component
   (one undo step), Delete keeps the file in `.editor/deleted/`, a script
@@ -271,6 +279,25 @@ otherwise.
   `commands.entity(e).push_body(..)`, `GameScreen`; `Animators`, UI events
   and `#[ui_callback]` (a synthetic click on the UI demo's Start reached
   it), `play_sound`, `Hud`, `Mixer`, `FullscreenRequest`, input helpers.
+- Private state like Unity's private fields: a game component's
+  `#[reflect(ignore)]` fields start at the component's `Default` at every
+  Play (`reset_private_fields` in `runtime/src/game_code.rs`; before, a
+  timer or a score kept the last Play's value). `SceneObjects::named`, the
+  `Sounds` parameter (`sounds.play("audio/coin.ogg")`), `MaterialSpec` and
+  `Rotator` in the prelude; the sample scripts dropped their own resets.
+- Build Game with a project's code: `editor.build` compiles the project's
+  `player` (engine linked in, the project's crate fully optimized) in 33 to
+  38 s for the sample (155 MB exe); the built game runs the scripts
+  (`--hidden` for checks). A pre-existing bug fell out: every built game
+  had a second, default camera.
+- The owner's build (`dist/BevyEngineEditor`): the four exes, `engine/`
+  (source snapshot plus its own compiled cache: 56 min once, from nothing),
+  `rust_sample/` with "Open Rust Sample.bat", the checklist's parts A to D.
+  API smoke test 175 of 175 on a project's own editor. Checked on the
+  packaged build itself: a new empty project's first script was in Add
+  Component 17.8 s after Create and turned its object in Play; the
+  sample's launcher counts its hits from 1 at each of two Plays (the
+  private-field reset); Build Game 36 s. The engine folder is 5.9 GB.
 - The sample project is a Rust project: its 12 Rhai scripts are Rust
   scripts in `sample_project/src` (they compiled on the first try, 38 s
   first build), and its eight scripted scenes use the Rust components
