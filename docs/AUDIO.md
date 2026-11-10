@@ -106,20 +106,26 @@ fn mixer_keys(keys: Res<ButtonInput<KeyCode>>, mut mixer: Mixer) {
 }
 ```
 
-Sounds from Rust: `play_sound(&mut commands, handle, volume)` plays a
-sound once, the same everywhere (the Rhai `play_sound`);
-`play_clip_at_point(&mut commands, handle, position, volume)` plays it at a
-point in the world (Unity's `PlayClipAtPoint`). Both make a temporary
-object that despawns when the sound ends and when Play stops.
+Sounds from Rust: the `Sounds` parameter plays a file once by its path
+(relative to `assets/`). `sounds.play(path)` is heard the same everywhere
+(the Rhai `play_sound`, Unity's `PlayOneShot`); `sounds.play_at(path,
+position)` plays it at a point in the world (Unity's `PlayClipAtPoint`).
+`play_with_volume` / `play_at_with_volume` take a linear volume (1 = as
+recorded). Each makes a temporary object that despawns when the sound ends
+and when Play stops.
 
 ```rust
 #[system(Update)]
-fn chime(mut commands: Commands, assets: Res<AssetServer>, keys: Res<ButtonInput<KeyCode>>) {
+fn chime(mut sounds: Sounds, keys: Res<ButtonInput<KeyCode>>) {
     if keys.just_pressed(KeyCode::KeyC) {
-        play_sound(&mut commands, assets.load("audio/coin.ogg"), 0.8);
+        sounds.play_with_volume("audio/coin.ogg", 0.8);
     }
 }
 ```
+
+With a `Handle<AudioSource>` at hand, the functions behind it take the
+handle: `play_sound(&mut commands, handle, volume)` and
+`play_clip_at_point(&mut commands, handle, position, volume)`.
 
 ### API
 

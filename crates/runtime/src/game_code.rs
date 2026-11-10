@@ -29,6 +29,8 @@
 //! Every Play starts the game's per-frame systems fresh, as if they had never
 //! run ([`restart_game_systems`]): Bevy's own `Query<.., Added<T>>` is the
 //! game's "Start", and sees every object at the first frame of each Play.
+//! The game's scene components start it with their unsaved
+//! (`#[reflect(ignore)]`) fields at their defaults ([`reset_private_fields`]).
 
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
@@ -270,6 +272,67 @@ impl ScheduleBuildPass for RestartPass {
         }
         Ok(())
     }
+}
+
+// ---- Private fields: every Play starts them at their default ----
+//
+// A field the scene doesn't save (`#[reflect(ignore)]`: a script's private
+// run-time state, Unity's private field) is not part of what Stop puts back:
+// Stop compares and re-applies the saved fields only. Without the reset below
+// a timer or a score kept its value of the last Play.
+
+/// `OnTransition { Editing -> Playing }`: every game component (the scene
+/// components of the game's code) is made again from its saved fields, so
+/// its `#[reflect(ignore)]` fields start each Play at the value `Default`
+/// gives them (the component's own `Default` with `#[reflect(Default)]`,
+/// else the field type's). The saved fields keep their values. Objects the
+/// game's code built at start-up ([`GameSpawned`]) are left as that code made
+/// them. A type that can't be made again is reported in the log.
+pub fn reset_private_fields(world: &mut World) {
+    let Some(type_paths) = world.get_resource::<GameResources>().map(|g| g.components.clone()) else { return };
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    for type_path in &type_paths {
+        let Some(registration) = registry.get_with_type_path(type_path) else { continue };
+        let Some(component) = registration.data::<ReflectComponent>() else { continue };
+        // No id: no object ever had this component.
+        let Some(id) = world.components().get_id(registration.type_id()) else { continue };
+        let entities: Vec<Entity> =
+            QueryBuilder::<Entity, Without<GameSpawned>>::new(world).with_id(id).build().iter(world).collect();
+        let mut failed = false;
+        for entity in entities {
+            let Ok(mut entity) = world.get_entity_mut(entity) else { continue };
+            let Some(live) = component.reflect(&entity) else { continue };
+            match fresh_copy(registration, live) {
+                Some(fresh) => {
+                    if let Some(mut live) = component.reflect_mut(&mut entity) {
+                        failed |= live.set(fresh).is_err();
+                    }
+                }
+                None => failed = true,
+            }
+        }
+        if failed {
+            warn!(
+                "{type_path}: can't be made again from its fields (it needs `Reflect`'s FromReflect, or \
+                 `#[reflect(Default)]`), so its #[reflect(ignore)] fields keep the last Play's values"
+            );
+        }
+    }
+}
+
+/// A new value of the component's type with `live`'s reflected fields; the
+/// fields reflection doesn't see are at their default. `None`: the type has
+/// neither a working `FromReflect` nor `#[reflect(Default)]`.
+fn fresh_copy(registration: &bevy::reflect::TypeRegistration, live: &dyn Reflect) -> Option<Box<dyn Reflect>> {
+    let from_fields =
+        registration.data::<ReflectFromReflect>().and_then(|from| from.from_reflect(live.as_partial_reflect()));
+    if from_fields.is_some() {
+        return from_fields;
+    }
+    let mut fresh = registration.data::<ReflectDefault>()?.default();
+    fresh.try_apply(live.as_partial_reflect()).ok()?;
+    Some(fresh)
 }
 
 /// An object the game's code built at start-up (its world, camera, player…).
@@ -619,7 +682,7 @@ impl GameAppExt for App {
         if first_game {
             self.add_systems(
                 OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing },
-                restart_game_systems,
+                (reset_private_fields, restart_game_systems),
             );
         }
         self.add_systems(PostStartup, mark_game_spawned);
@@ -869,6 +932,72 @@ mod tests {
         let restart = app.world().resource::<GameSystemsRestart>();
         assert_eq!(restart.schedules, vec![bevy::ecs::schedule::ScheduleLabel::intern(&Update)]);
         assert!(restart.pending.is_empty(), "the pass took the request");
+    }
+
+    /// A script's component: one saved field, two private ones.
+    #[derive(Component, Reflect)]
+    #[reflect(Component, Default)]
+    #[type_path = "my_game"]
+    struct Door {
+        speed: f32,
+        #[reflect(ignore)]
+        opened: u32,
+        #[reflect(ignore)]
+        lives: u32,
+    }
+
+    impl Default for Door {
+        fn default() -> Self {
+            Self { speed: 1.0, opened: 0, lives: 3 }
+        }
+    }
+
+    struct DoorGame;
+    impl Plugin for DoorGame {
+        fn build(&self, app: &mut App) {
+            app.register_type::<Door>().add_systems(Update, |mut doors: Query<&mut Door>| {
+                for mut door in &mut doors {
+                    door.opened += 1;
+                    door.lives -= 1;
+                }
+            });
+        }
+    }
+
+    /// Private (`#[reflect(ignore)]`) fields start every Play at the
+    /// component's `Default`; saved fields and what the game built at
+    /// start-up are left alone; a resume from Paused resets nothing.
+    #[test]
+    fn private_fields_start_fresh_at_each_play() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(SimulationState::Editing)
+            .init_resource::<SceneComponentRegistry>()
+            .add_game_plugins(DoorGame);
+        // Start-up first: the scene's objects come after it.
+        app.update();
+        let door = app.world_mut().spawn((Door { speed: 5.0, ..default() }, Transform::default())).id();
+        let built = app.world_mut().spawn((Door { speed: 2.0, opened: 40, lives: 9 }, GameSpawned)).id();
+        let read = |app: &App, e: Entity| {
+            let d = app.world().get::<Door>(e).unwrap();
+            (d.speed, d.opened, d.lives)
+        };
+
+        // Play 1: one frame at the transition, one more.
+        switch_to(&mut app, SimulationState::Playing);
+        app.update();
+        assert_eq!(read(&app, door), (5.0, 2, 1));
+        switch_to(&mut app, SimulationState::Paused);
+        switch_to(&mut app, SimulationState::Playing);
+        assert_eq!(read(&app, door), (5.0, 3, 0), "a resume keeps the run-time state");
+
+        // Stop, Play 2: the private fields are the defaults again, the saved one stays.
+        switch_to(&mut app, SimulationState::Editing);
+        assert_eq!(read(&app, door), (5.0, 3, 0), "Stop itself doesn't touch them");
+        switch_to(&mut app, SimulationState::Playing);
+        assert_eq!(read(&app, door), (5.0, 1, 2), "reset to (0, 3), then the first frame");
+        let (speed, opened, _) = read(&app, built);
+        assert_eq!((speed, opened), (2.0, 44), "what the game's code built keeps its own state");
     }
 
     #[test]

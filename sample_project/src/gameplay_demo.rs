@@ -25,7 +25,7 @@ pub struct GameplayDemo {
 #[system(Start)]
 fn start_demo(play: Res<PlayTime>, mut demos: Query<&mut GameplayDemo, Added<GameplayDemo>>, mut hud: Hud) {
     for mut demo in &mut demos {
-        *demo = GameplayDemo { started_at: play.elapsed_secs(), ..default() };
+        demo.started_at = play.elapsed_secs();
         hud.set_text("Score", "Coins: 0");
     }
 }
@@ -34,7 +34,7 @@ fn start_demo(play: Res<PlayTime>, mut demos: Query<&mut GameplayDemo, Added<Gam
 #[system(Update)]
 fn catch_coins(
     mut commands: Commands,
-    assets: Res<AssetServer>,
+    mut sounds: Sounds,
     objects: SceneObjects,
     mut transforms: Query<&mut Transform>,
     mut particles: Particles,
@@ -48,7 +48,7 @@ fn catch_coins(
         if at.y >= 0.3 {
             continue;
         }
-        play_sound(&mut commands, assets.load("audio/coin.ogg"), 1.0);
+        sounds.play("audio/coin.ogg");
         if let Some(fx) = sparkle
             && let Ok(mut fx_at) = transforms.get_mut(fx)
         {

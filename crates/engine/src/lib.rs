@@ -67,7 +67,7 @@ pub mod prelude {
     pub use editor_runtime::game_code::{GameAppExt, SceneGizmos, game_is_running};
     pub use editor_runtime::input_actions::InputActions;
     pub use editor_runtime::instantiate::{Instantiate, InstantiateCommandsExt, Instantiated, ObjectPool, ObjectPools};
-    pub use editor_runtime::{AssetField, DataAssetAppExt, DataRef, ReflectLiveState, SimulationState};
+    pub use editor_runtime::{AssetField, DataAssetAppExt, DataRef, MaterialSpec, ReflectLiveState, Rotator, SimulationState};
 
     pub use editor_physics::{
         CharacterController3d, CharacterState, PhysicsQueries, QueryFilter, QueryHit, ThirdPersonCamera,
@@ -88,7 +88,7 @@ pub mod prelude {
 
     // Animator, UI, audio and input
     pub use editor_game_ui::{UiCallArgs, UiClicked, UiEndEdit, UiValue, UiValueChanged};
-    pub use editor_gameplay::{AnimatorSystems, Animators, Hud, Particles, play_clip_at_point, play_sound};
+    pub use editor_gameplay::{AnimatorSystems, Animators, Hud, Particles, Sounds, play_clip_at_point, play_sound};
     pub use editor_runtime::audio_mixer::{MAX_DB, MIN_DB, Mixer, db_to_gain, gain_to_db};
     pub use editor_runtime::input_actions::ButtonInputAxis;
     pub use editor_runtime::screen::FullscreenRequest;

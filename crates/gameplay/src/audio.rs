@@ -172,6 +172,50 @@ pub fn play_sound(commands: &mut Commands, clip: Handle<AudioSource>, volume: f3
         .id()
 }
 
+/// One-shot sounds by file path (Unity's `PlayOneShot` / `PlayClipAtPoint`
+/// with the clip loaded for you; the Rhai `play_sound(path)`):
+///
+/// ```ignore
+/// fn collect(mut sounds: Sounds) {
+///     sounds.play("audio/coin.ogg");
+///     sounds.play_at("audio/boom.ogg", Vec3::new(0.0, 1.0, 5.0));
+/// }
+/// ```
+///
+/// The path is relative to the assets folder (a file that is loaded already
+/// isn't loaded again). Each method returns the sound's temporary object.
+/// With a `Handle<AudioSource>` at hand use [`play_sound`] /
+/// [`play_clip_at_point`].
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Sounds<'w, 's> {
+    commands: Commands<'w, 's>,
+    assets: Res<'w, AssetServer>,
+}
+
+impl Sounds<'_, '_> {
+    /// Play the file once as recorded, heard the same everywhere.
+    pub fn play(&mut self, path: &str) -> Entity {
+        self.play_with_volume(path, 1.0)
+    }
+
+    /// [`play`](Self::play) at a linear `volume` (1 = as recorded).
+    pub fn play_with_volume(&mut self, path: &str, volume: f32) -> Entity {
+        let clip = self.assets.load(path.to_string());
+        play_sound(&mut self.commands, clip, volume)
+    }
+
+    /// Play the file once as recorded at a point in the world.
+    pub fn play_at(&mut self, path: &str, position: Vec3) -> Entity {
+        self.play_at_with_volume(path, position, 1.0)
+    }
+
+    /// [`play_at`](Self::play_at) at a linear `volume` (1 = as recorded).
+    pub fn play_at_with_volume(&mut self, path: &str, position: Vec3, volume: f32) -> Entity {
+        let clip = self.assets.load(path.to_string());
+        play_clip_at_point(&mut self.commands, clip, position, volume)
+    }
+}
+
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Startup, load_project_mixers)
         .add_systems(
@@ -438,6 +482,27 @@ mod tests {
         assert_eq!(settings.volume, Volume::Linear(0.25));
         assert!(world.get::<OneShotSound>(e).is_some(), "despawned when Play stops");
         assert_eq!(world.get::<Name>(e).map(Name::as_str), Some("Sound"), "a handle without a path");
+    }
+
+    /// `Sounds` loads the file by its path and plays it as a one-shot.
+    #[test]
+    fn sounds_play_a_file_by_path() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<AudioSource>();
+        let (flat, placed) = app
+            .world_mut()
+            .run_system_once(|mut sounds: Sounds| {
+                (sounds.play("audio/coin.ogg"), sounds.play_at_with_volume("audio/boom.ogg", Vec3::new(0.0, 1.0, 5.0), 0.5))
+            })
+            .unwrap();
+        let world = app.world();
+        let path = |e: Entity| world.get::<AudioPlayer>(e).and_then(|p| p.0.path().map(|p| p.to_string()));
+        assert_eq!(path(flat).as_deref(), Some("audio/coin.ogg"));
+        assert_eq!(world.get::<PlaybackSettings>(flat).map(|s| (s.spatial, s.volume)), Some((false, Volume::Linear(1.0))));
+        assert_eq!(path(placed).as_deref(), Some("audio/boom.ogg"));
+        assert_eq!(world.get::<PlaybackSettings>(placed).map(|s| (s.spatial, s.volume)), Some((true, Volume::Linear(0.5))));
+        assert_eq!(world.get::<Transform>(placed).map(|t| t.translation), Some(Vec3::new(0.0, 1.0, 5.0)));
     }
 
     #[test]

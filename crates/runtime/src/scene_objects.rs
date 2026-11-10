@@ -79,6 +79,22 @@ impl SceneObjects<'_, '_> {
         found
     }
 
+    /// Every scene object named exactly `name`, by entity id (prefab
+    /// wrappers skipped, see [`find`](Self::find)): what Rhai's
+    /// `send(name, ..)` reaches.
+    pub fn named(&self, name: &str) -> Vec<Entity> {
+        let mut found: Vec<Entity> = self
+            .index()
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|e| !self.is_instance_wrapper(*e))
+            .collect();
+        found.sort_by_key(|e| e.to_bits());
+        found
+    }
+
     /// Every scene object with this tag (Unity's `FindGameObjectsWithTag`;
     /// an object without a [`Tag`] is "Untagged"), by entity id, prefab
     /// wrappers skipped, as Rhai's `find_with_tag`.
@@ -280,7 +296,7 @@ mod tests {
     fn find_all_and_with_tag_skip_instance_wrappers() {
         let mut world = World::new();
         let s = scene(&mut world);
-        let (enemies, doors, foxes, tagged, untagged_has_enemy) = world
+        let (enemies, doors, foxes, tagged, untagged_has_enemy, named) = world
             .run_system_once(|objects: SceneObjects| {
                 (
                     objects.find_all("Enemy "),
@@ -288,9 +304,16 @@ mod tests {
                     objects.find_all("Fox"),
                     objects.with_tag("Enemy"),
                     !objects.with_tag("Untagged").is_empty(),
+                    (objects.named("Fox"), objects.named("Door"), objects.named("Enemy"), objects.named("Enemy 1")),
                 )
             })
             .unwrap();
+        let mut both_foxes = vec![s.fox, s.deep_fox];
+        both_foxes.sort_by_key(|e| e.to_bits());
+        assert_eq!(named.0, both_foxes, "every object of exactly that name, not the editor's");
+        assert_eq!(named.1, vec![s.door], "the prefab instance counts once");
+        assert_eq!(named.2, Vec::<Entity>::new(), "a prefix is not a name");
+        assert_eq!(named.3, vec![s.enemy_a]);
         let mut by_id = vec![s.enemy_a, s.enemy_b];
         by_id.sort_by_key(|e| e.to_bits());
         assert_eq!(enemies, by_id, "\"Enemy \" leaves out \"Enemies Spawner\"");

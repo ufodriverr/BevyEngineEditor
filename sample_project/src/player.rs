@@ -26,14 +26,6 @@ const GRAVITY: f32 = 15.0;
 /// The player's height when standing (the ground is y = 0, the player 1 unit tall).
 const STANDING_Y: f32 = 0.5;
 
-#[system(Start)]
-fn start_player(mut players: Query<&mut Player, Added<Player>>) {
-    for mut player in &mut players {
-        player.vertical_speed = 0.0;
-        player.score = 0;
-    }
-}
-
 #[system(Update)]
 fn move_player(
     mut commands: Commands,

@@ -622,6 +622,11 @@ fn look_down(mut commands: Commands, physics: PhysicsQueries, balls: Query<(Enti
 }
 ```
 
+Without a marker component: `Query<.., Added<Ball>>` in such a system also
+sees each ball once. A system that its run condition skips keeps the time of
+its last run, so the balls that started while it waited are still "added"
+when it first runs (the sample project's `src/launcher.rs` does this).
+
 **Forces** (Unity's `Rigidbody.AddForce` family, see
 [Forces](#forces-unitys-rigidbodyaddforce-and-friends)): queue `push_body`
 from any system with `commands.entity(e).push_body(BodyPush::..)`

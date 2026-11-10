@@ -20,7 +20,7 @@ pub struct Launcher {
 #[system(Start)]
 fn start_launcher(mut balls: Query<(&mut Launcher, &Transform), Added<Launcher>>) {
     for (mut ball, transform) in &mut balls {
-        *ball = Launcher { home: transform.translation, hits: 0 };
+        ball.home = transform.translation;
     }
 }
 

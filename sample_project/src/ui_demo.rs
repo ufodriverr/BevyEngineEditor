@@ -5,7 +5,6 @@
 
 use bevy::ecs::system::SystemParam;
 use engine::prelude::*;
-use engine::runtime::Rotator;
 use engine::ui::{UiDropdown, UiInputField, UiSlider, UiText};
 
 /// Put it on the Menu: it says what to do when the game starts.

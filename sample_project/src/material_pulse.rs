@@ -4,7 +4,6 @@
 //! event of its own type (Rhai's send / on_message).
 
 use engine::prelude::*;
-use engine::runtime::{MaterialSpec, Rotator};
 
 /// Greets the objects named "Ball" a second after it starts.
 #[derive(Component, Reflect, Default)]
@@ -51,7 +50,7 @@ fn pulse(
     mut commands: Commands,
     time: Res<Time>,
     play: Res<PlayTime>,
-    names: Query<(Entity, &Name)>,
+    objects: SceneObjects,
     mut pulses: Query<(Entity, &mut MaterialPulse, Option<&mut MaterialSpec>, Option<&mut Rotator>)>,
 ) {
     let t = play.elapsed_secs();
@@ -65,7 +64,7 @@ fn pulse(
             r.degrees_per_second = 45.0 + glow * 180.0;
         }
         if pulse.hello.tick(time.delta()).just_finished() {
-            for (ball, _) in names.iter().filter(|(_, name)| name.as_str() == "Ball") {
+            for ball in objects.named("Ball") {
                 commands.trigger(Greeting { entity: ball, sender: me, words: Words::Hello { at: t } });
             }
         }

@@ -53,7 +53,7 @@ use editor_scripting::ScriptEvent;
 pub use animation::{ModelAnimation, ModelAnimationState};
 pub use animator::{Animator, AnimatorRuntime};
 pub use animators::Animators;
-pub use audio::{AudioSource3d, CLIP_AT_POINT_SPATIAL_SCALE, GameplayAudio, OneShotSound, play_clip_at_point, play_sound};
+pub use audio::{AudioSource3d, CLIP_AT_POINT_SPATIAL_SCALE, GameplayAudio, OneShotSound, Sounds, play_clip_at_point, play_sound};
 pub use camera_fx::{
     ActiveImpulse, CameraEffects, CameraImpulse, CameraImpulseSource, CameraMsaa, CameraShake, CameraTonemapping, FogMode,
 };

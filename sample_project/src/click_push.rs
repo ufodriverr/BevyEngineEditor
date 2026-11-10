@@ -4,7 +4,6 @@
 //! a Collider3d (and a RigidBody3d to move).
 
 use engine::prelude::*;
-use engine::runtime::MaterialSpec;
 
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]
@@ -30,13 +29,6 @@ struct Flash {
 }
 
 const FLASH_COLOR: Color = Color::srgb(1.0, 0.85, 0.2);
-
-#[system(Start)]
-fn start_click_push(mut pushers: Query<&mut ClickPush, Added<ClickPush>>) {
-    for mut push in &mut pushers {
-        push.flash = None;
-    }
-}
 
 #[system(Update)]
 fn push_clicked(

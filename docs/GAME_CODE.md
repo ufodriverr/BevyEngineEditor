@@ -127,7 +127,13 @@ this binary, the game's player binary, this build's profile). Then:
   `register_type` call. Field types need `Reflect` too; a crate without
   Bevy can derive it from `bevy_reflect` behind a feature (Capture Kit's
   `ck_core`), and fields that can't be reflected (function pointers) take
-  `#[reflect(ignore)]`. State the game only adds while playing takes
+  `#[reflect(ignore)]`. Such a field is not part of what Stop puts back,
+  so each Play makes the game's scene components again from their saved
+  fields: an ignored field starts every Play at its default (the
+  component's own `Default` with `#[reflect(Default)]`, else the field
+  type's), like a Unity script's private field. Objects the game's code
+  built at start-up keep the state that code gave them. State the game
+  only adds while playing takes
   `#[reflect(Component, LiveState)]` instead: the Inspector shows it
   read-only, but it is not a scene component (never saved, not in Add
   Component). Tables shared by several scenes go into data assets
@@ -324,7 +330,8 @@ fn blink(play: Res<PlayTime>, mut lights: Query<&mut PointLight, With<Beacon>>) 
 
 **`SceneObjects`** finds objects as Rhai scripts do: `find(name)` (the one
 nearest the top of the hierarchy; a prefab instance's root, not its
-wrapper), `find_all(prefix)` (prefab instances count once), `with_tag(tag)`,
+wrapper), `named(name)` (every object of exactly that name),
+`find_all(prefix)` (prefab instances count once), `with_tag(tag)`,
 `child(root, "Arm/Hand")` (a name searches all descendants nearest first;
 a path goes step by step), `name(e)`, `parent(e)` and `children(e)` as the
 Hierarchy shows them (a model's glTF scene root is skipped). Scene objects

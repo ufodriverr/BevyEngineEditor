@@ -8,8 +8,8 @@
 //!   that Spinner's first Update.
 //! - Update is a `#[system(Update)]`, every frame while playing.
 //! - Runtime state is a private `#[reflect(ignore)]` field (`base_y`), Unity's
-//!   `private float baseY`: hidden in the Inspector, never saved. Stop doesn't
-//!   reset it, so Start sets it at every Play (every script here does the same).
+//!   `private float baseY`: hidden in the Inspector, never saved, and back at
+//!   its `Default` value at every Play. Start gives it what depends on the scene.
 
 use engine::prelude::*;
 
