@@ -285,6 +285,15 @@ otherwise.
   timer or a score kept the last Play's value). `SceneObjects::named`, the
   `Sounds` parameter (`sounds.play("audio/coin.ogg")`), `MaterialSpec` and
   `Rotator` in the prelude; the sample scripts dropped their own resets.
+- A script's mistake doesn't end the editor (`runtime/src/script_guard.rs`):
+  every function registered by attribute runs inside a guard. Parameters
+  that conflict (Bevy's B0001, which compiles and used to panic on the
+  reloaded editor's first frame, leaving a crash loop through the
+  launcher) are one error in the Console with a plain-words hint, and that
+  function never runs; a panic while running (`unwrap()` on nothing) is one
+  error with message, file and line, and the function is off until Play
+  starts again. The editor's crash report ignores such panics. The guide
+  has section 18 "New to Rust: the first hour" (the owner never wrote Rust).
 - Build Game with a project's code: `editor.build` compiles the project's
   `player` (engine linked in, the project's crate fully optimized) in 33 to
   38 s for the sample (155 MB exe); the built game runs the scripts

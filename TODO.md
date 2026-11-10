@@ -6,8 +6,15 @@ What is being worked on and what comes next. Finished items move to
 ## In progress
 
 **Session 10: scripting in Rust** (owner, 2026-11-10, quoted in GOAL.md;
-branch `rust-scripting`). Rust replaces Rhai as the way to write game code;
-Rhai stays in the build as an optional extra until the owner says remove it.
+branch `rust-scripting`, pushed to origin on the owner's word). Rust is the
+way to write game code. Rhai stays as an optional extra (owner, 2026-11-10:
+"If we can maintain it then i mean why not, its might be cool addition.,
+but primary will be Rust ofc."): keep it working while that is cheap, build
+nothing for Rhai only.
+
+The owner has never written Rust ("this is going to be as close to real
+1st time user as u get"): their manual review is the first-time-user test.
+Beginner mistakes must be tried before a build is handed over.
 
 **Where it stands (read this first after a break).** Built, merged, gated
 and in the owner's build: see DONE.md, "Scripting in Rust". Last gate
@@ -38,7 +45,19 @@ rust-analyzer's build, 4 min 45 s from nothing). Never touch
 
 What is left, in order:
 1. The owner's test of the build (`dist/BevyEngineEditor/TEST_CHECKLIST.txt`,
-   parts A to D). Their notes come first.
+   parts A to D and B2 "mistakes"). Their notes come first.
+1b. Still unguarded, found while testing beginner mistakes:
+   - A panic outside the attribute functions ends the editor: the project's
+     `plugin` function, systems it adds by hand, engine code. When that
+     happens at every start, the launcher hands over to the same crashing
+     editor again. Wanted: the crash hook of a project's editor marks its
+     build record (`crashed: message`), the launcher then opens the project
+     in the stock editor, which shows the message and builds only when a
+     code file changes.
+   - Bevy's default error handler panics (a command on a despawned entity
+     from an unguarded system). In the editor it should log an error.
+   - `.vscode/extensions.json` recommending rust-analyzer in new projects
+     (`project_code::create`), so VS Code offers to install it.
 2. Not seen live yet: reload-on-focus with a focused window (needs the
    owner; hidden runs reload at once), `--no-game-code`, a file saved
    during Play compiling at Stop, opening VS Code / Cursor (never triggered
@@ -56,8 +75,6 @@ What is left, in order:
    `engine_dylib.dll` / `engine_bevy.dll` aside, drop the build record (so
    the launcher never pairs an old exe with new DLLs), build, restart.
 5. Hot-patching experiment (step 9 below), last.
-6. Ask the owner: remove Rhai, or keep it as the optional extra it is now.
-
 Measured on this machine (2026-11-10, release build, 2 cargo jobs):
 - One changed file in `games/arena_test` (3.5k lines): 44.6 s. Of that
   ~35 s is compiling the game crate at opt-level 3 without incremental and
