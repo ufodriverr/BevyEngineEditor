@@ -133,6 +133,10 @@ impl Editor {
             let dir = PathBuf::from(p);
             let dir = if dir.is_relative() { std::env::current_dir().map(|c| c.join(&dir)).unwrap_or(dir) } else { dir };
             cmd.arg("--project").arg(dir);
+        } else {
+            // Without a project the editor would show its Project Hub, which
+            // has no API: open the bundled sample project, as before the hub.
+            cmd.arg("--no-hub");
         }
         if self.endpoint.port != DEFAULT_PORT {
             cmd.arg("--port").arg(self.endpoint.port.to_string());

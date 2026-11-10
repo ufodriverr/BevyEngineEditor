@@ -51,6 +51,7 @@ pub mod prefab_variants;
 pub mod presets;
 pub mod recorder;
 pub mod profiler;
+pub mod project_hub;
 pub mod project_ops;
 pub mod project_settings;
 pub mod promesh_ops;
@@ -354,6 +355,8 @@ impl Plugin for EditorPlugin {
                     model_import::prepare_all,
                     load_startup_scene,
                     session::restore_session,
+                    // The Project Hub's recent projects (not in automated runs).
+                    project_hub::record_this_project,
                     game_build::restore_after_recompile,
                     game_build::check_on_start,
                 )

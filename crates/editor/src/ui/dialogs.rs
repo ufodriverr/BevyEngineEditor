@@ -103,6 +103,7 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                         PendingAfterConfirm::Exit => {
                             crate::playmode::exit_editor(w, AppExit::Success);
                         }
+                        PendingAfterConfirm::SwitchProject(page) => crate::project_hub::switch_to_hub(w, page),
                     }
                 });
                 close = true;

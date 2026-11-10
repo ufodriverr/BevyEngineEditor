@@ -207,16 +207,14 @@ pub fn session_path(state: &EditorState) -> Option<PathBuf> {
     match &state.mode {
         EditorMode::Standalone { project_dir, .. } => Some(project_dir.join(".editor").join("session.ron")),
         EditorMode::Attached => {
-            let base = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            let base = crate::external_editor::user_config_dir()?;
             let cwd = std::env::current_dir().ok()?;
             let key: String = cwd
                 .to_string_lossy()
                 .chars()
                 .map(|c| if c.is_alphanumeric() { c } else { '_' })
                 .collect();
-            Some(base.join("BevyEditor").join("sessions").join(format!("{key}.ron")))
+            Some(base.join("sessions").join(format!("{key}.ron")))
         }
     }
 }

@@ -14,6 +14,11 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                     menu_item(ui, world, s, cmd);
                 }
                 ui.separator();
+                // Unity's File > New Project… / Open Project…: both go to the Project Hub.
+                for cmd in [Cmd::NewProject, Cmd::OpenProject] {
+                    menu_item(ui, world, s, cmd);
+                }
+                ui.separator();
                 for cmd in [Cmd::SetStartupScene, Cmd::RecompileGame, Cmd::BuildGame, Cmd::OpenProjectFolder] {
                     menu_item(ui, world, s, cmd);
                 }
