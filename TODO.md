@@ -124,13 +124,21 @@ record start / stop). Start the showcase editor hidden with
 - [x] The Boss imports (2026-11-11): `models/boss/char_boss.fbx` in the
       project, textured, humanoid avatar found, all seven clips listed
       (`Boss_Rig|idle` ...). One warning: 183 vertices had more than 4
-      bone weights. Still to do: an Animator controller for it.
+      bone weights. Its Animator controller is written and loads without
+      problems: `animators/boss.animator.ron` (Speed: a 1D blend idle 0 /
+      walk 0.7 / run 1.82; triggers PanSwing, Throw, WhipCrack from Any
+      State, back at 90% of the clip); scene `scenes/boss_setup`. The
+      model is 1 unit tall: set its import Scale Factor to 1.4.
 - [x] Recording size (2026-11-11): `editor.record {window_size}` works
       hidden at 2560x1440 and 3840x2160 (about 26 new frames a second at
       both; 0 dropped at 4K). For zoom-ins the UI has to draw at double
       scale in a 4K window (the layout of 1080p, twice the pixels): the
-      editor has no UI scale setting yet. To add (with a test): a window
-      scale factor override, e.g. `editor.record {ui_scale: 2}`.
+      editor had no UI scale setting: `editor.record {ui_scale: 2}` is
+      written (`editor/src/recorder.rs`, the window's scale factor
+      override), gate running; then rebuild, regenerate the method table
+      (`bevy-editor-mcp docs`) if its test asks, and try a 4K clip.
+      While cargo builds, the showcase editor runs from a copy:
+      `target/mine/promo_bin/bevy-editor.exe`.
 - [ ] Terrain textures (6, tileable, with normal maps): an agent is on it
       (Codex CLI images, into `project/assets/textures/terrain/`).
 - [ ] Blender models (about 35: trees, rocks, plants, rails, cart, props,
