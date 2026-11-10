@@ -1,65 +1,36 @@
-//! Physics demo: a ball you shoot at the pyramid (`scripts/launcher.rhai` in Rust).
+//! Physics demo: a ball you shoot at the pyramid.
 //!   Space      launch toward the pyramid (impulse)
 //!   W/A/S/D    roll the ball (force)
 //!   R          put the ball back
 //! Needs a RigidBody3d and a Collider3d on the same object.
 
-use engine::avian3d::prelude::{CollisionStart, Forces, LinearVelocity, ReadRigidBodyForces, Sensor, WriteRigidBodyForces};
 use engine::prelude::*;
 
-/// The ball: launch, roll and reset it with the keys.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
-pub struct Launcher;
-
-/// Runtime only.
-#[derive(Component, Reflect)]
-#[reflect(Component, LiveState)]
-pub struct LauncherState {
+pub struct Launcher {
     /// Where it started: R puts it back here.
-    pub home: Vec3,
+    #[reflect(ignore)]
+    home: Vec3,
     /// Collisions so far.
-    pub hits: u32,
-    /// Colliders exist from the first physics step on: look for the ground a moment after the start.
-    pub ground_check: Timer,
+    #[reflect(ignore)]
+    hits: u32,
 }
 
-/// What Space aims at.
-const TARGET: &str = "Crate 1-1";
-/// The launch's push toward the target, and up (N·s).
-const LAUNCH_IMPULSE: f32 = 60.0;
-const LAUNCH_LIFT: f32 = 8.0;
-/// W/A/S/D's push (N).
-const ROLL_FORCE: f32 = 40.0;
-const GROUND_CHECK_DELAY: f32 = 0.25;
-const GROUND_CHECK_DISTANCE: f32 = 10.0;
-
-/// Start: see spinner.rs.
 #[system(Update)]
-fn start_launchers(mut commands: Commands, new: Query<(Entity, &Transform), (With<Launcher>, Without<LauncherState>)>) {
-    for (ball, transform) in &new {
-        commands.entity(ball).insert(LauncherState {
-            home: transform.translation,
-            hits: 0,
-            ground_check: Timer::from_seconds(GROUND_CHECK_DELAY, TimerMode::Once),
-        });
+fn start_launcher(mut balls: Query<(&mut Launcher, &Transform), Added<Launcher>>) {
+    for (mut ball, transform) in &mut balls {
+        *ball = Launcher { home: transform.translation, hits: 0 };
     }
 }
 
-/// Raycast straight down for the ground, ignoring the ball's own collider.
-#[system(Update, after = start_launchers)]
-fn report_ground(
-    time: Res<Time>,
-    physics: PhysicsQueries,
-    names: Query<NameOrEntity>,
-    mut balls: Query<(Entity, &Transform, &mut LauncherState)>,
-) {
-    for (ball, transform, mut state) in &mut balls {
-        if !state.ground_check.tick(time.delta()).just_finished() {
-            continue;
-        }
-        let filter = QueryFilter::new().excluding([ball]);
-        if let Some(hit) = physics.raycast(transform.translation, Vec3::NEG_Y, GROUND_CHECK_DISTANCE, &filter)
+/// Raycast straight down for the ground, past the ball's own collider, once
+/// physics has the colliders: the system waits for `physics_ready`, and
+/// `Added` still sees the balls that started while it waited.
+#[system(Update, run_if = physics_ready)]
+fn report_ground(physics: PhysicsQueries, names: Query<NameOrEntity>, balls: Query<(Entity, &Transform), Added<Launcher>>) {
+    for (ball, transform) in &balls {
+        if let Some(hit) = physics.raycast(transform.translation, Vec3::NEG_Y, 10.0, &QueryFilter::new().excluding([ball]))
             && let Ok(ground) = names.get(hit.entity)
         {
             info!("ground '{ground}' is {} below, normal {}", hit.distance, hit.normal);
@@ -67,51 +38,37 @@ fn report_ground(
     }
 }
 
-/// The keys. `Forces` is avian's handle on a body's velocity, forces and impulses.
-#[system(Update, after = start_launchers)]
+/// The keys. `Forces` is the body's velocity, forces and impulses (Unity's Rigidbody).
+#[system(Update, after = start_launcher)]
 fn control_ball(
     keys: Res<ButtonInput<KeyCode>>,
-    targets: Query<(&Name, &Transform), Without<Launcher>>,
-    mut balls: Query<(&LauncherState, &mut Transform, Forces), With<Launcher>>,
+    objects: SceneObjects,
+    targets: Query<&GlobalTransform>,
+    mut balls: Query<(&Launcher, &mut Transform, Forces)>,
 ) {
-    for (state, mut transform, mut forces) in &mut balls {
+    for (ball, mut transform, mut forces) in &mut balls {
         if keys.just_pressed(KeyCode::Space) {
-            let target = targets.iter().find(|(name, _)| name.as_str() == TARGET);
-            let dir = target.map_or(Vec3::NEG_Z, |(_, at)| (at.translation - transform.translation).normalize_or_zero());
+            let target = objects.find("Crate 1-1").and_then(|target| targets.get(target).ok());
+            let dir = target.map_or(Vec3::NEG_Z, |at| (at.translation() - transform.translation).normalize_or_zero());
             info!("launch! velocity before: {}", forces.linear_velocity());
-            forces.apply_linear_impulse(dir * LAUNCH_IMPULSE + Vec3::Y * LAUNCH_LIFT);
+            forces.apply_linear_impulse(dir * 60.0 + Vec3::Y * 8.0);
         }
-        let roll = Vec3::new(axis(&keys, KeyCode::KeyA, KeyCode::KeyD), 0.0, axis(&keys, KeyCode::KeyW, KeyCode::KeyS));
+        let roll = Vec3::new(keys.axis(KeyCode::KeyA, KeyCode::KeyD), 0.0, keys.axis(KeyCode::KeyW, KeyCode::KeyS));
         if roll != Vec3::ZERO {
-            forces.apply_force(roll * ROLL_FORCE);
+            forces.apply_force(roll * 40.0);
         }
         if keys.just_pressed(KeyCode::KeyR) {
-            transform.translation = state.home;
+            transform.translation = ball.home;
             *forces.linear_velocity_mut() = Vec3::ZERO;
             *forces.angular_velocity_mut() = Vec3::ZERO;
         }
     }
 }
 
-/// Unity's OnCollisionEnter: this body started touching another collider
-/// (one of a trigger's sensors is a trigger, not a collision).
+/// Unity's OnCollisionEnter (a sensor's overlap is a TriggerEnter instead).
 #[observer]
-fn count_hits(
-    hit: On<CollisionStart>,
-    sensors: Query<(), With<Sensor>>,
-    mut balls: Query<(&mut LauncherState, &LinearVelocity), With<Launcher>>,
-    names: Query<NameOrEntity>,
-) {
-    if sensors.contains(hit.collider1) || sensors.contains(hit.collider2) {
-        return;
-    }
-    let Ok((mut state, velocity)) = balls.get_mut(hit.body1.unwrap_or(hit.collider1)) else { return };
-    let Ok(other) = names.get(hit.body2.unwrap_or(hit.collider2)) else { return };
-    state.hits += 1;
-    info!("hit '{other}' ({} hits so far), speed {}", state.hits, velocity.0.length());
-}
-
-/// -1, 0 or +1 from two keys (the Rhai `axis("A", "D")`).
-fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> f32 {
-    (keys.pressed(positive) as i8 - keys.pressed(negative) as i8) as f32
+fn count_hits(hit: On<CollisionEnter>, mut balls: Query<(&mut Launcher, &LinearVelocity)>, names: Query<NameOrEntity>) {
+    let (Ok((mut ball, velocity)), Ok(other)) = (balls.get_mut(hit.entity), names.get(hit.other)) else { return };
+    ball.hits += 1;
+    info!("hit '{other}' ({} hits so far), speed {}", ball.hits, velocity.length());
 }
