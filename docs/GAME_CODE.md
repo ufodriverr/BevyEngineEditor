@@ -267,7 +267,7 @@ fn make_pool(mut commands: Commands) {
 ## Start, play time and finding objects
 
 All in `use engine::prelude::*;` (code: `crates/runtime/src/game_code.rs`,
-`play.rs`, `scene_objects.rs`, `object_ref.rs`, `scene_switch.rs`).
+`play.rs`, `scene_objects.rs`, `scene_switch.rs`).
 
 **Start (Unity's `Start`) is Bevy's `Added<T>`.** Every Play runs the game's
 per-frame systems as if for the first time, so a `Query<.., Added<T>>` sees
@@ -318,29 +318,29 @@ fn follow_player(objects: SceneObjects, mut transforms: Query<&mut Transform>) {
 }
 ```
 
-**`ObjectRef`**: a field that points at another object and may be empty
-(Unity's `public GameObject door;`). It has a `Default` (empty), the
-Inspector shows it as an object field (pick it, or drop a Hierarchy row),
-and with Bevy's `#[entities]` on the field it follows its object when the
-scene is opened, switched to, put back by Stop or undo, or instantiated as
-a prefab. Without `#[entities]` a saved reference points at a wrong object
-after loading. Use `ObjectRef` rather than `Option<Entity>`: the Inspector
-can't set an `Option<Entity>` (its Some can't be built, `Entity` has no
-default), and an `Entity` field has no default. A reference to an object
-the game's code spawns at start-up doesn't survive Stop; keep those in code.
+**A reference to another object** (Unity's `public GameObject door;`) is a
+field of type `Option<Entity>`: empty by default, shown in the Inspector as
+an object field (pick it with ☉, or drop a Hierarchy row on it), saved with
+the scene. Put Bevy's `#[entities]` on the field: with it the reference
+follows its object when the scene is opened, switched to, put back by Stop
+or undo, or instantiated as a prefab; without it a saved reference points
+at a wrong object after loading. (A plain `Entity` field works the same but
+has no default, so the component can't derive `Default`.) A reference to an
+object the game's code spawns at start-up doesn't survive Stop; keep those
+in code.
 
 ```rust
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
 pub struct Lever {
     #[entities]
-    pub door: ObjectRef,
+    pub door: Option<Entity>,
 }
 
 #[system(Update)]
 fn pull(levers: Query<&Lever, Added<Lever>>, mut doors: Query<&mut Visibility>) {
     for lever in &levers {
-        if let Some(door) = lever.door.get() && let Ok(mut v) = doors.get_mut(door) {
+        if let Some(door) = lever.door && let Ok(mut v) = doors.get_mut(door) {
             *v = Visibility::Hidden;
         }
     }

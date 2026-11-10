@@ -328,6 +328,14 @@ pub fn check_on_start(world: &mut World) {
                 warn!("Game code: {e}");
             }
         }
+        // Asked to open without the game's code (its components show as
+        // Missing): nothing is built until Recompile (Ctrl+R) is asked for.
+        GameCrateKind::Project if std::env::args().any(|a| a == NO_GAME_CODE_FLAG) => {
+            info!("Opened without the project's Rust code ({NO_GAME_CODE_FLAG}); Recompile Game Code builds and loads it");
+            let mut code = world.resource_mut::<GameCode>();
+            code.auto_recompile = false;
+            code.state = CodeState::Changed;
+        }
         GameCrateKind::Project => {
             info!("This project has Rust code: building it; the editor restarts with the game's code when it compiles");
             code_changed(world);

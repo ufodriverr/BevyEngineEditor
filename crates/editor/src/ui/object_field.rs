@@ -183,6 +183,11 @@ pub fn install_in(registry: &mut TypeRegistry) {
     if let Some(reg) = registry.get_mut(TypeId::of::<String>()) {
         reg.insert(InspectorEguiImpl::new(string_mut, string_readonly, string_many));
     }
+    // A reference to another object that may be empty: the same object field.
+    registry.register::<Option<Entity>>();
+    if let Some(reg) = registry.get_mut(TypeId::of::<Option<Entity>>()) {
+        reg.insert(InspectorEguiImpl::new(option_entity_mut, option_entity_readonly, entity_many));
+    }
     if let Some(reg) = registry.get_mut(TypeId::of::<Entity>()) {
         reg.insert(InspectorEguiImpl::new(entity_mut, entity_readonly, entity_many));
     }
@@ -536,6 +541,37 @@ fn entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id,
         }
     });
     changed
+}
+
+/// `Option<Entity>` (a game component's `#[entities] pub door: Option<Entity>`):
+/// the object field of an `Entity`, where the empty field is `None`. Without
+/// this the Inspector offers a None / Some menu whose Some can't be made
+/// (`Entity` has no default to build it from).
+fn option_entity_mut(value: &mut dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egui::Id, env: InspectorUi<'_, '_>) -> bool {
+    let value = value.downcast_mut::<Option<Entity>>().expect("an Option<Entity>");
+    // The picker's "None" row: an `Entity` field ignores it, this one takes it.
+    let cleared = ui.ctx().data(|d| d.get_temp::<Picked>(id.with("picked"))).is_some_and(|p| matches!(p, Picked::Entity(None)));
+    // The widget draws an `Entity`; the placeholder is its picture of "no
+    // object" and never leaves this function.
+    let mut shown = value.unwrap_or(Entity::PLACEHOLDER);
+    let mut changed = entity_mut(&mut shown, ui, options, id, env);
+    if cleared {
+        shown = Entity::PLACEHOLDER;
+        changed |= value.is_some();
+    }
+    if changed {
+        *value = (shown != Entity::PLACEHOLDER).then_some(shown);
+    }
+    changed
+}
+
+fn option_entity_readonly(value: &dyn Any, ui: &mut egui::Ui, options: &dyn Any, id: egui::Id, env: InspectorUi<'_, '_>) {
+    match value.downcast_ref::<Option<Entity>>().expect("an Option<Entity>") {
+        Some(entity) => entity_readonly(entity, ui, options, id, env),
+        None => {
+            ui.weak("None (Entity)");
+        }
+    }
 }
 
 fn entity_readonly(value: &dyn Any, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, mut env: InspectorUi<'_, '_>) {

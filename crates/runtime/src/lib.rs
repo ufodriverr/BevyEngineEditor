@@ -33,7 +33,6 @@ pub mod material_asset;
 pub mod model_materials;
 pub mod named_fields;
 pub mod navmesh;
-pub mod object_ref;
 pub mod particles;
 pub mod physics_debug;
 pub mod physics_material;
@@ -294,6 +293,5 @@ impl Plugin for RuntimePlugin {
         // `SceneSwitch::load_index`, references to scene objects.
         play::build_play_time(app);
         scene_switch::build(app);
-        app.register_type::<object_ref::ObjectRef>();
     }
 }

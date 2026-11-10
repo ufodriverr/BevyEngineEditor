@@ -74,7 +74,6 @@ pub mod prelude {
     };
 
     // Play lifecycle and scene access
-    pub use editor_runtime::object_ref::ObjectRef;
     pub use editor_runtime::play::PlayTime;
     pub use editor_runtime::scene_objects::SceneObjects;
     pub use editor_runtime::scene_switch::SceneSwitch;
