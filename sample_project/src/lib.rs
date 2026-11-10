@@ -22,5 +22,6 @@ mod ui_demo;
 
 /// Runs once when the editor or the built game starts, before the scripts'
 /// `#[system]` functions are added. Resources, states, system sets and plugins
-/// of other crates go here.
+/// of other crates go here. The sample needs none: every script registers
+/// itself by attribute, and their ordering (`after` / `before`) fits there too.
 pub fn plugin(_app: &mut App) {}

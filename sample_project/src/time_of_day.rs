@@ -1,11 +1,9 @@
-//! Time of day: turns the sun (`scripts/time_of_day.rhai` in Rust). The
-//! procedural sky (and the light and reflections it gives the scene) follows
-//! the sun on its own; see docs/LIGHTING.md. Put it on the scene's
-//! directional light.
+//! Time of day: turns the sun. The procedural sky (and the light and
+//! reflections it gives the scene) follows the sun on its own; see
+//! docs/LIGHTING.md. Put it on the scene's directional light.
 
 use engine::prelude::*;
 
-/// Turns this object (the sun) around its X axis.
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct TimeOfDay {
