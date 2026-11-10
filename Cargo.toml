@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "games/*/crates/*"]
-exclude = ["vendor"]
+# engine_bevy / engine_dylib: the engine as dynamic libraries, built only as
+# dependencies of a project's game code (see crates/engine_dylib/Cargo.toml).
+exclude = ["vendor", "crates/engine_bevy", "crates/engine_dylib"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,7 +16,11 @@ license = "MIT OR Apache-2.0"
 bevy = { version = "=0.19.1", default-features = false }
 ron = "0.12"
 bevy_egui = { version = "0.40", default-features = false, features = ["render", "default_fonts", "manage_clipboard", "picking"] }
-bevy-inspector-egui = { version = "=0.37.0", default-features = false, features = ["bevy", "documentation", "egui_clipboard"] }
+# The vendored copy (Unity-style field names in the Inspector, see
+# vendor/bevy-inspector-egui/VENDORED.md). A path dependency, not a [patch]:
+# a project's own package builds the editor from its own manifest, where the
+# engine workspace's [patch] section would not apply.
+bevy-inspector-egui = { path = "vendor/bevy-inspector-egui", default-features = false, features = ["bevy", "documentation", "egui_clipboard"] }
 egui_dock = "=0.19.1"
 transform-gizmo-egui = "=0.9.0"
 serde = { version = "1", features = ["derive"] }
@@ -42,7 +48,3 @@ debug = false
 
 [profile.release]
 opt-level = 3
-
-# Unity-style field names in the Inspector (see vendor/bevy-inspector-egui/VENDORED.md).
-[patch.crates-io]
-bevy-inspector-egui = { path = "vendor/bevy-inspector-egui" }

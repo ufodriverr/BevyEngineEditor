@@ -1,0 +1,30 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+description = "The engine as one dependency for a project's game code: Bevy's prelude, the engine's components, #[system], and the editor and player that run it."
+
+[features]
+# Link Bevy and the engine as dynamic libraries (crates/engine_bevy and
+# crates/engine_dylib), so a change to the game's code links only that code.
+# A project's manifest turns it on by default; Build Game builds without it.
+dynamic = ["dep:engine_dylib"]
+
+[dependencies]
+bevy = { workspace = true, features = ["default"] }
+avian3d = { workspace = true }
+editor_app = { path = "../editor_app" }
+player = { path = "../player" }
+editor_runtime = { workspace = true }
+editor_gameplay = { workspace = true }
+editor_physics = { workspace = true }
+editor_game_ui = { workspace = true }
+editor_shaders = { workspace = true }
+engine_macros = { path = "../engine_macros" }
+engine_dylib = { path = "../engine_dylib", optional = true }
+# `#[system]` leaves its registration through this (the version Bevy builds).
+inventory = "0.3"
+# Random numbers for game code (`engine::rand`): the crate Bevy's math already
+# builds. With its default features the engine workspace's games use, so a
+# project's build resolves the same features and reuses the compiled Bevy.
+rand = "0.10"

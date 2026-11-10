@@ -57,21 +57,89 @@ pub struct GameResources {
 
 /// Where a game's Rust code lives, so the editor can rebuild it: Recompile
 /// Game Code rebuilds the editor binary, Build Game the game's own player.
-/// The game's editor binary inserts it with [`game_crate!`](crate::game_crate).
-#[derive(Resource, Clone, Debug)]
+/// The game's editor binary inserts it (`engine::run_editor!`, or
+/// [`game_crate!`](crate::game_crate) for a game in the engine's workspace).
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct GameCrate {
-    /// The crate with the binaries (cargo runs here).
+    /// The package's folder (its `Cargo.toml`; cargo runs here).
     pub manifest_dir: std::path::PathBuf,
     /// The binary of the editor with the game built in (this program).
     pub editor_bin: String,
     /// The game's own player binary (what Build Game packages).
     pub player_bin: Option<String>,
-    /// Built with `--release` (rebuild with the same profile).
-    pub release: bool,
+    /// How cargo builds it.
+    pub kind: GameCrateKind,
 }
 
-/// `editor_runtime::game_crate!("my-game")` in a game's editor binary: this
-/// crate, this binary, the game's player binary and this build's profile.
+/// The two ways a game's code is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameCrateKind {
+    /// A project that is its own cargo package (`Cargo.toml` next to
+    /// `project.ron`, see `project_code`): always `--release`, where the
+    /// project's manifest keeps its own code quick to compile and the engine
+    /// optimized, with the engine linked as dynamic libraries (the package's
+    /// default `dynamic` feature) so a change links only the game's code.
+    Project,
+    /// A game inside the engine's own workspace (`games/*`): built through
+    /// the whole workspace, which keeps Bevy's feature set, with the profile
+    /// this editor was built with.
+    EngineWorkspace { release: bool },
+}
+
+impl GameCrate {
+    /// A project's own package (`engine::run_editor!` in its `src/bin/editor.rs`).
+    pub fn project(manifest_dir: impl Into<std::path::PathBuf>, editor_bin: &str) -> Self {
+        Self {
+            manifest_dir: manifest_dir.into(),
+            editor_bin: editor_bin.to_string(),
+            player_bin: Some(crate::project_code::PLAYER_BIN.to_string()),
+            kind: GameCrateKind::Project,
+        }
+    }
+
+    /// cargo's arguments (after `cargo`) that build the editor with the game's code.
+    pub fn editor_build_args(&self) -> Vec<String> {
+        let mut args: Vec<String> = vec!["build".into()];
+        match self.kind {
+            GameCrateKind::Project => args.push("--release".into()),
+            GameCrateKind::EngineWorkspace { release } => {
+                args.push("--workspace".into());
+                if release {
+                    args.push("--release".into());
+                }
+            }
+        }
+        args.extend(["--bin".to_string(), self.editor_bin.clone()]);
+        args
+    }
+
+    /// cargo's arguments that build the game's own player for Build Game. A
+    /// project's player is the shipped game: its code fully optimized and
+    /// the engine linked in (no `dynamic` feature), in one executable.
+    pub fn player_build_args(&self, bin: &str) -> Vec<String> {
+        let mut args: Vec<String> = vec!["build".into()];
+        match self.kind {
+            GameCrateKind::Project => {
+                args.extend(["--release".to_string(), "--no-default-features".to_string()]);
+                if let Some(package) = crate::project_code::package_name(&self.manifest_dir) {
+                    args.extend(crate::project_code::shipping_profile_args(&package));
+                }
+            }
+            GameCrateKind::EngineWorkspace { release } => {
+                args.push("--workspace".into());
+                if release {
+                    args.push("--release".into());
+                }
+            }
+        }
+        args.extend(["--bin".to_string(), bin.to_string()]);
+        args
+    }
+}
+
+/// `editor_runtime::game_crate!("my-game")` in the editor binary of a game
+/// inside the engine's workspace: this crate, this binary, the game's player
+/// binary and this build's profile.
 #[macro_export]
 macro_rules! game_crate {
     ($player_bin:expr) => {
@@ -79,7 +147,7 @@ macro_rules! game_crate {
             manifest_dir: ::std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
             editor_bin: env!("CARGO_BIN_NAME").to_string(),
             player_bin: Some($player_bin.to_string()),
-            release: !cfg!(debug_assertions),
+            kind: $crate::game_code::GameCrateKind::EngineWorkspace { release: !cfg!(debug_assertions) },
         }
     };
 }
@@ -285,7 +353,7 @@ pub fn is_engine_or_editor_type(type_path: &str) -> bool {
 /// A type of the editor's own crates (not the engine's, not a game's).
 pub fn is_editor_type(type_path: &str) -> bool {
     let krate = type_path.split("::").next().unwrap_or(type_path);
-    krate == "editor" || krate.starts_with("editor_") || krate == "game_plugins"
+    krate == "editor" || krate.starts_with("editor_") || krate == "game_plugins" || krate == "player" || krate == "engine" || krate.starts_with("engine_")
 }
 
 pub trait GameAppExt {

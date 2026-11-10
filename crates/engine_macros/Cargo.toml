@@ -1,0 +1,14 @@
+[package]
+name = "engine_macros"
+version.workspace = true
+edition.workspace = true
+description = "Attributes for a project's game code: #[system(Update)], #[observer], #[scene_gizmos] register a function without a plugin (see crates/engine)."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# The versions and features Bevy's own macros already build (adding a feature here would rebuild Bevy).
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"

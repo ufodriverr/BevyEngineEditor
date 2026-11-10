@@ -9,4 +9,6 @@ bevy = { workspace = true, features = ["3d", "bevy_sprite", "serialize", "bevy_u
 serde = { workspace = true }
 serde_json = { workspace = true }
 ron = { workspace = true }
+# Functions registered by attribute (scripts.rs); the version Bevy's reflect_auto_register builds.
+inventory = "0.3"
 

@@ -2,11 +2,14 @@
 //! [`run`] with no game code; a project with its own Rust code builds its own
 //! editor binary that passes its plugins (see `editor_runtime::game_code`).
 //!
-//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background]`
+//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background | --hidden]`
 //!
 //! `--background`: open without taking focus and stay behind other windows
 //! (automated runs: the LLM drives it through `editor.*`, including the
 //! synthetic `editor.ui_*` input).
+//! `--hidden`: the same with no window on screen and no taskbar button at
+//! all (automated runs on a computer someone is using); it still renders,
+//! so `editor.screenshot` works.
 //! `--source` adds a folder (e.g. another Bevy game) to the Code tab's index.
 //! Without `--project` it opens the bundled `sample_project`.
 
@@ -18,15 +21,31 @@ use bevy::window::{WindowLevel, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
 use editor::EditorPlugin;
 
+/// Run the stock editor (`bevy-editor`): no game code built in. On a project
+/// with Rust code it builds that code and continues as the project's own
+/// editor binary (see `editor::game_build`).
+pub fn run_stock() {
+    run_with(None, true, |_| {});
+}
+
 /// Run the editor. `default_project` opens without `--project` (a game's own
 /// editor binary passes its project folder); `game` adds the project's Rust
 /// code, normally `app.add_game_plugins(MyGamePlugin)`.
 pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
+    run_with(default_project, false, game);
+}
+
+fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mut App)) {
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
 
     let project_dir = value("--project").map(PathBuf::from).or(default_project).unwrap_or_else(default_project_dir);
     let project_dir = editor_runtime::project::absolute(&project_dir);
+    // The stock editor on a project with Rust code: the project's own editor
+    // (this one with the code built in) takes over when it has been built.
+    if stock && editor::game_build::hand_over_to_project_editor(&project_dir) {
+        return;
+    }
     if !project_dir.join(editor_runtime::project::PROJECT_FILE).exists() {
         let name = project_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "New Project".into());
         if let Err(e) = editor_runtime::project::create_project(&project_dir, &name) {
@@ -39,8 +58,10 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
         Some(value("--port").and_then(|p| p.parse().ok()).unwrap_or(editor::DEFAULT_PORT))
     };
     let assets = editor_runtime::project::assets_dir(&project_dir);
-    // Automated runs: don't take focus, stay behind the user's windows.
-    let background = args.iter().any(|a| a == "--background");
+    // Automated runs: don't take focus, stay behind the user's windows
+    // (`--hidden`: don't show a window at all).
+    let hidden = args.iter().any(|a| a == "--hidden");
+    let background = hidden || args.iter().any(|a| a == "--background");
 
     // A crash leaves its report in the project's .editor/crash.log; the next
     // start announces it in the Console.
@@ -69,6 +90,8 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                         title: "Bevy Editor".into(),
                         resolution: WindowResolution::new(1600, 900),
                         focused: !background,
+                        visible: !hidden,
+                        skip_taskbar: hidden,
                         window_level: if background { WindowLevel::AlwaysOnBottom } else { WindowLevel::Normal },
                         ..default()
                     }),

@@ -42,4 +42,23 @@ more". Every tool has to be usable by the owner in the UI and by an LLM
 through `editor.*`. Porting base mechanics of the owner's games into the
 engine (an arena shooter, the creature-capture kit) shows what is missing.
 
+## Scripting is Rust (owner, 2026-11-10)
+
+> Coding/Scripting with Rust with BevyAPI and so on, like Unity does with C#
+> ... we cannot rely on rhai scripting cos it kills whole idea of Bevy as a
+> Rust based engine ... be it inside we have own Coding tab or user is forced
+> to use VS Code i dont care, goal is to actually use Rust, to have all
+> advantages of Rust Bevy Engine.
+
+And on recompiling: "maybe its possible to somehow do incremental recompile,
+aka only those things that changes".
+
+Done means: in any project (the `dist` sample project too) the owner creates
+a Rust script from the editor, writes plain Bevy code in VS Code with
+autocomplete, saves, and a few seconds later the editor runs the new code:
+components in Add Component and the Inspector, systems in Play, compile
+errors in the Console with file and line. Only the changed game code
+compiles; the engine is never rebuilt or relinked for a script change. The
+built game runs the same code. Rhai stays only as an optional extra.
+
 Progress: [DONE.md](DONE.md). Next steps: [TODO.md](TODO.md).

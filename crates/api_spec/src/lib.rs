@@ -2061,13 +2061,42 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.recompile",
-        help: "Rebuild the project's Rust game code (Recompile Game Code, Ctrl+R) in a project with its own editor \
-               binary (docs/GAME_CODE.md; editor.info game_code is null otherwise). cargo builds in the \
-               background (editor.info game_code.compiling, progress in the status bar, compile errors in \
-               editor.logs); on success the editor restarts into the new binary where it was (scene with its \
-               unsaved changes, camera, window) and the API answers again on the same port after a few \
-               seconds. On failure game_code.last_error says why. Editing only.",
+        help: "Compile the project's Rust game code now (Recompile Game Code, Ctrl+R; docs/RUST_SCRIPTING.md). A \
+               project with a Cargo.toml compiles by itself when a file under src/ changes, so this is for Auto \
+               Recompile off, or a game crate inside the engine's workspace. cargo builds in the background \
+               (editor.game_code state 'compiling', progress in the status bar, compile errors in editor.logs \
+               and editor.code_errors); when a new binary was built the editor restarts into it where it was \
+               (scene with its unsaved changes, camera, window) and the API answers again on the same port \
+               after a few seconds. On failure the state is 'failed' and last_error says why. Editing only; \
+               an error when the project has no Rust code (editor.create_script makes it).",
         params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.create_script",
+        help: "Create a Rust script (Assets > Create > Rust Script): src/<name>.rs with one component and the \
+               system that drives it, declared with a `mod` line in src/lib.rs. `name` may be 'DoorOpener', \
+               'door opener' or 'door_opener' (the file is door_opener.rs, the component DoorOpener). A project \
+               without code gets its cargo package first (Cargo.toml, src/lib.rs, src/bin/editor.rs, \
+               src/bin/player.rs, .cargo/config.toml). The code then compiles by itself and the editor \
+               restarts with it (see editor.recompile); after that the component is in editor.components \
+               (category Game) and can be added to objects. Returns {file, module, component, \
+               package_created, files, game_code}. Write the script's real code into `file` with your own \
+               tools: every save compiles.",
+        params_schema: schema!({ "name": string!("The script's name: a Rust module name, or words / CamelCase that become one.") }, required: ["name"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.game_code",
+        help: "The project's Rust game code: {state: no_code | up_to_date | changed | compiling | failed, \
+               loaded (false in the stock editor before the first build: the game's components show as \
+               Missing), compiling, last_error, auto_recompile, kind, crate_dir, editor_bin, player_bin}; \
+               null for a project without code. auto_recompile=false stops the editor from compiling when a \
+               code file changes (then editor.recompile does it). Play is refused while the state is \
+               compiling or failed. Poll this after writing code: 'compiling', then the editor restarts (the \
+               API is away for a few seconds), then 'up_to_date'; or 'failed' with the errors in \
+               editor.code_errors.",
+        params_schema: schema!({ "auto_recompile": boolean!("Compile by itself when a code file changes. Default true; omitted: unchanged.") }),
         mutates: false,
     },
     // --- Batching ---------------------------------------------------------------

@@ -94,6 +94,8 @@ pub fn dispatch(world: &mut World) {
     }
     // Errors of saved files go now, also while playing.
     crate::code_errors::files_changed(world);
+    // The project's Rust code: compiled now, or when Play stops.
+    crate::game_build::files_changed(world, &changed);
     crate::quick_search::files_changed(world);
     crate::animator_ops::files_changed(world);
     crate::presets::files_changed(world, &changed);

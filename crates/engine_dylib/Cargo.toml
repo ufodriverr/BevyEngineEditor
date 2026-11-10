@@ -1,0 +1,30 @@
+[package]
+name = "engine_dylib"
+version = "0.1.0"
+edition = "2024"
+description = "The engine without Bevy (physics, the runtime, the editor and the player) as a dynamic library: with crates/engine_bevy, what a project's game code links against."
+
+# Why dynamic libraries: a project's editor executable then holds only the
+# project's own code, so a script change compiles one small crate and links
+# in about a second instead of relinking 185 MB.
+#
+# Why two: a Windows DLL can export 65,535 symbols at most. Everything in one
+# library exports 59,326 (measured 2026-11-10); Bevy alone 42,670. Check with
+# the export count after adding a large dependency, and split again if this
+# one comes near the limit.
+#
+# Not a member of the engine's workspace (see the root manifest's `exclude`):
+# cargo links a dynamic library that is a *dependency* against Rust's shared
+# standard library (`-C prefer-dynamic`), which two libraries need to share
+# one copy of it. Built as a workspace member it would get its own copy and
+# fail to link.
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+engine_bevy = { path = "../engine_bevy" }
+# Everything else comes with these two (the runtime, physics, gameplay, UI,
+# scripting, shaders, egui, avian3d).
+editor_app = { path = "../editor_app" }
+player = { path = "../player" }

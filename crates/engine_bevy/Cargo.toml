@@ -1,0 +1,15 @@
+[package]
+name = "engine_bevy"
+version = "0.1.0"
+edition = "2024"
+description = "Bevy as a dynamic library: the first of the two libraries a project's game code links against (see crates/engine_dylib)."
+
+# Not a member of the engine's workspace (see the root manifest's `exclude`):
+# it is only ever built as a dependency of `engine` with the `dynamic` feature.
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+# Bevy's features come from the engine's crates in the same build.
+bevy = { version = "=0.19.1", default-features = false }

@@ -188,6 +188,20 @@ pub fn m_recompile(world: &mut World, _params: Option<Value>) -> Result<Value, S
     Ok(json!({ "started": true, "game_code": crate::game_build::info(world) }))
 }
 
+pub fn m_create_script(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    let name = crate::remote::p_str(&params, "name").ok_or("create_script needs name")?;
+    crate::game_build::create_script(world, &name)
+}
+
+pub fn m_game_code(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    if let Some(on) = crate::remote::p_bool(&params, "auto_recompile") {
+        crate::game_build::set_auto_recompile(world, on);
+    }
+    Ok(crate::game_build::info(world))
+}
+
 pub fn m_build(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     require_project(world)?;
     let run = p_bool(&params, "run").unwrap_or(false);

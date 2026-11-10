@@ -1,15 +1,38 @@
-//! Rebuild a project's Rust game code from the editor.
+//! Build a project's Rust game code from the editor, and reload it.
 //!
-//! **Recompile Game Code** (Ctrl+R, `editor.recompile`), like Unity's script
-//! reload: `cargo build --workspace --bin <the game's editor binary>` runs in
-//! the background (building through the whole workspace keeps Bevy's feature
-//! set, so only the changed crates compile). The status bar shows the
-//! progress, the Console the compiler's errors. When it succeeds the editor
-//! keeps the scene's unsaved changes and its session, starts the new binary
-//! with the same arguments and quits; the new one opens where you were
-//! (window, camera, scene, the unsaved changes as one undo step) and serves
-//! the remote API on the same port. A Rust game can't be swapped inside a
-//! running process, so the reload is a restart, which takes a few seconds.
+//! Like Unity's script compilation: a change to the project's code (a file
+//! under `src/`, its `Cargo.toml`) starts cargo in the background, the status
+//! bar counts the seconds, compile errors go to the Console with file and
+//! line. When the build succeeds the editor keeps the scene's unsaved changes
+//! and its session, starts the new binary with the same arguments and quits;
+//! the new one opens where you were (window, camera, scene, the unsaved
+//! changes as one undo step) and serves the remote API on the same port.
+//!
+//! The reload is a restart because a Bevy plugin can't be taken out of a
+//! running app: its systems sit in the schedules and its component types in
+//! the world, and their code would be gone. Unity reloads its script domain
+//! for the same reason; here the whole (quick to start) editor does.
+//!
+//! Where the code stands is one [`CodeState`], changed only by this module:
+//!
+//! ```text
+//! NoCode ── Create > Rust Script ──> Changed
+//! Changed ── editing, Auto Recompile on, or Ctrl+R ──> Compiling
+//! Compiling ── nothing new ──> UpToDate      ── new binary ──> Compiled
+//! Compiling ── cargo failed ──> Failed       ── a file changed meanwhile ──> Compiling
+//! Compiled ── the editor window has the focus (or runs in the background) ──> (restart)
+//! UpToDate / Failed / Compiled ── a code file changed ──> Changed
+//! ```
+//!
+//! The restart waits for the editor's window to have the focus, like Unity
+//! reloads scripts when you come back to it: someone typing in VS Code keeps
+//! the keyboard while the code compiles, and the new editor is there when
+//! they switch over.
+//!
+//! Two kinds of game code ([`GameCrateKind`]): a project that is its own
+//! cargo package (`project_code`; built automatically, also by the stock
+//! editor, which then restarts into the project's own editor binary), and a
+//! game inside the engine's workspace (`games/*`; Ctrl+R only).
 //!
 //! On Windows a running program can't be overwritten, but it can be renamed:
 //! the running editor steps aside as `<name>.old.exe` while cargo builds
@@ -27,13 +50,50 @@ use std::sync::mpsc::{Receiver, channel};
 
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
-use editor_runtime::game_code::GameCrate;
+use editor_runtime::game_code::{GameCrate, GameCrateKind};
+use editor_runtime::project_code::{self, BuiltEditor, EngineDir};
 use serde_json::{Value, json};
 
 use crate::state::{EditorState, set_status};
 
 /// Set for the editor that a recompile started (it waits for the old one's port).
 pub const RESTARTED_ENV: &str = "BEVY_EDITOR_RESTARTED";
+/// The stock editor with this flag opens a project without its code (its
+/// components show as Missing) instead of starting the project's own editor.
+pub const NO_GAME_CODE_FLAG: &str = "--no-game-code";
+
+/// Where the project's game code stands.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum CodeState {
+    /// The project has no Rust code (or the editor is attached to a game).
+    #[default]
+    NoCode,
+    /// This editor runs the code that is on disk.
+    UpToDate,
+    /// The code on disk is newer than what this editor runs and no build is
+    /// running: waiting for Play to stop, or Auto Recompile is off.
+    Changed,
+    /// cargo is building.
+    Compiling,
+    /// A new binary is built; the editor restarts into it when its window
+    /// has the focus.
+    Compiled,
+    /// The last build failed; this editor still runs the code from before.
+    Failed { message: String },
+}
+
+impl CodeState {
+    pub fn name(&self) -> &'static str {
+        match self {
+            CodeState::NoCode => "no_code",
+            CodeState::UpToDate => "up_to_date",
+            CodeState::Changed => "changed",
+            CodeState::Compiling => "compiling",
+            CodeState::Compiled => "compiled",
+            CodeState::Failed { .. } => "failed",
+        }
+    }
+}
 
 /// One message from cargo.
 enum Event {
@@ -41,136 +101,416 @@ enum Event {
     Compiled,
     /// A compiler error or warning, as rustc renders it.
     Diagnostic { error: bool, rendered: String },
-    /// The binary that was built.
-    Executable(PathBuf),
+    /// The binary that was asked for; `fresh` when cargo had nothing to do for it.
+    Executable { path: PathBuf, fresh: bool },
+    /// A folder with a dynamic library the binary loads.
+    LibraryDir(PathBuf),
     Finished { success: bool, stderr: String },
 }
 
-/// The background recompile.
-#[derive(Resource, Default)]
-pub struct Recompile {
-    pub building: bool,
-    /// Why the last recompile failed.
-    pub last_error: Option<String>,
-    events: Option<Mutex<Receiver<Event>>>,
+/// The running build (exists exactly while the state is `Compiling`).
+struct Job {
+    target: GameCrate,
+    events: Mutex<Receiver<Event>>,
     started: f64,
     compiled: usize,
     errors: usize,
-    exe: Option<PathBuf>,
+    exe: Option<(PathBuf, bool)>,
+    library_dirs: Vec<PathBuf>,
     /// The running editor moved aside: (its path, where it is now).
     moved: Option<(PathBuf, PathBuf)>,
     shown_seconds: u64,
 }
 
+/// The binary to restart into (exists exactly while the state is `Compiled`).
+struct NewBinary {
+    exe: PathBuf,
+    /// A project's own editor: where its dynamic libraries are.
+    built: Option<BuiltEditor>,
+}
+
+/// The project's game code in this editor.
+#[derive(Resource)]
+pub struct GameCode {
+    state: CodeState,
+    /// Build by itself when the code changes (a project's own package only).
+    pub auto_recompile: bool,
+    /// A code file changed while cargo was running: build again when it finishes.
+    changed_while_compiling: bool,
+    job: Option<Job>,
+    new_binary: Option<NewBinary>,
+}
+
+impl Default for GameCode {
+    fn default() -> Self {
+        Self { state: CodeState::NoCode, auto_recompile: true, changed_while_compiling: false, job: None, new_binary: None }
+    }
+}
+
+impl GameCode {
+    pub fn state(&self) -> &CodeState {
+        &self.state
+    }
+}
+
+/// What a recompile builds: the game code this editor was built with, else
+/// the open project's own package (the stock editor on a project with code).
+pub fn target(world: &World) -> Option<GameCrate> {
+    if let Some(game) = world.get_resource::<GameCrate>() {
+        return Some(game.clone());
+    }
+    let project = world.resource::<EditorState>().mode.project_dir()?;
+    project_code::has_code(project).then(|| GameCrate::project(project.clone(), project_code::EDITOR_BIN))
+}
+
 /// `editor.info` game_code: null without game code.
 pub fn info(world: &World) -> Value {
-    let Some(game) = world.get_resource::<GameCrate>() else { return Value::Null };
-    let job = world.resource::<Recompile>();
+    let Some(game) = target(world) else { return Value::Null };
+    let code = world.resource::<GameCode>();
     json!({
         "editor_bin": game.editor_bin,
         "player_bin": game.player_bin,
-        "release": game.release,
+        "kind": match game.kind {
+            GameCrateKind::Project => "project",
+            GameCrateKind::EngineWorkspace { .. } => "engine_workspace",
+        },
         "crate_dir": game.manifest_dir.display().to_string(),
-        "compiling": job.building,
-        "last_error": job.last_error,
+        // False in the stock editor on a project with code: its components are Missing until the build is done.
+        "loaded": world.contains_resource::<GameCrate>(),
+        "state": code.state.name(),
+        "compiling": code.state == CodeState::Compiling,
+        "auto_recompile": code.auto_recompile,
+        "last_error": match &code.state {
+            CodeState::Failed { message } => Value::String(message.clone()),
+            _ => Value::Null,
+        },
     })
 }
 
-/// Start Recompile Game Code.
+/// True for a file whose change means the project's code changed: a Rust
+/// file under `src/`, the manifest, a build script.
+fn is_code_file(project_dir: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(project_dir) else { return false };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    rel == project_code::MANIFEST || rel == "build.rs" || (rel.starts_with("src/") && rel.ends_with(".rs"))
+}
+
+fn engine_dir() -> Result<EngineDir, String> {
+    EngineDir::find().ok_or_else(|| {
+        format!(
+            "the engine's source was not found (an `engine` folder next to the editor, or set {})",
+            project_code::ENGINE_DIR_ENV
+        )
+    })
+}
+
+/// Assets > Create > Rust Script, `editor.create_script`: a new script file
+/// (`src/<name>.rs`, declared in `src/lib.rs`), from the template. A project
+/// without code gets its package first (`Cargo.toml`, `src/lib.rs`, the
+/// editor and player binaries). The new code compiles by itself.
+pub fn create_script(world: &mut World, name: &str) -> Result<Value, String> {
+    let project = world.resource::<EditorState>().mode.project_dir().cloned().ok_or("no project open")?;
+    if let Some(game) = world.get_resource::<GameCrate>()
+        && game.kind != GameCrateKind::Project
+    {
+        return Err(format!(
+            "this game's code is a crate of the engine's workspace ({}): add the file there by hand",
+            game.manifest_dir.display()
+        ));
+    }
+    let module = project_code::module_name_for(name).ok_or_else(|| format!("'{name}' is not a name a Rust module can have"))?;
+    let mut files = Vec::new();
+    let package_created = !project_code::has_code(&project);
+    if package_created {
+        let project_name = editor_runtime::project::load_project(&project).name;
+        files = project_code::create(&project, &project_name, &engine_dir()?)?;
+        info!("Game code: this project now has a Rust package ({})", project.join(project_code::MANIFEST).display());
+    }
+    let file = project_code::create_script(&project, name)?;
+    files.push(file.clone());
+    info!("Game code: created {}", file.display());
+    code_changed(world);
+    Ok(json!({
+        "file": file.display().to_string(),
+        "module": module,
+        "component": project_code::type_name_for(&module),
+        "package_created": package_created,
+        "files": files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>(),
+        "game_code": info(world),
+    }))
+}
+
+/// Auto Recompile on or off (`editor.game_code {auto_recompile}`). Turned
+/// on with changed code waiting, it compiles now.
+pub fn set_auto_recompile(world: &mut World, on: bool) {
+    world.resource_mut::<GameCode>().auto_recompile = on;
+    start_if_wanted(world);
+}
+
+/// The file watcher reported changes (`file_watch::dispatch`, also while playing).
+pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
+    let Some(game) = target(world) else { return };
+    if game.kind != GameCrateKind::Project || !changed.iter().any(|p| is_code_file(&game.manifest_dir, p)) {
+        return;
+    }
+    code_changed(world);
+}
+
+/// The project's code is no longer what this editor runs.
+pub fn code_changed(world: &mut World) {
+    let mut code = world.resource_mut::<GameCode>();
+    if code.state == CodeState::Compiling {
+        code.changed_while_compiling = true;
+        return;
+    }
+    // A binary that waited for the focus is older than the code now.
+    code.new_binary = None;
+    code.state = CodeState::Changed;
+    start_if_wanted(world);
+}
+
+/// `Changed` to `Compiling` when the editor may build by itself: Auto
+/// Recompile on and not playing (a restart would end the game).
+fn start_if_wanted(world: &mut World) {
+    let code = world.resource::<GameCode>();
+    if code.state != CodeState::Changed || !code.auto_recompile {
+        return;
+    }
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        set_status(world, "The game code changed: it compiles when Play stops");
+        return;
+    }
+    if let Err(e) = start_recompile(world) {
+        warn!("Game code: {e}");
+    }
+}
+
+/// OnEnter(Editing): Play stopped; code that changed meanwhile compiles now.
+pub fn play_stopped(world: &mut World) {
+    start_if_wanted(world);
+}
+
+/// PostStartup (standalone, after the session): where the code stands when
+/// the editor opens. A project's own package is checked against its source
+/// (cargo finds out in about a second); for the stock editor that is the
+/// first build, which ends with the restart into the project's editor.
+pub fn check_on_start(world: &mut World) {
+    let Some(game) = target(world) else { return };
+    match game.kind {
+        GameCrateKind::Project => {
+            if !world.contains_resource::<GameCrate>() {
+                info!("This project has Rust code: building it; the editor restarts with the game's code when it compiles");
+            }
+            code_changed(world);
+        }
+        // Built by hand (`cargo run --bin <game>-editor`): up to date as far as the editor knows.
+        GameCrateKind::EngineWorkspace { .. } => world.resource_mut::<GameCode>().state = CodeState::UpToDate,
+    }
+}
+
+/// Play is refused while the code doesn't compile or is compiling, as in Unity.
+pub fn can_play(world: &World) -> Result<(), String> {
+    match world.resource::<GameCode>().state() {
+        CodeState::Failed { message } => Err(format!("the game code doesn't compile ({message}): fix it before Play")),
+        CodeState::Compiling => Err("the game code is compiling: Play when it is done".into()),
+        CodeState::Compiled => Err("new game code is compiled: the editor reloads first (give its window the focus)".into()),
+        CodeState::NoCode | CodeState::UpToDate | CodeState::Changed => Ok(()),
+    }
+}
+
+/// Start a build now (Ctrl+R, `editor.recompile`, or by itself after a change).
 pub fn start_recompile(world: &mut World) -> Result<(), String> {
-    let game = world.get_resource::<GameCrate>().cloned().ok_or(
-        "this editor has no game code: open the project with its own editor binary (see docs/GAME_CODE.md)",
+    let game = target(world).ok_or(
+        "this project has no Rust code yet: Assets > Create > Rust Script makes its package (see docs/RUST_SCRIPTING.md)",
     )?;
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         return Err("stop Play mode first".into());
     }
-    if world.resource::<Recompile>().building {
+    if world.resource::<GameCode>().state == CodeState::Compiling {
         return Err("already compiling".into());
+    }
+    // A project's own package: this computer's cargo settings, and its place in the shared build folder.
+    let mut clean_first = false;
+    if game.kind == GameCrateKind::Project {
+        let engine = engine_dir()?;
+        for file in project_code::sync_machine_files(&game.manifest_dir, &engine)? {
+            info!("Game code: wrote {}", file.display());
+        }
+        if let Some(package) = project_code::package_name(&game.manifest_dir)
+            && let Some(other) = project_code::claim_package(&engine, &package, &game.manifest_dir)?
+        {
+            info!("Game code: the package name `{package}` was last built for {}; its build is cleaned first", other.display());
+            clean_first = true;
+        }
     }
     let moved = move_running_exe_aside(&game.editor_bin);
     let (tx, rx) = channel();
-    let bin = game.editor_bin.clone();
+    let thread_game = game.clone();
     let spawned = std::thread::Builder::new().name("recompile".into()).spawn(move || {
-        run_cargo(&game, &bin, |e| {
+        let send = |e| {
             let _ = tx.send(e);
-        })
+        };
+        if clean_first && let Err(e) = clean_package(&thread_game) {
+            send(Event::Finished { success: false, stderr: e });
+            return;
+        }
+        if thread_game.kind == GameCrateKind::Project {
+            standard_library_dirs(&thread_game.manifest_dir).into_iter().for_each(|d| send(Event::LibraryDir(d)));
+        }
+        run_cargo(&thread_game, thread_game.editor_build_args(), &thread_game.editor_bin, send);
     });
     if let Err(e) = spawned {
         put_back(&moved);
         return Err(format!("could not start the build: {e}"));
     }
     let started = world.resource::<Time<Real>>().elapsed_secs_f64();
-    *world.resource_mut::<Recompile>() =
-        Recompile { building: true, events: Some(Mutex::new(rx)), started, moved, ..default() };
-    info!("Recompiling the game code (cargo build --workspace --bin {})", world.resource::<GameCrate>().editor_bin);
+    info!("Compiling the game code (cargo {})", game.editor_build_args().join(" "));
+    let mut code = world.resource_mut::<GameCode>();
+    code.state = CodeState::Compiling;
+    code.changed_while_compiling = false;
+    code.job = Some(Job {
+        target: game,
+        events: Mutex::new(rx),
+        started,
+        compiled: 0,
+        errors: 0,
+        exe: None,
+        library_dirs: Vec::new(),
+        moved,
+        shown_seconds: 0,
+    });
     set_status(world, "Compiling game code…");
     Ok(())
 }
 
-/// Update: follow the recompile; restart into the new binary when it's built.
+/// EditorUpdate: follow the build; restart into the new binary when it's built.
 pub fn poll_recompile(world: &mut World) {
     let events: Vec<Event> = {
-        let job = world.resource::<Recompile>();
-        match &job.events {
-            Some(rx) => rx.lock().map(|r| r.try_iter().collect()).unwrap_or_default(),
-            None => return,
-        }
+        let Some(job) = &world.resource::<GameCode>().job else { return };
+        job.events.lock().map(|r| r.try_iter().collect()).unwrap_or_default()
     };
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    let crate_dir = world.get_resource::<GameCrate>().map(|g| g.manifest_dir.clone()).unwrap_or_default();
     let mut finished = None;
+    let mut logs: Vec<(bool, String)> = Vec::new();
     {
-        let mut job = world.resource_mut::<Recompile>();
+        let mut code = world.resource_mut::<GameCode>();
+        let Some(job) = code.job.as_mut() else { return };
         for e in events {
             match e {
                 Event::Compiled => job.compiled += 1,
-                Event::Diagnostic { error: true, rendered } => {
-                    job.errors += 1;
-                    error!(target: "rustc", "{}", absolute_paths(&crate_dir, &rendered));
+                Event::Diagnostic { error, rendered } => {
+                    job.errors += usize::from(error);
+                    logs.push((error, absolute_paths(&job.target.manifest_dir, &rendered)));
                 }
-                Event::Diagnostic { error: false, rendered } => warn!(target: "rustc", "{}", absolute_paths(&crate_dir, &rendered)),
-                Event::Executable(p) => job.exe = Some(p),
+                Event::Executable { path, fresh } => job.exe = Some((path, fresh)),
+                Event::LibraryDir(dir) => {
+                    if !job.library_dirs.contains(&dir) {
+                        job.library_dirs.push(dir);
+                    }
+                }
                 Event::Finished { success, stderr } => finished = Some((success, stderr)),
             }
         }
     }
+    for (error, text) in logs {
+        if error {
+            error!(target: "rustc", "{text}");
+        } else {
+            warn!(target: "rustc", "{text}");
+        }
+    }
     let Some((success, stderr)) = finished else {
-        let (seconds, compiled) = {
-            let job = world.resource::<Recompile>();
-            ((now - job.started) as u64, job.compiled)
-        };
-        if world.resource::<Recompile>().shown_seconds != seconds {
-            world.resource_mut::<Recompile>().shown_seconds = seconds;
-            set_status(world, format!("Compiling game code… {seconds} s ({compiled} crates)"));
+        let mut code = world.resource_mut::<GameCode>();
+        let Some(job) = code.job.as_mut() else { return };
+        let seconds = (now - job.started) as u64;
+        if job.shown_seconds != seconds {
+            job.shown_seconds = seconds;
+            let text = format!("Compiling game code… {seconds} s ({} crates)", job.compiled);
+            set_status(world, text);
         }
         return;
     };
-    let (exe, moved, errors) = {
-        let mut job = world.resource_mut::<Recompile>();
-        job.events = None;
-        job.building = false;
-        (job.exe.take(), job.moved.take(), job.errors)
+    let (job, again) = {
+        let mut code = world.resource_mut::<GameCode>();
+        let Some(job) = code.job.take() else { return };
+        (job, std::mem::take(&mut code.changed_while_compiling))
     };
-    match exe.filter(|e| success && e.is_file()) {
-        Some(exe) => {
-            world.resource_mut::<Recompile>().last_error = None;
-            restart(world, &exe);
-        }
-        None => {
-            put_back(&moved);
-            let msg = failure_message(errors, &stderr);
-            error!("Recompile failed: {msg}");
-            set_status(world, format!("Recompile failed: {msg}"));
-            world.resource_mut::<Recompile>().last_error = Some(msg);
-        }
+    let seconds = now - job.started;
+    let built = job.exe.clone().filter(|(exe, _)| success && exe.is_file());
+    let Some((exe, fresh)) = built else {
+        put_back(&job.moved);
+        let message = failure_message(job.errors, &stderr);
+        error!("The game code doesn't compile: {message}");
+        set_status(world, format!("Compile failed: {message}"));
+        world.resource_mut::<GameCode>().state = if again { CodeState::Changed } else { CodeState::Failed { message } };
+        // The file that changed meanwhile may be the fix.
+        start_if_wanted(world);
+        return;
+    };
+    // A project's editor is started from this record (also by the stock editor's next start).
+    let record = (job.target.kind == GameCrateKind::Project).then(|| BuiltEditor {
+        exe: exe.clone(),
+        library_dirs: job.library_dirs.clone(),
+        engine: EngineDir::find().map(|e| e.root).unwrap_or_default(),
+    });
+    if let Some(record) = &record
+        && let Err(e) = record.save(&job.target.manifest_dir)
+    {
+        warn!("Game code: could not record the build: {e}");
+    }
+    if again {
+        // Built from files that changed while cargo ran: build what is there now.
+        put_back(&job.moved);
+        world.resource_mut::<GameCode>().state = CodeState::Changed;
+        start_if_wanted(world);
+        return;
+    }
+    let runs_this_code = world.contains_resource::<GameCrate>();
+    if fresh && runs_this_code {
+        put_back(&job.moved);
+        world.resource_mut::<GameCode>().state = CodeState::UpToDate;
+        set_status(world, "The game code is up to date");
+        return;
+    }
+    info!("Game code compiled in {seconds:.1} s ({} crates)", job.compiled);
+    let mut code = world.resource_mut::<GameCode>();
+    code.state = CodeState::Compiled;
+    code.new_binary = Some(NewBinary { exe, built: record });
+    restart_when_focused(world);
+}
+
+/// `Compiled`: restart into the new binary when the editor's window has the
+/// focus, or at once in an automated run (`--background` / `--hidden`: that
+/// window never gets it).
+fn restart_when_focused(world: &mut World) {
+    if world.resource::<GameCode>().state != CodeState::Compiled {
+        return;
+    }
+    let focused = world
+        .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
+        .iter(world)
+        .next()
+        .is_some_and(|w| w.focused);
+    if !focused && !world.contains_resource::<crate::BackgroundWindow>() {
+        set_status(world, "Game code compiled: the editor reloads when you come back to it");
+        return;
+    }
+    let Some(new) = world.resource_mut::<GameCode>().new_binary.take() else { return };
+    restart(world, &new.exe, new.built.as_ref());
+}
+
+/// EditorUpdate: the editor's window got the focus; compiled code waiting for it loads now.
+pub fn reload_on_focus(mut focus: MessageReader<bevy::window::WindowFocused>, mut commands: Commands) {
+    if focus.read().any(|e| e.focused) {
+        commands.queue(restart_when_focused);
     }
 }
 
 /// Build the game's own player binary (blocking); returns its path.
 pub fn build_player(game: &GameCrate, bin: &str) -> Result<PathBuf, String> {
     let (mut exe, mut errors, mut result) = (None, 0, None);
-    run_cargo(game, bin, |e| match e {
-        Event::Executable(p) => exe = Some(p),
+    run_cargo(game, game.player_build_args(bin), bin, |e| match e {
+        Event::Executable { path, .. } => exe = Some(path),
         Event::Diagnostic { error: true, rendered } => {
             errors += 1;
             error!(target: "rustc", "{}", absolute_paths(&game.manifest_dir, &rendered));
@@ -185,19 +525,46 @@ pub fn build_player(game: &GameCrate, bin: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Before the editor's app is built: the stock editor on a project with code
+/// starts the project's own editor (built earlier) with the same arguments.
+/// True when it did, and this process should end. Without a usable build it
+/// returns false: the stock editor opens the project, builds the code and
+/// restarts ([`check_on_start`]).
+pub fn hand_over_to_project_editor(project_dir: &Path) -> bool {
+    if std::env::args().any(|a| a == NO_GAME_CODE_FLAG) || !project_code::has_code(project_dir) {
+        return false;
+    }
+    let Some(engine) = EngineDir::find() else { return false };
+    let Some(built) = BuiltEditor::load(project_dir).filter(|b| b.usable(&engine)) else { return false };
+    if std::env::current_exe().is_ok_and(|me| me == built.exe) {
+        return false;
+    }
+    match spawn_editor(&built.exe, Some(&built), false) {
+        Ok(pid) => {
+            println!("This project has Rust code: started its editor {} (pid {pid})", built.exe.display());
+            true
+        }
+        Err(e) => {
+            eprintln!("could not start the project's editor {}: {e}", built.exe.display());
+            false
+        }
+    }
+}
+
 /// PostStartup (after the session): the restart after a recompile reopens
 /// the scene's unsaved changes; every start removes a moved-aside old binary.
 pub fn restore_after_recompile(world: &mut World) {
     if let Ok(exe) = std::env::current_exe() {
         let old = old_exe_path(&exe);
         if old.is_file() {
+            // The editor's own previous binary, renamed by `move_running_exe_aside`.
             let _ = std::fs::remove_file(&old);
         }
     }
     if std::env::var_os(RESTARTED_ENV).is_none() {
         return;
     }
-    set_status(world, "Recompiled: the game code is up to date");
+    set_status(world, "Compiled: the game code is up to date");
     let Some(file) = recovery_file(world) else { return };
     let Ok(body) = std::fs::read_to_string(&file) else { return };
     let _ = std::fs::remove_file(&file);
@@ -214,26 +581,40 @@ pub fn restore_after_recompile(world: &mut World) {
     }
 }
 
-fn restart(world: &mut World, exe: &Path) {
+/// Start an editor binary with this process's arguments. `built` gives a
+/// project's editor the folders of its dynamic libraries; `restarted` tells
+/// it that this editor is closing (it waits for the API port).
+fn spawn_editor(exe: &Path, built: Option<&BuiltEditor>, restarted: bool) -> Result<u32, String> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let mut cmd = Command::new(exe);
+    cmd.args(&args);
+    if restarted {
+        cmd.env(RESTARTED_ENV, "1");
+    }
+    if let Some(built) = built {
+        let (name, value) = built.library_env();
+        cmd.env(name, value);
+    }
+    if let Ok(dir) = std::env::current_dir() {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn().map(|child| child.id()).map_err(|e| e.to_string())
+}
+
+fn restart(world: &mut World, exe: &Path, built: Option<&BuiltEditor>) {
     if let Err(e) = keep_unsaved_scene(world) {
         warn!("could not keep the scene's unsaved changes: {e}");
     }
     crate::session::save_now(world);
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let mut cmd = Command::new(exe);
-    cmd.args(&args).env(RESTARTED_ENV, "1");
-    if let Ok(dir) = std::env::current_dir() {
-        cmd.current_dir(dir);
-    }
-    match cmd.spawn() {
-        Ok(child) => {
-            info!("Recompiled: restarting as {} (pid {})", exe.display(), child.id());
-            set_status(world, "Recompiled: restarting…");
+    match spawn_editor(exe, built, true) {
+        Ok(pid) => {
+            info!("Compiled: restarting as {} (pid {pid})", exe.display());
+            set_status(world, "Compiled: restarting…");
             crate::playmode::exit_editor(world, AppExit::Success);
         }
         Err(e) => {
-            error!("Recompiled, but could not start {}: {e}", exe.display());
-            set_status(world, format!("Recompiled, but could not start {}: {e}", exe.display()));
+            error!("Compiled, but could not start {}: {e}", exe.display());
+            set_status(world, format!("Compiled, but could not start {}: {e}", exe.display()));
         }
     }
 }
@@ -263,28 +644,53 @@ fn cargo_program() -> PathBuf {
     std::env::var_os("CARGO").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("cargo"))
 }
 
-/// Run cargo for `bin` and report what it does (blocking).
-fn run_cargo(game: &GameCrate, bin: &str, mut on: impl FnMut(Event)) {
-    let mut cmd = Command::new(cargo_program());
-    cmd.current_dir(&game.manifest_dir)
-        .args(["build", "--workspace", "--bin", bin, "--message-format", "json"])
-        .env("CARGO_TERM_COLOR", "never")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if game.release {
-        cmd.arg("--release");
-    }
+/// A command without a console window of its own.
+fn quiet(mut cmd: Command) -> Command {
+    cmd.env("CARGO_TERM_COLOR", "never").stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // No console window for cargo.
+        // CREATE_NO_WINDOW.
         cmd.creation_flags(0x0800_0000);
     }
+    cmd
+}
+
+/// Where Rust's shared standard library is for the toolchain that builds
+/// the project: a project's editor links it dynamically (see
+/// `crates/engine_dylib`), so its folder goes on the library path.
+fn standard_library_dirs(project_dir: &Path) -> Vec<PathBuf> {
+    let mut cmd = quiet(Command::new("rustc"));
+    cmd.current_dir(project_dir).args(["--print", "sysroot"]).stderr(Stdio::null());
+    let Ok(out) = cmd.output() else { return Vec::new() };
+    let sysroot = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    // Windows keeps it in bin, the others in lib.
+    [sysroot.join("bin"), sysroot.join("lib")].into_iter().filter(|d| d.is_dir()).collect()
+}
+
+/// `cargo clean -p <package>` for a project whose package name was last
+/// built for another folder (see `project_code::claim_package`).
+fn clean_package(game: &GameCrate) -> Result<(), String> {
+    let package = project_code::package_name(&game.manifest_dir).ok_or("the project's Cargo.toml has no package name")?;
+    let mut cmd = quiet(Command::new(cargo_program()));
+    cmd.current_dir(&game.manifest_dir).args(["clean", "--release", "-p", &package]);
+    let out = cmd.output().map_err(|e| format!("could not run cargo: {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+
+/// Run cargo with `args` (which build `bin`) and report what it does (blocking).
+fn run_cargo(game: &GameCrate, args: Vec<String>, bin: &str, mut on: impl FnMut(Event)) {
+    let mut cmd = quiet(Command::new(cargo_program()));
+    cmd.current_dir(&game.manifest_dir)
+        .args(&args)
+        .args(["--message-format", "json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            on(Event::Finished { success: false, stderr: format!("could not run cargo: {e}") });
+            let hint = if e.kind() == std::io::ErrorKind::NotFound { " (Rust is not installed? https://rustup.rs)" } else { "" };
+            on(Event::Finished { success: false, stderr: format!("could not run cargo: {e}{hint}") });
             return;
         }
     };
@@ -300,12 +706,21 @@ fn run_cargo(game: &GameCrate, bin: &str, mut on: impl FnMut(Event)) {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             match v["reason"].as_str() {
                 Some("compiler-artifact") => {
+                    let fresh = v["fresh"] == true;
                     if v["target"]["name"].as_str() == Some(bin)
                         && let Some(exe) = v["executable"].as_str()
                     {
-                        on(Event::Executable(PathBuf::from(exe)));
+                        on(Event::Executable { path: PathBuf::from(exe), fresh });
                     }
-                    if v["fresh"] == false {
+                    // Dynamic libraries the binary loads (the engine's).
+                    for file in v["filenames"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        let path = Path::new(file);
+                        let dynamic = path.extension().is_some_and(|e| e == std::env::consts::DLL_EXTENSION);
+                        if dynamic && let Some(dir) = path.parent() {
+                            on(Event::LibraryDir(dir.to_path_buf()));
+                        }
+                    }
+                    if !fresh {
                         on(Event::Compiled);
                     }
                 }
@@ -373,13 +788,15 @@ fn move_running_exe_aside(bin: &str) -> Option<(PathBuf, PathBuf)> {
     }
     let old = old_exe_path(&exe);
     if old.is_file() {
+        // The editor's own binary from an earlier recompile, already renamed aside.
         let _ = std::fs::remove_file(&old);
     }
     std::fs::rename(&exe, &old).ok()?;
     Some((exe, old))
 }
 
-/// A failed build: the running binary goes back to its name.
+/// The build made no new binary (it failed, or nothing changed): the running
+/// one goes back to its name.
 fn put_back(moved: &Option<(PathBuf, PathBuf)>) {
     if let Some((exe, old)) = moved
         && !exe.exists()
@@ -416,5 +833,18 @@ mod tests {
         assert_eq!(failure_message(2, "x"), "2 compile errors (see the Console)");
         assert_eq!(failure_message(0, "a\n\nb\nerror: c\n"), "a / b / error: c");
         assert_eq!(failure_message(0, ""), "cargo failed");
+    }
+
+    #[test]
+    fn code_files() {
+        let p = Path::new("C:/p");
+        assert!(is_code_file(p, Path::new("C:/p/src/spinner.rs")));
+        assert!(is_code_file(p, Path::new("C:/p/src/bin/editor.rs")));
+        assert!(is_code_file(p, Path::new("C:/p/Cargo.toml")));
+        assert!(is_code_file(p, Path::new("C:/p/build.rs")));
+        assert!(!is_code_file(p, Path::new("C:/p/Cargo.lock")), "cargo writes it while building");
+        assert!(!is_code_file(p, Path::new("C:/p/assets/scripts/spinner.rhai")));
+        assert!(!is_code_file(p, Path::new("C:/p/src/notes.txt")));
+        assert!(!is_code_file(p, Path::new("C:/other/src/a.rs")));
     }
 }

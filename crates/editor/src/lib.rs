@@ -323,7 +323,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<Selection>()
             .init_resource::<history::History>()
             .init_resource::<playmode::PlaySession>()
-            .init_resource::<game_build::Recompile>()
+            .init_resource::<game_build::GameCode>()
             .init_resource::<picking::PickRequest>()
             .init_resource::<editor_runtime::game_code::UiPreviewCamera>()
             .init_resource::<ui::EguiFocus>()
@@ -345,11 +345,19 @@ impl Plugin for EditorPlugin {
             // FBX models are imported first: the scene points at their GLBs.
             app.add_systems(
                 PostStartup,
-                (model_import::prepare_all, load_startup_scene, session::restore_session, game_build::restore_after_recompile)
+                (
+                    model_import::prepare_all,
+                    load_startup_scene,
+                    session::restore_session,
+                    game_build::restore_after_recompile,
+                    game_build::check_on_start,
+                )
                     .chain()
                     .after(editor_runtime::game_code::mark_game_spawned),
             );
-            app.add_systems(game_screen::EditorUpdate, game_build::poll_recompile);
+            app.add_systems(game_screen::EditorUpdate, (game_build::poll_recompile, game_build::reload_on_focus));
+            // Code that changed while playing compiles when Play stops.
+            app.add_systems(OnEnter(editor_runtime::SimulationState::Editing), game_build::play_stopped);
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }

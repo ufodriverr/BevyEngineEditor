@@ -53,6 +53,8 @@ pub fn play(world: &mut World) -> Result<(), String> {
         }
         SimulationState::Editing => {}
     }
+    // Like Unity: no Play while the project's code doesn't compile.
+    crate::game_build::can_play(world)?;
     // Play runs the scene: Prefab Mode closes first (saving with Auto Save;
     // with unsaved prefab changes and Auto Save off, Play waits).
     crate::prefab_mode::leave_before(world, "Play")?;

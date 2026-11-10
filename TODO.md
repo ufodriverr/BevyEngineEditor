@@ -5,6 +5,111 @@ What is being worked on and what comes next. Finished items move to
 
 ## In progress
 
+**Session 10: scripting in Rust** (owner, 2026-11-10, quoted in GOAL.md;
+branch `rust-scripting`). Rust replaces Rhai as the way to write game code;
+Rhai stays in the build as an optional extra until the owner says remove it.
+
+Measured on this machine (2026-11-10, release build, 2 cargo jobs):
+- One changed file in `games/arena_test` (3.5k lines): 44.6 s. Of that
+  ~35 s is compiling the game crate at opt-level 3 without incremental and
+  ~10 s is linking the 185 MB static editor exe. A no-op build is 1 s.
+- The editor starts in 1.6 s (process start to the API answering).
+- The whole engine links as ONE Windows DLL (`crates/engine_dylib`,
+  217 MB): 59,326 exports, 90% of the PE limit of 65,535. Too close: split
+  it in two (Bevy / the rest).
+- Bevy 0.19.1 has `hotpatching` (Dioxus subsecond; run under
+  `dx serve --hot-patch`; patches function bodies of the binary's own
+  crate only; experimental, Windows linker problems reported).
+
+Design (decided, keep unless a test disproves it):
+- A project IS a normal Bevy cargo package: `Cargo.toml`, `src/lib.rs`
+  (`pub fn plugin(app)`), `src/bin/editor.rs` and `src/bin/player.rs`
+  (three lines each), `assets/`, `project.ron`. Scripts are modules under
+  `src/`. rust-analyzer works when the folder is opened in VS Code.
+- `crates/engine`: one dependency for game code (`use engine::prelude::*`:
+  Bevy's prelude, the engine's components, `#[system(Update)]`,
+  `run_editor!` / `run_player!`). The project also lists `bevy` itself
+  (Bevy's derives need it) with no extra features.
+- `#[system(Schedule)]` registers a system by itself (`inventory`, as
+  Bevy's `reflect_auto_register` does for types); `plugin()` in lib.rs
+  stays for ordering, sets, states, resources.
+- Reload = recompile + restart (Unity's domain reload): the scene's unsaved
+  changes, camera, window and API port come back (already built). A Bevy
+  plugin can't be unloaded from a running `App` (component ids, schedules,
+  type names point into the old code), so no in-process swap.
+- Speed, in order: (1) game crate at opt-level 1 + incremental, deps at 3;
+  (2) the engine as DLLs, so a script change links only the game's code;
+  (3) hot-patching of function bodies while playing (experiment, last).
+- Out-of-tree projects build with `--release` into the engine's build dir,
+  so Bevy's compiled crates are reused (registry crates hash the same from
+  any workspace when features, lock versions and profile match; engine path
+  crates hash by absolute path, so they are shared by all projects but
+  separate from in-tree builds). The project's own crate is the exception
+  through `[profile.release.package.<name>]` (opt 1, incremental, debug,
+  checks). NOT `[profile.release]` + `package."*"`: tried 2026-11-10, it
+  gives build scripts and proc macros opt-level 3, which changes every
+  crate's hash and recompiles all of Bevy (0.75 GB of such leftovers sit in
+  `target-physics/release` until its next purge).
+- Feature sets must match the engine workspace's for that reuse: checked
+  with the scratchpad's `compare_features.py` (0 differences after
+  `engine` took `rand` with default features, as the games do). Re-check
+  when a crate's dependencies change.
+- `engine_bevy` / `engine_dylib` are excluded from the workspace: as
+  members cargo builds them without `-C prefer-dynamic`, each gets its own
+  copy of std and the second fails to link ("std only shows up once").
+- Scripted edits: Python here defaults to cp1251. Always
+  `encoding="utf-8"` and write bytes (a failed text write emptied
+  game_build.rs once).
+- One project per package name in the shared build dir (two projects with
+  the same root package name would be taken for each other): the editor
+  keeps a name → folder list in the build dir and cleans that package when
+  the folder changes.
+- The engine a project builds against is a folder (`engine/` next to the
+  editor exe: a snapshot of `crates/`, `vendor/`, `Cargo.lock`; else this
+  repo). `dist` gets the snapshot and its own build cache, so the owner's
+  projects never compile the lead's half-done engine edits or wait for a
+  gate build's lock.
+- The stock `bevy-editor.exe` is the launcher: a project with a
+  `Cargo.toml` and a built editor → it starts that one at once; not built
+  → it opens without the game's code (its components show as Missing),
+  builds in the background, restarts into it. A project's own editor
+  checks its code on start and on every change under `src/` (auto
+  recompile, like Unity), never while playing.
+- vendored bevy-inspector-egui becomes a plain path dependency (a
+  `[patch]` only works in the root manifest, which a project's would be).
+- Compile on save, reload on focus: cargo starts when a code file changes,
+  but the restart into the new binary waits until the editor's window has
+  the focus (state `Compiled`), so it never takes the keyboard from VS
+  Code. `--background` / `--hidden` runs restart at once.
+
+Steps:
+1. ☐ Two DLLs instead of one; a game exe linked against them runs
+   (reflection auto-registration, physics, the editor UI); measure the
+   compile + link time of one changed file.
+2. ☐ `crates/engine` + `crates/engine_macros` (`#[system]`), tests.
+3. ☐ Project code scaffolding in `editor_runtime` (detect, generate
+   Cargo.toml / lib.rs / bins / `.cargo/config.toml` / `.vscode` /
+   `.gitignore`, script template, `mod` insertion, engine path fix).
+4. ☐ `game_build.rs`: one explicit state enum (NoCode / Checking /
+   Compiling / UpToDate / Failed), both project layouts, auto recompile on
+   change, the launcher hand-off, Play refused while the code doesn't
+   compile, `editor.game_code` + `editor.create_script`.
+5. ☐ UI: `src` in the Assets panel, Create ▸ Rust Script, compile state in
+   the status bar, Console error → external editor at the line, Preferences
+   ▸ External Script Editor, Edit Script on a component card, a dropped
+   `.rs` adds its component.
+6. ☐ The sample project's Rhai scripts ported to Rust (same behaviour),
+   gaps listed and fixed.
+7. ☐ docs/RUST_SCRIPTING.md (with a Unity → Rust table), GAME_CODE.md,
+   api_spec, smoke tests.
+8. ☐ dist: engine snapshot + build cache + the sample project with code.
+9. ☐ Hot-patching experiment (`dx`), reported with numbers either way.
+
+Rules for this session: every editor run is `--background --port 15799`
+from `target\mine` (the owner asked again 2026-11-10: nothing may pop up on
+their screen); scratch scripts live in the session scratchpad
+(`boot_time.py`, `pe_exports.py`); builds at 2 jobs.
+
 **Session 5: the owner's final-test toolset** (owner, 2026-11-08: "Things i
 will need for sure for final test are: ... trigger collisions and read
 collision events, Static and Dynamic rigidbodies, raycasts, terrain, ...

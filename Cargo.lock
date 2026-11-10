@@ -3050,6 +3050,7 @@ name = "editor_runtime"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "inventory",
  "ron",
  "serde",
  "serde_json",
@@ -3159,6 +3160,50 @@ name = "encase_derive_impl"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "495d24abe406f090f2ba8fc362ecaa8a001e192522aa75eae7b144163c3235ff"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "engine"
+version = "0.1.0"
+dependencies = [
+ "avian3d",
+ "bevy",
+ "editor_app",
+ "editor_game_ui",
+ "editor_gameplay",
+ "editor_physics",
+ "editor_runtime",
+ "editor_shaders",
+ "engine_dylib",
+ "engine_macros",
+ "inventory",
+ "player",
+ "rand",
+]
+
+[[package]]
+name = "engine_bevy"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
+name = "engine_dylib"
+version = "0.1.0"
+dependencies = [
+ "editor_app",
+ "engine_bevy",
+ "player",
+]
+
+[[package]]
+name = "engine_macros"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
