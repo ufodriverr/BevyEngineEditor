@@ -121,9 +121,26 @@ pub struct WindowSwap {
 /// Game view, windowed restores it ([`fullscreen_request`]).
 const GAME_OWNED: &[&str] = &["ime_enabled", "ime_position", "internal", "mode"];
 
+/// The game asked for fullscreen or a window with a
+/// [`FullscreenRequest`](editor_runtime::screen::FullscreenRequest) (Rust
+/// game code, Rhai's `set_fullscreen`): the Game view is its screen, so it
+/// is maximized / restored (Stop restores it like Maximize On Play). The
+/// player answers the same request with its window.
+fn game_fullscreen_requests(
+    mut requests: MessageReader<editor_runtime::screen::FullscreenRequest>,
+    ui: Option<ResMut<crate::ui::UiRequests>>,
+) {
+    let Some(last) = requests.read().last().copied() else { return };
+    if let Some(mut ui) = ui {
+        ui.0.push(crate::ui::UiRequest::GameFullscreen(last.on));
+    }
+}
+
 /// The game switched fullscreen (`Some(true)`) or back to a window
-/// (`Some(false)`) during its frame: in the editor the Game view is its
-/// screen, so the view is maximized / restored. Read before [`swap_out`].
+/// (`Some(false)`) during its frame by writing its `Window`'s mode (a
+/// ported Bevy game; engine game code sends a `FullscreenRequest`): in the
+/// editor the Game view is its screen, so the view is maximized / restored.
+/// Read before [`swap_out`].
 pub fn fullscreen_request(window: &Window, swap: &WindowSwap) -> Option<bool> {
     (window.mode != swap.written.mode).then(|| window.mode != WindowMode::Windowed)
 }
@@ -215,7 +232,7 @@ pub fn install(app: &mut App) {
             scale_game_view.in_set(bevy::camera::CameraUpdateSystems).after(bevy::render::camera::camera_system),
         )
         .add_systems(Last, unscale_game_view)
-        .add_systems(EditorUpdate, publish_game_screen_size);
+        .add_systems(EditorUpdate, (publish_game_screen_size, game_fullscreen_requests));
     {
         let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
         order.insert_after(PreUpdate, EnterGameScreen);

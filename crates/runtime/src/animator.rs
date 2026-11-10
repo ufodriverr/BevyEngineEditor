@@ -833,15 +833,22 @@ impl AnimatorParams {
 
     /// Set a parameter; it must exist and have the value's type.
     pub fn set(&mut self, name: &str, value: AnimatorValue) -> Result<(), String> {
+        let i = self.check(name, value)?;
+        self.values[i].value = value;
+        Ok(())
+    }
+
+    /// Whether [`Self::set`] would take this value: the parameter's index,
+    /// or why not (no such parameter, naming the ones it has; another type).
+    pub fn check(&self, name: &str, value: AnimatorValue) -> Result<usize, String> {
         let Some(i) = self.values.iter().position(|v| v.name == name) else {
             return Err(format!("no parameter '{name}'; it has: {}", self.describe()));
         };
-        let v = &mut self.values[i];
+        let v = &self.values[i];
         if !v.value.same_kind(value) {
             return Err(format!("'{name}' is a {} parameter, not a {}", v.value.kind_name(), value.kind_name()));
         }
-        v.value = value;
-        Ok(())
+        Ok(i)
     }
 
     /// Set a parameter of a controller that hasn't loaded yet: kept as it
@@ -1051,6 +1058,41 @@ impl AnimatorLive {
 pub enum AnimatorLayerRef {
     Index(usize),
     Name(String),
+}
+
+impl From<usize> for AnimatorLayerRef {
+    fn from(index: usize) -> Self {
+        AnimatorLayerRef::Index(index)
+    }
+}
+
+/// A plain number (`layer_weight(e, 1)`): a negative one is no layer.
+impl From<i32> for AnimatorLayerRef {
+    fn from(index: i32) -> Self {
+        AnimatorLayerRef::Index(usize::try_from(index).unwrap_or(usize::MAX))
+    }
+}
+
+impl From<&str> for AnimatorLayerRef {
+    fn from(name: &str) -> Self {
+        AnimatorLayerRef::Name(name.to_string())
+    }
+}
+
+impl From<String> for AnimatorLayerRef {
+    fn from(name: String) -> Self {
+        AnimatorLayerRef::Name(name)
+    }
+}
+
+impl std::fmt::Display for AnimatorLayerRef {
+    /// "1" or "'Upper Body'", for messages.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AnimatorLayerRef::Index(i) => write!(f, "{i}"),
+            AnimatorLayerRef::Name(n) => write!(f, "'{n}'"),
+        }
+    }
 }
 
 /// What a script asks an Animator to do.

@@ -151,10 +151,13 @@ pub fn run_keyboard_controllers(
     actions: Res<crate::input_actions::InputActions>,
     mut q: Query<(&KeyboardController, &mut Transform)>,
 ) {
-    let m = actions.vector("Move");
+    // The built-in controller's actions are optional (a project without
+    // Crouch just doesn't go down): read without reporting a missing one.
+    let value = |name: &str| actions.get(name).map_or(Vec2::ZERO, |s| s.value);
+    let m = value("Move");
     // The action's y is forward: -Z.
     let dir = Vec3::new(m.x, 0.0, -m.y);
-    let vertical = actions.value("Jump") - actions.value("Crouch");
+    let vertical = value("Jump").x - value("Crouch").x;
     for (c, mut t) in &mut q {
         let mut d = dir;
         if c.allow_vertical {

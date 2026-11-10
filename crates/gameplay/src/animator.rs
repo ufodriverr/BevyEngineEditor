@@ -6,9 +6,9 @@
 //!
 //! Scripts set the parameters (`anim_set_float("Speed", 3.0)`,
 //! `anim_trigger("Jump")`), play states on any layer and set layer weights:
-//! the scripting crate sends `AnimatorRequest`s (Rust game code can send
-//! them too), applied here the same frame before the transitions are
-//! checked. Editing the controller file (in the Inspector or another
+//! the scripting crate sends `AnimatorRequest`s (Rust game code through
+//! [`crate::Animators`]), applied here in [`crate::AnimatorSystems::Apply`]
+//! the same frame before the transitions are checked. Editing the controller file (in the Inspector or another
 //! program) reloads it, also while playing: each layer's state and the
 //! parameter values that still fit are kept.
 //!
@@ -391,12 +391,14 @@ pub(crate) fn build(app: &mut App) {
         // Play starts from the default state; Stop puts the model back (or restarts the preview).
         .add_systems(OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing }, restart_animators)
         .add_systems(OnEnter(SimulationState::Editing), restart_animators)
+        // Rhai's requests are sent when the scripts have run; Rust game code
+        // orders itself `before = AnimatorSystems::Apply`.
+        .configure_sets(Update, crate::AnimatorSystems::Apply.after(editor_scripting::RunScripts))
         .add_systems(
             Update,
             (restart_on_rig_change, setup_animators, receive_retargeted, animator_changed, reload_controllers, run_animators, move_by_root_motion)
                 .chain()
-                // Script requests are sent when the scripts have run.
-                .after(editor_scripting::RunScripts),
+                .in_set(crate::AnimatorSystems::Apply),
         )
         // Additive layers' turns, on the pose Bevy made and under the IK.
         .add_systems(

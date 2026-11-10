@@ -26,7 +26,11 @@
 //!   clickable through a virtual pointer).
 //! - [`dropdown`]: dropdowns (a list that opens over everything).
 //! - [`events`]: their `on_click` / `on_value_changed` lists (Unity's
-//!   UnityEvent): call a script function, show / hide, load a scene.
+//!   UnityEvent): call a script function, show / hide, load a scene; and
+//!   each control event as a typed entity event on the control
+//!   ([`UiClicked`], [`UiValueChanged`], [`UiEndEdit`]) for Rust observers.
+//! - [`callbacks`]: Rust functions marked `#[ui_callback]` that the lists
+//!   call by name.
 //!
 //! GameObject ▸ UI (and `editor.spawn` kinds `ui_canvas`, `ui_button`…)
 //! make ready-made objects ([`templates`]).
@@ -34,6 +38,7 @@
 //! The same scene file shows the same UI in the editor's Game view (while
 //! editing too) and in the built game.
 
+pub mod callbacks;
 pub mod canvas;
 pub mod controls;
 pub mod events;
@@ -55,9 +60,10 @@ use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use editor_runtime::scene::SceneAppExt;
 
+pub use callbacks::{UiCallArgs, UiCallbackAppExt, UiCallbackId, UiCallbacks};
 pub use canvas::{CanvasRenderMode, CanvasScale, CanvasScaleMode, UiCanvas};
 pub use controls::{UiButton, UiEvent, UiSlider, UiToggle};
-pub use events::{UiAction, UiActionKind, UiCall, UiValue};
+pub use events::{UiAction, UiActionKind, UiCall, UiClicked, UiEndEdit, UiValue, UiValueChanged};
 pub use graphic::{UiImage, UiText, UiTextContent, UiTextParts};
 pub use dropdown::UiDropdown;
 pub use input::{InputContentType, UiInputField};
@@ -76,7 +82,8 @@ pub enum GameUiSystems {
     /// Scales, nodes, text, images and controls (after Bevy UI knows each
     /// canvas's target size, before it measures text and lays out).
     Sync,
-    /// `Update`: the controls' event lists run (what they send as
+    /// `Update`: the controls' event lists run, their typed events are
+    /// triggered and the `#[ui_callback]`s they name run (what they send as
     /// [`UiCall`]s goes to scripts after this).
     Events,
 }
@@ -114,6 +121,7 @@ impl Plugin for GameUiPlugin {
             .register_type::<UiAction>()
             .register_type::<UiActionKind>()
             .add_message::<UiCall>()
+            .init_resource::<UiCallbacks>()
             // The runtime's RectTransform doesn't know Bevy UI; a UI object
             // is a Bevy UI node.
             .register_required_components::<RectTransform, Node>();
@@ -163,7 +171,15 @@ impl Plugin for GameUiPlugin {
         .add_systems(PostUpdate, sync::pivot_transforms.in_set(UiSystems::PostLayout))
         .add_systems(
             Update,
-            (navigation::navigate_ui, input::read_inputs, events::run_event_lists).chain().in_set(GameUiSystems::Events),
+            (
+                navigation::navigate_ui,
+                input::read_inputs,
+                events::run_event_lists,
+                events::trigger_control_events,
+                callbacks::run_ui_callbacks,
+            )
+                .chain()
+                .in_set(GameUiSystems::Events),
         );
     }
 }

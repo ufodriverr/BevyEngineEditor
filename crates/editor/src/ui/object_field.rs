@@ -801,8 +801,39 @@ pub(crate) fn rhai_functions(text: &str) -> Vec<(String, String)> {
 }
 
 /// The functions of the script on the object named `target` (empty: the
-/// inspected object).
+/// inspected object), then the project's Rust `#[ui_callback]`s (any list
+/// can call those, whatever its object).
 fn script_functions(world: &mut World, target: &str) -> FunctionList {
+    let rust: Vec<(String, String)> = world
+        .get_resource::<editor_runtime::scripts::RegisteredScripts>()
+        .map(|r| {
+            r.0.iter()
+                .filter(|s| s.kind == editor_runtime::scripts::ScriptKind::UiCallback)
+                .map(|s| (s.name.clone(), format!("{} (Rust)", s.name)))
+                .collect()
+        })
+        .unwrap_or_default();
+    match rhai_script_functions(world, target) {
+        FunctionList::Functions { script, mut names } => {
+            names.extend(rust);
+            FunctionList::Functions { script, names }
+        }
+        FunctionList::Note(_) if !rust.is_empty() && script_object_exists(world, target) => {
+            FunctionList::Functions { script: "#[ui_callback] functions".into(), names: rust }
+        }
+        note => note,
+    }
+}
+
+/// Whether the object a list entry names is there (empty: the inspected one).
+fn script_object_exists(world: &mut World, target: &str) -> bool {
+    target.trim().is_empty()
+        || world.query_filtered::<&Name, Without<EditorOnly>>().iter(world).any(|n| n.as_str() == target)
+}
+
+/// The functions of the Rhai script on the object named `target` (empty:
+/// the inspected object).
+fn rhai_script_functions(world: &mut World, target: &str) -> FunctionList {
     let entity = if target.trim().is_empty() {
         world.resource::<crate::state::Selection>().primary()
     } else {

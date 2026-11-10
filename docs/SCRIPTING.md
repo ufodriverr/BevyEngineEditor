@@ -254,6 +254,9 @@ the script's own object, or as a method on another one:
 
 Blend tree parameters are ordinary Float parameters: `anim_set_float("Speed", 2.0)`.
 
+From Rust: the `Animators` system parameter does the same with the same
+checks ([COMPONENTS.md](COMPONENTS.md#animator--editor_gameplayanimatoranimator)).
+
 **Animation events**: when the Animator passes an event of the state it
 plays (set in the state's Inspector: a time, a function name, an optional
 argument), the object's script gets it next frame:

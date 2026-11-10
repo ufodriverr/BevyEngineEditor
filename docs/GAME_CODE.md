@@ -148,10 +148,13 @@ this binary, the game's player binary, this build's profile). Then:
   `Camera::world_to_viewport` and a world bounded by `window.size()` work as
   in the game's own window, and `viewport_to_world(cursor)` still aims
   right. A cursor warp lands on the same spot of the Game view and IME
-  works; other changes to the `Window` (resolution, fullscreen, title,
-  decorations, minimize) do nothing in the editor, with a warning naming
-  them, as Unity ignores `Screen.fullScreen` there; the player applies
-  them. The game's own systems in `PostUpdate` and `Last` see that window
+  works. Fullscreen is a request: game code sends a `FullscreenRequest`
+  (`engine::prelude`; Rhai's `set_fullscreen` sends the same), which the
+  player applies to its window and the editor answers by maximizing the
+  Game view (Stop restores the layout); a ported game that writes its
+  `Window`'s `mode` itself gets the same. Other changes to the `Window`
+  (resolution, title, decorations, minimize) do nothing in the editor,
+  with a warning naming them; the player applies them. The game's own systems in `PostUpdate` and `Last` see that window
   too, and so do its `PreStartup` / `Startup` / `PostStartup` systems (they
   run once when the editor opens, before the Game view is laid out: the
   window is the project's window size at scale 1, with no cursor; a

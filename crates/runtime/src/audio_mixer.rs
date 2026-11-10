@@ -926,6 +926,40 @@ impl AudioMixers {
         self.live.values().flat_map(|l| l.mixer.snapshots.iter().map(|s| s.name.clone())).collect()
     }
 
+    /// An exposed parameter's value now in dB (the first loaded mixer's
+    /// that exposes it).
+    pub fn param_db(&self, name: &str) -> Option<f32> {
+        self.live.values().find_map(|l| l.param_db(name))
+    }
+
+    /// Whether some loaded mixer would take this action, with the scripts'
+    /// rules and messages (Rhai's `known_param`): the parameter must be
+    /// exposed, the snapshot must exist; the error names what there is.
+    pub fn check_action(&self, action: &MixerAction) -> Result<(), String> {
+        match action {
+            MixerAction::SetParam { name, .. } | MixerAction::ClearParam { name } => {
+                if self.live.values().any(|l| l.mixer.exposed_param(name).is_some()) {
+                    return Ok(());
+                }
+                let names: BTreeSet<&str> =
+                    self.live.values().flat_map(|l| l.mixer.exposed.iter().map(|e| e.name.as_str())).collect();
+                let has = if names.is_empty() {
+                    "none (Audio Mixer window > Exposed Parameters)".to_string()
+                } else {
+                    names.into_iter().collect::<Vec<_>>().join(", ")
+                };
+                Err(format!("no Audio Mixer exposes a parameter named '{name}'; exposed: {has}"))
+            }
+            MixerAction::TransitionTo { snapshot, .. } => {
+                if self.live.values().any(|l| l.mixer.snapshot(snapshot).is_some()) {
+                    return Ok(());
+                }
+                let names: Vec<String> = self.snapshot_names().into_iter().collect();
+                Err(format!("no Audio Mixer has a snapshot named '{snapshot}'; snapshots: {}", names.join(", ")))
+            }
+        }
+    }
+
     /// Do a request; returns the mixers it changed (an error when none has
     /// the parameter or snapshot).
     pub fn request(&mut self, r: &MixerRequest) -> Result<Vec<String>, String> {
@@ -999,6 +1033,83 @@ impl AudioMixers {
             }
         }
         out
+    }
+}
+
+/// The Audio Mixers for game code (Unity's `AudioMixer.SetFloat` /
+/// `GetFloat` / `ClearFloat`, `AudioMixerSnapshot.TransitionTo`; the Rhai
+/// `mixer_set` / `mixer_get` / `mixer_clear` / `mixer_transition`):
+///
+/// ```ignore
+/// fn mute_music(keys: Res<ButtonInput<KeyCode>>, mut mixer: Mixer) {
+///     if keys.just_pressed(KeyCode::KeyM) {
+///         mixer.set("MusicVolume", MIN_DB);        // -80 dB: silent
+///     }
+///     if keys.just_pressed(KeyCode::KeyQ) {
+///         mixer.transition_to("Quiet", 1.0);       // blend over a second
+///     }
+/// }
+/// ```
+///
+/// Every loaded mixer that exposes the parameter (has the snapshot) takes
+/// it, in `PostUpdate` of the same frame ([`MixerSystems`]); [`Mixer::get`]
+/// reads the values as of then. A parameter or snapshot no loaded mixer
+/// has is logged as an error naming the ones there are, once per name, and
+/// the call returns false (Unity's `SetFloat` returns false too). The
+/// project's mixers load when the game starts.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Mixer<'w, 's> {
+    mixers: Res<'w, AudioMixers>,
+    requests: MessageWriter<'w, MixerRequest>,
+    reported: Local<'s, crate::report::ReportOnce>,
+}
+
+impl Mixer<'_, '_> {
+    /// An exposed parameter in dB, clamped to [`MIN_DB`] (silent) ..
+    /// [`MAX_DB`]; it holds until [`Self::clear`]. Whether a mixer has it.
+    pub fn set(&mut self, name: &str, db: f32) -> bool {
+        if db.is_nan() {
+            self.reported.error(format!("Mixer::set(\"{name}\", ..): the value is not a number"));
+            return false;
+        }
+        // Unity's range; -inf (a linear 0 turned into dB) is silent.
+        let db = db.clamp(MIN_DB, MAX_DB);
+        self.send(MixerAction::SetParam { name: name.to_string(), db })
+    }
+
+    /// The parameter follows the mixer's snapshots again. Whether a mixer has it.
+    pub fn clear(&mut self, name: &str) -> bool {
+        self.send(MixerAction::ClearParam { name: name.to_string() })
+    }
+
+    /// Blend to a snapshot over `seconds` (0: at once). Whether a mixer has it.
+    pub fn transition_to(&mut self, snapshot: &str, seconds: f32) -> bool {
+        let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+        self.send(MixerAction::TransitionTo { snapshot: snapshot.to_string(), seconds })
+    }
+
+    /// An exposed parameter's value now, in dB (None: no loaded mixer exposes it; reported).
+    pub fn get(&self, name: &str) -> Option<f32> {
+        let value = self.mixers.param_db(name);
+        if value.is_none()
+            && let Err(why) = self.mixers.check_action(&MixerAction::ClearParam { name: name.to_string() })
+        {
+            self.reported.error(why);
+        }
+        value
+    }
+
+    fn send(&mut self, action: MixerAction) -> bool {
+        match self.mixers.check_action(&action) {
+            Ok(()) => {
+                self.requests.write(MixerRequest { mixer: None, action });
+                true
+            }
+            Err(why) => {
+                self.reported.error(why);
+                false
+            }
+        }
     }
 }
 
@@ -1260,6 +1371,42 @@ mod tests {
         m.apply(&MixerOp::SetVolume { group: "Music".into(), db: -30.0, snapshot: Some("Quiet".into()) }).unwrap();
         mixers.adopt(&path, m);
         assert!(close(mixers.live(&path).unwrap().volumes["Music"], -30.0));
+    }
+
+    #[test]
+    fn game_code_asks_the_mixer_and_hears_about_wrong_names_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut m = AudioMixer::starter();
+        m.apply(&MixerOp::AddSnapshot { name: "Quiet".into(), copy_from: None }).unwrap();
+        let mut mixers = AudioMixers::default();
+        mixers.adopt("audio/main.mixer.ron", m);
+        let mut world = World::new();
+        world.insert_resource(mixers);
+        world.init_resource::<Messages<MixerRequest>>();
+        world
+            .run_system_once(|mut mixer: Mixer| {
+                assert!(mixer.set("MusicVolume", -200.0));
+                assert!(mixer.clear("MusicVolume"));
+                assert!(mixer.transition_to("Quiet", f32::NAN));
+                assert!(!mixer.set("Nope", 0.0));
+                assert!(!mixer.set("Nope", 1.0));
+                assert!(!mixer.transition_to("Loud", 1.0));
+                assert_eq!(mixer.get("MusicVolume"), Some(0.0), "the requests apply in PostUpdate");
+                let reported = mixer.reported.reported();
+                assert_eq!(reported.len(), 2, "{reported:?}");
+                assert!(reported[0].contains("no Audio Mixer exposes a parameter named 'Nope'") && reported[0].contains("MusicVolume"));
+                assert!(reported[1].contains("no Audio Mixer has a snapshot named 'Loud'") && reported[1].contains("Quiet"));
+            })
+            .unwrap();
+        let sent: Vec<MixerRequest> = world.resource::<Messages<MixerRequest>>().iter_current_update_messages().cloned().collect();
+        assert_eq!(
+            sent,
+            vec![
+                MixerRequest { mixer: None, action: MixerAction::SetParam { name: "MusicVolume".into(), db: MIN_DB } },
+                MixerRequest { mixer: None, action: MixerAction::ClearParam { name: "MusicVolume".into() } },
+                MixerRequest { mixer: None, action: MixerAction::TransitionTo { snapshot: "Quiet".into(), seconds: 0.0 } },
+            ]
+        );
     }
 
     #[test]

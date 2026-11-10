@@ -635,6 +635,38 @@ with `anim_set_float`, `anim_set_bool`, `anim_trigger`, `anim_state()`…
 `scripts/character_animator.rhai`, which feeds them from a
 `CharacterController3d`.
 
+**From Rust**: the `Animators` system parameter, by the Animator's object:
+`set_float(e, "Speed", v)`, `set_int`, `set_bool`, `trigger(e, "Jump")`,
+`reset_trigger`, `play(e, state)`, `crossfade(e, state, seconds)`,
+`crossfade_in(e, state, seconds, layer)` (a layer by index or name),
+`set_layer_weight(e, layer, w)`; reads `state(e)`, `state_time(e)`,
+`is_crossfading(e)`, `get(e, "Speed")`, `layer_state` / `layer_weight` /
+`layer_time(e, layer)`, `live(e)` (the whole `AnimatorLive`); a read is
+`None` until the model and controller have loaded. Sets are
+`AnimatorRequest`s applied in `AnimatorSystems::Apply`: a system ordered
+`before = AnimatorSystems::Apply` is seen the same frame (else the next).
+A mistake (no Animator on the object, a parameter it doesn't have or of
+another type, a layer it doesn't have) is an error naming the object and
+what it has, once per mistake, and the call does nothing (no `Result` to
+handle at every call: Unity's `SetFloat` returns nothing either).
+
+```rust
+use engine::prelude::*;
+
+#[system(Update, before = AnimatorSystems::Apply)]
+fn feed_animator(actions: Res<InputActions>, mut animators: Animators, heroes: Query<(Entity, &CharacterState)>) {
+    for (hero, state) in &heroes {
+        let v = state.velocity;
+        animators.set_float(hero, "Speed", Vec3::new(v.x, 0.0, v.z).length());
+        animators.set_bool(hero, "Grounded", state.grounded);
+        if state.grounded && actions.just_pressed("Jump") {
+            animators.trigger(hero, "Jump");
+        }
+        if animators.state(hero) == Some("Jump") { /* in the air */ }
+    }
+}
+```
+
 #### Blend trees
 A state's **Motion** is a clip or a **Blend Tree** (Unity's): several clips
 played at once, weighted by one or two Float (or Int) parameters. In the
@@ -1048,6 +1080,22 @@ A bar on the screen: health, stamina, progress, loading.
 Scripts change it with `set_bar("Name", hp / max_hp)`. A health bar over an
 enemy: `follow: "Goblin"`, `world_offset: (0, 2.2, 0)`, `size: (80, 8)`.
 
+**From Rust**: the `Hud` system parameter is `set_text` / `set_bar` with
+the same rules (an object's name, every object with that name, or an
+`Entity`; nothing changes when the text or value is already shown; no such
+HUD element is an error, once). With the entity at hand the component edit
+is as short: `texts.get_mut(e)?.text = ..` on a `Query<&mut HudText>`.
+
+```rust
+#[system(Update)]
+fn show_score(mut hud: Hud, score: Res<Score>) {
+    if score.is_changed() {
+        hud.set_text("Score", format!("Coins: {}", score.coins));
+        hud.set_bar("Health", score.health / score.max_health);
+    }
+}
+```
+
 ### HudImage — `editor_gameplay::hud::HudImage`
 An image on the screen: icon, crosshair, portrait, key prompt.
 
@@ -1098,6 +1146,21 @@ the Scene view while editing (its emitter shape outlined). GameObject ▸
 Effects ▸ Particle System and Effects ▸ Particle Presets (Fire, Smoke,
 Sparks, Explosion, Muzzle Flash, Dust Impact, Magic Swirl, Firework, Torch,
 Debris). Everything about it: [EFFECTS.md](EFFECTS.md#particle-system).
+
+**From Rust**: the `Particles` system parameter: `emit(e, count)` (the
+Rhai `emit("burst", #{ target, count })`), `play`, `pause`, `stop(e,
+clear)`, `restart`, `clear`, `alive(e)`, `is_playing(e)`.
+
+```rust
+#[system(Update)]
+fn sparkle(mut particles: Particles, sparkles: Query<Entity, With<Sparkle>>, keys: Res<ButtonInput<KeyCode>>) {
+    if keys.just_pressed(KeyCode::Space) {
+        for e in &sparkles {
+            particles.emit(e, 40);
+        }
+    }
+}
+```
 
 ### ParticleSystemForceField — `editor_runtime::particles::ParticleSystemForceField`
 Unity's Particle System Force Field: a sphere, hemisphere, cylinder or box

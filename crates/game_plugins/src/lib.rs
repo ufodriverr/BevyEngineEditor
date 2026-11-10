@@ -71,14 +71,26 @@ impl Plugin for UiScripts {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ui_events_to_scripts(
     mut events: MessageReader<editor_game_ui::UiEvent>,
     mut listed: MessageReader<editor_game_ui::UiCall>,
     mut calls: MessageWriter<editor_scripting::ScriptCall>,
+    callbacks: Res<editor_game_ui::UiCallbacks>,
+    scripted: Query<(), With<editor_scripting::Script>>,
+    names: Query<&Name>,
+    reported: Local<editor_runtime::report::ReportOnce>,
 ) {
     use editor_game_ui::{UiEvent, UiValue};
+    use editor_runtime::report::object_label;
     // Functions the controls' event lists name (On Click, On Value Changed).
     for c in listed.read() {
+        // A name neither a Rust #[ui_callback] (run by the UI crate) nor
+        // the target's Rhai script takes is a mistake: said once.
+        let label = |e: Entity| object_label(e, names.get(e).ok());
+        if let Some(why) = callbacks.unknown_call(&c.function, &label(c.control), &label(c.entity), scripted.contains(c.entity)) {
+            reported.error(why);
+        }
         let args = match &c.value {
             Some(UiValue::Bool(b)) => vec![serde_json::json!(b)],
             Some(UiValue::Number(n)) => vec![serde_json::json!(n)],

@@ -484,6 +484,8 @@ pub struct InputActions {
     slots: Vec<ActionSlots>,
     by_name: HashMap<String, usize>,
     rebinding: Rebinding,
+    /// Unknown action names asked for (reported once each; see [`Self::pressed`]).
+    unknown: crate::report::ReportOnce,
 }
 
 impl Default for InputActions {
@@ -508,6 +510,7 @@ impl InputActions {
             slots: Vec::new(),
             by_name: HashMap::new(),
             rebinding: Rebinding::Idle,
+            unknown: crate::report::ReportOnce::default(),
         };
         a.set_settings(settings);
         a
@@ -641,78 +644,105 @@ impl InputActions {
         &self.states
     }
 
+    /// An action's state by name; None (not reported) when the project has
+    /// no such action: for code where an action is optional.
     pub fn get(&self, name: &str) -> Option<&ActionState> {
         self.by_name.get(name).map(|&i| &self.states[i])
+    }
+
+    /// Whether the project has an action with this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.states.iter().map(|s| s.name.as_str())
     }
 
+    /// An action the named-action queries below read. A name the project
+    /// doesn't have is a mistake (a typo, an action renamed in Project
+    /// Settings ▸ Input): logged as an error naming the project's actions,
+    /// once per name (the Rhai `action_*` functions stop with the same
+    /// message); the query then answers as for an idle action.
+    fn action(&self, name: &str) -> Option<&ActionState> {
+        let found = self.get(name);
+        if found.is_none() {
+            self.unknown.error(self.unknown_action(name));
+        }
+        found
+    }
+
+    /// "no input action named 'Jmp'; Project Settings > Input has: Move, Jump".
+    fn unknown_action(&self, name: &str) -> String {
+        let names: Vec<&str> = self.names().collect();
+        let has = if names.is_empty() { "no actions".to_string() } else { names.join(", ") };
+        format!("no input action named '{name}'; Project Settings > Input has: {has}")
+    }
+
     pub fn pressed(&self, name: &str) -> bool {
-        self.get(name).is_some_and(|s| s.pressed)
+        self.action(name).is_some_and(|s| s.pressed)
     }
 
     pub fn just_pressed(&self, name: &str) -> bool {
-        self.get(name).is_some_and(|s| s.just_pressed)
+        self.action(name).is_some_and(|s| s.just_pressed)
     }
 
     pub fn just_released(&self, name: &str) -> bool {
-        self.get(name).is_some_and(|s| s.just_released)
+        self.action(name).is_some_and(|s| s.just_released)
     }
 
     /// A Button's or Axis's value (a Vector2's x).
     pub fn value(&self, name: &str) -> f32 {
-        self.get(name).map_or(0.0, |s| s.value.x)
+        self.action(name).map_or(0.0, |s| s.value.x)
     }
 
     /// A Vector2's value (x right, y up).
     pub fn vector(&self, name: &str) -> Vec2 {
-        self.get(name).map_or(Vec2::ZERO, |s| s.value)
+        self.action(name).map_or(Vec2::ZERO, |s| s.value)
     }
 
     /// An interaction started this frame (Unity's `started`): a press began.
     pub fn started(&self, name: &str) -> bool {
-        self.get(name).is_some_and(|s| s.started)
+        self.action(name).is_some_and(|s| s.started)
     }
 
     /// An interaction performed this frame (Unity's `WasPerformedThisFrame`):
     /// the tap, the hold's time, the double tap... Without interactions, a
     /// Button performs when pressed.
     pub fn performed(&self, name: &str) -> bool {
-        self.get(name).is_some_and(|s| s.performed)
+        self.action(name).is_some_and(|s| s.performed)
     }
 
     /// The action's interactions gave up this frame (Unity's `canceled`): a
     /// hold let go early or after it performed, a tap held too long.
     pub fn canceled(&self, name: &str) -> bool {
-        self.get(name).is_some_and(|s| s.canceled)
+        self.action(name).is_some_and(|s| s.canceled)
     }
 
     /// Which interaction performed this frame (a Tap or a Hold on one action).
     pub fn performed_by(&self, name: &str) -> Option<InteractionKind> {
-        self.get(name).and_then(|s| s.performed_by)
+        self.action(name).and_then(|s| s.performed_by)
     }
 
     /// The action's phase (Unity's `InputAction.phase`).
     pub fn phase(&self, name: &str) -> ActionPhase {
-        self.get(name).map_or(ActionPhase::Waiting, |s| s.phase)
+        self.action(name).map_or(ActionPhase::Waiting, |s| s.phase)
     }
 
     /// A Vector2's or Axis's direction is held (W of WASD, the stick past
     /// half way that side).
     pub fn direction_pressed(&self, name: &str, dir: InputDirection) -> bool {
-        self.get(name).is_some_and(|s| s.directions.pressed[dir.index()])
+        self.action(name).is_some_and(|s| s.directions.pressed[dir.index()])
     }
 
     /// A Vector2's or Axis's direction went down this frame: "A just
     /// pressed" out of Move, while W may stay held.
     pub fn direction_just_pressed(&self, name: &str, dir: InputDirection) -> bool {
-        self.get(name).is_some_and(|s| s.directions.just_pressed[dir.index()])
+        self.action(name).is_some_and(|s| s.directions.just_pressed[dir.index()])
     }
 
     pub fn direction_just_released(&self, name: &str, dir: InputDirection) -> bool {
-        self.get(name).is_some_and(|s| s.directions.just_released[dir.index()])
+        self.action(name).is_some_and(|s| s.directions.just_released[dir.index()])
     }
 
     /// Set every action from this frame's devices; a rebind that finished
@@ -1192,9 +1222,60 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(OnEnter(SimulationState::Editing), clear_overrides);
 }
 
+/// -1, 0 or +1 from two raw buttons (the Rhai `axis("A", "D")`), on any
+/// `ButtonInput` (keys, mouse buttons):
+///
+/// ```ignore
+/// fn walk(keys: Res<ButtonInput<KeyCode>>, ..) {
+///     let x = keys.axis(KeyCode::KeyA, KeyCode::KeyD);   // A: -1, D: +1, both or none: 0
+/// }
+/// ```
+///
+/// (A project's Move action does the same with every binding and the stick:
+/// `actions.vector("Move")`.)
+pub trait ButtonInputAxis<T> {
+    fn axis(&self, negative: T, positive: T) -> f32;
+}
+
+impl<T> ButtonInputAxis<T> for ButtonInput<T>
+where
+    T: Clone + Eq + std::hash::Hash + Send + Sync + 'static,
+{
+    fn axis(&self, negative: T, positive: T) -> f32 {
+        f32::from(i8::from(self.pressed(positive)) - i8::from(self.pressed(negative)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_keys_make_an_axis() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        assert_eq!(keys.axis(KeyCode::KeyA, KeyCode::KeyD), 0.0);
+        keys.press(KeyCode::KeyA);
+        assert_eq!(keys.axis(KeyCode::KeyA, KeyCode::KeyD), -1.0);
+        keys.press(KeyCode::KeyD);
+        assert_eq!(keys.axis(KeyCode::KeyA, KeyCode::KeyD), 0.0, "both held");
+        keys.release(KeyCode::KeyA);
+        assert_eq!(keys.axis(KeyCode::KeyA, KeyCode::KeyD), 1.0);
+    }
+
+    #[test]
+    fn an_unknown_action_is_reported_once_with_the_known_ones() {
+        let actions = InputActions::new(InputSettings::default());
+        assert!(!actions.just_pressed("Jmp"));
+        assert!(!actions.pressed("Jmp"));
+        assert_eq!(actions.vector("Mvoe"), Vec2::ZERO);
+        let reported = actions.unknown.reported();
+        assert_eq!(reported.len(), 2, "one per name: {reported:?}");
+        assert!(reported[0].starts_with("no input action named 'Jmp'; Project Settings > Input has: "), "{reported:?}");
+        assert!(reported[0].contains("Jump") && reported[0].contains("Move"), "{reported:?}");
+        // Optional actions are read without a report.
+        assert!(actions.get("Nope").is_none() && !actions.has("Nope"));
+        assert_eq!(actions.unknown.reported().len(), 2);
+    }
 
     fn devices<'a>(keys: &'a ButtonInput<KeyCode>, mouse: &'a ButtonInput<MouseButton>) -> Devices<'a> {
         Devices { keys, mouse, mouse_motion: Vec2::new(3.0, 4.0), scroll_lines: Vec2::ZERO, gamepads: Vec::new(), time: 0.0 }

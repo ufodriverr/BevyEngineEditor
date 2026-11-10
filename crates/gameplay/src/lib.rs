@@ -33,6 +33,7 @@
 
 mod animation;
 mod animator;
+mod animators;
 mod audio;
 mod camera_fx;
 mod post_fx;
@@ -51,20 +52,22 @@ use editor_scripting::ScriptEvent;
 
 pub use animation::{ModelAnimation, ModelAnimationState};
 pub use animator::{Animator, AnimatorRuntime};
-pub use audio::{AudioSource3d, CLIP_AT_POINT_SPATIAL_SCALE, GameplayAudio, OneShotSound, play_clip_at_point};
+pub use animators::Animators;
+pub use audio::{AudioSource3d, CLIP_AT_POINT_SPATIAL_SCALE, GameplayAudio, OneShotSound, play_clip_at_point, play_sound};
 pub use camera_fx::{
     ActiveImpulse, CameraEffects, CameraImpulse, CameraImpulseSource, CameraMsaa, CameraShake, CameraTonemapping, FogMode,
 };
 pub use post_fx::ColorAdjustments;
 pub use hud::{
-    FloatingText, FloatingTextUi, HudAnchor, HudBar, HudElement, HudFollow, HudHitMarker, HudImage, HudRoot, HudText, HudTextUi,
+    FloatingText, FloatingTextUi, Hud, HudAnchor, HudBar, HudElement, HudFollow, HudHitMarker, HudImage, HudRoot, HudText, HudTextUi,
     HudUi, ShowHitMarker,
 };
 // The old emitter (loads, becomes a ParticleSystem); the Particle System is the runtime's.
 pub use particles::{EmitterBlend, EmitterShape, ParticleEmitter};
+// `Particles`: game code's Play / Stop / Emit (the Rhai `emit("burst", ..)` is `particles.emit(e, n)`).
 pub use editor_runtime::particles::{
     ParticleAction, ParticleBlend, ParticleCollision, ParticleControl, ParticleRenderMesh, ParticleSystem, ParticleSystemState,
-    ParticleSystemStopped,
+    ParticleSystemStopped, Particles,
 };
 pub use spawning::{Lifetime, Spawner};
 // Lines, trails, instantiate and pools live in the runtime (the editor and scripts use them too).
@@ -77,6 +80,17 @@ pub use sprite_animation::{SpriteAnimation, SpriteAnimationClock};
 pub enum GameplaySystems {
     /// Reacts to `ScriptEvent`s sent by scripts this frame.
     ScriptEvents,
+}
+
+/// Where the [`Animator`]s run in `Update` (after the Rhai scripts).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AnimatorSystems {
+    /// The frame's `AnimatorRequest`s ([`Animators`]' sets and plays) are
+    /// applied, then every Animator steps (transitions, crossfades, events,
+    /// root motion). Game code that sets parameters runs before it to be
+    /// seen this frame: `#[system(Update, before = AnimatorSystems::Apply)]`;
+    /// code that reads the new state runs after it.
+    Apply,
 }
 
 pub struct GameplayPlugin {
@@ -143,12 +157,31 @@ impl Plugin for GameplayPlugin {
 // Small helpers shared by the modules
 // ---------------------------------------------------------------------------
 
-/// Which objects a script event is for: every object with a name, or one
-/// entity (a script passed `this` or a `find(..)` result).
+/// Which objects a script event (or a [`Hud`] call) is for: every object
+/// with a name, or one entity (a script passed `this` or a `find(..)`
+/// result). Made from a `&str` / `&String` (a name) or an `Entity`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum EventTarget<'a> {
+pub enum EventTarget<'a> {
     Name(&'a str),
     Entity(Entity),
+}
+
+impl<'a> From<&'a str> for EventTarget<'a> {
+    fn from(name: &'a str) -> Self {
+        EventTarget::Name(name)
+    }
+}
+
+impl<'a> From<&'a String> for EventTarget<'a> {
+    fn from(name: &'a String) -> Self {
+        EventTarget::Name(name.as_str())
+    }
+}
+
+impl From<Entity> for EventTarget<'_> {
+    fn from(entity: Entity) -> Self {
+        EventTarget::Entity(entity)
+    }
 }
 
 impl EventTarget<'_> {

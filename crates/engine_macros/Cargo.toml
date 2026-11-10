@@ -2,7 +2,7 @@
 name = "engine_macros"
 version.workspace = true
 edition.workspace = true
-description = "Attributes for a project's game code: #[system(Update)], #[observer], #[scene_gizmos] register a function without a plugin (see crates/engine)."
+description = "Attributes for a project's game code: #[system(Update)], #[observer], #[scene_gizmos], #[ui_callback] register a function without a plugin (see crates/engine)."
 
 [lib]
 proc-macro = true

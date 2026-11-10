@@ -14,6 +14,9 @@
 //!
 //! #[scene_gizmos]
 //! fn draw_range(mut gizmos: Gizmos<SceneGizmos>, turrets: Query<(&Turret, &GlobalTransform)>) { /* … */ }
+//!
+//! #[ui_callback]
+//! fn start_game(call: In<UiCallArgs>, mut next: ResMut<NextState<Screen>>) { /* … */ }
 //! ```
 //!
 //! Each expands to the function unchanged plus one `engine::scripts::ScriptRegistration`
@@ -123,6 +126,61 @@ pub fn observer(args: TokenStream, item: TokenStream) -> TokenStream {
     let function = parse_macro_input!(item as ItemFn);
     let name = &function.sig.ident;
     registered(&function, "Observer", quote! { app.add_observer(#name); })
+}
+
+/// A function the UI's event lists call by name (Unity's UnityEvent method):
+/// listed in the Inspector's On Click / On Value Changed / On End Edit
+/// function picker. A Bevy system whose first parameter is the call,
+/// `In<UiCallArgs>` (the control, the object the entry names, the value):
+///
+/// ```ignore
+/// #[ui_callback]
+/// fn start_game(call: In<UiCallArgs>, mut next: ResMut<NextState<Screen>>) {
+///     next.set(Screen::Playing);
+/// }
+/// ```
+///
+/// Registered once at start-up as a one-shot system
+/// (`app.add_ui_callback(name, f)`), run when a list entry names it.
+#[proc_macro_attribute]
+pub fn ui_callback(args: TokenStream, item: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "#[ui_callback] takes no arguments").to_compile_error().into();
+    }
+    let function = parse_macro_input!(item as ItemFn);
+    if let Some(error) = ui_callback_input_error(&function) {
+        return error.to_compile_error().into();
+    }
+    let name = &function.sig.ident;
+    registered(
+        &function,
+        "UiCallback",
+        quote! {
+            use ::engine::ui::UiCallbackAppExt as _;
+            app.add_ui_callback(::core::stringify!(#name), #name);
+        },
+    )
+}
+
+/// A `#[ui_callback]` must take the call first (`call: In<UiCallArgs>`);
+/// said at the function instead of as Bevy's long trait error.
+fn ui_callback_input_error(function: &ItemFn) -> Option<syn::Error> {
+    let first = function.sig.inputs.first();
+    let takes_call = match first {
+        Some(syn::FnArg::Typed(arg)) => match &*arg.ty {
+            syn::Type::Path(p) => p.path.segments.last().is_some_and(|s| s.ident == "In"),
+            _ => false,
+        },
+        _ => false,
+    };
+    if takes_call {
+        return None;
+    }
+    let message = "a #[ui_callback] takes the call first: fn name(call: In<UiCallArgs>, /* other system parameters */)";
+    Some(match first {
+        Some(arg) => syn::Error::new_spanned(arg, message),
+        None => syn::Error::new_spanned(&function.sig, message),
+    })
 }
 
 /// A system that draws `Gizmos<SceneGizmos>` in the Scene view while editing
