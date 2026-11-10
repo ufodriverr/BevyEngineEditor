@@ -58,9 +58,10 @@ Beginner mistakes must be tried before a build is handed over.
 
 **Where it stands (read this first after a break).** Built, merged, gated
 and in the owner's build: see DONE.md, "Scripting in Rust". Last gate
-(2026-11-10, 21:00): `RUST_TEST_THREADS=2 cargo test --workspace --release
---no-fail-fast`, 974 passed, 0 failed, 30 ignored. Nothing is pushed
-(branch `rust-scripting` is local; a push needs the owner's OK).
+(2026-11-11): `RUST_TEST_THREADS=2 cargo test --workspace --release
+--no-fail-fast`, 997 passed, 0 failed, 30 ignored. The branch
+`rust-scripting` is on origin (the owner said to push; not merged into
+`master`).
 
 Rules learned this session:
 - cargo only with `--workspace` here. `cargo test -p editor_runtime` started
@@ -73,8 +74,9 @@ Rules learned this session:
   tool, not a heredoc.
 
 A dist refresh, every time (else the owner's first build compiles the
-changed engine crates for minutes): copy the four release exes; `python
-tools/engine_snapshot.py`; `python tools/dist_rust_sample.py`; start the
+changed engine crates for minutes): `cargo build --workspace --release`;
+`python tools/dist_refresh.py` (the four exes, the engine snapshot, the
+Rust sample, the templates, the guide); start the
 dist's `bevy-editor.exe` hidden on `dist/BevyEngineEditor/rust_sample`
 (`rs_loop.py start`), wait until `editor.game_code` says `up_to_date` with
 `loaded: true` (`wait_loaded.py`; about 13 min when runtime changed, 56 min
@@ -83,9 +85,26 @@ the editor; `cargo check --workspace --all-targets` in `rust_sample` (warms
 rust-analyzer's build, 4 min 45 s from nothing). Never touch
 `dist/BevyEngineEditor/sample_project` (the owner's own work).
 
+The owner's first look (2026-11-10, late) asked for three things, all done
+(DONE.md): a project picker at start with a way to make a new project; a
+Rust demo ("simple 3rd person walk around coins collect with jump"); a
+clean-up of the repository's folders.
+
 What is left, in order:
 1. The owner's test of the build (`dist/BevyEngineEditor/TEST_CHECKLIST.txt`,
-   parts A to D and B2 "mistakes"). Their notes come first.
+   part 0 (start screen and the demo), parts A to D and B2 "mistakes").
+   Their notes come first.
+1a. The start screen, not done yet:
+   - It was only seen as hidden screenshots: clicking through it (rows,
+     the folder picker, Create) needs the owner or a way to send it
+     synthetic input (it has no API).
+   - File > Open Project... in a `--hidden` run starts a hidden hub nobody
+     can click (it has to be ended by hand). Refuse it there.
+   - More templates when the owner says what "default" should have (their
+     words: "im not sure what we should call default yet").
+   - README.md's quick start still says `cargo run -p editor_app`: with
+     `-p` cargo rebuilds Bevy with another feature set here. Say
+     `cargo build --workspace --release` and the exe instead.
 1b. Still unguarded, found while testing beginner mistakes:
    - A panic outside the attribute functions ends the editor: the project's
      `plugin` function, systems it adds by hand, engine code. When that

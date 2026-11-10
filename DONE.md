@@ -294,6 +294,34 @@ otherwise.
   error with message, file and line, and the function is off until Play
   starts again. The editor's crash report ignores such panics. The guide
   has section 18 "New to Rust: the first hour" (the owner never wrote Rust).
+- The start screen (owner's first look: "Add ability to select project 1st
+  OR make new empty one"): `bevy-editor` without `--project` shows the
+  Project Hub (`editor/src/project_hub.rs`, written by an agent, compiled
+  first try): recent projects (`%APPDATA%/BevyEditor/projects.ron`), the
+  projects bundled with the editor, Open, Open Other..., New Project...
+  (name, location, template). File > Open Project... / New Project... go
+  back to it from any editor (the launcher's path travels in
+  `BEVY_EDITOR_LAUNCHER`). `--new-project <dir> --template <id>` does the
+  same without the window. Seen as hidden screenshots only.
+- Project templates (`runtime/src/project_templates.rs`, `templates/`):
+  Empty, and "Third Person (Rust)", the demo the owner asked for: walk
+  where the camera looks, sprint, jump and double jump on the engine's
+  Character Controller and third-person camera, eight coins (sensor
+  colliders, `TriggerEnter`), score on the HUD, R restarts; three scripts
+  (`player.rs`, `coin.rs`, `game.rs`). Played with synthetic keys: the
+  step stops walking, one jump 0.77, the double jump 1.49, sprint, coin
+  pick-up and score text, no warnings. A new project from the template
+  gets its own package name in its code, manifest and scenes; on the
+  packaged build it was open with its scripts loaded 25.5 s after
+  `--new-project`, and played the same.
+- Clean-up of the repository's folders (owner: "it has so many different
+  folders now which im not sure what for"): 21 GB of generated leftovers
+  deleted (the stale `target/debug`, old test exes, screenshots, built
+  test games, ten finished agent worktrees and their branches), the MCP
+  server registration moved to the release exe, `FBX_Import_Details/`
+  removed by the owner, README.md "Layout" says what each folder is, and
+  the packaged build's README.txt starts with what each file is.
+  `tools/dist_refresh.py` does a whole dist refresh in one command.
 - Build Game with a project's code: `editor.build` compiles the project's
   `player` (engine linked in, the project's crate fully optimized) in 33 to
   38 s for the sample (155 MB exe); the built game runs the scripts
