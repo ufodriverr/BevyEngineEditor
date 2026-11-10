@@ -147,6 +147,31 @@ pub fn play_clip_at_point(commands: &mut Commands, clip: Handle<AudioSource>, po
         .id()
 }
 
+/// Play a sound once, not in the world (Unity's `AudioSource.PlayOneShot`
+/// on a 2D source; the Rhai `play_sound(path, volume)`): a temporary object
+/// with the sound, despawned when it ends (and when Play stops). `volume`:
+/// linear, 1 = as recorded. Returns the sound's object.
+///
+/// ```ignore
+/// fn chime(mut commands: Commands, assets: Res<AssetServer>) {
+///     play_sound(&mut commands, assets.load("audio/coin.ogg"), 1.0);
+/// }
+/// ```
+pub fn play_sound(commands: &mut Commands, clip: Handle<AudioSource>, volume: f32) -> Entity {
+    let name = match clip.path() {
+        Some(path) => format!("Sound: {path}"),
+        None => "Sound".to_string(),
+    };
+    commands
+        .spawn((
+            Name::new(name),
+            AudioPlayer::new(clip),
+            PlaybackSettings { volume: Volume::Linear(volume.max(0.0)), ..PlaybackSettings::DESPAWN },
+            OneShotSound,
+        ))
+        .id()
+}
+
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Startup, load_project_mixers)
         .add_systems(
@@ -314,12 +339,7 @@ fn handle_audio_events(
                 if path.is_empty() {
                     continue;
                 }
-                commands.spawn((
-                    Name::new(format!("Sound: {path}")),
-                    AudioPlayer::new(asset_server.load(path.to_string())),
-                    PlaybackSettings { volume: Volume::Linear(volume.max(0.0)), ..PlaybackSettings::DESPAWN },
-                    OneShotSound,
-                ));
+                play_sound(&mut commands, asset_server.load(path.to_string()), volume);
             }
             "play_clip_at_point" => {
                 let path = event_str(&ev.data, "path").unwrap_or("").trim();
@@ -403,6 +423,21 @@ mod tests {
         assert!(matches!(settings.mode, PlaybackMode::Despawn));
         assert_eq!(settings.volume, Volume::Linear(0.5));
         assert!(world.get::<OneShotSound>(e).is_some(), "despawned when Play stops");
+    }
+
+    #[test]
+    fn a_sound_is_a_flat_one_shot() {
+        let mut world = World::new();
+        let mut queue = CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &world);
+        let e = play_sound(&mut commands, Handle::default(), 0.25);
+        queue.apply(&mut world);
+        let settings = world.get::<PlaybackSettings>(e).unwrap();
+        assert!(!settings.spatial, "heard the same everywhere");
+        assert!(matches!(settings.mode, PlaybackMode::Despawn));
+        assert_eq!(settings.volume, Volume::Linear(0.25));
+        assert!(world.get::<OneShotSound>(e).is_some(), "despawned when Play stops");
+        assert_eq!(world.get::<Name>(e).map(Name::as_str), Some("Sound"), "a handle without a path");
     }
 
     #[test]

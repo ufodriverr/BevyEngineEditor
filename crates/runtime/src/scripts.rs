@@ -20,6 +20,10 @@ pub enum ScriptKind {
     Observer,
     /// `#[scene_gizmos]`.
     SceneGizmos,
+    /// `#[ui_callback]`: a one-shot system the UI's event lists call by name
+    /// (`editor_game_ui::callbacks`); the Inspector's function picker lists
+    /// these by name.
+    UiCallback,
 }
 
 /// One function registered by attribute.

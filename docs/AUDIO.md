@@ -80,6 +80,47 @@ fn on_value_changed(v) {                       // a UI Slider, 0..1
 }
 ```
 
+### From Rust
+
+The `Mixer` system parameter (`engine::prelude`) does what the script
+functions do: `set(name, db)`, `clear(name)`, `transition_to(snapshot,
+seconds)`, `get(name) -> Option<f32>`. The requests apply in `PostUpdate`
+of the same frame. An unknown parameter or snapshot is an error naming the
+ones there are, once per name, and the call returns `false` (as Unity's
+`SetFloat`). `MIN_DB` / `MAX_DB`, `db_to_gain` / `gain_to_db` convert.
+
+```rust
+use engine::prelude::*;
+
+#[system(Update)]
+fn mixer_keys(keys: Res<ButtonInput<KeyCode>>, mut mixer: Mixer) {
+    if keys.just_pressed(KeyCode::KeyM) {
+        mixer.set("MusicVolume", MIN_DB);            // silent until cleared
+    }
+    if keys.just_pressed(KeyCode::KeyN) {
+        mixer.clear("MusicVolume");                  // the snapshots again
+    }
+    if keys.just_pressed(KeyCode::KeyQ) {
+        mixer.transition_to("Quiet", 1.0);
+    }
+}
+```
+
+Sounds from Rust: `play_sound(&mut commands, handle, volume)` plays a
+sound once, the same everywhere (the Rhai `play_sound`);
+`play_clip_at_point(&mut commands, handle, position, volume)` plays it at a
+point in the world (Unity's `PlayClipAtPoint`). Both make a temporary
+object that despawns when the sound ends and when Play stops.
+
+```rust
+#[system(Update)]
+fn chime(mut commands: Commands, assets: Res<AssetServer>, keys: Res<ButtonInput<KeyCode>>) {
+    if keys.just_pressed(KeyCode::KeyC) {
+        play_sound(&mut commands, assets.load("audio/coin.ogg"), 0.8);
+    }
+}
+```
+
 ### API
 
 `editor.mixer_create {path, template: starter|empty}`, `editor.mixer_info

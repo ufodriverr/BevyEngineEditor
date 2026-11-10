@@ -600,14 +600,14 @@ pub fn run_scripts(world: &mut World) {
                 c.visible = !on;
             }
         }
-        // `set_fullscreen(..)`: the player's window; in the editor the Game
-        // view is the game's window and is maximized instead (game_screen).
-        if let Some(on) = fullscreen_request {
-            use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
-            let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
-            for mut w in q.iter_mut(world) {
-                w.mode = if on { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
-            }
+        // `set_fullscreen(..)`: a request both runtimes honour (the player
+        // switches its window; the editor maximizes the Game view, the
+        // game's window there). (Worlds without the runtime plugin, such as
+        // unit tests, have no queue.)
+        if let Some(on) = fullscreen_request
+            && let Some(mut queue) = world.get_resource_mut::<Messages<editor_runtime::screen::FullscreenRequest>>()
+        {
+            queue.write(editor_runtime::screen::FullscreenRequest::new(on));
         }
         if quit {
             // The player exits; the editor turns it into Stop.

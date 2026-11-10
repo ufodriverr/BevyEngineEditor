@@ -449,8 +449,12 @@ pub(crate) fn navigate_ui(
     if *state.get() != SimulationState::Playing {
         return;
     }
-    let step = hold.step(octant(actions.vector(NAVIGATE)), time.elapsed_secs_f64());
-    let (submit, cancel) = (actions.just_pressed(SUBMIT), actions.just_pressed(CANCEL));
+    // The UI actions are optional (a project without them has no UI
+    // navigation): read without reporting a missing one.
+    let navigate = actions.get(NAVIGATE).map_or(Vec2::ZERO, |s| s.value);
+    let step = hold.step(octant(navigate), time.elapsed_secs_f64());
+    let pressed = |name: &str| actions.get(name).is_some_and(|s| s.just_pressed);
+    let (submit, cancel) = (pressed(SUBMIT), pressed(CANCEL));
     if step.is_none() && !submit && !cancel {
         return;
     }

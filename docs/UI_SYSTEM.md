@@ -59,6 +59,71 @@ line when the saved name is no longer in the script. A struct gets this row
 with `#[reflect(@editor_runtime::asset_field::InspectorLayout::EventAction)]`
 and the fields `target`, `action`, `function`
 (`AssetField::ScriptFunction`) and `scene`; `ui/object_field.rs` draws it.
+The dropdown also lists the project's Rust `#[ui_callback]` functions
+(marked "(Rust)"), whatever the target object.
+
+### From Rust
+
+Two ways, both from the same control events (`UiEvent`, nothing is
+detected twice):
+
+**A function the lists call by name**: `#[ui_callback]` (Unity's method
+picked in a UnityEvent). It is a Bevy system whose first parameter is
+`In<UiCallArgs>`: the control (`control`), the object the entry names
+(`target`; the control when empty) and the control's value (`value`,
+with `is_on()`, `number()`, `text()`, `index()`). It is registered as a
+one-shot system at start-up, shows in the function dropdown, and runs
+right after the lists (`GameUiSystems::Events`) when an entry names it.
+The same entry still calls the target's Rhai function of that name.
+
+```rust
+use engine::prelude::*;
+
+#[ui_callback]
+fn volume_changed(call: In<UiCallArgs>, mut mixer: Mixer) {
+    if let Some(v) = call.number() {
+        mixer.set("MusicVolume", gain_to_db(v));
+    }
+}
+```
+
+An entry naming a function that neither a `#[ui_callback]` nor the
+target's Rhai script has is an error naming the control, the object and
+the project's callbacks, once.
+
+**Observers on the controls**: every control event is also an entity
+event on the control: `UiClicked` (a button), `UiValueChanged { value }`
+(a toggle's `Bool`, a slider's or scrollbar's `Number`, an input field's
+typed `Text`, a dropdown's `Int`) and `UiEndEdit { text }` (an input field
+done). Check the control's name or a marker component:
+
+```rust
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+pub struct QuitButton;
+
+#[observer]
+fn quit(click: On<UiClicked>, quit_buttons: Query<(), With<QuitButton>>, mut exit: MessageWriter<AppExit>) {
+    if quit_buttons.contains(click.entity) {
+        exit.write(AppExit::Success);
+    }
+}
+```
+
+**Fullscreen** (Unity's `Screen.fullScreen`): send a `FullscreenRequest`
+(`MessageWriter<FullscreenRequest>`, `FullscreenRequest::new(on)`). The
+built game switches its window; the editor maximizes the Game view, and
+Stop restores the layout (what Rhai's `set_fullscreen` does: it sends the
+same request). Whether it is fullscreen now: the `Window`'s `mode`.
+
+```rust
+#[ui_callback]
+fn fullscreen_changed(call: In<UiCallArgs>, mut screen: MessageWriter<FullscreenRequest>) {
+    if let Some(on) = call.is_on() {
+        screen.write(FullscreenRequest::new(on));
+    }
+}
+```
 
 ## How it becomes Bevy UI
 

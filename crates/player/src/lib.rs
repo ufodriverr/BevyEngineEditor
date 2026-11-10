@@ -82,6 +82,8 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
             .unwrap_or_default(),
     )
     .add_systems(First, track_screen_size)
+    // The game asked for fullscreen or a window (Rhai's set_fullscreen, game code's FullscreenRequest).
+    .add_systems(PostUpdate, apply_fullscreen_requests)
     .insert_resource(editor_runtime::scene_switch::SceneSwitch::with_current(&scene_rel))
     .insert_state(SimulationState::Playing)
     // After the game's own Startup built its world and that world was marked
@@ -114,6 +116,19 @@ fn track_screen_size(
     let size = Vec2::new(window.width(), window.height());
     if size.min_element() >= 1.0 && current.is_none_or(|c| c.0 != size) {
         commands.insert_resource(project::GameScreenSize(size));
+    }
+}
+
+/// [`FullscreenRequest`](editor_runtime::screen::FullscreenRequest)s: the
+/// player's window goes fullscreen or back to a window (the last request
+/// of the frame wins). The editor answers the same request with the Game view.
+fn apply_fullscreen_requests(
+    mut requests: MessageReader<editor_runtime::screen::FullscreenRequest>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let Some(last) = requests.read().last().copied() else { return };
+    for mut window in &mut windows {
+        window.mode = last.window_mode();
     }
 }
 

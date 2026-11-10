@@ -28,7 +28,7 @@ pub use hit_marker::{HudHitMarker, ShowHitMarker};
 pub use image::HudImage;
 pub use text::HudText;
 
-use crate::{GameplaySystems, event_target};
+use crate::{EventTarget, GameplaySystems, event_target};
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[reflect(Default, Debug, Clone)]
@@ -384,6 +384,79 @@ fn clear_hud_roots(mut commands: Commands, roots: Query<Entity, With<HudRoot>>) 
     }
 }
 
+/// The [`HudText`]s and [`HudBar`]s of the scene, by object: the Rhai
+/// `set_text(target, text)` / `set_bar(target, value)` for Rust game code.
+/// The object is a name (every object with that name) or an entity:
+///
+/// ```ignore
+/// fn show_score(mut hud: Hud, score: Res<Score>) {
+///     if score.is_changed() {
+///         hud.set_text("Score", format!("Coins: {}", score.0));
+///         hud.set_bar("Health", score.health / score.max_health);
+///     }
+/// }
+/// ```
+///
+/// A text or value that is already shown changes nothing (no change
+/// detection, no UI rebuild). No such object: an error naming it, once.
+/// (With the entity at hand, editing the component is as short:
+/// `texts.get_mut(e)?.text = ..` on a `Query<&mut HudText>`.)
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Hud<'w, 's> {
+    texts: Query<'w, 's, (Entity, Option<&'static Name>, &'static mut HudText)>,
+    bars: Query<'w, 's, (Entity, Option<&'static Name>, &'static mut HudBar)>,
+    reported: Local<'s, editor_runtime::report::ReportOnce>,
+}
+
+impl Hud<'_, '_> {
+    /// The text of the HudText on the object. Returns whether there was one.
+    pub fn set_text<'a>(&mut self, object: impl Into<EventTarget<'a>>, text: impl Into<String>) -> bool {
+        let object = object.into();
+        let found = set_hud_text(&mut self.texts, object, text.into());
+        if !found {
+            self.reported.error(format!("set_text: no HudText {object}"));
+        }
+        found
+    }
+
+    /// The value (0..1) of the HudBar on the object. Returns whether there was one.
+    pub fn set_bar<'a>(&mut self, object: impl Into<EventTarget<'a>>, value: f32) -> bool {
+        let object = object.into();
+        let found = set_hud_bar(&mut self.bars, object, value);
+        if !found {
+            self.reported.error(format!("set_bar: no HudBar {object}"));
+        }
+        found
+    }
+}
+
+/// Set the text of every HudText `target` names (only where it differs);
+/// whether there was one.
+fn set_hud_text(texts: &mut Query<(Entity, Option<&Name>, &mut HudText)>, target: EventTarget, text: String) -> bool {
+    let mut found = false;
+    for (_, _, mut hud) in texts.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
+        found = true;
+        if hud.text != text {
+            hud.text = text.clone();
+        }
+    }
+    found
+}
+
+/// Set the value (clamped to 0..1) of every HudBar `target` names (only
+/// where it differs); whether there was one.
+fn set_hud_bar(bars: &mut Query<(Entity, Option<&Name>, &mut HudBar)>, target: EventTarget, value: f32) -> bool {
+    let value = value.clamp(0.0, 1.0);
+    let mut found = false;
+    for (_, _, mut bar) in bars.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
+        found = true;
+        if bar.value != value {
+            bar.value = value;
+        }
+    }
+    found
+}
+
 /// Script events: `set_text(target, text)` sets a [`HudText`]'s text,
 /// `set_bar(target, value)` a [`HudBar`]'s value (target: a name or an entity).
 fn handle_hud_events(
@@ -401,28 +474,13 @@ fn handle_hud_events(
                     Some(other) => other.to_string(),
                     None => String::new(),
                 };
-                let mut found = false;
-                for (_, _, mut hud) in texts.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
-                    found = true;
-                    if hud.text != text {
-                        hud.text = text.clone();
-                    }
-                }
-                if !found {
+                if !set_hud_text(&mut texts, target, text) {
                     warn_once!("set_text: no HudText {target}");
                 }
             }
             "set_bar" => {
                 let value = obj.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                let value = value.clamp(0.0, 1.0);
-                let mut found = false;
-                for (_, _, mut bar) in bars.iter_mut().filter(|(e, n, _)| target.matches(*e, *n)) {
-                    found = true;
-                    if bar.value != value {
-                        bar.value = value;
-                    }
-                }
-                if !found {
+                if !set_hud_bar(&mut bars, target, value) {
                     warn_once!("set_bar: no HudBar {target}");
                 }
             }
@@ -453,6 +511,25 @@ mod tests {
         let [l, r, t, b] = anchor_padding(HudAnchor::Center, Vec2::new(0.0, -40.0));
         let centre = Vec2::new(l + (w - l - r) / 2.0, t + (h - t - b) / 2.0);
         assert_eq!(centre, Vec2::new(640.0, 400.0), "40 px under the crosshair");
+    }
+
+    #[test]
+    fn hud_sets_texts_and_bars_by_name_or_entity() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let score = world.spawn((Name::new("Score"), HudText::default())).id();
+        let health = world.spawn((Name::new("Health"), HudBar::default())).id();
+        world
+            .run_system_once(move |mut hud: Hud| {
+                assert!(hud.set_text("Score", "Coins: 3"));
+                assert!(hud.set_bar(health, 2.0));
+                assert!(!hud.set_text("Nope", "x"), "no such text: reported");
+                assert!(!hud.set_text("Nope", "y"));
+                assert_eq!(hud.reported.reported(), ["set_text: no HudText named 'Nope'"], "once");
+            })
+            .unwrap();
+        assert_eq!(world.get::<HudText>(score).unwrap().text, "Coins: 3");
+        assert_eq!(world.get::<HudBar>(health).unwrap().value, 1.0, "clamped to 0..1");
     }
 
     #[test]

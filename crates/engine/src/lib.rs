@@ -86,6 +86,14 @@ pub mod prelude {
         TriggerExit, physics_ready,
     };
     pub use editor_runtime::game_screen_param::GameScreen;
+
+    // Animator, UI, audio and input
+    pub use editor_game_ui::{UiCallArgs, UiClicked, UiEndEdit, UiValue, UiValueChanged};
+    pub use editor_gameplay::{AnimatorSystems, Animators, Hud, Particles, play_clip_at_point, play_sound};
+    pub use editor_runtime::audio_mixer::{MAX_DB, MIN_DB, Mixer, db_to_gain, gain_to_db};
+    pub use editor_runtime::input_actions::ButtonInputAxis;
+    pub use editor_runtime::screen::FullscreenRequest;
+    pub use engine_macros::ui_callback;
 }
 
 /// The editor with a project's code built in (`src/bin/editor.rs`).

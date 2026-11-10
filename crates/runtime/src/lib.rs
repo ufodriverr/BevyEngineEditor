@@ -48,7 +48,9 @@ pub mod project_code;
 pub mod property_clip;
 pub mod quality;
 pub mod reflect_json;
+pub mod report;
 pub mod retarget;
+pub mod screen;
 pub mod script_lint;
 pub mod scene;
 pub mod scene_format;
@@ -144,7 +146,9 @@ impl Plugin for RuntimePlugin {
             .add_systems(PostUpdate, texture_import::refresh_sprite_sheets.before(RuntimeSystems::Sync))
             .init_resource::<material_asset::SharedMaterialCache>()
             .init_resource::<GameCamerasActive>()
-            .init_resource::<DerivedDataChanges>();
+            .init_resource::<DerivedDataChanges>()
+            // The game asks for fullscreen; the player switches its window, the editor maximizes the Game view.
+            .add_message::<screen::FullscreenRequest>();
 
         // Bevy built-ins that are saved in scenes.
         app.register_hidden_scene_component::<Name>("Core")

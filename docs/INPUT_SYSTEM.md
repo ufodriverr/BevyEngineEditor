@@ -142,6 +142,7 @@ the navigation uses, see UI_SYSTEM.md).
   ("up", "down", "left", "right"; an Axis's "negative", "positive").
 - Rust game code: `Res<InputActions>` with the same methods (`performed`, `started`, `canceled`,
   `phase`, `performed_by`, `direction_pressed(name, InputDirection::Left)`, ...).
+  See "From Rust" below.
 - Rebinding while playing (Unity's interactive rebinding and binding
   overrides): `start_rebind("Jump", 0)` waits for the next key or mouse
   button (for a gamepad binding: gamepad button; Escape cancels) and binds
@@ -159,6 +160,31 @@ the navigation uses, see UI_SYSTEM.md).
 - Rust: `InputActions::start_rebind`, `override_binding`, `reset_binding`,
   `reset_all`, `project_settings()` (without overrides); the
   `ActionRebound` message says when a rebind finished or was cancelled.
+
+### From Rust
+
+`Res<InputActions>` reads actions by name. A name the project doesn't have
+(a typo, an action renamed in Project Settings ▸ Input) is an error naming
+the project's actions, once per name, and the query answers as for an idle
+action (false, 0). For an action that is optional, `get(name)` (an
+`Option`, never reported) and `has(name)`. Raw keys stay Bevy's
+`ButtonInput<KeyCode>`; `axis(negative, positive)` (the `ButtonInputAxis`
+trait, in the prelude) gives -1, 0 or +1 like the Rhai `axis("A", "D")`.
+
+```rust
+use engine::prelude::*;
+
+#[system(Update)]
+fn walk(actions: Res<InputActions>, keys: Res<ButtonInput<KeyCode>>, mut players: Query<&mut Transform, With<Player>>, time: Res<Time>) {
+    let turn = keys.axis(KeyCode::KeyQ, KeyCode::KeyE);          // raw keys
+    let step = actions.vector("Move") * time.delta_secs();       // the action: every binding and the stick
+    for mut t in &mut players {
+        t.rotate_y(-turn * time.delta_secs());
+        t.translation += Vec3::new(step.x, 0.0, -step.y);
+        if actions.just_pressed("Jump") { /* .. */ }
+    }
+}
+```
 
 ## Editor
 
