@@ -43,6 +43,59 @@ pub fn is_playing(state: Res<State<SimulationState>>) -> bool {
     *state.get() == SimulationState::Playing
 }
 
+/// How long the game has been playing (Rhai's `play_time()`): the game's
+/// time (`Time<Virtual>`: Project Settings ▸ Time's time scale applies,
+/// Paused doesn't count) since Play started. Zero at the first frame of a
+/// Play; a scene switch while playing doesn't reset it (as Rhai's doesn't).
+/// In the player it counts from the start. Set in `First`, so every game
+/// schedule of a frame reads that frame's value.
+///
+/// ```ignore
+/// fn blink(play: Res<PlayTime>, mut lights: Query<&mut PointLight>) {
+///     let on = play.elapsed_secs() % 1.0 < 0.5;
+///     for mut l in &mut lights { l.intensity = if on { 1000.0 } else { 0.0 }; }
+/// }
+/// ```
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct PlayTime {
+    elapsed: std::time::Duration,
+}
+
+impl PlayTime {
+    /// Time played since Play started.
+    pub fn elapsed(&self) -> std::time::Duration {
+        self.elapsed
+    }
+
+    /// Seconds played since Play started.
+    pub fn elapsed_secs(&self) -> f32 {
+        self.elapsed.as_secs_f32()
+    }
+
+    /// Seconds played since Play started, as `f64` (for long sessions).
+    pub fn elapsed_secs_f64(&self) -> f64 {
+        self.elapsed.as_secs_f64()
+    }
+}
+
+/// `First`, after Bevy's clocks, while playing: this frame's game time.
+pub fn advance_play_time(time: Res<Time<Virtual>>, mut play: ResMut<PlayTime>) {
+    play.elapsed += time.delta();
+}
+
+/// `OnTransition { Editing -> Playing }`: a new Play starts at zero (a
+/// resume from Paused keeps counting).
+pub fn restart_play_time(mut play: ResMut<PlayTime>) {
+    *play = PlayTime::default();
+}
+
+/// [`PlayTime`] and its two systems (part of `RuntimePlugin`).
+pub fn build_play_time(app: &mut App) {
+    app.init_resource::<PlayTime>()
+        .add_systems(First, advance_play_time.after(bevy::time::TimeSystems).run_if(is_playing))
+        .add_systems(OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing }, restart_play_time);
+}
+
 /// Project Settings ▸ Time: the fixed timestep always, the time scale only
 /// while playing (the editor itself runs at real speed).
 pub fn apply_time_settings(
@@ -197,5 +250,84 @@ pub fn run_follow_targets(
         if f.look_at && (target_pos - t.translation).length_squared() > 1e-6 {
             t.look_at(target_pos, Vec3::Y);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// 100 ms of game time per frame.
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+            .insert_state(SimulationState::Editing);
+        build_play_time(&mut app);
+        app
+    }
+
+    fn switch_to(app: &mut App, state: SimulationState) {
+        app.world_mut().resource_mut::<NextState<SimulationState>>().set(state);
+        app.update();
+    }
+
+    fn played(app: &App) -> f64 {
+        app.world().resource::<PlayTime>().elapsed_secs_f64()
+    }
+
+    fn assert_played(app: &App, secs: f64, why: &str) {
+        assert!((played(app) - secs).abs() < 1e-6, "{why}: {} s, expected {secs} s", played(app));
+    }
+
+    #[test]
+    fn play_time_counts_play_only() {
+        let mut app = app();
+        app.update();
+        app.update();
+        assert_played(&app, 0.0, "editing doesn't count");
+        switch_to(&mut app, SimulationState::Playing);
+        assert_played(&app, 0.0, "zero at the first frame of Play");
+        app.update();
+        app.update();
+        assert_played(&app, 0.2, "two frames later");
+        // The frame Pause is pressed still played (its clock ran before the
+        // state changed); paused frames don't count, nor does a resume restart.
+        switch_to(&mut app, SimulationState::Paused);
+        assert_played(&app, 0.3, "the pausing frame");
+        app.update();
+        app.update();
+        assert_played(&app, 0.3, "paused");
+        switch_to(&mut app, SimulationState::Playing);
+        assert_played(&app, 0.3, "the resuming frame");
+        app.update();
+        assert_played(&app, 0.4, "playing again");
+        // Stop, then a new Play starts at zero.
+        switch_to(&mut app, SimulationState::Editing);
+        app.update();
+        switch_to(&mut app, SimulationState::Playing);
+        assert_played(&app, 0.0, "a new Play");
+        app.update();
+        assert_played(&app, 0.1, "a frame into the new Play");
+    }
+
+    #[test]
+    fn play_time_follows_the_game_clock() {
+        let mut world = World::new();
+        world.init_resource::<Time<Virtual>>();
+        world.init_resource::<PlayTime>();
+        let mut frame = Schedule::default();
+        frame.add_systems(advance_play_time);
+        world.resource_mut::<Time<Virtual>>().advance_by(Duration::from_millis(250));
+        frame.run(&mut world);
+        world.resource_mut::<Time<Virtual>>().advance_by(Duration::from_millis(500));
+        frame.run(&mut world);
+        assert_eq!(world.resource::<PlayTime>().elapsed(), Duration::from_millis(750));
+        assert_eq!(world.resource::<PlayTime>().elapsed_secs(), 0.75);
+        let mut restart = Schedule::default();
+        restart.add_systems(restart_play_time);
+        restart.run(&mut world);
+        assert_eq!(world.resource::<PlayTime>().elapsed(), Duration::ZERO);
     }
 }

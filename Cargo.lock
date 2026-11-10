@@ -3050,6 +3050,7 @@ name = "editor_runtime"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "indexmap",
  "inventory",
  "ron",
  "serde",

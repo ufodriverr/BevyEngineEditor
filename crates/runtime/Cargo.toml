@@ -11,4 +11,7 @@ serde_json = { workspace = true }
 ron = { workspace = true }
 # Functions registered by attribute (scripts.rs); the version Bevy's reflect_auto_register builds.
 inventory = "0.3"
+# Start (game_code.rs): Bevy's ScheduleBuildPass names indexmap's IndexSet; the
+# version Bevy already builds (Cargo.lock), with no features of its own.
+indexmap = { version = "2", default-features = false }
 

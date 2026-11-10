@@ -33,6 +33,7 @@ pub mod material_asset;
 pub mod model_materials;
 pub mod named_fields;
 pub mod navmesh;
+pub mod object_ref;
 pub mod particles;
 pub mod physics_debug;
 pub mod physics_material;
@@ -50,6 +51,7 @@ pub mod retarget;
 pub mod script_lint;
 pub mod scene;
 pub mod scene_format;
+pub mod scene_objects;
 pub mod scene_pick;
 pub mod scatter;
 pub mod shape_edit;
@@ -283,5 +285,10 @@ impl Plugin for RuntimePlugin {
         .add_systems(OnEnter(SimulationState::Editing), (clear_oscillator_origins, unpause_virtual_time, scene_switch::reset_scene_switch))
         // `load_scene` from scripts: the new scene replaces the old one at the start of a frame.
         .add_systems(PreUpdate, scene_switch::apply_scene_switch.run_if(not(in_state(SimulationState::Editing))));
+        // Game code's Play lifecycle: seconds played, the build list for
+        // `SceneSwitch::load_index`, references to scene objects.
+        play::build_play_time(app);
+        scene_switch::build(app);
+        app.register_type::<object_ref::ObjectRef>();
     }
 }

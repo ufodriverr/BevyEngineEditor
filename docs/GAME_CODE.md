@@ -260,3 +260,102 @@ fn make_pool(mut commands: Commands) {
    only when that resource is reflected).
 5. Nothing to do for the cursor or quitting: the editor's Game view focus
    keeps a cursor lock inside Play, and quitting stops Play.
+
+## Start, play time and finding objects
+
+All in `use engine::prelude::*;` (code: `crates/runtime/src/game_code.rs`,
+`play.rs`, `scene_objects.rs`, `object_ref.rs`, `scene_switch.rs`).
+
+**Start (Unity's `Start`) is Bevy's `Added<T>`.** Every Play runs the game's
+per-frame systems as if for the first time, so a `Query<.., Added<T>>` sees
+every object with a `T` at its first run in each Play (the first Play, the
+next one after Stop, scene objects and what the game built at start-up),
+once; objects spawned while playing, and the objects of a scene switched to,
+once when they appear. Any `T`: your components or the engine's. A resume
+from Pause is not a start. `Changed<T>` also counts everything as changed at
+the first run of a Play. An observer `On<Add, T>` is not a Start: it also
+fires while editing (adding the component in the Inspector).
+
+```rust
+#[system(Update)]
+fn start_doors(mut doors: Query<(&Door, &mut Transform), Added<Door>>) {
+    for (door, mut t) in &mut doors {
+        t.translation.y = door.closed_height;
+    }
+}
+```
+
+**`PlayTime`** (Rhai's `play_time()`): game time since Play started, zero at
+its first frame; Paused doesn't count, the time scale does, a scene switch
+doesn't reset it. In the player it counts from the start.
+
+```rust
+#[system(Update)]
+fn blink(play: Res<PlayTime>, mut lights: Query<&mut PointLight, With<Beacon>>) {
+    let on = play.elapsed_secs() % 1.0 < 0.5;
+    for mut light in &mut lights { light.intensity = if on { 2000.0 } else { 0.0 }; }
+}
+```
+
+**`SceneObjects`** finds objects as Rhai scripts do: `find(name)` (the one
+nearest the top of the hierarchy; a prefab instance's root, not its
+wrapper), `find_all(prefix)` (prefab instances count once), `with_tag(tag)`,
+`child(root, "Arm/Hand")` (a name searches all descendants nearest first;
+a path goes step by step), `name(e)`, `parent(e)` and `children(e)` as the
+Hierarchy shows them (a model's glTF scene root is skipped). Scene objects
+are the objects with a `Transform` or a UI `Node` that aren't the editor's.
+Calls within one system run share one name index.
+
+```rust
+#[system(Update)]
+fn follow_player(objects: SceneObjects, mut transforms: Query<&mut Transform>) {
+    let (Some(player), Some(camera)) = (objects.find("Player"), objects.find("Main Camera")) else { return };
+    let Ok(target) = transforms.get(player).map(|t| t.translation) else { return };
+    if let Ok(mut cam) = transforms.get_mut(camera) { cam.translation = target + Vec3::new(0.0, 5.0, 8.0); }
+}
+```
+
+**`ObjectRef`**: a field that points at another object and may be empty
+(Unity's `public GameObject door;`). It has a `Default` (empty), the
+Inspector shows it as an object field (pick it, or drop a Hierarchy row),
+and with Bevy's `#[entities]` on the field it follows its object when the
+scene is opened, switched to, put back by Stop or undo, or instantiated as
+a prefab. Without `#[entities]` a saved reference points at a wrong object
+after loading. Use `ObjectRef` rather than `Option<Entity>`: the Inspector
+can't set an `Option<Entity>` (its Some can't be built, `Entity` has no
+default), and an `Entity` field has no default. A reference to an object
+the game's code spawns at start-up doesn't survive Stop; keep those in code.
+
+```rust
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+pub struct Lever {
+    #[entities]
+    pub door: ObjectRef,
+}
+
+#[system(Update)]
+fn pull(levers: Query<&Lever, Added<Lever>>, mut doors: Query<&mut Visibility>) {
+    for lever in &levers {
+        if let Some(door) = lever.door.get() && let Ok(mut v) = doors.get_mut(door) {
+            *v = Visibility::Hidden;
+        }
+    }
+}
+```
+
+**`SceneSwitch`** (Unity's `SceneManager.LoadScene`): `request(path)`,
+`reload()` (the running scene over, in the editor as it was when Play
+started), `load_index(i)` (File > Build Settings order, 0 is the startup
+scene; an index past the list is an `Err` naming the scenes),
+`current_index()`, `scenes_in_build()`. The switch happens at the start of
+the next frame; in the editor Stop returns to the scene you were editing.
+
+```rust
+#[system(Update)]
+fn restart(keys: Res<ButtonInput<KeyCode>>, mut scenes: ResMut<SceneSwitch>) -> Result {
+    if keys.just_pressed(KeyCode::KeyR) { scenes.reload(); }
+    if keys.just_pressed(KeyCode::KeyN) { scenes.load_index(1)?; }
+    Ok(())
+}
+```

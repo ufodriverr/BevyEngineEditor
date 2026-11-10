@@ -25,16 +25,27 @@
 //! (the group is off in the player).
 //!
 //! In the standalone player the game simply runs (the player is always playing).
+//!
+//! Every Play starts the game's per-frame systems fresh, as if they had never
+//! run ([`restart_game_systems`]): Bevy's own `Query<.., Added<T>>` is the
+//! game's "Start", and sees every object at the first frame of each Play.
 
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 use bevy::app::{MainScheduleOrder, Plugins};
 use bevy::camera::ScalingMode;
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
-use bevy::ecs::schedule::{ConditionWithAccess, InternedScheduleLabel, ScheduleConfigs, SystemKey};
-use bevy::ecs::system::ScheduleSystem;
+use bevy::ecs::schedule::graph::DiGraph;
+use bevy::ecs::schedule::{
+    ConditionWithAccess, FlattenedDependencies, InternedScheduleLabel, NodeId, ScheduleBuildError, ScheduleBuildPass,
+    ScheduleConfigs, ScheduleGraph, SystemKey, SystemSetKey,
+};
+use bevy::ecs::system::{ScheduleSystem, System};
+use bevy::platform::hash::FixedHasher;
 use bevy::prelude::*;
+use indexmap::IndexSet;
 
 use bevy::ui::IsDefaultUiCamera;
 
@@ -155,6 +166,110 @@ macro_rules! game_crate {
 /// True while the game runs (also when there is no editor state at all).
 pub fn game_is_running(state: Option<Res<State<SimulationState>>>) -> bool {
     state.is_none_or(|s| *s.get() == SimulationState::Playing)
+}
+
+// ---- Start: every Play runs the game's systems as if for the first time ----
+//
+// The game's per-frame systems are skipped while editing (their run
+// condition), so they keep the change tick of their last run in the previous
+// Play: on the next Play `Added<T>` / `Changed<T>` would only see what was
+// added since then, not the scene that Stop put back. When Play starts
+// (Editing -> Playing, not a resume from Paused), [`restart_game_systems`]
+// asks each schedule holding game systems to rebuild; the schedule's
+// [`RestartPass`] then sets those systems' last run to what a system that
+// never ran has. Bevy offers no other way to reach a scheduled system: once a
+// schedule is built its systems live in its private executable, and a build
+// pass is the one place that gets them mutably (in the schedule's graph).
+// The rebuild costs about what the schedule's first build did, once per Play.
+
+/// The schedules holding the game's per-frame systems, and which of them
+/// still have to restart those systems (see [`restart_game_systems`]).
+#[derive(Resource, Default, Debug)]
+pub struct GameSystemsRestart {
+    /// Each has a [`RestartPass`] with its game systems.
+    schedules: Vec<InternedScheduleLabel>,
+    /// Asked to restart at their next build: set when Play starts, each
+    /// schedule's pass takes its own.
+    pending: HashSet<InternedScheduleLabel>,
+}
+
+/// An empty set, configured again on a schedule to make it rebuild (Bevy
+/// rebuilds a schedule whose graph changed; this changes nothing else).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct RestartGameSystems;
+
+/// `OnTransition { Editing -> Playing }`: the game's per-frame systems start
+/// fresh, as if they never ran, so `Added<T>` and `Changed<T>` see every
+/// object at their first run in this Play (the scene Stop put back, a scene
+/// opened since, objects the game built at start-up), for any `T`. Objects
+/// spawned while playing are added as usual; a scene switched to while
+/// playing spawns new objects, which are added too. Resuming from Paused is
+/// not a start (the systems keep their ticks).
+pub fn restart_game_systems(world: &mut World) {
+    let Some(labels) = world.get_resource::<GameSystemsRestart>().map(|r| r.schedules.clone()) else { return };
+    let mut asked = HashSet::new();
+    {
+        let mut schedules = world.resource_mut::<Schedules>();
+        for label in labels {
+            // (A schedule that is running now is out of `Schedules`; none of
+            // the game's frame schedules runs during a state transition.)
+            if let Some(schedule) = schedules.get_mut(label) {
+                schedule.configure_sets(RestartGameSystems);
+                asked.insert(label);
+            }
+        }
+    }
+    world.resource_mut::<GameSystemsRestart>().pending = asked;
+}
+
+/// The last run of a system that never ran: Bevy's `System::initialize` sets
+/// `MAX_CHANGE_AGE` ticks before now, so everything that exists counts as
+/// added and changed at its first run.
+fn never_run_tick(world: &mut World) -> Tick {
+    Tick::new(world.change_tick().get().wrapping_sub(Tick::MAX.get()))
+}
+
+/// The schedule build pass that restarts the game's systems of one schedule
+/// when [`GameSystemsRestart`] asks for it (see [`restart_game_systems`]).
+#[derive(Debug)]
+struct RestartPass {
+    schedule: InternedScheduleLabel,
+    game: Vec<SystemKey>,
+}
+
+impl ScheduleBuildPass for RestartPass {
+    type EdgeOptions = ();
+
+    fn add_dependency(&mut self, _from: NodeId, _to: NodeId, _options: Option<&Self::EdgeOptions>) {}
+
+    fn collapse_set(
+        &mut self,
+        _set: SystemSetKey,
+        _systems: &IndexSet<SystemKey, FixedHasher>,
+        _dependency_flattening: &DiGraph<NodeId>,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        std::iter::empty()
+    }
+
+    fn build(
+        &mut self,
+        world: &mut World,
+        graph: &mut ScheduleGraph,
+        _dependencies: FlattenedDependencies<'_>,
+    ) -> Result<(), ScheduleBuildError> {
+        let asked = world.get_resource_mut::<GameSystemsRestart>().is_some_and(|mut r| r.pending.remove(&self.schedule));
+        if !asked {
+            return Ok(());
+        }
+        let never_run = never_run_tick(world);
+        // While the schedule builds, its systems are in the graph.
+        for key in &self.game {
+            if let Some(system) = graph.systems.get_mut(*key) {
+                system.set_last_run(never_run);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// An object the game's code built at start-up (its world, camera, player…).
@@ -483,6 +598,30 @@ impl GameAppExt for App {
                 self.add_systems(Update, systems);
             }
         }
+        // Start: each Play restarts the game's per-frame systems (see
+        // `restart_game_systems`): one pass per schedule, with all of its
+        // game systems (adding the pass again replaces the earlier one).
+        // After the game's resources were listed: this one is the editor's.
+        let first_game = !self.world().contains_resource::<GameSystemsRestart>();
+        let mut restart = self.world_mut().remove_resource::<GameSystemsRestart>().unwrap_or_default();
+        {
+            let mut schedules = self.world_mut().resource_mut::<Schedules>();
+            for label in &labels {
+                let Some(keys) = game.systems.get(label) else { continue };
+                let Some(schedule) = schedules.get_mut(*label) else { continue };
+                schedule.add_build_pass(RestartPass { schedule: *label, game: keys.clone() });
+                if !restart.schedules.contains(label) {
+                    restart.schedules.push(*label);
+                }
+            }
+        }
+        self.insert_resource(restart);
+        if first_game {
+            self.add_systems(
+                OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing },
+                restart_game_systems,
+            );
+        }
         self.add_systems(PostStartup, mark_game_spawned);
         if gated > 0 {
             info!("game code: {gated} per-frame systems run only while playing; {} resources, {} components", game.resources.len(), game.components.len());
@@ -640,6 +779,96 @@ mod tests {
         let scene = app.world().resource::<SceneComponentRegistry>();
         assert!(scene.contains(TypeId::of::<Hp>()), "a game component is saved with scenes");
         assert!(!scene.contains(TypeId::of::<Status>()), "a runtime-only one is not");
+    }
+
+    /// A game component (not reflected: `Added` works for any component).
+    #[derive(Component)]
+    struct Crate;
+
+    /// Each entity an `Added<Crate>` / `Added<Name>` system saw, once per sighting.
+    #[derive(Resource, Default)]
+    struct Seen {
+        crates: Vec<Entity>,
+        names: Vec<Entity>,
+    }
+
+    struct StartGame;
+    impl Plugin for StartGame {
+        fn build(&self, app: &mut App) {
+            app.init_resource::<Seen>()
+                .add_systems(Update, |q: Query<Entity, Added<Crate>>, mut seen: ResMut<Seen>| seen.crates.extend(q.iter()))
+                // An engine type: Bevy's `Name`.
+                .add_systems(Update, |q: Query<Entity, Added<Name>>, mut seen: ResMut<Seen>| seen.names.extend(q.iter()));
+        }
+    }
+
+    fn switch_to(app: &mut App, state: SimulationState) {
+        app.world_mut().resource_mut::<NextState<SimulationState>>().set(state);
+        app.update();
+    }
+
+    /// How often the game's `Added<Crate>` and `Added<Name>` systems saw `e`.
+    fn sightings(app: &App, e: Entity) -> (usize, usize) {
+        let seen = app.world().resource::<Seen>();
+        (seen.crates.iter().filter(|s| **s == e).count(), seen.names.iter().filter(|s| **s == e).count())
+    }
+
+    /// Start: `Added<T>` sees every object at the first frame of each Play
+    /// (also the second Play after a Stop, when nothing was re-added), once
+    /// per object per Play; an object spawned while playing once; a resume
+    /// from Paused is not a start.
+    #[test]
+    fn added_sees_every_object_at_each_play() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(SimulationState::Editing)
+            .init_resource::<SceneComponentRegistry>()
+            .add_game_plugins(StartGame);
+        let a = app.world_mut().spawn((Crate, Name::new("a"))).id();
+        let b = app.world_mut().spawn((Crate, Name::new("b"))).id();
+        app.update();
+        app.update();
+        assert_eq!(sightings(&app, a), (0, 0), "the game's systems wait while editing");
+
+        // Play 1: the scene's objects, once.
+        switch_to(&mut app, SimulationState::Playing);
+        assert_eq!(sightings(&app, a), (1, 1));
+        assert_eq!(sightings(&app, b), (1, 1));
+        app.update();
+        assert_eq!(sightings(&app, a), (1, 1), "only at the first frame");
+        // Spawned while playing: once, the frame after.
+        let c = app.world_mut().spawn((Crate, Name::new("c"))).id();
+        app.update();
+        app.update();
+        assert_eq!(sightings(&app, c), (1, 1));
+        assert_eq!(sightings(&app, a), (1, 1));
+
+        // Pause and resume: not a start.
+        switch_to(&mut app, SimulationState::Paused);
+        switch_to(&mut app, SimulationState::Playing);
+        app.update();
+        assert_eq!(sightings(&app, a), (1, 1), "a resume doesn't restart");
+
+        // Stop, edit a little, Play 2: every object again, once.
+        switch_to(&mut app, SimulationState::Editing);
+        app.update();
+        switch_to(&mut app, SimulationState::Playing);
+        app.update();
+        for e in [a, b, c] {
+            assert_eq!(sightings(&app, e), (2, 2), "second Play");
+        }
+
+        // Play 3, with an object added while editing.
+        switch_to(&mut app, SimulationState::Editing);
+        let d = app.world_mut().spawn((Crate, Name::new("d"))).id();
+        app.update();
+        switch_to(&mut app, SimulationState::Playing);
+        app.update();
+        assert_eq!(sightings(&app, a), (3, 3));
+        assert_eq!(sightings(&app, d), (1, 1));
+        let restart = app.world().resource::<GameSystemsRestart>();
+        assert_eq!(restart.schedules, vec![bevy::ecs::schedule::ScheduleLabel::intern(&Update)]);
+        assert!(restart.pending.is_empty(), "the pass took the request");
     }
 
     #[test]
