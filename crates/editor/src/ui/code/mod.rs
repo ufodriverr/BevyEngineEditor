@@ -210,6 +210,9 @@ pub struct CodeState {
     /// The debugger session revision last shown.
     debug_revision: u64,
     had_trace: bool,
+    /// Open Externally was pressed: (file, 1-based line), opened by
+    /// [`code_tab`] where the world (the chosen editor) is at hand.
+    external_request: Option<(PathBuf, usize)>,
 }
 
 
@@ -400,7 +403,7 @@ impl CodeState {
             }
             Act::External(line) => {
                 if let Some(o) = &self.open {
-                    return Some(open_in_external_editor(&o.path, line));
+                    self.external_request = Some((o.path.clone(), line));
                 }
             }
             Act::Goto(line) => {
@@ -438,39 +441,14 @@ impl CodeState {
     }
 }
 
-/// Open a file in VS Code at a line (`code -g file:line`), else with the OS default app.
+/// Open a file at a 1-based line in the External Script Editor (Edit >
+/// Preferences), see [`crate::external_editor`]. For callers without the
+/// world: the choice is read from the saved preferences file; with the world
+/// at hand, call `external_editor::open_file`.
 pub fn open_in_external_editor(path: &Path, line: usize) -> String {
-    let target = format!("{}:{}", path.display(), line.max(1));
-    if let Some(code) = find_vscode()
-        && std::process::Command::new(&code).arg("-g").arg(&target).spawn().is_ok()
-    {
-        return format!("Opened {target} in VS Code");
-    }
-    crate::project_ops::open_in_file_manager(path);
-    format!("Opened {} with the default app (VS Code's `code` command was not found)", path.display())
-}
-
-fn find_vscode() -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) { &["code.cmd", "code.exe"] } else { &["code"] };
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            for n in names {
-                let p = dir.join(n);
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    if cfg!(windows)
-        && let Some(local) = std::env::var_os("LOCALAPPDATA")
-    {
-        let p = PathBuf::from(local).join("Programs/Microsoft VS Code/bin/code.cmd");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
+    let editor = crate::external_editor::Preferences::load().external_editor;
+    let line = u32::try_from(line).unwrap_or(u32::MAX);
+    crate::external_editor::open_file_with(&editor, None, path, line, 0)
 }
 
 
@@ -561,6 +539,10 @@ pub fn code_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
             st.find_references(index, name);
         }
     });
+    if let Some((path, line)) = st.external_request.take() {
+        let line = u32::try_from(line).unwrap_or(u32::MAX);
+        status = Some(crate::external_editor::open_file(world, &path, line, 0));
+    }
     // The divider between the file list and the code: drag to resize,
     // double-click for the default width. After the code view, so it is on top.
     let grip = egui::Rect::from_x_y_ranges(divider.right() - 3.0..=divider.right() + 3.0, divider.y_range());

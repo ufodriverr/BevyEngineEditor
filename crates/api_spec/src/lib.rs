@@ -2099,6 +2099,25 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({ "auto_recompile": boolean!("Compile by itself when a code file changes. Default true; omitted: unchanged.") }),
         mutates: false,
     },
+    MethodSpec {
+        name: "editor.preferences",
+        help: "The user's own editor preferences (Edit > Preferences…), the same for every project: one file, \
+               %APPDATA%/BevyEditor/preferences.ron (~/.config/BevyEditor/ elsewhere). Returns {external_editor: \
+               vscode | cursor | system_default | custom, custom_command (null unless custom), auto_recompile, \
+               program (VS Code's / Cursor's command found on this computer, null when not found or not those), \
+               file}. Given values are changed and saved first; omitted ones stay. external_editor is the External \
+               Script Editor: what a double-click on a compile error in the Console, the Code tab's Open \
+               Externally button and Assets > Open Rust Project start (VS Code / Cursor at the line: code -g \
+               file:line:column). auto_recompile is the saved Auto Recompile, applied to editor.game_code now and \
+               at every start (editor.game_code's own auto_recompile changes this session only). Never starts a \
+               program.",
+        params_schema: schema!({
+            "external_editor": enumeration!("The External Script Editor. 'custom' needs custom_command (or keeps the one it had).", ["vscode", "cursor", "system_default", "custom"]),
+            "custom_command": string!("The custom editor's command line: {file}, {line}, {column} and {project} are replaced, double quotes group words; without {file} the file goes last. E.g. 'nvim-qt +{line} {file}'. Given alone it switches to custom."),
+            "auto_recompile": boolean!("Compile the game code by itself when a code file changes (saved; default true)."),
+        }),
+        mutates: false,
+    },
     // --- Batching ---------------------------------------------------------------
     MethodSpec {
         name: "editor.batch",

@@ -43,6 +43,9 @@ impl Default for ConsoleState {
     }
 }
 
+/// The log target `game_build` logs rustc's errors and warnings with.
+const RUSTC_TARGET: &str = "rustc";
+
 fn level_color(level: Level) -> egui::Color32 {
     match level {
         Level::ERROR => egui::Color32::from_rgb(235, 100, 100),
@@ -119,6 +122,8 @@ pub fn console_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
     let rows = &c.cache;
     let row_h = 18.0;
     let mut open: Option<(String, usize)> = None;
+    // A compile error's place to open in the External Script Editor: (file, line, column).
+    let mut external: Option<(std::path::PathBuf, u32, u32)> = None;
     let selected = c.selected.and_then(|seq| rows.iter().find(|(e, _)| e.seq == seq)).cloned();
     let detail_h = if selected.is_some() { 120.0 } else { 0.0 };
     let mut clicked = None;
@@ -148,11 +153,40 @@ pub fn console_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
                         text = text.background_color(ui.visuals().selection.bg_fill);
                     }
                     let more = if e.message.contains('\n') { " (more lines: click)" } else { "" };
-                    let r = ui
-                        .add(egui::Label::new(text).sense(egui::Sense::click()))
-                        .on_hover_text(format!("{}{more}", e.target));
-                    if r.clicked() {
+                    // rustc's errors and warnings (logged by game_build with
+                    // absolute paths): double-click opens the place in the
+                    // External Script Editor, like Unity's Console.
+                    let rust_at = if e.target == RUSTC_TARGET {
+                        crate::code_errors::rust_location(&e.message).filter(|(path, _, _)| path.is_absolute())
+                    } else {
+                        None
+                    };
+                    let hover = match &rust_at {
+                        Some((_, line, _)) => format!(
+                            "{}{more}\nDouble-click: open line {line} in the External Script Editor (right-click: more)",
+                            e.target
+                        ),
+                        None => format!("{}{more}", e.target),
+                    };
+                    let r = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text(hover);
+                    // (The second click of a double-click doesn't unselect the row.)
+                    if r.clicked() && !r.double_clicked() {
                         clicked = Some(e.seq);
+                    }
+                    if let Some(at) = &rust_at {
+                        if r.double_clicked() {
+                            external = Some(at.clone());
+                        }
+                        r.context_menu(|ui| {
+                            if ui.button("Open in External Editor").clicked() {
+                                external = Some(at.clone());
+                                ui.close();
+                            }
+                            if ui.button("Show in Code Tab").clicked() {
+                                open = Some((at.0.display().to_string(), at.1 as usize));
+                                ui.close();
+                            }
+                        });
                     }
                 });
             }
@@ -179,6 +213,10 @@ pub fn console_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) 
             let mut text = e.message.clone();
             ui.add(egui::TextEdit::multiline(&mut text).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).interactive(true));
         });
+    }
+    if let Some((path, line, column)) = external {
+        let status = crate::external_editor::open_file(world, &path, line, column);
+        crate::state::set_status(world, status);
     }
     if let Some((written, line)) = open {
         match super::source_links::resolve(world, &written) {

@@ -28,6 +28,7 @@ mod glyph_check;
 pub mod object_field;
 pub mod prefab_stage;
 pub mod prefab_overrides_ui;
+mod preferences_window;
 pub mod scene_tools;
 pub mod shape_handles;
 pub mod uv_editor;
@@ -142,6 +143,8 @@ pub enum Dialog {
     /// listing what uses them: one confirmation for a multi-selection.
     DeleteAsset { rels: Vec<String>, used_by: Vec<String>, named_in: Vec<String> },
     Build { status: String },
+    /// Edit > Preferences…: the user's own settings (`preferences_window.rs`).
+    Preferences,
     Help,
     About,
 }
@@ -446,7 +449,7 @@ pub fn editor_ui_system(world: &mut World) {
             ui_state.tab_ms.push(("Menu bar, toolbar", ms_since(t)));
             let t = std::time::Instant::now();
             egui::Panel::bottom("editor_status").exact_size(22.0).show_inside(&mut root, |ui| {
-                status_bar(ui, world, &ui_state);
+                status_bar(ui, world, &mut ui_state);
             });
             ui_state.tab_ms.push(("Status bar", ms_since(t)));
             // What Play / Stop / a view switch asked for. Before the Code tab's

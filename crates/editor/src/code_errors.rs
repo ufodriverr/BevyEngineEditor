@@ -119,6 +119,18 @@ pub fn rust_key(path: &std::path::Path) -> String {
     editor_runtime::project::absolute(path).to_string_lossy().replace('\\', "/")
 }
 
+/// The first place a rendered rustc error or warning names, `--> <file>:36:31`:
+/// (file as written, 1-based line, column). The Console opens it in the
+/// external editor.
+pub fn rust_location(message: &str) -> Option<(std::path::PathBuf, u32, u32)> {
+    let loc = message.lines().find_map(|l| l.trim_start().strip_prefix("--> "))?.trim();
+    // A Windows path has more colons: split from the right.
+    let mut parts = loc.rsplitn(3, ':');
+    let column = parts.next()?.trim().parse().ok()?;
+    let line = parts.next()?.trim().parse().ok()?;
+    Some((std::path::PathBuf::from(parts.next()?.trim()), line, column))
+}
+
 /// A Rust compile error: `error[E0308]: mismatched types` and
 /// `--> <absolute path>.rs:36:31` (the first place rustc names).
 pub fn parse_rust(message: &str) -> Option<Parsed> {
@@ -126,14 +138,11 @@ pub fn parse_rust(message: &str) -> Option<Parsed> {
     if !first.starts_with("error") {
         return None;
     }
-    let loc = message.lines().find_map(|l| l.trim_start().strip_prefix("--> "))?.trim();
-    let mut parts = loc.rsplitn(3, ':');
-    let column = parts.next()?.trim().parse().ok()?;
-    let line = parts.next()?.trim().parse().ok()?;
-    let path = std::path::Path::new(parts.next()?.trim());
+    let (path, line, column) = rust_location(message)?;
     if !path.is_absolute() || path.extension().is_none_or(|e| e != "rs") {
         return None;
     }
+    let path = path.as_path();
     let text = first.split_once("]: ").map(|(_, m)| m).or_else(|| first.strip_prefix("error: ")).unwrap_or(first);
     Some((rust_key(path), ErrorKind::Rust, line, column, text.to_string()))
 }
@@ -276,6 +285,15 @@ mod tests {
         assert!(parsed.0.ends_with("game/src/log.rs") && !parsed.0.contains('\\'));
         assert_eq!(parse_rust("error: x\n  --> src/lib.rs:1:1"), None, "relative paths aren't resolved here");
         assert_eq!(parse_rust(&msg.replace("error[E0308]", "warning")), None, "only errors");
+    }
+
+    #[test]
+    fn reads_rust_locations() {
+        let file = std::env::temp_dir().join("game").join("src").join("log.rs");
+        let warning = format!("warning: unused variable: `x`\n  --> {}:7:9\n   |", file.display());
+        assert_eq!(rust_location(&warning), Some((file, 7, 9)), "warnings too");
+        assert_eq!(rust_location("error: x\n  --> src/lib.rs:1:2"), Some(("src/lib.rs".into(), 1, 2)));
+        assert_eq!(rust_location("error: could not compile `game`"), None);
     }
 
     #[test]

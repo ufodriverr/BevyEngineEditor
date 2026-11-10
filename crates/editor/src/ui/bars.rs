@@ -30,12 +30,21 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
             }
             ui.separator();
             menu_item(ui, world, s, Cmd::Search);
+            ui.separator();
             if standalone {
-                ui.separator();
                 menu_item(ui, world, s, Cmd::ProjectSettings);
+            }
+            // The user's own settings (also attached to a game: the external editor).
+            menu_item(ui, world, s, Cmd::Preferences);
+            if standalone {
                 menu_item(ui, world, s, Cmd::ClearPlayerPrefs);
             }
         });
+        if standalone {
+            ui.menu_button("Assets", |ui| {
+                menu_item(ui, world, s, Cmd::OpenRustProject);
+            });
+        }
         if standalone {
             ui.menu_button("GameObject", |ui| {
                 create_menu(ui, s, None);
@@ -241,10 +250,20 @@ pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
         let playing_color = egui::Color32::from_rgb(70, 130, 200);
         if standalone {
             let play_active = sim != SimulationState::Editing;
-            let play = egui::Button::new(if play_active { "⏹ Stop" } else { "▶ Play" })
+            // Like Unity: no Play while the game code doesn't compile. The
+            // button looks disabled and says why; a click (or Ctrl+P) still
+            // goes to Play / Stop, which refuses with the same text in the
+            // status bar.
+            let refused = if play_active { None } else { crate::game_build::can_play(world).err() };
+            let mut text = egui::RichText::new(if play_active { "⏹ Stop" } else { "▶ Play" });
+            if refused.is_some() {
+                text = text.color(ui.visuals().weak_text_color());
+            }
+            let play = egui::Button::new(text)
                 .fill(if play_active { playing_color } else { ui.visuals().widgets.inactive.bg_fill });
             let ctx = ui.ctx().clone();
-            if ui.add(play).on_hover_text(commands::tip(&ctx, commands::Cmd::PlayStop)).clicked() {
+            let tip = refused.unwrap_or_else(|| commands::tip(&ctx, commands::Cmd::PlayStop));
+            if ui.add(play).on_hover_text(tip).clicked() {
                 commands::run(world, s, commands::Cmd::PlayStop);
             }
             let paused = sim == SimulationState::Paused;
@@ -276,7 +295,75 @@ pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
     });
 }
 
-pub(super) fn status_bar(ui: &mut egui::Ui, world: &mut World, _s: &EditorUiState) {
+/// The game code's state at the right end of the status bar, read from
+/// `game_build` as it is drawn (Unity's spinner while scripts compile, the
+/// red error count that opens the Console).
+fn compile_indicator(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    use crate::game_build::{self, CodeState, GameCode};
+    const ERROR: egui::Color32 = egui::Color32::from_rgb(235, 100, 100);
+    const CHANGED: egui::Color32 = egui::Color32::from_rgb(230, 190, 80);
+    let state = world.resource::<GameCode>().state().clone();
+    // (Right to left: the first widget is the rightmost.)
+    match state {
+        CodeState::NoCode => return,
+        CodeState::UpToDate => {
+            ui.weak("✔").on_hover_text("The game code is compiled and loaded");
+        }
+        CodeState::Compiling => {
+            let seconds = game_build::compile_seconds(world).unwrap_or(0);
+            let crates = game_build::compiled_crates(world).unwrap_or(0);
+            let errors = game_build::compile_error_count(world).unwrap_or(0);
+            let text = if errors > 0 {
+                egui::RichText::new(format!("Compiling… {seconds} s ({errors} error{})", if errors == 1 { "" } else { "s" }))
+                    .color(ERROR)
+            } else {
+                egui::RichText::new(format!("Compiling… {seconds} s"))
+            };
+            let hover = format!(
+                "cargo is building the game code ({crates} crates so far). The editor reloads with it when it is done; Play waits until then."
+            );
+            // The spinner in the corner, like Unity's.
+            ui.add(egui::Spinner::new().size(12.0)).on_hover_text(hover.clone());
+            ui.label(text).on_hover_text(hover);
+        }
+        CodeState::Changed => {
+            let playing = playmode::sim_state(world) != SimulationState::Editing;
+            let hover = if playing {
+                "The game code changed: it compiles when Play stops".to_string()
+            } else if !world.resource::<GameCode>().auto_recompile {
+                format!(
+                    "The game code changed and Auto Recompile is off (Edit > Preferences). Click to compile now ({}).",
+                    commands::key_text(ui.ctx(), commands::Cmd::RecompileGame).unwrap_or_default()
+                )
+            } else {
+                "The game code changed. Click to compile now.".to_string()
+            };
+            let label = egui::Label::new(egui::RichText::new("● Code changed").color(CHANGED)).sense(egui::Sense::click());
+            if ui.add(label).on_hover_text(hover).clicked() && !playing {
+                commands::run(world, s, commands::Cmd::RecompileGame);
+            }
+        }
+        CodeState::Compiled => {
+            ui.label("⟳ Reloading when you return").on_hover_text(
+                "New game code is compiled: the editor restarts with it when its window has the focus (where you were, unsaved changes included)",
+            );
+        }
+        CodeState::Failed { message } => {
+            let text = match game_build::compile_error_count(world) {
+                Some(n) => format!("⛔ {n} compile error{}", if n == 1 { "" } else { "s" }),
+                None => "⛔ Compile failed".to_string(),
+            };
+            let label = egui::Label::new(egui::RichText::new(text).color(ERROR)).sense(egui::Sense::click());
+            let hover = format!("{message}\nAll compile errors have to be fixed before Play. Click to show the Console.");
+            if ui.add(label).on_hover_text(hover).clicked() {
+                s.open_tab(EditorTab::Console);
+            }
+        }
+    }
+    ui.separator();
+}
+
+pub(super) fn status_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let fps = world
         .get_resource::<bevy::diagnostic::DiagnosticsStore>()
@@ -296,6 +383,7 @@ pub(super) fn status_bar(ui: &mut egui::Ui, world: &mut World, _s: &EditorUiStat
             ui.weak("Ready");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            compile_indicator(ui, world, s);
             ui.weak(format!("{fps:.0} FPS"));
             ui.separator();
             ui.weak(format!("{entity_count} entities"));
