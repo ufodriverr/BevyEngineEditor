@@ -247,6 +247,18 @@ values). The clean fix is an Inspector widget for `Option<Entity>` in
 because `Entity` has no `Default`); then scripts write
 `#[entities] pub target: Option<Entity>` and `ObjectRef` goes. New
 dependency `indexmap` (already in the graph) in `crates/runtime`.
+All three are merged (f8bd950) and `ObjectRef` is gone: `Option<Entity>`
+fields got their own object field in the Inspector
+(`option_entity_mut` in `ui/object_field.rs`; not seen live yet). The
+merged engine is compiling in the project graph (first full compile of
+the API agents' code). Two agents run on top of it (worktrees, no cargo):
+the rewrite of the 12 sample scripts on the new API (+ notes with the
+scene swap list), and docs/RUST_SCRIPTING.md (+ pointers in GAME_CODE.md,
+SCRIPTING.md, README.md; its report lists statements to verify live).
+Also live now: the stock editor hands over to a built project editor
+(API up in 1.9 s); on a new empty project `editor.create_script` made the
+package, built, restarted and had the component after 16.7 s;
+`--no-game-code` (written, not run) opens without building.
 After they are merged: rewrite the 12 sample scripts against the new API
 (they must get shorter), build `sample_project`, swap the `Script`
 components in its scenes for the Rust ones through the editor, then
