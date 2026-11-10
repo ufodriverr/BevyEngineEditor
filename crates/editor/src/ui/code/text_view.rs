@@ -27,7 +27,11 @@ pub(super) fn viewer(ui: &mut egui::Ui, st: &mut CodeState, index: Option<&Sourc
         // Buttons right to left; the path takes the rest (truncated).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let line = o.highlight.map(|l| l + 1).unwrap_or(1);
-            if ui.button("Open in VS Code").on_hover_text("code -g file:line (falls back to the default app)").clicked() {
+            if ui
+                .button("Open Externally")
+                .on_hover_text("In the External Script Editor (Edit > Preferences), at this line")
+                .clicked()
+            {
                 acts.push(Act::External(line));
             }
             if !st.nav_back.is_empty() && ui.button("◀").on_hover_text("Back to where Go to Definition came from (Alt+Left)").clicked() {

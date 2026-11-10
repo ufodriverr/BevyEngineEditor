@@ -805,6 +805,57 @@ fn put_back(moved: &Option<(PathBuf, PathBuf)>) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Read-only views for the status bar's compile indicator (`ui::bars`).
+// ---------------------------------------------------------------------------
+
+/// Whole seconds the running build has taken (while `Compiling`).
+pub fn compile_seconds(world: &World) -> Option<u64> {
+    let job = world.resource::<GameCode>().job.as_ref()?;
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    Some((now - job.started).max(0.0) as u64)
+}
+
+/// Crates the running build has compiled so far (while `Compiling`).
+pub fn compiled_crates(world: &World) -> Option<usize> {
+    world.resource::<GameCode>().job.as_ref().map(|job| job.compiled)
+}
+
+/// rustc errors: so far while `Compiling`, the failed build's while
+/// `Failed` (None when cargo itself failed, without rustc errors).
+pub fn compile_error_count(world: &World) -> Option<usize> {
+    let code = world.resource::<GameCode>();
+    match &code.state {
+        CodeState::Compiling => code.job.as_ref().map(|job| job.errors),
+        CodeState::Failed { message } => errors_in_failure_message(message),
+        _ => None,
+    }
+}
+
+/// The count [`failure_message`] starts its text with ("2 compile errors …").
+/// (The job and its count are gone once the build ends; `Failed` keeps only
+/// the message.)
+fn errors_in_failure_message(message: &str) -> Option<usize> {
+    let (count, rest) = message.split_once(' ')?;
+    if !rest.starts_with("compile error") {
+        return None;
+    }
+    count.parse().ok()
+}
+
+#[cfg(test)]
+mod indicator_tests {
+    use super::*;
+
+    #[test]
+    fn error_count_of_a_failed_build() {
+        assert_eq!(errors_in_failure_message(&failure_message(1, "")), Some(1));
+        assert_eq!(errors_in_failure_message(&failure_message(12, "")), Some(12));
+        assert_eq!(errors_in_failure_message(&failure_message(0, "error: failed to lock target dir")), None);
+        assert_eq!(errors_in_failure_message(&failure_message(0, "")), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

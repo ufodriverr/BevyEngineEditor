@@ -20,7 +20,11 @@ pub enum Cmd {
     SetStartupScene,
     BuildGame,
     ProjectSettings,
+    /// Edit > Preferences…: the user's own settings (External Script Editor, Auto Recompile).
+    Preferences,
     RecompileGame,
+    /// Assets > Open Rust Project (Unity's Open C# Project).
+    OpenRustProject,
     OpenProjectFolder,
     ClearPlayerPrefs,
     Exit,
@@ -108,6 +112,8 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
     c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
     c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
+    c(Cmd::Preferences, "Preferences…", &[], Editing),
+    c(Cmd::OpenRustProject, "Open Rust Project", &[], Editing),
     c(Cmd::ClearPlayerPrefs, "Clear All PlayerPrefs", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),
@@ -191,6 +197,7 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::BuildGame
         | Cmd::ProjectSettings
         | Cmd::OpenProjectFolder
+        | Cmd::OpenRustProject
         | Cmd::PlayStop => standalone(world),
         Cmd::RecompileGame => standalone(world) && world.contains_resource::<editor_runtime::game_code::GameCrate>(),
         c if debugging(c) => crate::script_debugger::is_debugging(world),
@@ -211,6 +218,10 @@ pub fn enabled(world: &World, cmd: Cmd) -> bool {
         Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::AlignWithView | Cmd::MoveToView | Cmd::MoveToGround => selection,
         Cmd::Rename => selection || world.resource::<super::inspector::InspectedAsset>().0.is_some(),
         Cmd::Pause => !standalone(world) || playmode::sim_state(world) != SimulationState::Editing,
+        // Only a project with Rust code (a Cargo.toml) has a Rust project to open.
+        Cmd::OpenRustProject => {
+            world.resource::<EditorState>().mode.project_dir().is_some_and(|d| editor_runtime::project_code::has_code(d))
+        }
         Cmd::Step => {
             if standalone(world) {
                 playmode::sim_state(world) == SimulationState::Paused
@@ -250,6 +261,11 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
         Cmd::ProjectSettings => super::project_settings_tab::open(s, world, None),
+        Cmd::Preferences => s.dialog = Dialog::Preferences,
+        Cmd::OpenRustProject => {
+            let status = crate::external_editor::open_project(world);
+            crate::state::set_status(world, status);
+        }
         Cmd::RecompileGame => {
             if let Err(e) = s.code.save_code_before_recompile() {
                 crate::state::set_status(world, format!("Recompile: {e}"));

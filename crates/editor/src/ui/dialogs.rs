@@ -1,5 +1,5 @@
 //! Modal dialogs: open / save scene, unsaved changes, build, project
-//! settings, help, about.
+//! settings, preferences, help, about.
 
 use super::*;
 
@@ -255,6 +255,16 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 s.assets.invalidate();
                 close = true;
             }
+            close |= m.should_close();
+        }
+        Dialog::Preferences => {
+            let m = egui::Modal::new(egui::Id::new("preferences")).show(ctx, |ui| {
+                super::preferences_window::preferences_ui(ui, world);
+                ui.separator();
+                if ui.button("Close").clicked() {
+                    ui.close();
+                }
+            });
             close |= m.should_close();
         }
         Dialog::Help => {

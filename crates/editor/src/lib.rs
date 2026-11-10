@@ -19,6 +19,7 @@ pub mod camera;
 pub mod camera_preview;
 pub mod crash_log;
 pub mod data_asset_ops;
+pub mod external_editor;
 pub mod helpers;
 pub mod game_build;
 pub mod game_screen;
@@ -324,6 +325,9 @@ impl Plugin for EditorPlugin {
             .init_resource::<history::History>()
             .init_resource::<playmode::PlaySession>()
             .init_resource::<game_build::GameCode>()
+            // The user's own preferences (External Script Editor, Auto Recompile), every project.
+            .insert_resource(external_editor::Preferences::load())
+            .add_systems(Startup, external_editor::apply_at_startup)
             .init_resource::<picking::PickRequest>()
             .init_resource::<editor_runtime::game_code::UiPreviewCamera>()
             .init_resource::<ui::EguiFocus>()
