@@ -1198,7 +1198,7 @@ mod tests {
             ["--port", "15799", "--hidden", "--project", "C:/games/new"].iter().map(OsString::from).collect();
         assert_eq!(out, want);
         // --new-project: what described the new project is not for the editor that opens it.
-        let made = args(&["--hidden", "--new-project", "C:/games/new", "--template", "third_person", "--name", "My Game", "--port", "15799"]);
+        let made = args(&["--new-project", "C:/games/new", "--template", "third_person", "--name", "My Game", "--port", "15799", "--hidden"]);
         assert_eq!(project_editor_args(&made, Path::new("C:/games/new")), want);
     }
 
