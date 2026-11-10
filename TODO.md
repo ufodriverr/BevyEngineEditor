@@ -96,6 +96,13 @@ Checked live 2026-11-10 with the out-of-tree test project
   auto-registration across the DLLs) is in Add Component with its default
   and doc comment, `#[system(Update)]` runs in Play, Stop restores.
 - `--hidden` renders and `editor.screenshot` works with no window shown.
+- The whole loop, timed by `rs_loop.py edit` (scratchpad): save a script
+  → 0.3 s the editor notices → cargo 4.6 s → old editor gone at 5.1 s →
+  the new editor answers with the new code at **6.4 s** (default value
+  changed from 0.25 to 0.5 confirmed through `editor.component_types`).
+- A compile error: `failed` after 3.1 s, `editor.code_errors` has rustc's
+  message with the absolute file, line and column, Play is refused with
+  the reason; the fix compiles and reloads by itself.
 
 Steps:
 1. ☑ Two DLLs instead of one; a game exe linked against them runs
@@ -103,17 +110,23 @@ Steps:
    of one changed file measured (above).
 2. ◐ `crates/engine` + `crates/engine_macros` (`#[system]`): work live;
    their tests and the in-tree gate not run yet.
-3. ☐ Project code scaffolding in `editor_runtime` (detect, generate
-   Cargo.toml / lib.rs / bins / `.cargo/config.toml` / `.vscode` /
-   `.gitignore`, script template, `mod` insertion, engine path fix).
-4. ☐ `game_build.rs`: one explicit state enum (NoCode / Checking /
-   Compiling / UpToDate / Failed), both project layouts, auto recompile on
-   change, the launcher hand-off, Play refused while the code doesn't
-   compile, `editor.game_code` + `editor.create_script`.
-5. ☐ UI: `src` in the Assets panel, Create ▸ Rust Script, compile state in
-   the status bar, Console error → external editor at the line, Preferences
-   ▸ External Script Editor, Edit Script on a component card, a dropped
-   `.rs` adds its component.
+3. ◐ Project code scaffolding in `editor_runtime::project_code` (written,
+   unit tests not run yet): detect, generate Cargo.toml / lib.rs / bins /
+   `.cargo/config.toml` / `.vscode` / `.gitignore`, script template, `mod`
+   lines, engine path, lock and Bevy version following the engine.
+4. ◐ `game_build.rs`: one `CodeState` (NoCode / UpToDate / Changed /
+   Compiling / Checking / Compiled / Failed). Live: auto recompile on
+   change, restart, error path, Play refused. Not yet live: the stock
+   editor's hand-off and first build, `editor.create_script` on a project
+   without code, reload-on-focus with a real focused window (only the
+   background path ran), Checking (written after the test).
+5. ◐ UI, written by two agents and merged (6218f3f), not compiled yet:
+   Scripts root in the Assets panel, Create ▸ Rust Script, compile state
+   in the status bar, Console error → external editor, Edit ▸ Preferences
+   (External Script Editor, Auto Recompile), Assets ▸ Open Rust Project,
+   the script button on a component card, a dropped `.rs` adds its
+   component, `editor.scripts`, `editor.preferences`. Their "check live"
+   lists are in the session notes below.
 6. ☐ The sample project's Rhai scripts ported to Rust (same behaviour),
    gaps listed and fixed.
 7. ☐ docs/RUST_SCRIPTING.md (with a Unity → Rust table), GAME_CODE.md,
@@ -164,12 +177,27 @@ editor, `external_editor.rs`, Edit ▸ Preferences, Assets ▸ Open Rust
 Project, `editor.preferences`; (3) the sample project's 12 Rhai scripts as
 Rust scripts + `sample_project/RUST_PORT_NOTES.md` (the gap list).
 Still to brief: docs/RUST_SCRIPTING.md once the timings are measured.
-Agent (2) is done: commit e26a46b on `worktree-agent-ae2afaafcca66c3fa`,
-not merged yet. On merge: give `CodeState::Failed` an `errors` count (its
-accessor parses the message text for now), regenerate the method table in
-docs/LLM_CONTROL.md (`api_spec`'s `docs_method_table_is_up_to_date`), and
-set `editor.preferences` back after testing (it writes the owner's real
-`%APPDATA%/BevyEditor/preferences.ron`).
+Agents (1) and (2) are merged (6218f3f). Still open from their reports:
+- regenerate the method table in docs/LLM_CONTROL.md with
+  `bevy-editor-mcp docs` (`api_spec`'s `docs_method_table_is_up_to_date`
+  fails until then); docs/SCRIPTING.md line 34 says "➕ Script", the entry
+  is "Rhai Script" now;
+- `editor.preferences` writes the owner's real
+  `%APPDATA%/BevyEditor/preferences.ron`: read it first, put it back after
+  testing; never test the open-in-editor paths (they start VS Code);
+- check live: `editor.scripts {show:true}` after `editor.create_script`;
+  a file without its `mod` line shows `declared: false` and the ⚠ mark; a
+  script row dragged on the Inspector / a Hierarchy row with
+  `editor.ui_drag` adds its component as one undo step; the card's
+  "📜 file.rs" button (screenshot only); row ▸ Delete moves the file to
+  `.editor/deleted/` and drops the `mod` line; `editor.delete_asset`
+  still works (the delete path is shared now); the status bar's spinner /
+  red error count / Play greyed with the reason (screenshots);
+- known gaps: a click on a script row doesn't show the file in the
+  Inspector; a script dropped exactly on an object field is swallowed by
+  `object_field.rs` (it takes any payload); `Cmd::RecompileGame` is not
+  offered in the stock editor on a project with code; an egui ComboBox
+  inside the Preferences modal may close it (unverified).
 
 Rules for this session: every editor run is `--background --port 15799`
 from `target\mine` (the owner asked again 2026-11-10: nothing may pop up on
