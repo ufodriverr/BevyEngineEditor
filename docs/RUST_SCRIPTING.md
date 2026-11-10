@@ -700,6 +700,9 @@ There is no `this`: the loop's variables are the object's components.
   source), Ctrl+. offers fixes such as a missing `use` line.
 - Change one thing, save, look at the status bar. A red count there is a
   compile error: click it.
+- Start from a small game that works: New Project ▸ Third Person (Rust)
+  ([section 19](#19-templates-the-third-person-demo)). Three short scripts,
+  each with comments in Unity's words.
 - Copy from the sample (`rust_sample\src`, "Open Rust Sample.bat"):
   `spinner.rs` (start and update), `trigger_zone.rs` (17 lines: an event),
   `player.rs` (keys), `ui_demo.rs` (buttons), `gameplay_demo.rs` (HUD,
@@ -708,3 +711,45 @@ There is no `this`: the loop's variables are the object's components.
 - The language itself: "The Rust Programming Language"
   (https://doc.rust-lang.org/book/), chapters 3 to 6 are enough to start.
   Bevy's API: https://docs.rs/bevy/0.19.1.
+
+## 19. Templates: the third-person demo
+
+The start screen's New Project form offers templates
+(`editor_runtime::project_templates`):
+
+- **Empty**: a sky, a sun, a camera and a ground, with the default input
+  actions (Move, Look, Jump, Sprint and more) in Project Settings ▸ Input.
+  No code until you make the first script.
+- **Third Person (Rust)**: a small game to read and change. The first open
+  compiles its three scripts, then the editor reloads with them.
+
+What the third-person project has:
+
+| File | What it shows |
+|---|---|
+| `src/player.rs` | Input actions (`actions.vector("Move")`, `just_pressed("Jump")`), moving a Character Controller from code (Unity's `CharacterController.SimpleMove`), camera-relative movement, a double jump, private fields (`#[reflect(ignore)]`), `before = …` to order a system |
+| `src/coin.rs` | A component with one Inspector field, a system over all coins, an `#[observer]` for `TriggerEnter` (Unity's `OnTriggerEnter`), a sound, despawning an object, calling another script's method |
+| `src/game.rs` | Counting at Start, `Changed<T>` to react only when the score changed, the HUD text, reloading the scene |
+| `assets/scenes/main.scn.ron` | The course: "Player" (Character Controller with Keyboard off, the Player script, a capsule as its body), "Main Camera" (Third Person Camera), eight coins (a Collider with Sensor on, the Coin script), "Game" (the CoinGame script), "Score" and "Help" (HUD Text) |
+
+Controls: WASD or the left stick moves, the mouse looks, Space jumps (once
+more in the air), Left Shift sprints, R starts over. The steps are too high
+to walk up; the high platform needs the double jump.
+
+Things to try, smallest first:
+
+1. Select Player: change Sprint Multiplier or Air Jumps on its Player card,
+   press Play.
+2. Duplicate a coin (Ctrl+D) and move it. The score counts it by itself:
+   `start_game` counts the coins at Start.
+3. In `coin.rs`, make coins bob up and down (section 4 has the code of a
+   Bobber).
+4. Replace the capsule: drag a model under Player, delete "Body".
+
+**Making a template.** A template is a complete project in a folder under
+`templates/` (next to `bevy-editor.exe`, or in the repository), plus a
+`template.json` with `name` and `description`. Its `project.ron` must be
+named "Template Game", which makes its package `template_game`: New Project
+replaces that word in the code, `Cargo.toml` and the scenes with the new
+project's package name. Build output, `.editor`, `.cargo` and `Cargo.lock`
+are not copied.
