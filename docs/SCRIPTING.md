@@ -1,5 +1,10 @@
 # Scripting (Rhai)
 
+**Game code is Rust now:** scripts are Rust files with Bevy's API, compiled
+and reloaded by the editor when you save ([RUST_SCRIPTING.md](RUST_SCRIPTING.md)).
+This page is the optional Rhai layer. It still works and needs no compiler,
+but new game code should be Rust.
+
 Give an entity behaviour without recompiling: add a **Script** component
 (Inspector ▸ Add Component ▸ Scripting ▸ Script) and set its `path` to a `.rhai`
 file in the project's `assets/` folder, e.g. `scripts/spinner.rhai`.
@@ -31,7 +36,7 @@ Console (once per error).
 
 ## Creating and attaching scripts
 
-* **New script:** Assets ▸ ➕ Script (in the current folder), or Inspector ▸
+* **New script:** Assets ▸ ➕ ▸ Rhai Script (in the current folder), or Inspector ▸
   Add Component ▸ 📜 New script (type a name in the search box first; the file
   goes to `assets/scripts/` and is attached to the selected objects). Both
   write a commented template with `start`, `update`, `on_message` and the

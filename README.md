@@ -91,9 +91,18 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 * **Play mode like Unity** – ▶ Play runs the scene through its game camera, with
   scripts, behaviours and physics; ⏸ pauses, ⏭ steps a frame, and ⏹ restores the
   scene exactly as it was before Play.
+* **Scripts in Rust, like Unity's C#** – game code is plain Rust with Bevy's
+  API in the project's `src/` folder (Assets ▸ ➕ ▸ Rust Script makes one).
+  Save it in VS Code and the editor compiles it and reloads with it about 6 s
+  later: your components are in Add Component and the Inspector, your
+  `#[system(Update)]` functions run in Play, compile errors are in the Console
+  with file and line. Only your crate compiles; the engine is in DLLs. The
+  built game runs the same code. See [docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md)
+  (with a Unity → Rust table).
 * **Components** – primitives, PBR materials, glTF models, lights, cameras,
   environment, built-in behaviours (Rotator, Oscillator, Mover,
-  KeyboardController, FollowTarget) and **Rhai scripts** (➕ Script creates one
+  KeyboardController, FollowTarget), your Rust scripts' components, and optional
+  **Rhai scripts** (➕ ▸ Rhai Script creates one
   from a commented template, the Code tab completes the script API while you
   type and has breakpoints (also conditional ones and logpoints) with step
   over / into / out; drag it onto an object
@@ -504,13 +513,16 @@ opens that way. Help ▸ Controls lists them all.
 ```
 my_game/
   project.ron            Project Settings: name, startup scene, window, quality, input, physics, tags, time, volume
+  Cargo.toml, src/       the game's Rust code (made by Create ▸ Rust Script; see docs/RUST_SCRIPTING.md)
+    lib.rs               pub fn plugin(app), one `mod` line per script
+    spinner.rs           a script: components and #[system] functions
   assets/
     scenes/main.scn.ron  scenes (Bevy dynamic-world RON, small and readable)
     models/*.glb, *.fbx  drag into the Scene view or double-click (an FBX gets
                          robot.fbx.import.ron beside it and a generated GLB in
                          assets/_imported/, both hidden in the editor)
     textures/*.png       right-click ▸ Apply as texture
-    scripts/*.rhai       attach with a Script component
+    scripts/*.rhai       optional Rhai scripts: attach with a Script component
     shaders/*.wgsl       right-click ▸ Apply shader to selection
 ```
 
@@ -555,5 +567,7 @@ game's code, `bevy-editor --source ../some-game` indexes it in the Code tab.
 ## Layout
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crate structure, the
-scene format, and how undo and play mode work. Scripting is covered in
-[docs/SCRIPTING.md](docs/SCRIPTING.md).
+scene format, and how undo and play mode work. Scripting in Rust is covered
+in [docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md) (games inside the
+engine's workspace: [docs/GAME_CODE.md](docs/GAME_CODE.md)); the optional
+Rhai layer in [docs/SCRIPTING.md](docs/SCRIPTING.md).

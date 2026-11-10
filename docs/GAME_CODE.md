@@ -1,5 +1,13 @@
 # Your game's Rust code in the editor
 
+**New projects use the package layout of [RUST_SCRIPTING.md](RUST_SCRIPTING.md):**
+the project folder is a cargo package (`Cargo.toml`, `src/lib.rs`, one file
+per script), Assets ▸ ➕ ▸ Rust Script makes it, and the editor compiles and
+reloads it by itself when a file is saved. Start there. The `games/*` layout
+below is for games inside the engine's own workspace. The sections about
+what the editor does with a game's code (Play only, Start, Stop, the Game
+view, finding objects) apply to both.
+
 A Bevy game written in Rust can live in an editor project and keep its code as
 it is, like Unity compiles a project's C# scripts into the editor. The project
 builds its own editor binary (the editor with the game's plugins built in) and
@@ -44,20 +52,29 @@ look at `Disabled` entities on purpose.
 this binary, the game's player binary, this build's profile). Then:
 
 - **File > Recompile Game Code (Ctrl+R, `editor.recompile`)**, like Unity's
-  script reload: edit the game's Rust code (in the Code tab, where the
-  project's `.rs` files are editable, or anywhere else), press Ctrl+R (it
-  saves the open file first and works while you type). cargo builds in the background (`cargo build --workspace
-  --bin <this binary>`: the whole workspace keeps Bevy's feature set, so
-  only the changed crates compile; the status bar counts the seconds). Then
-  the editor restarts into the new binary where you were: same window,
-  camera and scene, the scene's unsaved changes kept as one undo step, the
-  remote API on the same port. A Rust game can't be swapped inside a running
-  program, so this takes a few seconds more than the build (13 s for a
-  change in Capture Kit). A compile error leaves the editor as it was: the
-  status bar says how many, the Console has rustc's messages with file and
-  line, the Code tab marks the line ("Doesn't compile, line 36: mismatched
-  types", Go to line), `editor.code_errors` lists it (kind "rust") and
-  `editor.info` game_code.last_error has the summary.
+  script reload. A game in the engine's workspace compiles only when you ask:
+  the editor doesn't watch its files (a project package compiles by itself
+  on every save, see [RUST_SCRIPTING.md](RUST_SCRIPTING.md#8-compiling-and-reloading)).
+  Edit the game's Rust code (in the Code tab, where the project's `.rs`
+  files are editable, or anywhere else), press Ctrl+R (it saves the open
+  file first and works while you type; not during Play). cargo builds in
+  the background (`cargo build --workspace --bin <this binary>`, with
+  `--release` when this editor is a release build: the whole workspace keeps
+  Bevy's feature set, so only the changed crates compile; the status bar
+  shows a spinner and counts the seconds). Then the editor restarts into the
+  new binary where you were: same window, camera and scene, the scene's
+  unsaved changes kept as one undo step, the remote API on the same port.
+  The restart waits until the editor's window has the focus (the status bar
+  says "⟳ Reloading when you return"; `--background` / `--hidden` runs
+  restart at once). A Rust game can't be swapped inside a running program,
+  so this takes a few seconds more than the build (13 s for a change in
+  Capture Kit). A compile error leaves the editor as it was: the status bar
+  says how many, the Console has rustc's messages with file and line
+  (double-click opens the line in the External Script Editor), the Code tab
+  marks the line ("Doesn't compile, line 36: mismatched types", Go to line),
+  `editor.code_errors` lists it (kind "rust") and `editor.game_code`
+  `last_error` has the summary. Play is refused while the code is
+  compiling, failed, or compiled and waiting for the restart.
 - **Build Game** packages the game's own player binary (built first; the
   call waits for it) with project.ron and assets/.
 
