@@ -3,6 +3,46 @@
 What is being worked on and what comes next. Finished items move to
 [DONE.md](DONE.md); the goal is in [GOAL.md](GOAL.md).
 
+## Next, after everything in "In progress" is finished, committed and compiled
+
+**A new promo video** (owner, 2026-11-10, while session 10 was still
+running: "add it to ToDo and make it AFTER all what u been doing before is
+finished/commited/compiled"). Not started. The owner's brief, in their words:
+
+> Make new Promo video, but this time focus on making sure that each video
+> sequence actually properly shows all features, when u demonstrate
+> Shadergraph, make sure to SHOW with some zoom ins/out on how u connect
+> Elements and final result, maybe build Holo shader from empty shader graph,
+> same goes for Spline, show spline, and show some to use it, same goes for
+> animations, and animator and all OTHER amazing features u made in this
+> Engine. GOAL: Demonstrate Engine u created in best possible way, u have
+> blender to make some nice models, u can grab some free texture OR generate
+> them using GPT or something, but ull need to tile them i think if its for
+> Terrain example and so on, maybe make some nice Forest and demonstrate.
+> Remember, u showing the WORLD ur amazing Editor for this amazing Engine.
+> Maybe make some nice scene and walk around in it using 3rd person
+> controller and so on u know. U can take 1 of models we already have in
+> C:\Users\ufodr\Desktop\Projects\AI_Made_Things\GameIdeas\concepts\ConceptsTurningReal\09-goblin-chain-gang
+> like Boss to demonstrate animation and other stuff. if needed start a loop.
+
+What that asks for, as a checklist:
+- Every sequence shows its feature being used, step by step, not only the
+  result. Zoom in on the detail (connecting nodes) and out to the result.
+- Shader Graph: start from an empty graph and build a hologram shader on
+  camera, then show it on an object.
+- Splines: draw one, then show a use for it (a path, a fence, a road).
+- Animation: clips, the Animator graph and its states on a real character
+  (the goblin boss model from the folder above is offered).
+- Terrain and a forest: tiling textures (free ones, or generated), models
+  made in Blender, scattering.
+- A walk through the finished scene with the third-person controller.
+- Rust scripting belongs in it too (it did not exist for the first video):
+  save a script, the editor reloads, the change plays.
+- The other features, each with a moment where it is clearly used.
+- Tools the owner named: Blender for models, image generation or free
+  textures (tileable for terrain), the editor's own Recorder
+  (`editor.record`). Work hidden as always; a loop is allowed if it helps.
+
 ## In progress
 
 **Session 10: scripting in Rust** (owner, 2026-11-10, quoted in GOAL.md;

@@ -52,6 +52,16 @@ pub const HUB_SCREENSHOT_FLAG: &str = "--hub-screenshot";
 /// Open the bundled sample project instead of the hub when no `--project`
 /// is given (the MCP server's `launch`, which needs the editor's API).
 pub const NO_HUB_FLAG: &str = "--no-hub";
+/// `--new-project <dir> [--template <id>] [--name <name>]`: the hub's New
+/// Project without its window (scripts, tests): make the project from the
+/// template (default: the empty one; the name defaults to the folder's),
+/// then open it ([`new_project_from_args`]).
+pub const NEW_PROJECT_FLAG: &str = "--new-project";
+pub const TEMPLATE_FLAG: &str = "--template";
+pub const NAME_FLAG: &str = "--name";
+/// Flags followed by a value that belong to starting the hub or making a
+/// project: never passed on to the editor that opens the project.
+const START_FLAGS_WITH_VALUE: [&str; 5] = [HUB_SCREENSHOT_FLAG, "--project", NEW_PROJECT_FLAG, TEMPLATE_FLAG, NAME_FLAG];
 /// Frames the hub draws before `--hub-screenshot` takes its picture (egui
 /// needs a few passes to lay out, the window a few to appear).
 pub const SCREENSHOT_AFTER_FRAMES: u32 = 30;
@@ -274,7 +284,7 @@ pub fn should_show_hub(args: &[String], automated: bool) -> bool {
 /// hub's own (without the hub flags and any `--project`) and `--project <dir>`.
 pub fn project_editor_args(hub_args: &[String], project: &Path) -> Vec<OsString> {
     let mut out: Vec<OsString> =
-        without_flags(hub_args, &[HUB_FLAG, HUB_NEW_FLAG, NO_HUB_FLAG], &[HUB_SCREENSHOT_FLAG, "--project"])
+        without_flags(hub_args, &[HUB_FLAG, HUB_NEW_FLAG, NO_HUB_FLAG], &START_FLAGS_WITH_VALUE)
         .into_iter()
         .map(OsString::from)
         .collect();
@@ -300,6 +310,23 @@ pub fn hub_args(editor_args: &[String], page: HubPage) -> Vec<OsString> {
         out.push(HUB_NEW_FLAG.into());
     }
     out
+}
+
+/// [`NEW_PROJECT_FLAG`]: make the project the arguments (without the
+/// program) describe, then start this program on it with the remaining
+/// arguments. Returns the new project's folder and the editor's process id.
+pub fn new_project_from_args(args: &[String]) -> Result<(PathBuf, u32), String> {
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    let dir = value(NEW_PROJECT_FLAG).ok_or_else(|| format!("{NEW_PROJECT_FLAG} needs the new project's folder"))?;
+    let dir = project::absolute(Path::new(&dir));
+    let template = value(TEMPLATE_FLAG).unwrap_or_else(|| project_templates::EMPTY.to_string());
+    let name = value(NAME_FLAG).unwrap_or_else(|| {
+        dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| DEFAULT_PROJECT_NAME.to_string())
+    });
+    project_templates::create(&template, &dir, &name)?;
+    let exe = std::env::current_exe().map_err(|e| format!("could not find this program: {e}"))?;
+    let pid = start_launcher(&exe, &project_editor_args(args, &dir)).map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+    Ok((dir, pid))
 }
 
 /// Set by `editor_app` in the stock `bevy-editor` (no game code built in):
@@ -853,6 +880,9 @@ fn project_row(ui: &mut egui::Ui, row: &ProjectRow, selected: bool) -> Option<Hu
     painter.rect_filled(rect, 4.0, fill);
     let (name_color, detail_color) = if row.missing {
         (visuals.weak_text_color(), visuals.weak_text_color())
+    } else if selected {
+        // On the selection colour the dimmed text would not be readable.
+        (visuals.strong_text_color(), visuals.text_color())
     } else {
         (visuals.strong_text_color(), visuals.weak_text_color())
     };
@@ -1167,6 +1197,9 @@ mod tests {
         let want: Vec<OsString> =
             ["--port", "15799", "--hidden", "--project", "C:/games/new"].iter().map(OsString::from).collect();
         assert_eq!(out, want);
+        // --new-project: what described the new project is not for the editor that opens it.
+        let made = args(&["--hidden", "--new-project", "C:/games/new", "--template", "third_person", "--name", "My Game", "--port", "15799"]);
+        assert_eq!(project_editor_args(&made, Path::new("C:/games/new")), want);
     }
 
     #[test]

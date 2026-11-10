@@ -3,7 +3,7 @@
 //! editor binary that passes its plugins (see `editor_runtime::game_code`).
 //!
 //! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background | --hidden]
-//! [--hub] [--hub-new] [--hub-screenshot <png>] [--no-hub]`
+//! [--hub] [--hub-new] [--hub-screenshot <png>] [--no-hub] [--new-project <dir> [--template <id>] [--name <name>]]`
 //!
 //! `--background`: open without taking focus and stay behind other windows
 //! (automated runs: the LLM drives it through `editor.*`, including the
@@ -18,6 +18,8 @@
 //! `--hub-screenshot <png>` saves a picture of it and quits (tests). With
 //! `--background`, `--hidden` or `--no-hub` (the MCP server's launch) and no
 //! hub flag, it opens the bundled `sample_project` as before.
+//! `--new-project <dir>` makes a project there from a template (`--template
+//! third_person`; default `empty`) and opens it: New Project without the hub.
 
 use std::path::PathBuf;
 
@@ -50,9 +52,18 @@ fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mu
     let hidden = args.iter().any(|a| a == "--hidden");
     let background = hidden || args.iter().any(|a| a == "--background");
 
+    let options = args.get(1..).unwrap_or(&[]);
+    // `--new-project <dir> [--template <id>] [--name <name>]`: make the
+    // project, then this program starts again on it.
+    if stock && options.iter().any(|a| a == editor::project_hub::NEW_PROJECT_FLAG) {
+        match editor::project_hub::new_project_from_args(options) {
+            Ok((dir, pid)) => println!("Created the project {}; its editor starts (pid {pid})", dir.display()),
+            Err(e) => eprintln!("could not create the project: {e}"),
+        }
+        return;
+    }
     // The stock editor without a project: the Project Hub. (A project's own
     // editor never shows it: it has that project's code built in.)
-    let options = args.get(1..).unwrap_or(&[]);
     if stock && editor::project_hub::should_show_hub(options, background) {
         run_hub(options, hidden, background);
         return;
