@@ -82,11 +82,27 @@ Design (decided, keep unless a test disproves it):
   the focus (state `Compiled`), so it never takes the keyboard from VS
   Code. `--background` / `--hidden` runs restart at once.
 
+Checked live 2026-11-10 with the out-of-tree test project
+`target/mine/projects/hello_rust` (hidden editor, port 15799):
+- First build of a project: 13 min 22 s, all of it the engine's own
+  crates for the out-of-tree identity (Bevy reused); once per engine
+  folder, shared by every project after that.
+- `engine_bevy.dll` 41,185 exports (62% of the limit), `engine_dylib.dll`
+  16,708 (25%). The project's `editor.exe` is 0.5 MB. cargo puts both DLLs
+  next to it in `<project>/target/release`; only Rust's std DLL needs the
+  path (`rustc --print target-libdir`, NOT `<sysroot>/bin`).
+- One changed script: cargo 3.2 s (was 44.6 s); a no-op check 1.0 s.
+- The DLL-linked editor starts in 1.65 s; `Spinner` (reflect
+  auto-registration across the DLLs) is in Add Component with its default
+  and doc comment, `#[system(Update)]` runs in Play, Stop restores.
+- `--hidden` renders and `editor.screenshot` works with no window shown.
+
 Steps:
-1. ☐ Two DLLs instead of one; a game exe linked against them runs
-   (reflection auto-registration, physics, the editor UI); measure the
-   compile + link time of one changed file.
-2. ☐ `crates/engine` + `crates/engine_macros` (`#[system]`), tests.
+1. ☑ Two DLLs instead of one; a game exe linked against them runs
+   (reflection auto-registration, the editor UI); the compile + link time
+   of one changed file measured (above).
+2. ◐ `crates/engine` + `crates/engine_macros` (`#[system]`): work live;
+   their tests and the in-tree gate not run yet.
 3. ☐ Project code scaffolding in `editor_runtime` (detect, generate
    Cargo.toml / lib.rs / bins / `.cargo/config.toml` / `.vscode` /
    `.gitignore`, script template, `mod` insertion, engine path fix).
@@ -104,6 +120,56 @@ Steps:
    api_spec, smoke tests.
 8. ☐ dist: engine snapshot + build cache + the sample project with code.
 9. ☐ Hot-patching experiment (`dx`), reported with numbers either way.
+   Research done 2026-11-10 (read from dx 0.7.10's source and issues,
+   nothing run). Bevy 0.19.1 resolves to subsecond / dioxus-devtools
+   0.7.10, so the CLI is dx 0.7.10 (prebuilt zip on the Dioxus GitHub
+   release v0.7.10). Blockers for our layout, all with workarounds:
+   - a package with lib + bin gets an EMPTY patch that still reports
+     success (dioxus #5778, open): the scripts must be modules of the bin
+     crate (`#[path = "../lib.rs"] mod game;` in editor.rs) or a separate
+     workspace-member lib the bin depends on directly;
+   - `linker = "rust-lld.exe"` breaks dx's link (#4694): use the
+     toolchain's `gcc-ld\lld-link.exe` or no linker setting for dx runs;
+   - dx has no `build-dir` support and builds in its own profile and
+     `--target` folder: Bevy and the engine compile again once (~30 min),
+     with target and build dir inside the project;
+   - Windows needs `LIB` (run from vcvars64, #4911); Bevy 0.19 + dx
+     crashes under Vulkan (#25384): `WGPU_BACKEND=dx12`;
+   - dx ignores DLLs: patches against symbols of our engine DLLs may not
+     link; untested, fallback is the static engine (another full build);
+   - dx copies the exe under `target/dx/...` and launches it itself
+     (args via `--args`), so `current_exe()`-based logic sees that folder;
+     the editor's own auto recompile must be off while dx serves.
+   What a patch can do: bodies of existing systems / observers. New
+   systems, changed parameters, struct layout changes and new `#[system]`
+   functions need the normal recompile + restart. So it can only ever be
+   an extra fast path on top of the restart loop, never replace it.
+   Estimate: a day of trial and error; do it after everything else works.
+10. ☐ Engine upgrades: a project's `Cargo.lock` and its `bevy = "=x"` line
+   must follow the engine's (else an engine with newer dependency
+   versions can't resolve, or rebuilds everything). Plan: in
+   `sync_machine_files`, when the engine's lock changed since the project
+   last took it (a stamp in `.editor/`), copy it over the project's lock
+   and fix the bevy version line; the project's own extra dependencies are
+   resolved again by cargo.
+11. ☐ VS Code: `.vscode/launch.json` (debug the project's editor with the
+   library folders on PATH), and warm rust-analyzer's `cargo check` build
+   in the dist cache.
+
+Agents running (worktrees from c1e227b, no cargo; the lead merges and
+compiles): (1) Scripts root in the Assets panel, Create ▸ Rust Script, drop
+a script on an object, the Inspector's Script row, `editor.scripts`;
+(2) compile indicator in the status bar, Play button, Console → external
+editor, `external_editor.rs`, Edit ▸ Preferences, Assets ▸ Open Rust
+Project, `editor.preferences`; (3) the sample project's 12 Rhai scripts as
+Rust scripts + `sample_project/RUST_PORT_NOTES.md` (the gap list).
+Still to brief: docs/RUST_SCRIPTING.md once the timings are measured.
+Agent (2) is done: commit e26a46b on `worktree-agent-ae2afaafcca66c3fa`,
+not merged yet. On merge: give `CodeState::Failed` an `errors` count (its
+accessor parses the message text for now), regenerate the method table in
+docs/LLM_CONTROL.md (`api_spec`'s `docs_method_table_is_up_to_date`), and
+set `editor.preferences` back after testing (it writes the owner's real
+`%APPDATA%/BevyEditor/preferences.ron`).
 
 Rules for this session: every editor run is `--background --port 15799`
 from `target\mine` (the owner asked again 2026-11-10: nothing may pop up on

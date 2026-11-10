@@ -660,12 +660,13 @@ fn quiet(mut cmd: Command) -> Command {
 /// the project: a project's editor links it dynamically (see
 /// `crates/engine_dylib`), so its folder goes on the library path.
 fn standard_library_dirs(project_dir: &Path) -> Vec<PathBuf> {
+    // `<sysroot>/lib/rustlib/<target>/lib` (std-<hash>.dll on Windows): the
+    // folder cargo itself puts on the path for `cargo run`.
     let mut cmd = quiet(Command::new("rustc"));
-    cmd.current_dir(project_dir).args(["--print", "sysroot"]).stderr(Stdio::null());
+    cmd.current_dir(project_dir).args(["--print", "target-libdir"]).stderr(Stdio::null());
     let Ok(out) = cmd.output() else { return Vec::new() };
-    let sysroot = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    // Windows keeps it in bin, the others in lib.
-    [sysroot.join("bin"), sysroot.join("lib")].into_iter().filter(|d| d.is_dir()).collect()
+    let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    if dir.is_dir() { vec![dir] } else { Vec::new() }
 }
 
 /// `cargo clean -p <package>` for a project whose package name was last
