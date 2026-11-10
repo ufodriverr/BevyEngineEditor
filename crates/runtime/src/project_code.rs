@@ -101,6 +101,29 @@ impl EngineDir {
         absolute(&self.root.join(named.unwrap_or_else(|| "target-build".into())))
     }
 
+    /// A number that changes when the engine's source does: every file under
+    /// [`ENGINE_SOURCE_FOLDERS`] and each of [`ENGINE_SOURCE_FILES`], by
+    /// path, size and modification time (what cargo goes by when it decides
+    /// to compile a crate again). A project's editor is built against one
+    /// such state of the engine ([`BuiltEditor::engine_stamp`]).
+    pub fn source_stamp(&self) -> u64 {
+        let mut files: Vec<PathBuf> = ENGINE_SOURCE_FILES.iter().map(|f| self.root.join(f)).collect();
+        for folder in ENGINE_SOURCE_FOLDERS {
+            source_files(&self.root.join(folder), &mut files);
+        }
+        let mut lines: Vec<String> = files
+            .iter()
+            .filter_map(|file| {
+                let meta = std::fs::metadata(file).ok()?;
+                let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+                let rel = file.strip_prefix(&self.root).unwrap_or(file);
+                Some(format!("{}|{}|{modified}\n", slashes(rel), meta.len()))
+            })
+            .collect();
+        lines.sort();
+        fnv1a(lines.concat().as_bytes())
+    }
+
     /// The Bevy version the engine is built with (`=0.19.1`).
     pub fn bevy_version(&self) -> Option<String> {
         let manifest = std::fs::read_to_string(self.root.join(MANIFEST)).ok()?;
@@ -110,6 +133,28 @@ impl EngineDir {
         let open = rest.find('"')?;
         let close = rest[open + 1..].find('"')?;
         Some(rest[open + 1..open + 1 + close].to_string())
+    }
+}
+
+/// The engine's source, relative to its folder: what [`EngineDir::source_stamp`]
+/// covers (and what `tools/engine_snapshot.py` copies into a packaged editor).
+pub const ENGINE_SOURCE_FOLDERS: [&str; 2] = ["crates", "vendor"];
+pub const ENGINE_SOURCE_FILES: [&str; 3] = [MANIFEST, "Cargo.lock", ".cargo/config.toml"];
+
+/// Every file below `dir`, added to `out`. Build output (`target`,
+/// `target-*`) and hidden folders are not source.
+fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            if name != "target" && !name.starts_with("target-") && !name.starts_with('.') {
+                source_files(&entry.path(), out);
+            }
+        } else {
+            out.push(entry.path());
+        }
     }
 }
 
@@ -694,8 +739,48 @@ pub struct BuiltEditor {
     /// Folders with the dynamic libraries it loads (the engine's, Rust's
     /// standard library): they go in front of `PATH` when it starts.
     pub library_dirs: Vec<PathBuf>,
+    /// Those libraries as found when it was built ([`editor_libraries`]):
+    /// it can't start without one of them (a Rust update replaces the
+    /// standard library's file).
+    #[serde(default)]
+    pub libraries: Vec<PathBuf>,
     /// The engine it was built against.
     pub engine: PathBuf,
+    /// That engine's [`EngineDir::source_stamp`] when the build started.
+    /// `None`: a record written before stamps were kept.
+    #[serde(default)]
+    pub engine_stamp: Option<u64>,
+}
+
+/// The engine's dynamic libraries a project's editor links
+/// (`crates/engine_bevy`, `crates/engine_dylib`), by crate name.
+pub const ENGINE_LIBRARIES: [&str; 2] = ["engine_bevy", "engine_dylib"];
+
+/// The dynamic libraries a project's editor loads, as they are in
+/// `library_dirs` now: the engine's ([`ENGINE_LIBRARIES`]) and Rust's
+/// standard library (`std-<hash>`).
+pub fn editor_libraries(library_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    let std_start = format!("{prefix}std-");
+    let mut found = Vec::new();
+    for dir in library_dirs {
+        for name in ENGINE_LIBRARIES {
+            let file = dir.join(format!("{prefix}{name}{suffix}"));
+            if file.is_file() {
+                found.push(file);
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(&std_start) && name.ends_with(suffix) {
+                found.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
 }
 
 impl BuiltEditor {
@@ -709,9 +794,16 @@ impl BuiltEditor {
         write(&project_dir.join(BUILT_FILE), &text)
     }
 
-    /// True when it can be started: the binary exists and was built against `engine`.
+    /// True when it can be started: the binary and its libraries exist, and
+    /// it was built against `engine` as that engine's source is now. After
+    /// an engine update the libraries in the shared build folder are (or
+    /// will be) the new engine's, and an editor linked to the old ones must
+    /// not load them: the stock editor builds the project again instead.
     pub fn usable(&self, engine: &EngineDir) -> bool {
-        self.exe.is_file() && absolute(&self.engine) == absolute(&engine.root)
+        self.exe.is_file()
+            && absolute(&self.engine) == absolute(&engine.root)
+            && self.engine_stamp == Some(engine.source_stamp())
+            && self.libraries.iter().all(|library| library.is_file())
     }
 
     /// The environment variable the system finds dynamic libraries by, and
@@ -1093,13 +1185,67 @@ mod tests {
         let engine = fake_engine(&base.join("engine"), "");
         let exe = base.join("editor.exe");
         write(&exe, "").unwrap();
-        let built = BuiltEditor { exe: exe.clone(), library_dirs: vec![base.join("deps")], engine: engine.root.clone() };
+        // The libraries the build found: the engine's two and Rust's standard library.
+        let deps = base.join("deps");
+        let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+        let library = |name: &str| deps.join(format!("{prefix}{name}{suffix}"));
+        for name in ["engine_bevy", "engine_dylib", "std-0123abcd", "other"] {
+            write(&library(name), "").unwrap();
+        }
+        let libraries = editor_libraries(std::slice::from_ref(&deps));
+        assert_eq!(libraries, vec![library("engine_bevy"), library("engine_dylib"), library("std-0123abcd")]);
+
+        let built = BuiltEditor {
+            exe: exe.clone(),
+            library_dirs: vec![deps.clone()],
+            libraries,
+            engine: engine.root.clone(),
+            engine_stamp: Some(engine.source_stamp()),
+        };
         built.save(&base).unwrap();
         assert_eq!(BuiltEditor::load(&base), Some(built.clone()));
         assert!(built.usable(&engine));
         assert!(!built.usable(&EngineDir { root: base.join("other") }), "built against another engine");
         let (_, path) = built.library_env();
-        assert_eq!(std::env::split_paths(&path).next(), Some(base.join("deps")), "library folders come first");
+        assert_eq!(std::env::split_paths(&path).next(), Some(deps.clone()), "library folders come first");
+
+        // A record from before stamps were kept: built against an unknown state of the engine.
+        let old: BuiltEditor = serde_json::from_str(r#"{ "exe": "editor.exe", "library_dirs": [], "engine": "engine" }"#).unwrap();
+        assert_eq!((old.engine_stamp, old.libraries.len()), (None, 0));
+        assert!(!BuiltEditor { exe: exe.clone(), engine: engine.root.clone(), ..old }.usable(&engine));
+
+        // A Rust update replaced the standard library: the editor can't start.
+        std::fs::rename(library("std-0123abcd"), library("std-4567cdef")).unwrap();
+        assert!(!built.usable(&engine), "its standard library is gone");
+        std::fs::rename(library("std-4567cdef"), library("std-0123abcd")).unwrap();
+        assert!(built.usable(&engine));
+
+        // The engine's source changed (an editor update): its libraries will be built again.
+        write(&engine.root.join("crates/engine/src/lib.rs"), "// changed").unwrap();
+        assert!(!built.usable(&engine), "built against the engine as it was");
+    }
+
+    #[test]
+    fn the_source_stamp_follows_the_engines_source_only() {
+        let base = scratch("stamp");
+        let engine = fake_engine(&base.join("engine"), "[build]\nbuild-dir = \"cache\"\n");
+        write(&engine.root.join("crates/runtime/src/lib.rs"), "pub fn a() {}").unwrap();
+        let first = engine.source_stamp();
+        assert_eq!(engine.source_stamp(), first, "the same files, the same stamp");
+        // Build output and hidden folders are not source.
+        write(&engine.root.join("cache/release/deps/x.rlib"), "x").unwrap();
+        write(&engine.root.join("crates/runtime/target/debug/y"), "y").unwrap();
+        write(&engine.root.join("crates/.git/HEAD"), "z").unwrap();
+        assert_eq!(engine.source_stamp(), first);
+        // A changed file (another size here), a new file, a vendored crate: other stamps.
+        write(&engine.root.join("crates/runtime/src/lib.rs"), "pub fn a() {} pub fn b() {}").unwrap();
+        let changed = engine.source_stamp();
+        assert_ne!(changed, first);
+        write(&engine.root.join("crates/runtime/src/new.rs"), "").unwrap();
+        let added = engine.source_stamp();
+        assert_ne!(added, changed);
+        write(&engine.root.join("vendor/some_crate/src/lib.rs"), "").unwrap();
+        assert_ne!(engine.source_stamp(), added);
     }
 
     #[test]

@@ -154,9 +154,11 @@ while editing.
 fields) has two forms:
 
 - A private field with `#[reflect(ignore)]`, as `start_y` above. It is not
-  shown in the Inspector and not saved. Stop does not reset it, so set it in
-  Start at every Play. This is the short form; the sample project's scripts
-  use it.
+  shown in the Inspector and not saved, and every Play starts it at its
+  default again (the value the component's `Default` gives it), like a
+  private field of a Unity script. So a score or a timer needs no reset;
+  Start only sets what depends on the scene (`start_y`). This is the short
+  form; the sample project's scripts use it.
 - A second component marked `#[reflect(Component, LiveState)]`, inserted at
   Start with `Commands`. It is never saved and never offered in Add
   Component, the Inspector shows it read-only while playing, and Stop takes
@@ -223,6 +225,7 @@ too: they also wait for Play.
 | `FixedUpdate()` | `#[system(FixedUpdate)]` (there `Res<Time>` is the fixed step) | section 5 |
 | `GetComponent<T>()` | a `Query<&T>` parameter; `query.get(entity)` for another object | Bevy |
 | `GameObject.Find("Player")` | `objects: SceneObjects`, `objects.find("Player")` | [GAME_CODE.md](GAME_CODE.md#start-play-time-and-finding-objects) |
+| every object with a name | `objects.named("Ball")`; by the start of the name: `objects.find_all("Coin")` (each a `Vec<Entity>`) | same |
 | `FindGameObjectsWithTag` | `objects.with_tag("Enemy")` (a `Vec<Entity>`) | same |
 | `transform.Find("Arm/Hand")` | `objects.child(root, "Arm/Hand")` | same |
 | `public GameObject door;` | `#[entities] pub door: Option<Entity>` (an object field in the Inspector) | same |
@@ -240,7 +243,7 @@ too: they also wait for Play.
 | `Camera.main.ScreenPointToRay(Input.mousePosition)` | `screen: GameScreen`, `screen.mouse_ray()` | [PHYSICS.md](PHYSICS.md#collisions-triggers-and-forces-in-rust) |
 | `animator.SetFloat` / `SetTrigger` | `animators: Animators`, `animators.set_float(e, "Speed", v)`, `animators.trigger(e, "Jump")` | [COMPONENTS.md](COMPONENTS.md#animator--editor_gameplayanimatoranimator) |
 | `button.onClick` | `#[ui_callback] fn f(call: In<UiCallArgs>, ..)` picked in the On Click list, or `#[observer] fn f(click: On<UiClicked>, ..)` | [UI_SYSTEM.md](UI_SYSTEM.md#from-rust) |
-| play a sound once | `play_sound(&mut commands, assets.load("audio/coin.ogg"), 0.8)`; at a point: `play_clip_at_point(..)` | [AUDIO.md](AUDIO.md#from-rust) |
+| `PlayOneShot` / `PlayClipAtPoint` | `sounds: Sounds`, `sounds.play("audio/coin.ogg")`, `sounds.play_at("audio/boom.ogg", position)` | [AUDIO.md](AUDIO.md#from-rust) |
 | `SceneManager.LoadScene` | `scenes: ResMut<SceneSwitch>`, `scenes.request("scenes/level2.scn.ron")`, `scenes.load_index(1)?`, `scenes.reload()` | [GAME_CODE.md](GAME_CODE.md#start-play-time-and-finding-objects) |
 | `ScriptableObject` | a data asset: `app.register_data_asset::<T>()` in `plugin`, a `DataRef<T>` field | [DATA_ASSETS.md](DATA_ASSETS.md) |
 | `Debug.Log` / `LogWarning` / `LogError` | `info!("…")`, `warn!`, `error!`: they show in the Console | Bevy |
@@ -459,7 +462,8 @@ project), `project.ron` and the assets the build uses into
 Build from the editor that runs your code (status bar ✔). The stock editor
 before your code is built packages the stock player, which has none of it.
 
-How long the first Build Game takes is not measured yet.
+Measured with the sample project (12 scripts): Build Game takes 33 to 38 s
+and the game's executable is 155 MB (the whole engine is inside).
 
 ## 14. Troubleshooting
 
@@ -501,11 +505,22 @@ one cleans the package first, so your crate compiles from scratch each time
 you switch. Rename one package in `Cargo.toml` (this renames its saved
 components, see section 12).
 
-**`engine_bevy.dll` / `engine_dylib.dll` locked.** The project's editor
-loads the DLLs from `<project>/target/release`. A build that has to write new
-DLLs (the engine changed, not a script) fails while an editor of this
-project runs. Close it, open the project with `--no-game-code` (the stock
-editor has the engine built in and loads no DLLs) and press Ctrl+R.
+**After an update of the editor** (a new `bevy-editor.exe` with a new
+`engine` folder) the first start of a project takes longer: the stock editor
+opens it (your components show as Missing meanwhile), compiles your code
+against the new engine and restarts into the project's editor. Each build
+records which state of the engine's source it was built against
+(`.editor/game_code.json`); `bevy-editor.exe` starts a project's own editor
+only when that still matches and its libraries are still there (a Rust
+update replaces the standard library, which also means a full rebuild).
+
+**"The engine itself changed since this editor was built".** The engine's
+source changed while a project's editor was open. That editor has the
+engine's DLLs (`engine_bevy.dll`, `engine_dylib.dll`) loaded, and Windows
+doesn't let cargo replace a loaded file, so it doesn't try. Close it and
+open the project again with `bevy-editor.exe`: the stock editor has the
+engine built in, loads no DLLs and builds the project against the new
+engine.
 
 **Starting `target/release/editor.exe` directly** fails to find Rust's
 standard library DLL. Start the project through `bevy-editor.exe` (it puts

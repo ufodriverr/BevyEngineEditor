@@ -125,6 +125,9 @@ struct Job {
     errors: usize,
     exe: Option<(PathBuf, bool)>,
     library_dirs: Vec<PathBuf>,
+    /// A project's own package: the engine's source stamp when the build
+    /// started (`EngineDir::source_stamp`), for the build's record.
+    engine_stamp: Option<u64>,
     /// The running editor moved aside: (its path, where it is now).
     moved: Option<(PathBuf, PathBuf)>,
     shown_seconds: u64,
@@ -149,6 +152,11 @@ pub struct GameCode {
     /// runs older code than what is built, until it restarts. (A later
     /// build that finds nothing to do must not call that "up to date".)
     newer_binary_built: bool,
+    /// A project's own editor: the source stamp of the engine it was built
+    /// against, from its build record ([`check_on_start`]). It has that
+    /// engine's libraries loaded, so it can't build against another state
+    /// of the engine ([`start_build`]). `None`: the stock editor, or no record.
+    runs_on_engine: Option<u64>,
     job: Option<Job>,
     new_binary: Option<NewBinary>,
 }
@@ -160,6 +168,7 @@ impl Default for GameCode {
             auto_recompile: true,
             changed_while_compiling: false,
             newer_binary_built: false,
+            runs_on_engine: None,
             job: None,
             new_binary: None,
         }
@@ -324,6 +333,10 @@ pub fn check_on_start(world: &mut World) {
     match game.kind {
         // This editor has the project's code built in: usually nothing to do.
         GameCrateKind::Project if world.contains_resource::<GameCrate>() => {
+            let me = std::env::current_exe().ok();
+            world.resource_mut::<GameCode>().runs_on_engine = BuiltEditor::load(&game.manifest_dir)
+                .filter(|built| me.as_ref().is_some_and(|me| *me == built.exe))
+                .and_then(|built| built.engine_stamp);
             if let Err(e) = start_build(world, CodeState::Checking) {
                 warn!("Game code: {e}");
             }
@@ -355,6 +368,11 @@ pub fn can_play(world: &World) -> Result<(), String> {
     }
 }
 
+/// The engine's own source changed under a project's editor (an editor
+/// update while it was open).
+const ENGINE_CHANGED: &str = "The engine itself changed since this editor was built: close it and open the project \
+                              again with bevy-editor, which builds the project against the new engine";
+
 /// Start a build now (Ctrl+R, `editor.recompile`, or by itself after a change).
 pub fn start_recompile(world: &mut World) -> Result<(), String> {
     start_build(world, CodeState::Compiling)
@@ -373,8 +391,18 @@ fn start_build(world: &mut World, running: CodeState) -> Result<(), String> {
     }
     // A project's own package: this computer's cargo settings, and its place in the shared build folder.
     let mut clean_first = false;
+    let mut engine_stamp = None;
     if game.kind == GameCrateKind::Project {
         let engine = engine_dir()?;
+        let stamp = engine.source_stamp();
+        // This process has the engine's libraries loaded: cargo can't
+        // replace them while it runs. The stock editor has none loaded.
+        if world.resource::<GameCode>().runs_on_engine.is_some_and(|mine| mine != stamp) {
+            world.resource_mut::<GameCode>().state = CodeState::Failed { message: ENGINE_CHANGED.into(), errors: 0 };
+            set_status(world, ENGINE_CHANGED);
+            return Err(ENGINE_CHANGED.into());
+        }
+        engine_stamp = Some(stamp);
         for file in project_code::sync_machine_files(&game.manifest_dir, &engine)? {
             info!("Game code: wrote {}", file.display());
         }
@@ -421,6 +449,7 @@ fn start_build(world: &mut World, running: CodeState) -> Result<(), String> {
         errors: 0,
         exe: None,
         library_dirs: Vec::new(),
+        engine_stamp,
         moved,
         shown_seconds: 0,
     });
@@ -503,7 +532,9 @@ pub fn poll_recompile(world: &mut World) {
     let record = (job.target.kind == GameCrateKind::Project).then(|| BuiltEditor {
         exe: exe.clone(),
         library_dirs: job.library_dirs.clone(),
+        libraries: project_code::editor_libraries(&job.library_dirs),
         engine: EngineDir::find().map(|e| e.root).unwrap_or_default(),
+        engine_stamp: job.engine_stamp,
     });
     if let Some(record) = &record
         && let Err(e) = record.save(&job.target.manifest_dir)
