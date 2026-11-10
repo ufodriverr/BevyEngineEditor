@@ -19,6 +19,7 @@
 
 pub mod body;
 mod character;
+mod contacts;
 mod debug;
 mod gizmos;
 pub mod hitbox;
@@ -56,7 +57,10 @@ pub use character::{
 pub use third_person::{ThirdPersonCamera, ThirdPersonCameraState};
 pub use joints::{Joint3d, JointApplied, JointBroke, JointKind};
 pub use queries::{ColliderSet, PhysicsQueries, QueryFilter, QueryHit, QueryLayers, QueryProject, QueryShape, QueryTriggers};
-pub use body::{KinematicMove, push_body, set_sleeping};
+pub use body::{BodyCommandsExt, KinematicMove, push_body, set_sleeping};
+pub use contacts::{
+    CollisionEnter, CollisionExit, Contact, ContactKind, PhysicsReady, PhysicsWarmup, TriggerEnter, TriggerExit, physics_ready,
+};
 pub use editor_runtime::physics_debug::{BodyPush, ForceMode};
 pub use editor_runtime::hitbox::{Hitbox, HitboxHit, Ragdoll, RagdollCommand, RagdollRequest, RagdollState};
 
@@ -187,7 +191,8 @@ pub struct Collider3d {
     pub shape: ColliderShape,
     /// Shape center relative to the entity (local units).
     pub offset: Vec3,
-    /// Trigger: detects overlaps (`on_trigger` in scripts) but doesn't collide.
+    /// Trigger: detects overlaps (`TriggerEnter` in Rust, `on_trigger` in
+    /// scripts) but doesn't collide.
     pub sensor: bool,
     /// 0 = ice, ~0.5 = default, 1+ = rubber.
     pub friction: f32,
@@ -238,6 +243,11 @@ pub struct PhysicsColliderApplied {
 /// System sets for ordering game code relative to physics setup.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PhysicsSetupSystems {
+    /// avian's collision starts and ends since the last frame become
+    /// `CollisionEnter` / `CollisionExit` / `TriggerEnter` / `TriggerExit`
+    /// (events and messages) and [`Contact`] messages (Play mode only,
+    /// `Update`, first). See `contacts.rs`.
+    Contacts,
     /// Authoring components → avian components (Play mode only, `Update`).
     Apply,
     /// Character controllers move (after `Apply`, Play mode only, `Update`).
@@ -288,12 +298,14 @@ impl Plugin for PhysicsPlugin {
         hitbox::build(app);
         // Root motion of Animators on characters and bodies.
         root_motion::build(app);
+        // CollisionEnter / TriggerEnter… for game code and scripts, and PhysicsReady.
+        contacts::build(app);
         editor_runtime::scene_pick::VolumePickerAppExt::add_volume_picker(app, "colliders", gizmos::pick_colliders);
         editor_runtime::shape_edit::ShapeEditorAppExt::add_shape_editor::<Collider3d>(app, shape_edit::EDITOR);
 
         app.configure_sets(
             Update,
-            (PhysicsSetupSystems::Apply, PhysicsSetupSystems::Characters)
+            (PhysicsSetupSystems::Contacts, PhysicsSetupSystems::Apply, PhysicsSetupSystems::Characters)
                 .chain()
                 .run_if(in_state(SimulationState::Playing)),
         );
@@ -463,7 +475,10 @@ fn apply_colliders(
     children: Query<&Children>,
     parts: Query<(&Transform, Option<&Mesh3d>, Option<&ChildOf>)>,
     authored_bodies: Query<(), With<RigidBody3d>>,
+    mut warmup: ResMut<PhysicsWarmup>,
 ) {
+    // Colliders built in this pass wait for a physics step to be in the query tree.
+    let mut built_any = false;
     // Terrain data files whose heights changed: their heightfields are rebuilt.
     let edited_terrains: std::collections::HashSet<String> = terrain_edits
         .read()
@@ -512,6 +527,7 @@ fn apply_colliders(
         let mut ec = commands.entity(e);
         match built {
             shapes::Built::Ready(collider) => {
+                built_any = true;
                 if sprite_box {
                     ec.insert(ColliderDensity(1.0 / shapes::SPRITE_DEPTH));
                 } else {
@@ -541,6 +557,9 @@ fn apply_colliders(
                 ec.insert(PhysicsColliderApplied { pending_mesh: false, implicit_static });
             }
         }
+    }
+    if let Some(next) = warmup.after_setup(built_any) {
+        *warmup = next;
     }
 }
 

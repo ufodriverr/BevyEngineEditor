@@ -72,6 +72,14 @@ pub mod prelude {
     pub use editor_physics::{
         CharacterController3d, CharacterState, PhysicsQueries, QueryFilter, QueryHit, ThirdPersonCamera,
     };
+
+    // Physics and the screen
+    pub use avian3d::prelude::{AngularVelocity, Forces, LinearVelocity, ReadRigidBodyForces, WriteRigidBodyForces};
+    pub use editor_physics::{
+        BodyCommandsExt, BodyPush, CollisionEnter, CollisionExit, Contact, ContactKind, ForceMode, PhysicsReady, TriggerEnter,
+        TriggerExit, physics_ready,
+    };
+    pub use editor_runtime::game_screen_param::GameScreen;
 }
 
 /// The editor with a project's code built in (`src/bin/editor.rs`).

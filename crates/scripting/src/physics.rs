@@ -37,7 +37,7 @@ use avian3d::prelude::*;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use editor_physics::queries::{QueryFilter, QueryHit, QueryLayers, QueryShape, QueryTriggers};
-use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, ColliderSet, CollisionFlags, ControllerColliderHit};
+use editor_physics::{CharacterLanded, CharacterLeftGround, CharacterState, ColliderSet, CollisionFlags, Contact, ControllerColliderHit};
 use editor_runtime::hitbox::{RagdollCommand, RagdollRequest};
 use editor_runtime::physics_debug::{BodyPush, ForceMode, PhysicsQueryLog, QueryRecord, QuerySource};
 use rhai::{Dynamic, Engine, Map};
@@ -212,13 +212,12 @@ pub(crate) struct PhysCtx {
     pub recorded: Vec<QueryRecord>,
 }
 
-/// Collision messages not yet delivered to scripts, and the touching pairs
-/// that are triggers (an exit is one too, though its sensor may be gone).
+/// Contacts (`editor_physics::Contact`: who heard what, derived from
+/// avian's collision messages in one place for Rust and Rhai) not yet
+/// delivered to scripts.
 #[derive(Resource, Default)]
 pub(crate) struct CollisionCursor {
-    start: MessageCursor<CollisionStart>,
-    end: MessageCursor<CollisionEnd>,
-    trigger_pairs: bevy::platform::collections::HashSet<(Entity, Entity)>,
+    contacts: MessageCursor<Contact>,
 }
 
 /// Character controller messages not yet delivered to scripts.
@@ -993,37 +992,17 @@ pub(crate) fn apply(world: &mut World, ctx: &mut crate::Ctx, spawned: &HashMap<u
     }
 }
 
-/// New collision starts and ends: entity → what touched it, for both sides
-/// (the body and, when it is another entity, the collider).
+/// New collision starts and ends since the scripts last ran: entity → what
+/// touched it. The physics crate works out who hears it (the body and, when
+/// it is another entity, the collider), what the other side is and whether
+/// it is a trigger (`editor_physics::Contact`, the same news Rust's
+/// `CollisionEnter` / `TriggerEnter`… carry).
 pub(crate) fn collect_collisions(world: &mut World) -> HashMap<Entity, Vec<Touch>> {
     let mut out: HashMap<Entity, Vec<Touch>> = HashMap::new();
     world.resource_scope::<CollisionCursor, _>(|world, mut cursor| {
-        let cursor = &mut *cursor;
-        let mut news: Vec<(Entity, Entity, Option<Entity>, Option<Entity>, bool)> = Vec::new();
-        if let Some(messages) = world.get_resource::<Messages<CollisionStart>>() {
-            news.extend(cursor.start.read(messages).map(|e| (e.collider1, e.collider2, e.body1, e.body2, false)));
-        }
-        if let Some(messages) = world.get_resource::<Messages<CollisionEnd>>() {
-            news.extend(cursor.end.read(messages).map(|e| (e.collider1, e.collider2, e.body1, e.body2, true)));
-        }
-        for (c1, c2, b1, b2, ended) in news {
-            let pair = if c1 < c2 { (c1, c2) } else { (c2, c1) };
-            let trigger = if ended {
-                cursor.trigger_pairs.remove(&pair) || world.get::<Sensor>(c1).is_some() || world.get::<Sensor>(c2).is_some()
-            } else {
-                let t = world.get::<Sensor>(c1).is_some() || world.get::<Sensor>(c2).is_some();
-                if t {
-                    cursor.trigger_pairs.insert(pair);
-                }
-                t
-            };
-            let (a, b) = (b1.unwrap_or(c1), b2.unwrap_or(c2));
-            for (me, my_collider, other) in [(a, c1, b), (b, c2, a)] {
-                let touch = Touch { other, trigger, ended };
-                out.entry(me).or_default().push(touch);
-                if my_collider != me {
-                    out.entry(my_collider).or_default().push(touch);
-                }
+        if let Some(messages) = world.get_resource::<Messages<Contact>>() {
+            for c in cursor.contacts.read(messages) {
+                out.entry(c.entity).or_default().push(Touch { other: c.other, trigger: c.kind.is_trigger(), ended: c.kind.is_exit() });
             }
         }
     });

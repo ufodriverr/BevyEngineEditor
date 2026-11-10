@@ -6,7 +6,8 @@ use editor_runtime::scene_switch::SceneSwitch;
 
 /// The game's window (cursor, size) and main camera for this frame's
 /// scripts: the primary `GameCamera`, else the active game camera with the
-/// highest order (the editor's own cameras are `EditorOnly`).
+/// highest order (the editor's own cameras are `EditorOnly`); the same as
+/// Rust's `GameScreen` (`main_camera_rank`).
 fn screen_snapshot(world: &mut World) -> ScreenSnapshot {
     let mut windows = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>();
     let (cursor, size, fullscreen) = windows
@@ -17,7 +18,7 @@ fn screen_snapshot(world: &mut World) -> ScreenSnapshot {
     let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform, Option<&editor_runtime::GameCamera>), Without<EditorOnly>>();
     let camera = cameras
         .iter(world)
-        .max_by_key(|(c, _, gc)| (gc.is_some_and(|g| g.primary), c.is_active, c.order))
+        .max_by_key(|(c, _, gc)| editor_runtime::game_screen_param::main_camera_rank(c, *gc))
         .map(|(c, t, _)| (c.clone(), *t));
     ScreenSnapshot { cursor, size, camera, fullscreen }
 }
