@@ -158,13 +158,13 @@ Steps:
    functions need the normal recompile + restart. So it can only ever be
    an extra fast path on top of the restart loop, never replace it.
    Estimate: a day of trial and error; do it after everything else works.
-10. ☐ Engine upgrades: a project's `Cargo.lock` and its `bevy = "=x"` line
-   must follow the engine's (else an engine with newer dependency
-   versions can't resolve, or rebuilds everything). Plan: in
-   `sync_machine_files`, when the engine's lock changed since the project
-   last took it (a stamp in `.editor/`), copy it over the project's lock
-   and fix the bevy version line; the project's own extra dependencies are
-   resolved again by cargo.
+10. ◐ Engine upgrades: a project's `Cargo.lock` and its `bevy = "=x"` line
+   follow the engine's. Written in `sync_machine_files` (stamp
+   `.editor/engine_lock`: when the engine's lock changed since the project
+   last took it, it replaces the project's lock and the bevy version line
+   is fixed; cargo resolves the project's own extra dependencies again).
+   Its unit test has not run yet; a gentler merge that keeps the project's
+   own pins is possible later.
 11. ☐ VS Code: `.vscode/launch.json` (debug the project's editor with the
    library folders on PATH), and warm rust-analyzer's `cargo check` build
    in the dist cache.
@@ -299,9 +299,19 @@ Agents (1) and (2) are merged (6218f3f). Still open from their reports:
   red error count / Play greyed with the reason (screenshots);
 - known gaps: a click on a script row doesn't show the file in the
   Inspector; a script dropped exactly on an object field is swallowed by
-  `object_field.rs` (it takes any payload); `Cmd::RecompileGame` is not
-  offered in the stock editor on a project with code; an egui ComboBox
-  inside the Preferences modal may close it (unverified).
+  `object_field.rs` (it takes any payload); an egui ComboBox inside the
+  Preferences modal may close it (unverified). (Fixed since:
+  `Cmd::RecompileGame` is offered in the stock editor on a project with
+  code.)
+- docs/RUST_SCRIPTING.md is written and merged (555 lines). Statements in
+  it that are from the code only, to verify live: Build Game with a
+  project's code; reload-on-focus with a focused window; a file saved
+  during Play compiles after Stop; `--no-game-code`; the troubleshooting
+  messages; its three small examples (Bobber, an `On<Add, Door>` observer,
+  a `#[scene_gizmos]` system) were never compiled: compile them in the
+  test project. Rows it left out of the Unity table: `OnDestroy`,
+  `OnEnable` / `OnDisable` (does `On<Remove>` fire at Stop or while
+  editing? find out, then add them).
 
 Rules for this session: every editor run is `--background --port 15799`
 from `target\mine` (the owner asked again 2026-11-10: nothing may pop up on

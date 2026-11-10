@@ -2079,7 +2079,7 @@ pub static METHODS: &[MethodSpec] = &[
                'door opener' or 'door_opener' (the file is door_opener.rs, the component DoorOpener). A project \
                without code gets its cargo package first (Cargo.toml, src/lib.rs, src/bin/editor.rs, \
                src/bin/player.rs, .cargo/config.toml). The code then compiles by itself and the editor \
-               restarts with it (see editor.recompile); after that the component is in editor.components \
+               restarts with it (see editor.recompile); after that the component is in editor.component_types \
                (category Game) and can be added to objects. Returns {file, module, component, \
                package_created, files, game_code}. Write the script's real code into `file` with your own \
                tools: every save compiles.",
@@ -2106,7 +2106,9 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.game_code",
-        help: "The project's Rust game code: {state: no_code | up_to_date | changed | compiling | failed, \
+        help: "The project's Rust game code: {state: no_code | up_to_date | changed | compiling | checking (the \
+               start-up check: Play is allowed) | compiled (built: the editor restarts when its window has \
+               the focus and Play has stopped; a --background / --hidden editor restarts at once) | failed, \
                loaded (false in the stock editor before the first build: the game's components show as \
                Missing), compiling, last_error, auto_recompile, kind, crate_dir, editor_bin, player_bin}; \
                null for a project without code. auto_recompile=false stops the editor from compiling when a \
@@ -2224,8 +2226,10 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.code_errors",
-        help: "Shaders and Rhai scripts in the assets folder that have an error, read from the log: the file, kind \
-               (shader / script), line, column and error, plus the full message (with the source excerpt for shaders). \
+        help: "Shaders, Rhai scripts and the project's Rust code that have an error, read from the log: the file, kind \
+               (shader / script / rust), line, column and error, plus the full message (with the source excerpt \
+               for shaders, rustc's rendered message for Rust). Rust errors come from the last compile of the \
+               game code (editor.game_code state 'failed'). \
                Bevy compiles a shader when something using it is drawn (an object in view, or its preview in the \
                Inspector); script errors come while playing (compile errors included). An error stays until its file is \
                saved again (the next compile / run reports it again if it is still wrong); script errors also go when \
