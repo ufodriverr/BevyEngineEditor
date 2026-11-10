@@ -72,6 +72,12 @@ pub mod prelude {
     pub use editor_physics::{
         CharacterController3d, CharacterState, PhysicsQueries, QueryFilter, QueryHit, ThirdPersonCamera,
     };
+
+    // Play lifecycle and scene access
+    pub use editor_runtime::object_ref::ObjectRef;
+    pub use editor_runtime::play::PlayTime;
+    pub use editor_runtime::scene_objects::SceneObjects;
+    pub use editor_runtime::scene_switch::SceneSwitch;
 }
 
 /// The editor with a project's code built in (`src/bin/editor.rs`).

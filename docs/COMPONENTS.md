@@ -70,7 +70,11 @@ struct Door {
 Kinds: `Script`, `Material`, `Shader`, `Effect`, `Model`, `Prefab`,
 `ModelOrPrefab`, `Scene`, `Image`, `Audio`, `Font`, `Object` (a scene object's
 `Name`). `Entity` fields always show as object fields (click to find, ☉ to
-pick, drop a Hierarchy row). A `DataRef<T>` field (a data asset file of the
+pick, drop a Hierarchy row), and so do `ObjectRef` fields (an object
+reference that may be empty, with a default; mark the field `#[entities]` so
+it follows its object when a scene loads, see
+[GAME_CODE.md](GAME_CODE.md#start-play-time-and-finding-objects)). A
+`DataRef<T>` field (a data asset file of the
 game's type `T`, [DATA_ASSETS.md](DATA_ASSETS.md)) is one too, taking only
 files that hold a `T`. Code: `runtime/src/asset_field.rs`,
 `editor/src/ui/object_field.rs`.
