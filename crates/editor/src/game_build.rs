@@ -145,13 +145,24 @@ pub struct GameCode {
     pub auto_recompile: bool,
     /// A code file changed while cargo was running: build again when it finishes.
     changed_while_compiling: bool,
+    /// A build since this editor started made a new binary: this process
+    /// runs older code than what is built, until it restarts. (A later
+    /// build that finds nothing to do must not call that "up to date".)
+    newer_binary_built: bool,
     job: Option<Job>,
     new_binary: Option<NewBinary>,
 }
 
 impl Default for GameCode {
     fn default() -> Self {
-        Self { state: CodeState::NoCode, auto_recompile: true, changed_while_compiling: false, job: None, new_binary: None }
+        Self {
+            state: CodeState::NoCode,
+            auto_recompile: true,
+            changed_while_compiling: false,
+            newer_binary_built: false,
+            job: None,
+            new_binary: None,
+        }
     }
 }
 
@@ -237,7 +248,11 @@ pub fn create_script(world: &mut World, name: &str) -> Result<Value, String> {
     let file = project_code::create_script(&project, name)?;
     files.push(file.clone());
     info!("Game code: created {}", file.display());
-    code_changed(world);
+    // The file watcher reports the new files (`files_changed`), which starts
+    // the build; without a watcher nobody would, so say it here.
+    if !world.contains_resource::<crate::file_watch::FileWatch>() {
+        code_changed(world);
+    }
     Ok(json!({
         "file": file.display().to_string(),
         "module": module,
@@ -445,6 +460,8 @@ pub fn poll_recompile(world: &mut World) {
     }
     let Some((success, stderr)) = finished else {
         let mut code = world.resource_mut::<GameCode>();
+        // (Through one `&mut`, so the job and the state are borrowed as two fields.)
+        let code = &mut *code;
         let Some(job) = code.job.as_mut() else { return };
         let seconds = (now - job.started) as u64;
         // The start-up check stays quiet until it turns out to compile something.
@@ -485,6 +502,9 @@ pub fn poll_recompile(world: &mut World) {
     {
         warn!("Game code: could not record the build: {e}");
     }
+    if !fresh {
+        world.resource_mut::<GameCode>().newer_binary_built = true;
+    }
     if again {
         // Built from files that changed while cargo ran: build what is there now.
         put_back(&job.moved);
@@ -492,8 +512,8 @@ pub fn poll_recompile(world: &mut World) {
         start_if_wanted(world);
         return;
     }
-    let runs_this_code = world.contains_resource::<GameCrate>();
-    if fresh && runs_this_code {
+    let runs_this_code = world.contains_resource::<GameCrate>() && !world.resource::<GameCode>().newer_binary_built;
+    if runs_this_code {
         put_back(&job.moved);
         let mut code = world.resource_mut::<GameCode>();
         // A recompile that was asked for says so; the start-up check doesn't.

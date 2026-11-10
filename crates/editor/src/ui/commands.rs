@@ -199,7 +199,8 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::OpenProjectFolder
         | Cmd::OpenRustProject
         | Cmd::PlayStop => standalone(world),
-        Cmd::RecompileGame => standalone(world) && world.contains_resource::<editor_runtime::game_code::GameCrate>(),
+        // Also the stock editor on a project with code (it builds the project's own editor).
+        Cmd::RecompileGame => standalone(world) && crate::game_build::target(world).is_some(),
         c if debugging(c) => crate::script_debugger::is_debugging(world),
         _ => true,
     }

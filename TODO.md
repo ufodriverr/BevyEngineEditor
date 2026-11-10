@@ -177,6 +177,42 @@ editor, `external_editor.rs`, Edit ▸ Preferences, Assets ▸ Open Rust
 Project, `editor.preferences`; (3) the sample project's 12 Rhai scripts as
 Rust scripts + `sample_project/RUST_PORT_NOTES.md` (the gap list).
 Still to brief: docs/RUST_SCRIPTING.md once the timings are measured.
+Agent (3) is merged too (6a80fba): `sample_project` is a project with
+code, 12 scripts in `sample_project/src`, never compiled yet. Its gap list
+(`sample_project/RUST_PORT_NOTES.md`, 15 items) is the Rust scripting API
+work. Three more agents run on it since 2026-11-10 (worktrees, no cargo):
+- G1 runtime: `Added<T>` right on every Play (Unity's Start), `PlayTime`,
+  `SceneObjects` (find / find_all / child), object references in
+  components, `SceneSwitch::reload` / `load_index`;
+- G2 physics: `CollisionEnter` / `CollisionExit` / `TriggerEnter` /
+  `TriggerExit` entity events (one source shared with Rhai), a
+  physics-ready signal, forces from a normal system, `GameScreen`
+  (mouse ray, world to screen);
+- G3 gameplay / UI: `Animators` + a public Animator system set, typed UI
+  events and `#[ui_callback]` (listed in the Inspector's function picker),
+  `play_sound`, `Mixer`, fullscreen request, input helpers.
+After they are merged: rewrite the 12 sample scripts against the new API
+(they must get shorter), build `sample_project`, swap the `Script`
+components in its scenes for the Rust ones through the editor, then
+docs/RUST_SCRIPTING.md.
+
+Live checks of the merged UI so far (hidden editor on `hello_rust`,
+2026-11-10): the merged editor crate had ONE compile error (the lead's own
+borrow in `poll_recompile`); `editor.scripts` lists files / modules /
+components; the Assets panel shows the Scripts root with the ⚠ mark on a
+file without its `mod` line; the Assets menu and the status bar's ✔ are
+there; `editor.preferences` reads, refuses `custom` without a command,
+turns Auto Recompile off and on (it created
+`%APPDATA%/BevyEditor/preferences.ron` with the defaults: remove it with
+saferm when testing is over). Bug found and fixed (rebuild running):
+`editor.create_script` started a build and the file watcher's echo marked
+"changed while compiling", so a second build ran, found nothing to do and
+called the editor up to date although the first build's binary was never
+loaded. Now `create_script` leaves the trigger to the watcher, and
+`GameCode::newer_binary_built` remembers that this process is older than
+what is built. Still to check after the rebuild: DoorOpener appears after
+`create_script`, the drag of a script row, Delete, the error indicator.
+
 Agents (1) and (2) are merged (6218f3f). Still open from their reports:
 - regenerate the method table in docs/LLM_CONTROL.md with
   `bevy-editor-mcp docs` (`api_spec`'s `docs_method_table_is_up_to_date`
