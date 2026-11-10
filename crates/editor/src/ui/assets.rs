@@ -13,6 +13,20 @@ use super::rename::RenameEnd;
 use crate::model_extract::{SubAsset, SubAssetKind};
 use crate::state::EditorState;
 
+/// The Scripts root: the project's Rust code (`src/`) beside the assets folder.
+pub(crate) mod scripts;
+pub use scripts::ScriptPayload;
+
+/// What the panel's listing shows: the assets folder, or the project's Rust
+/// code (the Scripts root, `src/`; see [`scripts`]). Asset operations (moves,
+/// thumbnails, reference rewrites, `.meta`, model parts) belong to the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowserRoot {
+    #[default]
+    Assets,
+    Scripts,
+}
+
 /// Drag payload for files dragged out of the Assets panel. Dragging one file
 /// of a multi-selection drags them all (Unity): a drop target that takes
 /// several reads the panel's selection ([`AssetBrowserState::selection`]).
@@ -41,6 +55,12 @@ pub struct SubAssetPayload(pub SubAsset);
 
 #[derive(Default)]
 pub struct AssetBrowserState {
+    /// Which root the listing shows (the folder tree shows both).
+    pub root: BrowserRoot,
+    /// The Scripts root's folder, selection and listing.
+    pub scripts: scripts::ScriptsState,
+    /// Create > Rust Script: the name row (open while it is Some).
+    pub new_rust_script_name: Option<String>,
     /// Current folder, relative to the assets folder.
     pub current: PathBuf,
     pub search: String,
@@ -204,6 +224,7 @@ impl AssetBrowserState {
         self.tree = None;
         self.folders.clear();
         self.sub_assets.clear();
+        self.scripts.invalidate();
     }
 
     /// What is selected in the panel: the files and folders picked (the
@@ -248,6 +269,7 @@ impl AssetBrowserState {
         while parent.pop() && !parent.as_os_str().is_empty() {
             self.open_folders.insert(parent.clone());
         }
+        self.root = BrowserRoot::Assets;
         self.current = rel;
     }
 
@@ -268,6 +290,7 @@ impl AssetBrowserState {
     pub fn begin_ui_pass(&mut self) {
         self.drop_targets.clear();
         self.drawn_rows.clear();
+        self.scripts.begin_ui_pass();
     }
 
     /// Folder `folder` (relative to assets/) was drawn at `rect`.
@@ -394,18 +417,31 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     // Files the OS drags over the editor: where they are (to light up the folder that takes them).
     let os_hover = crate::asset_import::hover_point(world, s.pixels_per_point);
     let panel_rect = ui.clip_rect();
+    // The project's Rust code: the Scripts root beside the assets folder.
+    let project_dir = world.resource::<EditorState>().mode.project_dir().cloned().unwrap_or_default();
+    let has_code = s.assets.scripts.has_code(&project_dir);
+    let scripts_shown = s.assets.root == BrowserRoot::Scripts;
+    let shown_dir = if scripts_shown { s.assets.scripts.shown_dir(&project_dir) } else { dir.clone() };
 
     // As Unity's Project window: Create (+) and the search on top, the folder
     // path under them (it wraps instead of running under the buttons when the
     // panel is narrow).
     ui.horizontal(|ui| {
-        ui.menu_button("➕", |ui| create_menu(ui, s)).response.on_hover_text("Create a folder, script, material or shader here");
+        ui.menu_button("➕", |ui| {
+            create_menu(ui, s);
+            // An asset item picked while the Scripts root is shown: it is made in the assets folder, so show that.
+            if ui.will_parent_close() && s.assets.root == BrowserRoot::Scripts && s.assets.new_rust_script_name.is_none() {
+                s.assets.root = BrowserRoot::Assets;
+            }
+        })
+        .response
+        .on_hover_text("Create a Rust script, folder, material, shader … here");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("⟳").on_hover_text("Refresh").clicked() {
                 s.assets.invalidate();
             }
             if ui.button("📂").on_hover_text("Show in file manager").clicked() {
-                crate::project_ops::open_in_file_manager(&dir);
+                crate::project_ops::open_in_file_manager(&shown_dir);
             }
             ui.toggle_value(&mut s.assets.grid, "Grid")
                 .on_hover_text("Show the folder as tiles with thumbnails (images, materials)");
@@ -420,6 +456,11 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         if ui.button("assets").clicked() {
             s.assets.show_folder(PathBuf::new());
         }
+        if scripts_shown {
+            // The Scripts root's path instead (`src › bin`).
+            scripts::breadcrumbs(ui, s);
+            return;
+        }
         let mut acc = PathBuf::new();
         for comp in s.assets.current.clone().components() {
             acc.push(comp);
@@ -428,7 +469,17 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
                 s.assets.show_folder(acc.clone());
             }
         }
+        if has_code {
+            ui.separator();
+            scripts::root_button(ui, s);
+        }
     });
+    let create_rust_script = prompt_row(ui, "New Rust script:", &mut s.assets.new_rust_script_name, &[("Create", "")]);
+    if let Some((name, _)) = create_rust_script {
+        // Always src/<name>.rs, whichever folder is shown (the module's place in lib.rs).
+        s.queue(move |w| scripts::create(w, &name));
+        s.assets.invalidate();
+    }
     if let Some((name, _)) = prompt_row(ui, "New folder:", &mut s.assets.new_folder_name, &[("Create", "")]) {
         let _ = std::fs::create_dir_all(dir.join(name.trim()));
         s.assets.invalidate();
@@ -453,7 +504,7 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
         });
         s.assets.invalidate();
     }
-    let create_script = prompt_row(ui, "New script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
+    let create_script = prompt_row(ui, "New Rhai script:", &mut s.assets.new_script_name, &[("Create", "")]).map(|(n, _)| n);
     let label = rename_label(s.assets.renaming.as_deref().unwrap_or(""));
     let row = ui.scope(|ui| prompt_row(ui, &label, &mut s.assets.rename_to, &[("Rename", "")]));
     if s.assets.rename_to.is_some() {
@@ -564,6 +615,34 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
     ui.separator();
 
+    // Unity's two-column Project window: the folder tree on the left when the
+    // panel is wide enough (one column when narrow, as Unity does). It holds
+    // both roots: the assets folder and, for a project with Rust code, its
+    // Scripts (src/).
+    if ui.available_width() >= TWO_COLUMNS_MIN {
+        let side = (ui.available_width() * 0.3).clamp(140.0, 260.0);
+        egui::Panel::left("assets_folder_tree").resizable(false).exact_size(side).show_inside(ui, |ui| {
+            // Empty space (behind the folders, which are drawn after it and take their own clicks).
+            let background = ui.interact(ui.max_rect(), ui.id().with("assets_tree_background"), egui::Sense::click());
+            egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_tree_scroll").show(ui, |ui| {
+                folder_node(ui, world, s, &assets_root, PathBuf::new(), "Assets", 0);
+                if has_code {
+                    scripts::tree(ui, world, s, &project_dir);
+                }
+            });
+            // A click on empty space deselects (Unity).
+            if background.clicked() {
+                deselect(world, s);
+            }
+            background.context_menu(|ui| background_menu(ui, s, &dir));
+        });
+    }
+    if s.assets.root == BrowserRoot::Scripts {
+        // The Scripts root's listing: Rust files, none of the asset operations.
+        scripts::listing(ui, world, s, &project_dir);
+        return;
+    }
+
     // A search covers the whole project (like Unity's Project search) and
     // lists its results with their folders, without thumbnails.
     let search = s.assets.search.to_lowercase();
@@ -584,23 +663,6 @@ pub fn assets_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     let tile = s.assets.tile_size;
     if grid {
         crate::thumbnails::begin_frame(world, &dir);
-    }
-    // Unity's two-column Project window: the folder tree on the left when the
-    // panel is wide enough (one column when narrow, as Unity does).
-    if ui.available_width() >= TWO_COLUMNS_MIN {
-        let side = (ui.available_width() * 0.3).clamp(140.0, 260.0);
-        egui::Panel::left("assets_folder_tree").resizable(false).exact_size(side).show_inside(ui, |ui| {
-            // Empty space (behind the folders, which are drawn after it and take their own clicks).
-            let background = ui.interact(ui.max_rect(), ui.id().with("assets_tree_background"), egui::Sense::click());
-            egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("assets_tree_scroll").show(ui, |ui| {
-                folder_node(ui, world, s, &assets_root, PathBuf::new(), "Assets", 0);
-            });
-            // A click on empty space deselects (Unity).
-            if background.clicked() {
-                deselect(world, s);
-            }
-            background.context_menu(|ui| background_menu(ui, s, &dir));
-        });
     }
     // The listing's empty space: a click deselects, right-click for Create /
     // Import (like Unity's Project window).
@@ -1098,6 +1160,10 @@ pub(crate) fn duplicate_selected(world: &mut World, s: &mut EditorUiState) -> bo
 /// Delete with the Assets panel last clicked: ask to delete what is selected
 /// there (one confirmation for all). False when nothing is.
 pub(crate) fn delete_selected(world: &mut World, s: &mut EditorUiState) -> bool {
+    // The Scripts root shown: its selected script.
+    if s.assets.root == BrowserRoot::Scripts {
+        return scripts::delete_selected(world, s);
+    }
     let inspected = world.resource::<InspectedAsset>().0.clone();
     let selection = outermost(&s.assets.selection(inspected.as_deref()));
     if selection.is_empty() {
@@ -1160,7 +1226,8 @@ fn folder_node(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, root
             }
         }
         let icon = if open && !subfolders.is_empty() { "🗁" } else { "🗀" };
-        let resp = ui.add(egui::Button::selectable(s.assets.current == rel, format!("{icon} {name}")));
+        let shown = s.assets.root == BrowserRoot::Assets && s.assets.current == rel;
+        let resp = ui.add(egui::Button::selectable(shown, format!("{icon} {name}")));
         s.assets.add_drop_target(ui, resp.rect, rel.clone());
         if resp.clicked() {
             s.assets.search.clear();
@@ -1572,7 +1639,22 @@ fn create_menu(ui: &mut egui::Ui, s: &mut EditorUiState) {
         s.queue(super::prefab_stage::create_variant_of_selected);
         ui.close();
     }
-    if ui.button("📜 Script").on_hover_text("A commented .rhai template; drag it onto an object").clicked() {
+    if ui
+        .button("📜 Rust Script")
+        .on_hover_text(
+            "src/<name>.rs with a component and the system that drives it (Unity's C# Script): the code compiles by \
+             itself, then drag the file onto an object. Made in src/ whichever folder is shown.",
+        )
+        .clicked()
+    {
+        s.assets.new_rust_script_name = Some("new_script".into());
+        ui.close();
+    }
+    if ui
+        .button("📜 Rhai Script")
+        .on_hover_text("A commented .rhai template; drag it onto an object. Rust scripts are the main way to write game code now; Rhai stays as an optional extra.")
+        .clicked()
+    {
         s.assets.new_script_name = Some("new_script".into());
         ui.close();
     }
@@ -1868,6 +1950,15 @@ mod tests {
         assert_eq!(move_target("models", "models/sub"), None);
         // A sibling whose name starts the same is no "inside".
         assert_eq!(move_target("models", "models2").as_deref(), Some("models2/models"));
+    }
+
+    #[test]
+    fn showing_an_asset_folder_leaves_the_scripts_root() {
+        let mut s = AssetBrowserState { root: BrowserRoot::Scripts, ..Default::default() };
+        s.show_folder(PathBuf::from("models/props"));
+        assert_eq!(s.root, BrowserRoot::Assets);
+        assert_eq!(s.current, PathBuf::from("models/props"));
+        assert!(s.open_folders.contains(&PathBuf::from("models")), "its parents open in the tree");
     }
 
     #[test]

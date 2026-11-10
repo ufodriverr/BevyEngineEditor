@@ -267,6 +267,47 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
             });
             close |= m.should_close();
         }
+        Dialog::DeleteScript { file, components } => {
+            let mut confirmed = false;
+            let project = world.resource::<EditorState>().mode.project_dir().cloned().unwrap_or_default();
+            let rel = crate::script_files::project_relative(&project, &file);
+            let m = egui::Modal::new(egui::Id::new("delete_script")).show(ctx, |ui| {
+                ui.heading(format!("Delete {rel}?"));
+                ui.label("Its `mod` line goes from src/lib.rs, and the game code compiles without it.");
+                if components.is_empty() {
+                    ui.label("It defines no component that objects can have.");
+                } else {
+                    ui.label("Objects with these components show them as Missing once the editor has reloaded:");
+                    for c in components.iter().take(12) {
+                        ui.label(format!("  • {c}"));
+                    }
+                }
+                ui.weak("The file is moved to .editor/deleted/ in the project folder, from where it can be put back.");
+                ui.horizontal(|ui| {
+                    if ui.button("Delete").clicked() {
+                        confirmed = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if confirmed {
+                let file2 = file.clone();
+                s.queue(move |w| {
+                    let msg = crate::script_files::delete_script(w, &file2).unwrap_or_else(|e| e);
+                    crate::state::set_status(w, msg);
+                    if let Some(mut ui) = w.get_resource_mut::<EditorUiState>() {
+                        ui.assets.invalidate();
+                    }
+                });
+                if s.assets.scripts.selected.as_ref() == Some(&file) {
+                    s.assets.scripts.selected = None;
+                }
+                close = true;
+            }
+            close |= m.should_close();
+        }
         Dialog::Help => {
             let m = egui::Modal::new(egui::Id::new("help")).show(ctx, |ui| {
                 ui.heading("Controls");

@@ -757,7 +757,18 @@ pub fn scene_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     }
 
     // ---- drop assets from the Assets panel --------------------------------
-    if let Some(payload) = response.dnd_release_payload::<AssetPayload>() {
+    // A Rust script: the components its file defines go onto the object under the cursor.
+    if egui::DragAndDrop::has_payload_of_type::<super::assets::ScriptPayload>(&ctx) {
+        if let Some(payload) = response.dnd_release_payload::<super::assets::ScriptPayload>() {
+            let file = payload.file.clone();
+            s.queue(move |w| match crate::picking::pick_under_cursor(w) {
+                Some(target) => crate::script_files::add_script_components(w, target, &file),
+                None => crate::state::set_status(w, "Drop the script onto an object"),
+            });
+        } else if response.dnd_hover_payload::<super::assets::ScriptPayload>().is_some() {
+            painter.rect_stroke(rect.shrink(2.0), 0.0f32, egui::Stroke::new(2.0f32, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
+        }
+    } else if let Some(payload) = response.dnd_release_payload::<AssetPayload>() {
         let rel = payload.relative.clone();
         s.queue(move |w| crate::project_ops::spawn_asset_at_cursor(w, &rel));
     } else if response.dnd_hover_payload::<AssetPayload>().is_some() {

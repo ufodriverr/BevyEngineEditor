@@ -78,6 +78,7 @@ pub mod asset_preview;
 pub mod model_preview;
 pub mod quick_search;
 pub mod script_debugger;
+pub mod script_files;
 pub mod synthetic_input;
 pub mod ui_tree;
 pub mod code_map;

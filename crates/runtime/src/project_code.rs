@@ -700,6 +700,180 @@ pub fn claim_package(engine: &EngineDir, package: &str, project_dir: &Path) -> R
     Ok(previous)
 }
 
+// ---- Scripts in the Assets panel: files, modules, deleting -------------------
+
+/// Where the editor keeps what it deletes from a project, so it can be put
+/// back by hand: `<project>/.editor/deleted/<seconds>/<rel>`. A deleted
+/// asset (`editor::asset_ops::delete_asset`, `rel` relative to `assets/`) and
+/// a deleted script ([`delete_script`], `rel` like `src/spinner.rs`) both go
+/// there. Returns where `src` went.
+pub fn move_to_deleted(project_dir: &Path, src: &Path, rel: &Path) -> Result<PathBuf, String> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let dst = project_dir.join(".editor").join("deleted").join(stamp.to_string()).join(rel);
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    std::fs::rename(src, &dst).map_err(|e| format!("could not delete {}: {e}", slashes(rel)))?;
+    Ok(dst)
+}
+
+/// True for a line that declares `mod <module>;` (also `pub mod`,
+/// `pub(crate) mod`, with a comment after it).
+fn declares_module(line: &str, module: &str) -> bool {
+    let code = line.split("//").next().unwrap_or(line);
+    let l = code.trim().trim_start_matches("pub ").trim_start_matches("pub(crate) ");
+    l.strip_prefix("mod ").is_some_and(|rest| rest.trim().ends_with(';') && rest.trim().trim_end_matches(';').trim() == module)
+}
+
+/// `lib.rs` without its `mod <module>;` line (the inverse of [`with_module`],
+/// line endings kept), or `None` when it doesn't declare it. Its attributes
+/// go with it, and so does a blank line that would be left doubled. A `///`
+/// comment above it stays while an item follows (it may be that item's: a
+/// `mod` line added under a doc comment), and goes at the end of the file
+/// (where it would document nothing).
+pub fn without_module(lib: &str, module: &str) -> Option<String> {
+    let lines: Vec<&str> = lib.split_inclusive('\n').collect();
+    let at = lines.iter().position(|l| declares_module(l, module))?;
+    let nothing_after = lines[at + 1..].iter().all(|l| l.trim().is_empty());
+    let mut first = at;
+    while first > 0 {
+        let above = lines[first - 1].trim_start();
+        if above.starts_with("#[") || (above.starts_with("///") && nothing_after) {
+            first -= 1;
+        } else {
+            break;
+        }
+    }
+    let blank = |i: usize| lines.get(i).is_some_and(|l| l.trim().is_empty());
+    let blank_after = (first == 0 || blank(first - 1)) && blank(at + 1);
+    let mut out = String::with_capacity(lib.len());
+    for (i, line) in lines.iter().enumerate() {
+        if (first..=at).contains(&i) || (blank_after && i == at + 1) {
+            continue;
+        }
+        out.push_str(line);
+    }
+    Some(out)
+}
+
+/// The module path of a file of the project's library crate, as type paths
+/// name it after the crate: `src/lib.rs` → `""`, `src/door.rs` and
+/// `src/door/mod.rs` → `door`, `src/a/b.rs` → `a::b`. `None` outside `src/`,
+/// for a binary (`src/bin/…`, `src/main.rs`) and for a file that isn't Rust.
+pub fn module_path_of(project_dir: &Path, file: &Path) -> Option<String> {
+    let src = absolute(&project_dir.join("src"));
+    let rel = absolute(file).strip_prefix(&src).ok()?.to_path_buf();
+    if rel.extension().is_none_or(|e| e != "rs") {
+        return None;
+    }
+    let mut parts: Vec<String> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    if parts.first().is_some_and(|p| p == "bin") || parts == ["main"] {
+        return None;
+    }
+    if parts.last().is_some_and(|p| p == "mod") || parts == ["lib"] {
+        parts.pop();
+    }
+    Some(parts.join("::"))
+}
+
+/// The file of the project's module `module` (`a::b`, `""` for the crate
+/// root) that exists: `src/a/b.rs`, else `src/a/b/mod.rs`.
+pub fn file_of_module(project_dir: &Path, module: &str) -> Option<PathBuf> {
+    let src = project_dir.join("src");
+    if module.is_empty() {
+        return Some(src.join("lib.rs")).filter(|f| f.is_file());
+    }
+    let dir = module.split("::").fold(src, |d, part| d.join(part));
+    let file = dir.with_extension("rs");
+    if file.is_file() {
+        return Some(file);
+    }
+    Some(dir.join("mod.rs")).filter(|f| f.is_file())
+}
+
+/// Where a type of the project's package `package` is defined, from its type
+/// path (`my_game::door::Door` → `src/door.rs`); `None` for another crate's
+/// type or when the file isn't there.
+pub fn file_of_type(project_dir: &Path, package: &str, type_path: &str) -> Option<PathBuf> {
+    let base = type_path.split('<').next().unwrap_or(type_path).trim();
+    let mut parts: Vec<&str> = base.split("::").collect();
+    parts.pop()?;
+    let (krate, modules) = parts.split_first()?;
+    if *krate != package.replace('-', "_") {
+        return None;
+    }
+    file_of_module(project_dir, &modules.join("::"))
+}
+
+/// Every `.rs` file under the project's `src/` (with `src/bin/`), sorted.
+pub fn script_files(project_dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![project_dir.join("src")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Files a project's package can't do without: `src/lib.rs`, `src/main.rs`
+/// and the editor's and player's binaries.
+pub fn is_package_file(project_dir: &Path, file: &Path) -> bool {
+    let src = project_dir.join("src");
+    let bin = src.join("bin");
+    [src.join("lib.rs"), src.join("main.rs"), bin.join(format!("{EDITOR_BIN}.rs")), bin.join(format!("{PLAYER_BIN}.rs"))]
+        .iter()
+        .any(|f| absolute(f) == absolute(file))
+}
+
+/// Delete a script (Assets > Scripts > Delete): a file directly in `src/`
+/// loses its `mod` line in `src/lib.rs`, then the file moves to
+/// `.editor/deleted/` like a deleted asset ([`move_to_deleted`]). `file` is
+/// absolute or relative to the project. The package's own files (`lib.rs`,
+/// `main.rs`, the editor and player binaries) are refused. Returns where the
+/// file went.
+pub fn delete_script(project_dir: &Path, file: &Path) -> Result<PathBuf, String> {
+    let path = absolute(&project_dir.join(file));
+    let src = absolute(&project_dir.join("src"));
+    let rel = path
+        .strip_prefix(absolute(project_dir))
+        .map_err(|_| format!("{} is not in the project", path.display()))?
+        .to_path_buf();
+    if !path.starts_with(&src) || path.extension().is_none_or(|e| e != "rs") {
+        return Err(format!("{} is not a Rust file under src/", slashes(&rel)));
+    }
+    if !path.is_file() {
+        return Err(format!("{} does not exist", slashes(&rel)));
+    }
+    if is_package_file(project_dir, &path) {
+        return Err(format!("{} is part of the project's package (the editor and the game need it)", slashes(&rel)));
+    }
+    let lib = src.join("lib.rs");
+    let module = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let lib_before = std::fs::read_to_string(&lib).ok();
+    let without = lib_before.as_deref().filter(|_| path.parent() == Some(src.as_path())).and_then(|text| without_module(text, &module));
+    if let Some(text) = &without {
+        write(&lib, text)?;
+    }
+    match move_to_deleted(project_dir, &path, &rel) {
+        Ok(dst) => Ok(dst),
+        Err(e) => {
+            // The file stays: so does its `mod` line.
+            if let (Some(_), Some(before)) = (&without, &lib_before) {
+                let _ = write(&lib, before);
+            }
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -858,5 +1032,81 @@ mod tests {
         assert!(!built.usable(&EngineDir { root: base.join("other") }), "built against another engine");
         let (_, path) = built.library_env();
         assert_eq!(std::env::split_paths(&path).next(), Some(base.join("deps")), "library folders come first");
+    }
+
+    #[test]
+    fn modules_are_taken_out_again() {
+        let lib = "//! Game.\n\nuse engine::prelude::*;\n\npub fn plugin(_app: &mut App) {}\n";
+        let one = with_module(lib, "spinner").unwrap();
+        assert_eq!(without_module(&one, "spinner").unwrap(), lib, "the inverse of with_module");
+        let two = with_module(&one, "door").unwrap();
+        assert_eq!(without_module(&two, "door").unwrap(), one);
+        assert_eq!(without_module(&two, "spinner").unwrap(), with_module(lib, "door").unwrap());
+        assert_eq!(without_module(&two, "spin"), None, "only that module");
+        assert_eq!(without_module(lib, "spinner"), None);
+        assert_eq!(without_module("mod a;\r\nmod b;\r\nfn x() {}\r\n", "b").unwrap(), "mod a;\r\nfn x() {}\r\n", "CRLF kept");
+        assert_eq!(without_module("pub mod a; // the A\nfn x() {}\n", "a").unwrap(), "fn x() {}\n");
+        assert_eq!(without_module("mod b;\n#[cfg(test)]\nmod a;\nfn x() {}\n", "a").unwrap(), "mod b;\nfn x() {}\n", "its attribute");
+        assert_eq!(without_module("/// Docs.\nmod a;\n\npub fn plugin() {}\n", "a").unwrap(), "/// Docs.\n\npub fn plugin() {}\n", "maybe plugin's");
+        assert_eq!(without_module("mod b;\n/// The A.\nmod a;\n", "a").unwrap(), "mod b;\n", "documents nothing at the end");
+        assert_eq!(without_module("mod a {\n}\n", "a"), None, "an inline module is no file");
+        assert_eq!(without_module(&with_module("", "a").unwrap(), "a").unwrap(), "");
+    }
+
+    #[test]
+    fn files_and_modules() {
+        let base = scratch("modules");
+        let project = base.join("game");
+        for file in ["src/lib.rs", "src/door.rs", "src/ai/mod.rs", "src/ai/path.rs", "src/bin/editor.rs", "src/notes.txt"] {
+            write(&project.join(file), "").unwrap();
+        }
+        let module = |rel: &str| module_path_of(&project, &project.join(rel));
+        assert_eq!(module("src/lib.rs").as_deref(), Some(""));
+        assert_eq!(module("src/door.rs").as_deref(), Some("door"));
+        assert_eq!(module("src/ai/mod.rs").as_deref(), Some("ai"));
+        assert_eq!(module("src/ai/path.rs").as_deref(), Some("ai::path"));
+        assert_eq!(module("src/bin/editor.rs"), None, "a binary");
+        assert_eq!(module("src/notes.txt"), None);
+        assert_eq!(module("Cargo.toml"), None);
+        assert_eq!(file_of_module(&project, "door"), Some(project.join("src").join("door.rs")));
+        assert_eq!(file_of_module(&project, "ai"), Some(project.join("src").join("ai").join("mod.rs")));
+        assert_eq!(file_of_module(&project, "ai::path"), Some(project.join("src").join("ai").join("path.rs")));
+        assert_eq!(file_of_module(&project, ""), Some(project.join("src").join("lib.rs")));
+        assert_eq!(file_of_module(&project, "gone"), None);
+        assert_eq!(file_of_type(&project, "my-game", "my_game::door::Door"), Some(project.join("src").join("door.rs")));
+        assert_eq!(file_of_type(&project, "my_game", "my_game::Root"), Some(project.join("src").join("lib.rs")));
+        assert_eq!(file_of_type(&project, "my_game", "my_game::ai::path::Path<f32>"), Some(project.join("src").join("ai").join("path.rs")));
+        assert_eq!(file_of_type(&project, "my_game", "other::door::Door"), None, "another crate's type");
+        assert_eq!(file_of_type(&project, "my_game", "Door"), None);
+        let files = script_files(&project);
+        assert_eq!(files.len(), 5, "{files:?}");
+        assert!(files.contains(&project.join("src").join("bin").join("editor.rs")));
+    }
+
+    #[test]
+    fn scripts_are_deleted_with_their_mod_line() {
+        let base = scratch("delete");
+        let engine = fake_engine(&base.join("engine"), "");
+        let project = base.join("game");
+        std::fs::create_dir_all(&project).unwrap();
+        create(&project, "Game", &engine).unwrap();
+        let door = create_script(&project, "Door").unwrap();
+        let lib_with_door = std::fs::read_to_string(project.join("src/lib.rs")).unwrap();
+        assert!(lib_with_door.contains("mod door;"));
+        let moved = delete_script(&project, Path::new("src/door.rs")).unwrap();
+        assert!(!door.exists() && moved.is_file(), "{moved:?}");
+        assert!(moved.starts_with(project.join(".editor").join("deleted")) && moved.ends_with(Path::new("src").join("door.rs")), "{moved:?}");
+        assert!(!std::fs::read_to_string(project.join("src/lib.rs")).unwrap().contains("mod door;"));
+        assert_eq!(undeclared_scripts(&project), Vec::<PathBuf>::new());
+        // A file lib.rs doesn't declare, by its absolute path: just moved.
+        write(&project.join("src/by_hand.rs"), "").unwrap();
+        delete_script(&project, &project.join("src").join("by_hand.rs")).unwrap();
+        assert!(!project.join("src/by_hand.rs").exists());
+        // The package's own files, files outside src/, files that aren't there.
+        assert!(delete_script(&project, Path::new("src/lib.rs")).is_err());
+        assert!(delete_script(&project, Path::new("src/bin/editor.rs")).is_err());
+        assert!(delete_script(&project, Path::new("Cargo.toml")).is_err());
+        assert!(delete_script(&project, Path::new("src/nothing.rs")).is_err());
+        assert!(project.join("src/lib.rs").is_file() && project.join("src/bin/editor.rs").is_file());
     }
 }

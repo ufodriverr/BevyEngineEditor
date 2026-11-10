@@ -464,10 +464,17 @@ pub fn hierarchy_tab(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 }
                 // Assets dropped on a row: scripts attach, shaders / textures
                 // apply, models and prefabs become children of the object.
-                if carrying_asset && let Some(p) = resp.dnd_release_payload::<super::assets::AssetPayload>() {
+                // A Rust script (the Assets panel's Scripts root): the components its file defines.
+                let carrying_script = egui::DragAndDrop::has_payload_of_type::<super::assets::ScriptPayload>(ui.ctx());
+                if carrying_script && let Some(p) = resp.dnd_release_payload::<super::assets::ScriptPayload>() {
+                    let file = p.file.clone();
+                    s.queue(move |w| crate::script_files::add_script_components(w, e, &file));
+                } else if carrying_asset && let Some(p) = resp.dnd_release_payload::<super::assets::AssetPayload>() {
                     let rel = p.relative.clone();
                     s.queue(move |w| crate::project_ops::drop_asset_on(w, e, &rel));
-                } else if resp.dnd_hover_payload::<super::assets::AssetPayload>().is_some() {
+                } else if resp.dnd_hover_payload::<super::assets::AssetPayload>().is_some()
+                    || resp.dnd_hover_payload::<super::assets::ScriptPayload>().is_some()
+                {
                     ui.painter().rect_stroke(
                         resp.rect,
                         2.0,
