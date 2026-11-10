@@ -32,10 +32,25 @@ checked live: see DONE.md, "Scripting in Rust". What is left, in order:
    `sample_project` auto-recompiled for half an hour and blocked the gate.
 4. Not yet seen live: reload-on-focus with a focused window (needs the
    owner), `--no-game-code`, a file saved during Play compiling at Stop.
-5. dist: `tools/engine_snapshot.py`, build its cache from a warm-up
-   project (no copying of the repo's cache), also `cargo check` there for
-   rust-analyzer, refresh the stock exes, TEST_CHECKLIST.txt. Never touch
+5. ◐ dist (2026-11-10 evening): the four release exes copied; smoke test
+   175/175 on the sample project's own editor (Build Game through the API
+   included: `sample_project/build/Sample_Project/SampleProject.exe`, and
+   the built game run with `--hidden` logs the Launcher's lines);
+   `tools/engine_snapshot.py` wrote `dist/BevyEngineEditor/engine`;
+   `tools/dist_rust_sample.py` wrote `dist/BevyEngineEditor/rust_sample`
+   (package and scene type paths renamed to `rust_sample`) and
+   "Open Rust Sample.bat"; TEST_CHECKLIST.txt and README.txt have the Rust
+   part on top. Running: the dist's own stock editor, hidden, on
+   `rust_sample`, building the dist engine cache from nothing (about
+   30 to 40 min). After it: `cargo check --workspace --all-targets` in
+   `dist/BevyEngineEditor/rust_sample` (warms rust-analyzer's build), an
+   `editor.build` there (warms the shipping link), stop the editor, measure
+   `engine/target-physics` and put the real size in dist's README.txt (it
+   says "about 10 GB" for now). Never touch
    `dist/BevyEngineEditor/sample_project`.
+   Every later dist refresh: exes, `engine_snapshot.py`,
+   `dist_rust_sample.py`, then this warm-up again (else the owner's first
+   build after the refresh compiles the changed engine crates for minutes).
 6. Remove `%APPDATA%/BevyEditor/preferences.ron` (made by a test, holds the
    defaults) with saferm.
 7. From `sample_project/RUST_PORT_NOTES.md`, "Still clumsy" (next API
