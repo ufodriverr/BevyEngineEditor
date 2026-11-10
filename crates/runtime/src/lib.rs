@@ -38,6 +38,7 @@ pub mod particles;
 pub mod physics_debug;
 pub mod physics_material;
 pub mod physics_query;
+pub mod game_screen_param;
 pub mod play;
 pub mod player_prefs;
 pub mod prefab_overrides;

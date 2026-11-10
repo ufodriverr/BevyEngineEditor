@@ -77,6 +77,38 @@ pub fn push_body(world: &mut World, e: Entity, push: &BodyPush) -> Result<(), St
     Ok(())
 }
 
+/// [`push_body`] from a normal system (Unity's `AddForce` family without
+/// `&mut World`): the push is queued and applied when the commands are.
+///
+/// ```ignore
+/// fn kick(mut commands: Commands, balls: Query<Entity, With<Ball>>) {
+///     for ball in &balls {
+///         commands.entity(ball).push_body(BodyPush::impulse(Vec3::Y * 5.0));
+///         commands.entity(ball).push_body(BodyPush::force(Vec3::X, ForceMode::Acceleration));
+///     }
+/// }
+/// ```
+///
+/// The entity may be the body or one of its colliders. What [`push_body`]
+/// refuses (no simulated body yet, a Kinematic or Static one, an entity
+/// that is gone) is dropped, as Unity ignores `AddForce` on a kinematic
+/// body; the reason goes to the debug log.
+pub trait BodyCommandsExt {
+    /// Queue [`push_body`] for this entity.
+    fn push_body(&mut self, push: BodyPush) -> &mut Self;
+}
+
+impl BodyCommandsExt for EntityCommands<'_> {
+    fn push_body(&mut self, push: BodyPush) -> &mut Self {
+        self.queue_silenced(move |mut entity: EntityWorldMut| {
+            let id = entity.id();
+            if let Err(why) = entity.world_scope(|world| push_body(world, id, &push)) {
+                debug!("push_body on {id}: {why}");
+            }
+        })
+    }
+}
+
 /// The point of `body`'s colliders closest to `point` (world space), where
 /// Unity's explosion acts; `None` when `point` is inside one of them or the
 /// body has no collider (Unity then uses the center of mass). Triggers
@@ -465,6 +497,24 @@ mod tests {
         assert!((velocity(&app, light).x - 4.0 * STEP).abs() < 1e-3, "a·dt, got {}", velocity(&app, light).x);
         // Static bodies take no forces.
         assert!(push_body(app.world_mut(), still, &push(ForceMode::Impulse)).unwrap_err().contains("Static"));
+    }
+
+    #[test]
+    fn commands_push_a_body_and_drop_what_cant_be_pushed() {
+        let mut app = app();
+        let ball = body(&mut app, RigidBody::Dynamic, 2.0, Vec3::ZERO);
+        let wall = body(&mut app, RigidBody::Static, 1.0, Vec3::new(10.0, 0.0, 0.0));
+        app.update();
+        let gone = app.world_mut().spawn_empty().id();
+        app.world_mut().despawn(gone);
+        let w = app.world_mut();
+        w.commands().entity(ball).push_body(BodyPush::impulse(Vec3::X * 4.0));
+        w.commands().entity(wall).push_body(BodyPush::impulse(Vec3::X));
+        w.commands().entity(gone).push_body(BodyPush::impulse(Vec3::X));
+        assert_eq!(velocity(&app, ball), Vec3::ZERO, "queued, not applied yet");
+        app.world_mut().flush();
+        assert!((velocity(&app, ball).x - 2.0).abs() < 1e-4, "4 N·s on 2 kg");
+        assert_eq!(velocity(&app, wall), Vec3::ZERO, "a static body takes none, without an error");
     }
 
     #[test]

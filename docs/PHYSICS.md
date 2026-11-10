@@ -85,7 +85,7 @@ it after the step; a dynamic body is put there. The component goes when done.
 |-------|--|
 | `shape` | `"Auto"` (default), `{"Box": {"size": [x, y, z]}}`, `{"Sphere": {"radius": r}}`, `{"Capsule": {"radius": r, "length": l}}`, `{"Cylinder": {"radius": r, "height": h}}`, `"ConvexFromMesh"`, `"TrimeshFromMesh"` |
 | `offset` | Shape center relative to the entity |
-| `sensor` | Trigger: reports overlaps (`on_trigger` in scripts) but doesn't collide |
+| `sensor` | Trigger: reports overlaps (`TriggerEnter` in Rust, `on_trigger` in scripts) but doesn't collide |
 | `friction` | 0 = ice, 0.5 default, 1+ = rubber |
 | `restitution` | Bounciness, 0 – 1 |
 | `layer` | Its collision layer by name (a list of the project's layers in the Inspector); default `"Default"` |
@@ -562,7 +562,130 @@ With the `physics` cargo feature of `editor_scripting` (enabled by
 | `fn on_collision_exit(other)`, `fn on_trigger_exit(other)` | They stopped touching (Unity's OnCollisionExit / OnTriggerExit); `other.exists` is false when it was destroyed |
 
 Colliders are created on the first frame of play and get their first position
-in the next physics step, so raycasts done in `start()` hit nothing.
+in the next physics step, so raycasts done in `start()` hit nothing (Rust:
+wait for `PhysicsReady`, below).
+
+## Collisions, triggers and forces in Rust
+
+All of it is in `engine::prelude`. The events fire only while playing.
+
+**Contacts** (`editor_physics::contacts`). A collider built from a
+`Collider3d` reports its contacts; nothing to add. When two colliders start
+or stop touching, each side hears it: its rigid body's object (a collider
+without a `RigidBody3d` is its own) and, when the collider is a child of
+that body, the collider's object too. `other` is the other side's body
+object (its collider when it has none), `other_collider` the other collider,
+`collider` the one of yours that touched. A sensor on either collider makes
+it a trigger (a trigger's exit stays one after the sensor is gone). Rhai's
+`on_collision` / `on_trigger` / `_exit` get the same news (the
+`Contact` messages), so both hear the same thing, in `Update`
+(`PhysicsSetupSystems::Contacts`, before `Apply`).
+
+| Rust | Unity |
+|--|--|
+| `On<CollisionEnter>` | `OnCollisionEnter` (`other`: `collision.gameObject`; contact points: avian's `Collisions::get(hit.collider, hit.other_collider)`) |
+| `On<CollisionExit>` | `OnCollisionExit` |
+| `On<TriggerEnter>` | `OnTriggerEnter` |
+| `On<TriggerExit>` | `OnTriggerExit` (also when one of the two was removed) |
+
+```rust
+#[observer]
+fn entered(hit: On<TriggerEnter>, zones: Query<(), With<TriggerZone>>, names: Query<NameOrEntity>) {
+    if zones.contains(hit.entity) {
+        info!("'{}' entered", names.get(hit.other).unwrap());
+    }
+}
+```
+
+The same four are messages too (`MessageReader<TriggerEnter>`, as
+`CharacterLanded`), and `MessageReader<Contact>` reads all of them in order
+(`contact.kind`: `ContactKind::CollisionEnter`…).
+
+**Physics is ready** (no Unity counterpart: Unity's colliders are queryable
+at once). A collider built from `Collider3d` joins the query tree in the next
+physics step. `PhysicsReady` (a message and a global event) comes after the
+step that took in what the setup built: Play's first colliders (also for a
+scene without any), and again after a scene switch, an `Instantiate`, a
+model's mesh arriving. The run condition `physics_ready` is true while
+every collider built so far is in. One explicit state, `PhysicsWarmup`:
+`Off` → (Play) `AwaitingSetup` → (the setup pass) `AwaitingStep` → (a
+physics step) `Ready`, back to `AwaitingStep` when a later pass builds colliders.
+
+```rust
+#[system(Update, run_if = physics_ready)]
+fn look_down(mut commands: Commands, physics: PhysicsQueries, balls: Query<(Entity, &Transform), (With<Ball>, Without<GroundChecked>)>) {
+    for (ball, at) in &balls {
+        let hit = physics.raycast(at.translation, Vec3::NEG_Y, 10.0, &QueryFilter::new().excluding([ball]));
+        info!("ground: {hit:?}");
+        commands.entity(ball).insert(GroundChecked);
+    }
+}
+```
+
+**Forces** (Unity's `Rigidbody.AddForce` family, see
+[Forces](#forces-unitys-rigidbodyaddforce-and-friends)): queue `push_body`
+from any system with `commands.entity(e).push_body(BodyPush::..)`
+(`BodyCommandsExt`; `e` is the body or one of its colliders). What can't be
+pushed (not simulated yet, Kinematic, Static, gone) is dropped with a debug
+log line, as Unity ignores it.
+
+| Rust | Unity |
+|--|--|
+| `BodyPush::force(v, ForceMode::Force)`, `::impulse(v)`, `::velocity_change(v)` | `AddForce(v, mode)` |
+| `BodyPush::force(v, mode).relative()` | `AddRelativeForce` |
+| `BodyPush::torque(v, mode)` (`.relative()`) | `AddTorque` (`AddRelativeTorque`) |
+| `BodyPush::at_position(v, point, mode)` | `AddForceAtPosition` |
+| `BodyPush::explosion(force, center, radius, upwards, mode)` | `AddExplosionForce` |
+
+```rust
+fn jump(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, balls: Query<Entity, With<Ball>>) {
+    for ball in &balls {
+        if keys.just_pressed(KeyCode::Space) {
+            commands.entity(ball).push_body(BodyPush::impulse(Vec3::Y * 5.0));
+        }
+    }
+}
+```
+
+Directly, this frame: avian's `Forces` query data (with its traits
+`ReadRigidBodyForces` / `WriteRigidBodyForces`, also in the prelude):
+`forces.apply_force(v)`, `apply_linear_impulse(v)`, `apply_torque(v)`,
+`linear_velocity()`, `*forces.linear_velocity_mut() = v`. It matches a body
+once avian's components are on it (after Play's setup pass; under
+`physics_ready` it always does).
+
+**Velocity** (Unity's `Rigidbody.velocity` / `angularVelocity`): the
+`LinearVelocity` / `AngularVelocity` components (world space; set them to
+change it), or `CharacterState::velocity` on a character controller.
+
+```rust
+fn report(balls: Query<(&LinearVelocity, &AngularVelocity), With<Ball>>) {
+    for (v, w) in &balls {
+        info!("speed {}, spin {}", v.0.length(), w.0);
+    }
+}
+```
+
+**The screen** (Unity's `Screen`, `Input.mousePosition`,
+`Camera.main.ScreenPointToRay`, `WorldToScreenPoint`): the `GameScreen`
+system parameter (`editor_runtime::game_screen_param`). `camera()` is
+Unity's `Camera.main` (the primary `GameCamera`, else an active camera, else
+the highest order: what Rhai's `mouse_ray()` uses), `cursor()` (`None`
+outside the window), `size()`, `mouse_ray()`, `screen_ray(point)`,
+`world_to_screen(point)`. Pixels from the top left. In the editor it is the
+Game view, in the game's own pixels (see GAME_CODE.md, "The Game view is
+the game's window, scaled"), as in the player.
+
+```rust
+fn click(mouse: Res<ButtonInput<MouseButton>>, screen: GameScreen, physics: PhysicsQueries, mut commands: Commands) {
+    if mouse.just_pressed(MouseButton::Left)
+        && let Some(ray) = screen.mouse_ray()
+        && let Some(hit) = physics.raycast(ray.origin, *ray.direction, 200.0, &QueryFilter::new())
+    {
+        commands.entity(hit.entity).push_body(BodyPush::impulse(*ray.direction * 10.0));
+    }
+}
+```
 
 ## Queries (Unity's `Physics.Raycast`, `SphereCast`, `OverlapSphere`...)
 

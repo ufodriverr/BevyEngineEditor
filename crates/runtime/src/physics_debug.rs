@@ -239,6 +239,52 @@ pub enum BodyPush {
     Held { vector: Vec3, torque: bool, mode: ForceMode, relative: bool, seconds: f32 },
 }
 
+/// Unity's calls by name (world space; [`BodyPush::relative`] for the
+/// body's own space).
+impl BodyPush {
+    /// `AddForce(vector, mode)`.
+    pub fn force(vector: Vec3, mode: ForceMode) -> Self {
+        Self::Force { vector, mode, relative: false, at_point: None }
+    }
+
+    /// `AddForce(vector, ForceMode.Impulse)`: an instant kick (N·s, mass counts).
+    pub fn impulse(vector: Vec3) -> Self {
+        Self::force(vector, ForceMode::Impulse)
+    }
+
+    /// `AddForce(vector, ForceMode.VelocityChange)`: velocity added at once, whatever the mass.
+    pub fn velocity_change(vector: Vec3) -> Self {
+        Self::force(vector, ForceMode::VelocityChange)
+    }
+
+    /// `AddTorque(vector, mode)`.
+    pub fn torque(vector: Vec3, mode: ForceMode) -> Self {
+        Self::Torque { vector, mode, relative: false }
+    }
+
+    /// `AddForceAtPosition(vector, point, mode)` (`point` in world space).
+    pub fn at_position(vector: Vec3, point: Vec3, mode: ForceMode) -> Self {
+        Self::Force { vector, mode, relative: false, at_point: Some(point) }
+    }
+
+    /// `AddExplosionForce(force, center, radius, upwards_modifier, mode)`.
+    pub fn explosion(force: f32, center: Vec3, radius: f32, upwards_modifier: f32, mode: ForceMode) -> Self {
+        Self::Explosion { force, center, radius, upwards_modifier, mode }
+    }
+
+    /// The vector in the body's own space (`AddRelativeForce`,
+    /// `AddRelativeTorque`); a force at a point and an explosion stay in
+    /// world space.
+    pub fn relative(self) -> Self {
+        match self {
+            Self::Force { vector, mode, at_point: None, .. } => Self::Force { vector, mode, relative: true, at_point: None },
+            Self::Torque { vector, mode, .. } => Self::Torque { vector, mode, relative: true },
+            Self::Held { vector, torque, mode, seconds, .. } => Self::Held { vector, torque, mode, relative: true, seconds },
+            other => other,
+        }
+    }
+}
+
 /// Unity's `AddExplosionForce`: the force for the point `body_point` where
 /// it acts (Unity's docs: the point of the body's colliders closest to the
 /// explosion, so an off-centre body also turns; the center of mass when
@@ -598,6 +644,22 @@ mod tests {
         assert!(!s.shows(DebugBodyKind::Dynamic, false, true));
         s.show_colliders = false;
         assert!(!s.shows(DebugBodyKind::Dynamic, false, false));
+    }
+
+    #[test]
+    fn pushes_by_unitys_names() {
+        assert_eq!(BodyPush::impulse(Vec3::Y), BodyPush::Force { vector: Vec3::Y, mode: ForceMode::Impulse, relative: false, at_point: None });
+        assert_eq!(
+            BodyPush::force(Vec3::X, ForceMode::Acceleration).relative(),
+            BodyPush::Force { vector: Vec3::X, mode: ForceMode::Acceleration, relative: true, at_point: None }
+        );
+        assert_eq!(BodyPush::torque(Vec3::Z, ForceMode::Force).relative(), BodyPush::Torque { vector: Vec3::Z, mode: ForceMode::Force, relative: true });
+        let at = BodyPush::at_position(Vec3::X, Vec3::ONE, ForceMode::Force);
+        assert_eq!(at.clone().relative(), at, "a force at a world point stays in world space");
+        assert_eq!(
+            BodyPush::explosion(10.0, Vec3::ZERO, 5.0, 1.0, ForceMode::Impulse),
+            BodyPush::Explosion { force: 10.0, center: Vec3::ZERO, radius: 5.0, upwards_modifier: 1.0, mode: ForceMode::Impulse }
+        );
     }
 
     #[test]
