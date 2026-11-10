@@ -96,6 +96,31 @@ pub fn build_play_time(app: &mut App) {
         .add_systems(OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing }, restart_play_time);
 }
 
+/// Unity's `Start` for game code: a schedule of the main loop that runs
+/// after input and state transitions and before the fixed steps and
+/// `Update`. A script's start system goes here with an `Added<T>` filter
+/// (`#[system(Start)] fn start(new: Query<&mut Spinner, Added<Spinner>>)`):
+/// it sees every object once at each Play, and an object spawned while
+/// playing on the next frame, before that object's first `FixedUpdate` or
+/// `Update`. Commands apply when the schedule ends, so what a start system
+/// inserts is there for `Update` in the same frame.
+///
+/// Like every schedule of the main loop, game systems in it run only while
+/// playing. (Bevy's `Startup` is something else: it runs once when the app
+/// starts, which in the editor is when the editor opens.)
+#[derive(bevy::ecs::schedule::ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Start;
+
+/// [`Start`] in the main loop (part of `RuntimePlugin`, which is added
+/// before a game's plugins: its systems are then the game's like any other
+/// frame schedule's). Without a main loop (a bare test app) nothing is done.
+pub fn build_start_schedule(app: &mut App) {
+    app.init_schedule(Start);
+    if let Some(mut order) = app.world_mut().get_resource_mut::<bevy::app::MainScheduleOrder>() {
+        order.insert_before(bevy::app::RunFixedMainLoop, Start);
+    }
+}
+
 /// Project Settings ▸ Time: the fixed timestep always, the time scale only
 /// while playing (the editor itself runs at real speed).
 pub fn apply_time_settings(
@@ -332,5 +357,33 @@ mod tests {
         restart.add_systems(restart_play_time);
         restart.run(&mut world);
         assert_eq!(world.resource::<PlayTime>().elapsed(), Duration::ZERO);
+    }
+
+    /// Start runs before the fixed steps and Update of the same frame, and
+    /// what it spawns or inserts is there when they run.
+    #[test]
+    fn start_comes_before_fixed_update_and_update() {
+        #[derive(Component)]
+        struct Started;
+        #[derive(Resource, Default)]
+        struct Seen(Vec<&'static str>);
+
+        let mut app = App::new();
+        build_start_schedule(&mut app);
+        app.init_resource::<Seen>()
+            .add_systems(Start, |mut commands: Commands, mut seen: ResMut<Seen>| {
+                commands.spawn(Started);
+                seen.0.push("start");
+            })
+            .add_systems(Update, |started: Query<&Started>, mut seen: ResMut<Seen>| {
+                seen.0.push(if started.is_empty() { "update, nothing started" } else { "update, started" });
+            });
+        let order = app.world().resource::<bevy::app::MainScheduleOrder>();
+        let at = |label: bevy::ecs::schedule::InternedScheduleLabel| order.labels.iter().position(|l| *l == label).unwrap();
+        use bevy::ecs::schedule::ScheduleLabel;
+        assert!(at(Start.intern()) < at(bevy::app::RunFixedMainLoop.intern()), "before the fixed steps");
+        assert!(at(PreUpdate.intern()) < at(Start.intern()), "after input (and after state transitions, which sit before the fixed steps too)");
+        app.update();
+        assert_eq!(app.world().resource::<Seen>().0, ["start", "update, started"]);
     }
 }

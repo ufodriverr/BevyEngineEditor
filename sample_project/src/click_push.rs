@@ -31,14 +31,14 @@ struct Flash {
 
 const FLASH_COLOR: Color = Color::srgb(1.0, 0.85, 0.2);
 
-#[system(Update)]
+#[system(Start)]
 fn start_click_push(mut pushers: Query<&mut ClickPush, Added<ClickPush>>) {
     for mut push in &mut pushers {
         push.flash = None;
     }
 }
 
-#[system(Update, after = start_click_push)]
+#[system(Update)]
 fn push_clicked(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,

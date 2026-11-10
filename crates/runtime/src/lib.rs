@@ -292,6 +292,7 @@ impl Plugin for RuntimePlugin {
         // Game code's Play lifecycle: seconds played, the build list for
         // `SceneSwitch::load_index`, references to scene objects.
         play::build_play_time(app);
+        play::build_start_schedule(app);
         scene_switch::build(app);
     }
 }

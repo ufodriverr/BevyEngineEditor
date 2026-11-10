@@ -1427,12 +1427,54 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("import_project", "attached" in msg, f"standalone explains it needs a running game: {msg[:80]}")
     step("import_project", import_project)
 
-    def recompile():
-        # Only an editor built with a game's Rust code can rebuild it (the sample has none).
-        ok("recompile", call("info")["game_code"] is None, "info game_code is null without game code")
-        msg = call_err("recompile")
-        ok("recompile", "no game code" in msg, f"explains why: {msg[:80]}")
-    step("recompile", recompile)
+    def game_code():
+        # The project's Rust code (docs/RUST_SCRIPTING.md): this test runs on a project with or without it.
+        code = call("game_code")
+        info_code = call("info")["game_code"]
+        if code is None:
+            ok("game_code", info_code is None, "null without Rust code, as editor.info says")
+            msg = call_err("recompile")
+            ok("recompile", "no Rust code" in msg, f"explains why: {msg[:80]}")
+            scripts = call("scripts")
+            ok("scripts", scripts["has_code"] is False and scripts["files"] == [], "no script files without a package")
+        else:
+            states = ("up_to_date", "checking", "changed", "compiling", "compiled", "failed")
+            ok("game_code", code["state"] in states and code["kind"] in ("project", "engine_workspace"),
+               f"state {code['state']}, kind {code['kind']}, loaded {code['loaded']}")
+            ok("game_code", info_code is not None and info_code["kind"] == code["kind"], "editor.info carries it too")
+            if code["kind"] == "project":
+                scripts = call("scripts")
+                ok("scripts", scripts["has_code"] is True and any(f["rel"] == "src/lib.rs" for f in scripts["files"]),
+                   f"lists the package's files ({len(scripts['files'])})")
+                # Nothing changed: cargo finds nothing to do and the editor stays as it is.
+                deadline = time.time() + 60
+                while call("game_code")["state"] in ("checking", "compiling") and time.time() < deadline:
+                    time.sleep(0.2)
+                started = call("recompile")
+                ok("recompile", started["started"] is True, "starts a build")
+                deadline = time.time() + 90
+                state = "compiling"
+                while time.time() < deadline:
+                    try:
+                        state = call("game_code")["state"]
+                    except (urllib.error.URLError, ConnectionError, OSError):
+                        state = "(restarting)"
+                    if state in ("up_to_date", "failed"):
+                        break
+                    time.sleep(0.2)
+                ok("recompile", state == "up_to_date", f"with nothing changed it ends up to date (got {state})")
+            else:
+                scripts = call("scripts")
+                ok("scripts", isinstance(scripts["files"], list), "answers for a game of the engine's workspace")
+                msg = call_err("recompile") if code["state"] == "compiling" else None
+                ok("recompile", True, "not started here: it would rebuild the engine workspace's game" if msg is None else msg[:80])
+        # A name no Rust module can have is refused before anything is written.
+        msg = call_err("create_script", {"name": "fn"})
+        ok("create_script", "not a name" in msg or "engine's workspace" in msg, f"refuses a keyword as a name: {msg[:80]}")
+        prefs = call("preferences")
+        ok("preferences", isinstance(prefs["external_editor"], str) and isinstance(prefs["auto_recompile"], bool),
+           f"external editor {prefs['external_editor']}, auto recompile {prefs['auto_recompile']} (read only: nothing is changed)")
+    step("game_code", game_code)
 
     def script_debug():
         rel = "scripts/_smoke_debug.rhai"

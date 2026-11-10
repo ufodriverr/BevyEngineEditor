@@ -98,36 +98,31 @@ pub struct Bobber {
     pub height: f32,
     /// Full cycles per second.
     pub speed: f32,
+    /// Where it was at Start. Runtime state: not shown, not saved.
+    #[reflect(ignore)]
+    start_y: f32,
 }
 
 impl Default for Bobber {
     fn default() -> Self {
-        Self { height: 0.5, speed: 1.0 }
+        Self { height: 0.5, speed: 1.0, start_y: 0.0 }
     }
 }
 
-/// Where the object started. Runtime only: never saved, not in Add Component,
-/// shown read-only in the Inspector while playing, removed by Stop.
-#[derive(Component, Reflect, Default)]
-#[reflect(Component, Default, LiveState)]
-pub struct BobberStart {
-    pub y: f32,
-}
-
-/// Start: sees every Bobber once, at the first frame of each Play.
-#[system(Update)]
-fn start_bobbers(mut commands: Commands, bobbers: Query<(Entity, &Transform), Added<Bobber>>) {
-    for (entity, transform) in &bobbers {
-        commands.entity(entity).insert(BobberStart { y: transform.translation.y });
+/// Start: sees every Bobber once at each Play, before its first Update.
+#[system(Start)]
+fn start_bobbers(mut bobbers: Query<(&mut Bobber, &Transform), Added<Bobber>>) {
+    for (mut bobber, transform) in &mut bobbers {
+        bobber.start_y = transform.translation.y;
     }
 }
 
 /// Update: every frame while playing.
-#[system(Update, after = start_bobbers)]
-fn move_bobbers(play: Res<PlayTime>, mut bobbers: Query<(&Bobber, &BobberStart, &mut Transform)>) {
+#[system(Update)]
+fn move_bobbers(play: Res<PlayTime>, mut bobbers: Query<(&Bobber, &mut Transform)>) {
     let t = play.elapsed_secs();
-    for (bobber, start, mut transform) in &mut bobbers {
-        transform.translation.y = start.y + bobber.height * (t * bobber.speed * std::f32::consts::TAU).sin();
+    for (bobber, mut transform) in &mut bobbers {
+        transform.translation.y = bobber.start_y + bobber.height * (t * bobber.speed * std::f32::consts::TAU).sin();
     }
 }
 ```
@@ -142,24 +137,34 @@ in the Inspector. A field without `pub` is reflected and saved as well.
 Field types need `Reflect` too; a field that can't be reflected takes
 `#[reflect(ignore)]` (it is then not shown and not saved).
 
-**Start** is Bevy's `Added<T>`. Every Play runs the game's systems as if for
-the first time, so a `Query<.., Added<Bobber>>` sees every object with a
-`Bobber` once at the first frame of each Play, and objects spawned while
-playing once when they appear. A resume from Pause is not a start. Details:
+**Start** is a system in the `Start` schedule with Bevy's `Added<T>` filter.
+`Start` runs each frame before the fixed steps and `Update`. Every Play runs
+the game's systems as if for the first time, so a `Query<.., Added<Bobber>>`
+sees every object with a `Bobber` once at each Play, and an object spawned
+while playing once, on the next frame, before its first `Update`. What a
+start system inserts with `Commands` is there for `Update` in the same
+frame. A resume from Pause is not a start. (Bevy's `Startup` is something
+else: it runs once when the editor or the game opens.) Details:
 [GAME_CODE.md, "Start, play time and finding objects"](GAME_CODE.md#start-play-time-and-finding-objects).
 
 **Update** is a system in `Update`. It runs every frame while playing, never
 while editing.
 
 **Per-object state at run time** (what a Unity script keeps in private
-fields): put it in a second component marked `LiveState`, inserted at Start,
-as `BobberStart` above. Such a component is never saved, never offered in
-Add Component, shown read-only in the Inspector while playing, and Stop
-takes it off. A plain `#[derive(Component)]` without `Reflect` also works;
-the Inspector just doesn't show it.
+fields) has two forms:
 
-**Order.** `after = start_bobbers` makes the update see the state inserted
-by the start in the same frame (Bevy applies the commands between the two).
+- A private field with `#[reflect(ignore)]`, as `start_y` above. It is not
+  shown in the Inspector and not saved. Stop does not reset it, so set it in
+  Start at every Play. This is the short form; the sample project's scripts
+  use it.
+- A second component marked `#[reflect(Component, LiveState)]`, inserted at
+  Start with `Commands`. It is never saved and never offered in Add
+  Component, the Inspector shows it read-only while playing, and Stop takes
+  it off. Use it when you want to watch the state while the game runs.
+
+**Order.** Start systems run before all `Update` systems of the same frame,
+so no `after = …` is needed between a script's start and its update. Between
+two systems of the same schedule, use `after` / `before` (section 5).
 
 ## 5. Attributes
 
@@ -168,7 +173,7 @@ They are in `engine::prelude`.
 
 | Attribute | What it does |
 |---|---|
-| `#[system(Update)]` | A system in that schedule. Any schedule: `Update`, `FixedUpdate`, `PostUpdate`, `Startup`, `OnEnter(Level::Boss)` … |
+| `#[system(Update)]` | A system in that schedule. Any schedule: `Start` (Unity's Start, see section 4), `Update`, `FixedUpdate`, `PostUpdate`, `Startup`, `OnEnter(Level::Boss)` … |
 | `#[system(Update, after = a, before = b)]` | Options, each `key = value`: `after`, `before`, `in_set`, `run_if`, `ambiguous_with`, `distributive_run_if` (Bevy's methods of the same name). Another key is a compile error that lists these. |
 | `#[observer]` | A global observer (`fn f(event: On<MyEvent>, ..)`), Bevy's `app.add_observer`. No arguments. |
 | `#[scene_gizmos]` | A system that draws `Gizmos<SceneGizmos>` in the Scene view while editing (Unity's `OnDrawGizmos`). Not drawn in the Game view or the built game. No arguments. |
@@ -213,7 +218,7 @@ too: they also wait for Play.
 | public field | a field of the component: Inspector, saved with the scene | section 4 |
 | `[Tooltip("…")]` | a `///` doc comment on the field | section 4 |
 | `[SerializeField] private` | a field without `pub` (Bevy's `Reflect` covers every field) | section 4 |
-| `Start()` | `#[system(Update)]` with `Query<.., Added<T>>` | [GAME_CODE.md](GAME_CODE.md#start-play-time-and-finding-objects) |
+| `Start()` | `#[system(Start)]` with `Query<.., Added<T>>` | section 4, [GAME_CODE.md](GAME_CODE.md#start-play-time-and-finding-objects) |
 | `Update()` | `#[system(Update)]` | section 5 |
 | `FixedUpdate()` | `#[system(FixedUpdate)]` (there `Res<Time>` is the fixed step) | section 5 |
 | `GetComponent<T>()` | a `Query<&T>` parameter; `query.get(entity)` for another object | Bevy |

@@ -286,7 +286,12 @@ fn make_pool(mut commands: Commands) {
 All in `use engine::prelude::*;` (code: `crates/runtime/src/game_code.rs`,
 `play.rs`, `scene_objects.rs`, `scene_switch.rs`).
 
-**Start (Unity's `Start`) is Bevy's `Added<T>`.** Every Play runs the game's
+**Start (Unity's `Start`) is the `Start` schedule with Bevy's `Added<T>`.**
+`Start` is a schedule of the main loop between input / state transitions and
+the fixed steps (`editor_runtime::play::Start`), so a start system runs
+before an object's first `FixedUpdate` and `Update`, and what it inserts
+with `Commands` is there for `Update` in the same frame. Every Play runs the
+game's
 per-frame systems as if for the first time, so a `Query<.., Added<T>>` sees
 every object with a `T` at its first run in each Play (the first Play, the
 next one after Stop, scene objects and what the game built at start-up),
@@ -297,7 +302,7 @@ the first run of a Play. An observer `On<Add, T>` is not a Start: it also
 fires while editing (adding the component in the Inspector).
 
 ```rust
-#[system(Update)]
+#[system(Start)]
 fn start_doors(mut doors: Query<(&Door, &mut Transform), Added<Door>>) {
     for (door, mut t) in &mut doors {
         t.translation.y = door.closed_height;

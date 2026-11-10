@@ -9,6 +9,38 @@ What is being worked on and what comes next. Finished items move to
 branch `rust-scripting`). Rust replaces Rhai as the way to write game code;
 Rhai stays in the build as an optional extra until the owner says remove it.
 
+**Where it stands (read this first after a break).** Built, merged and
+checked live: see DONE.md, "Scripting in Rust". What is left, in order:
+1. The gate: `RUST_TEST_THREADS=2 cargo test --workspace --release` (the
+   debug cache is gone, so release). Running since the sample scenes were
+   swapped; its log is the scratchpad's `gate_test.log`. It started before
+   the `Start` schedule and the lock-hint edits, so run it once more at the
+   end. Then `bevy-editor-mcp docs` to regenerate the method table in
+   docs/LLM_CONTROL.md, and `tools/api_smoke_test.py --url
+   http://127.0.0.1:15799` on a hidden editor (its `game_code` step now
+   covers recompile / scripts / create_script / preferences).
+2. Rebuild the project graph (`target/mine/projects/hello_rust`, then the
+   sample) with the `Start` schedule: the sample scripts now use
+   `#[system(Start)]` and have not been compiled since.
+3. Build Game with a project's code (never run): `editor.build` on
+   `hello_rust`, start the built game with `--background`.
+4. Not yet seen live: reload-on-focus with a focused window (needs the
+   owner), `--no-game-code`, a file saved during Play compiling at Stop.
+5. dist: `tools/engine_snapshot.py`, build its cache from a warm-up
+   project (no copying of the repo's cache), also `cargo check` there for
+   rust-analyzer, refresh the stock exes, TEST_CHECKLIST.txt. Never touch
+   `dist/BevyEngineEditor/sample_project`.
+6. Remove `%APPDATA%/BevyEditor/preferences.ron` (made by a test, holds the
+   defaults) with saferm.
+7. From `sample_project/RUST_PORT_NOTES.md`, "Still clumsy" (next API
+   round): reset `#[reflect(ignore)]` fields at Play; `SceneObjects::get`
+   / `named`; a `UiTexts` param; `#[ui_callback(Component)]`; an
+   `AnimatorStateEntered` event; a `Clips` param and an animation-event
+   entity event; a `Sounds` param; `MaterialSpec`, `Rotator` in the
+   prelude; `OnDestroy` / `OnEnable` rows for the guide's Unity table.
+8. Hot-patching experiment (step 9 below), last.
+9. Ask the owner: remove Rhai, or keep it as the optional extra it is now.
+
 Measured on this machine (2026-11-10, release build, 2 cargo jobs):
 - One changed file in `games/arena_test` (3.5k lines): 44.6 s. Of that
   ~35 s is compiling the game crate at opt-level 3 without incremental and

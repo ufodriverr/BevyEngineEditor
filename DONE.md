@@ -218,6 +218,65 @@ tests (`cargo test --workspace`) and the API smoke test
   LLM change a shared material. Saving keeps the file's comments and layout
   (only changed values are rewritten).
 
+## Scripting in Rust (session 10, guide: docs/RUST_SCRIPTING.md)
+Game code is real Rust with Bevy's API; Rhai stays as an optional extra.
+Checked live in hidden editors with synthetic input unless a line says
+otherwise.
+- A project is a cargo package (`Cargo.toml`, `src/lib.rs`, one `.rs` per
+  script, `src/bin/editor.rs`, `src/bin/player.rs`); `crates/engine` is its
+  one dependency (`use engine::prelude::*`). Assets ▸ Create ▸ Rust Script
+  / `editor.create_script` makes the package when the project has none:
+  on a new empty project the component was in Add Component 16.7 s later.
+- A script is a reflected component plus functions marked `#[system(Start)]`
+  / `#[system(Update, after = .., run_if = ..)]` / `#[observer]` /
+  `#[scene_gizmos]` / `#[ui_callback]` (`crates/engine_macros`; registered
+  with `inventory`, no plugin code). Public fields are Inspector fields
+  with their doc comments as tooltips.
+- Compile on save, reload on focus: one `CodeState` in
+  `editor/src/game_build.rs` (no code / up to date / changed / compiling /
+  checking / compiled / failed). Saving a script, the new code runs 5.5 to
+  6.4 s later (0.3 s notice, 3 to 4.6 s cargo, 1.3 s restart); before, one
+  changed game file cost 44.6 s of build. Unsaved scene changes, camera,
+  window and API port survive the reload. A compile error shows after 2 to
+  3 s (Console, red count in the status bar, `editor.code_errors` with
+  file, line, column), Play is refused with the reason, the fix reloads by
+  itself. (Reload-on-focus was only exercised through background runs,
+  which reload at once.)
+- Why it is fast: only the project's crate compiles (opt-level 1,
+  incremental, a per-package profile override so Bevy's build is reused);
+  the engine is two DLLs (`engine_bevy.dll` 41,185 exports, `engine_dylib.dll`
+  16,708; one DLL would be at 90% of Windows' 65,535), so the project's
+  `editor.exe` is 0.5 MB; the editor restarts in 1.3 to 1.9 s. The first
+  build for an engine folder compiles the engine's own crates once (13 min
+  here), shared by all projects after.
+- The stock `bevy-editor.exe` is the launcher: on a project with built code
+  it hands over to the project's own editor (API up after 1.9 s); without a
+  build it opens, builds and restarts. `--hidden` (no window at all, still
+  renders and screenshots) for automated runs.
+- In the editor: a Scripts root in the Assets panel (⚠ on a file `lib.rs`
+  doesn't declare), a script row dragged on an object adds its component
+  (one undo step), Delete keeps the file in `.editor/deleted/`, a script
+  button on game component cards, the status bar's compile indicator,
+  Edit ▸ Preferences (External Script Editor, Auto Recompile), Assets ▸
+  Open Rust Project; `editor.scripts`, `editor.game_code`,
+  `editor.preferences`. (Opening VS Code / Cursor was never triggered in
+  tests: nothing may pop up on the owner's screen.)
+- The scripting API for Rust (`engine::prelude`): `Start` schedule and
+  `Added<T>` right on every Play (Unity's Start; fired once on each of two
+  Plays); `PlayTime`; `SceneObjects` (find / find_all / with_tag / child);
+  `#[entities] Option<Entity>` fields as object fields (follows its object
+  through save and reload); `CollisionEnter` / `CollisionExit` /
+  `TriggerEnter` / `TriggerExit` entity events on the object (seen on both
+  sides, both Plays; Rhai reads the same contacts now), `PhysicsReady`,
+  `commands.entity(e).push_body(..)`, `GameScreen`; `Animators`, UI events
+  and `#[ui_callback]` (a synthetic click on the UI demo's Start reached
+  it), `play_sound`, `Hud`, `Mixer`, `FullscreenRequest`, input helpers.
+- The sample project is a Rust project: its 12 Rhai scripts are Rust
+  scripts in `sample_project/src` (they compiled on the first try, 38 s
+  first build), and its eight scripted scenes use the Rust components
+  (each played without a warning). What is still clumsy is listed in
+  `sample_project/RUST_PORT_NOTES.md`.
+
 ## Scripting, shaders, components
 - Rhai scripts: callbacks, component get / set / add / remove, messages,
   `param()` fields in the Inspector, templates, errors linked to their line.

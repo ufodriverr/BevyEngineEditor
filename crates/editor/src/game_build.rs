@@ -827,6 +827,11 @@ fn failure_message(errors: usize, stderr: &str) -> String {
     if errors > 0 {
         return format!("{errors} compile error{} (see the Console)", if errors == 1 { "" } else { "s" });
     }
+    // The engine's own source changed, so cargo wants to replace the engine's
+    // libraries, which Windows refuses while an editor has them loaded.
+    if stderr.contains("engine_") && stderr.contains("(os error 5)") {
+        return "the engine itself changed and a running editor still uses its libraries: close every editor of this engine and start it again (it rebuilds, then opens)".into();
+    }
     // Cargo's own error (a locked file, a missing tool…): its last lines.
     let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(4)..].join(" / ");
@@ -926,6 +931,9 @@ mod tests {
         assert_eq!(failure_message(2, "x"), "2 compile errors (see the Console)");
         assert_eq!(failure_message(0, "a\n\nb\nerror: c\n"), "a / b / error: c");
         assert_eq!(failure_message(0, ""), "cargo failed");
+        // An editor has the engine's libraries loaded while the engine is rebuilt.
+        let locked = "   Compiling engine_dylib v0.1.0\nerror: failed to remove file `C:/p/target/release/engine_dylib.dll`\n\nCaused by:\n  Access is denied. (os error 5)";
+        assert!(failure_message(0, locked).starts_with("the engine itself changed"), "{}", failure_message(0, locked));
     }
 
     #[test]

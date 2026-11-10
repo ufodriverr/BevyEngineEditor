@@ -38,7 +38,7 @@ enum Phase {
 /// The Walk clip's root bone speed (m/s).
 const WALK_SPEED: f32 = 1.4;
 
-#[system(Update, before = AnimatorSystems::Apply)]
+#[system(Start)]
 fn start_walker(mut walkers: Query<(Entity, &mut RootMotionWalker), Added<RootMotionWalker>>, mut animators: Animators) {
     for (me, mut walker) in &mut walkers {
         walker.walk(me, &mut animators);
@@ -46,7 +46,7 @@ fn start_walker(mut walkers: Query<(Entity, &mut RootMotionWalker), Added<RootMo
 }
 
 /// The Animator's parameters change only when the phase does.
-#[system(Update, before = AnimatorSystems::Apply, after = start_walker)]
+#[system(Update, before = AnimatorSystems::Apply)]
 fn walk_square(time: Res<Time>, mut walkers: Query<(Entity, &mut RootMotionWalker)>, mut animators: Animators) {
     for (me, mut walker) in &mut walkers {
         if walker.left.tick(time.delta()).is_finished() {

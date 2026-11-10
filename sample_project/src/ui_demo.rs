@@ -13,7 +13,7 @@ use engine::ui::{UiDropdown, UiInputField, UiSlider, UiText};
 #[reflect(Component, Default)]
 pub struct UiDemo;
 
-#[system(Update)]
+#[system(Start)]
 fn start_menu(menus: Query<(), Added<UiDemo>>, mut status: Status) {
     if !menus.is_empty() {
         status.show("Pick your settings, then press Start.");

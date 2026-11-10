@@ -22,7 +22,7 @@ pub struct GameplayDemo {
     quiet: bool,
 }
 
-#[system(Update)]
+#[system(Start)]
 fn start_demo(play: Res<PlayTime>, mut demos: Query<&mut GameplayDemo, Added<GameplayDemo>>, mut hud: Hud) {
     for mut demo in &mut demos {
         *demo = GameplayDemo { started_at: play.elapsed_secs(), ..default() };
@@ -31,7 +31,7 @@ fn start_demo(play: Res<PlayTime>, mut demos: Query<&mut GameplayDemo, Added<Gam
 }
 
 /// Coins that landed: a chime and sparkles where they landed, a point each.
-#[system(Update, after = start_demo)]
+#[system(Update)]
 fn catch_coins(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -65,7 +65,7 @@ fn catch_coins(
 }
 
 /// The HUD's timer and the keys.
-#[system(Update, after = start_demo)]
+#[system(Update)]
 fn run_demo(
     keys: Res<ButtonInput<KeyCode>>,
     play: Res<PlayTime>,

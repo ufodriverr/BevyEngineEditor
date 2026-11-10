@@ -3,10 +3,10 @@
 //! A script is a component plus the systems that act on every object that has it.
 //! - The component's `pub` fields are its Inspector fields, saved with the scene;
 //!   `Default` gives a new component its values.
-//! - Start (Unity's `Start`) is a system over `Added<Spinner>`: at every Play it
-//!   sees each Spinner once, at the first frame (and one spawned later, once).
-//! - Update is a plain `#[system(Update)]`, every frame while playing.
-//!   `after = start_spinner`: a Spinner that starts this frame also moves this frame.
+//! - Start (Unity's `Start`) is a `#[system(Start)]` over `Added<Spinner>`: at
+//!   every Play it sees each Spinner once (and one spawned later, once), before
+//!   that Spinner's first Update.
+//! - Update is a `#[system(Update)]`, every frame while playing.
 //! - Runtime state is a private `#[reflect(ignore)]` field (`base_y`), Unity's
 //!   `private float baseY`: hidden in the Inspector, never saved. Stop doesn't
 //!   reset it, so Start sets it at every Play (every script here does the same).
@@ -36,7 +36,7 @@ impl Default for Spinner {
 }
 
 /// Start.
-#[system(Update)]
+#[system(Start)]
 fn start_spinner(mut spinners: Query<(&mut Spinner, &Transform), Added<Spinner>>) {
     for (mut spinner, transform) in &mut spinners {
         spinner.base_y = transform.translation.y;
@@ -44,7 +44,7 @@ fn start_spinner(mut spinners: Query<(&mut Spinner, &Transform), Added<Spinner>>
 }
 
 /// Update.
-#[system(Update, after = start_spinner)]
+#[system(Update)]
 fn spin(time: Res<Time>, mut spinners: Query<(&Spinner, &mut Transform)>) {
     for (spinner, mut transform) in &mut spinners {
         transform.rotate_y(spinner.degrees_per_second.to_radians() * time.delta_secs());

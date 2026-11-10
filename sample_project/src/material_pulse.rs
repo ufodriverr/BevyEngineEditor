@@ -30,7 +30,7 @@ pub enum Words {
 }
 
 /// Reads the material; adds a Rotator when there is none.
-#[system(Update)]
+#[system(Start)]
 fn start_pulse(
     mut commands: Commands,
     mut pulses: Query<(Entity, &mut MaterialPulse, Option<&MaterialSpec>, Has<Rotator>), Added<MaterialPulse>>,
@@ -46,7 +46,7 @@ fn start_pulse(
     }
 }
 
-#[system(Update, after = start_pulse)]
+#[system(Update)]
 fn pulse(
     mut commands: Commands,
     time: Res<Time>,
