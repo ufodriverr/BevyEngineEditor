@@ -1,0 +1,31 @@
+[package]
+name = "template_game"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The project is its own cargo workspace (also when its folder sits inside another one).
+[workspace]
+
+[features]
+# The engine as dynamic libraries: a change to your code links only this crate.
+# Build Game turns it off: one executable with the engine inside.
+default = ["dynamic"]
+dynamic = ["engine/dynamic"]
+
+[dependencies]
+# Bevy itself (`use bevy::...` and its derives). Its features come from the engine.
+bevy = { version = "=0.19.1", default-features = false }
+# The engine: its components, physics, UI, `#[system]`, the editor and the player.
+engine = { path = "../../crates/engine" }
+
+# The editor builds this package with --release: Bevy and the engine are the
+# optimized build that every project shares. Your own code is the exception:
+# quick to compile, with debug info and overflow checks. (Leave the release
+# profile itself alone: changing it rebuilds all of Bevy.)
+[profile.release.package.template_game]
+opt-level = 1
+debug = true
+incremental = true
+debug-assertions = true
+overflow-checks = true

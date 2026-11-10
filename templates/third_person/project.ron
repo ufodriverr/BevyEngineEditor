@@ -1,0 +1,198 @@
+(
+    name: "Template Game",
+    startup_scene: "scenes/main.scn.ron",
+    window_width: 1280,
+    window_height: 720,
+    transparent_window: false,
+    source_dirs: [],
+    vsync: true,
+    physics: (
+        gravity: (0.0, -9.81, 0.0),
+        layers: [
+            "Default",
+            "Ignore Raycast",
+            "Water",
+            "UI",
+        ],
+        ignored_pairs: [],
+        queries_hit_triggers: true,
+    ),
+    time: (
+        fixed_timestep: 0.015625,
+        time_scale: 1.0,
+        target_frame_rate: 0,
+        maximum_delta: 0.25,
+    ),
+    audio: (
+        volume: 1.0,
+    ),
+    input: (
+        actions: [
+            (
+                name: "Move",
+                kind: Vector2,
+                bindings: [
+                    Composite2d(
+                        up: KeyW,
+                        down: KeyS,
+                        left: KeyA,
+                        right: KeyD,
+                    ),
+                    Composite2d(
+                        up: ArrowUp,
+                        down: ArrowDown,
+                        left: ArrowLeft,
+                        right: ArrowRight,
+                    ),
+                    GamepadStick(Left),
+                ],
+            ),
+            (
+                name: "Look",
+                kind: Vector2,
+                bindings: [
+                    MouseDelta,
+                    GamepadStick(Right),
+                ],
+            ),
+            (
+                name: "Zoom",
+                kind: Vector2,
+                bindings: [
+                    MouseScroll,
+                    GamepadStick(DPad),
+                ],
+            ),
+            (
+                name: "Attack",
+                kind: Button,
+                bindings: [
+                    MouseButton(Left),
+                    GamepadButton(RightTrigger2),
+                ],
+            ),
+            (
+                name: "Jump",
+                kind: Button,
+                bindings: [
+                    Key(Space),
+                    GamepadButton(South),
+                ],
+            ),
+            (
+                name: "Interact",
+                kind: Button,
+                bindings: [
+                    Key(KeyE),
+                    GamepadButton(West),
+                ],
+            ),
+            (
+                name: "Crouch",
+                kind: Button,
+                bindings: [
+                    Key(KeyC),
+                    GamepadButton(East),
+                ],
+            ),
+            (
+                name: "Sprint",
+                kind: Button,
+                bindings: [
+                    Key(ShiftLeft),
+                    GamepadButton(LeftThumb),
+                ],
+            ),
+            (
+                name: "Previous",
+                kind: Button,
+                bindings: [
+                    Key(Digit1),
+                    GamepadButton(DPadLeft),
+                ],
+            ),
+            (
+                name: "Next",
+                kind: Button,
+                bindings: [
+                    Key(Digit2),
+                    GamepadButton(DPadRight),
+                ],
+            ),
+            (
+                name: "Navigate",
+                kind: Vector2,
+                bindings: [
+                    Composite2d(
+                        up: KeyW,
+                        down: KeyS,
+                        left: KeyA,
+                        right: KeyD,
+                    ),
+                    Composite2d(
+                        up: ArrowUp,
+                        down: ArrowDown,
+                        left: ArrowLeft,
+                        right: ArrowRight,
+                    ),
+                    GamepadStick(Left),
+                    GamepadStick(DPad),
+                ],
+            ),
+            (
+                name: "Submit",
+                kind: Button,
+                bindings: [
+                    GamepadButton(South),
+                ],
+            ),
+            (
+                name: "Cancel",
+                kind: Button,
+                bindings: [
+                    Key(Escape),
+                    GamepadButton(East),
+                ],
+            ),
+        ],
+        dead_zone: 0.15,
+    ),
+    tags: [
+        "Untagged",
+        "Respawn",
+        "Finish",
+        "MainCamera",
+        "Player",
+        "GameController",
+    ],
+    quality: (
+        shadow_resolution: High,
+        shadow_distance: 150.0,
+        shadow_cascades: 4,
+        soft_shadows: true,
+    ),
+    build_scenes: [],
+    script_order: [],
+    navigation: (
+        areas: [
+            (
+                name: "Walkable",
+                cost: 1.0,
+            ),
+            (
+                name: "Not Walkable",
+                cost: 1.0,
+            ),
+            (
+                name: "Jump",
+                cost: 2.0,
+            ),
+        ],
+    ),
+    build: (
+        strip_unused_assets: true,
+        always_include: [
+            "resources",
+        ],
+    ),
+)

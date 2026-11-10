@@ -1,0 +1,4 @@
+{
+  "name": "Third Person (Rust)",
+  "description": "Walk, sprint and double-jump around a small course and collect coins. Three short Rust scripts (player, coin, game) on the engine's Character Controller and third-person camera."
+}

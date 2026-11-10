@@ -12,6 +12,8 @@ target-*/
 # The sample project's code: the editor writes these per computer
 /sample_project/.cargo/
 /sample_project/Cargo.lock
+# Project templates: the same per-computer files (each template's own .gitignore covers the rest)
+/templates/*/Cargo.lock
 /sample_project/assets/scenes/_smoke/
 # Dogfooding games: packaged builds and screenshots stay local
 /games/*/build/

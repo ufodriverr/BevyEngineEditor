@@ -467,6 +467,13 @@ const VSCODE_SETTINGS: &str = r#"{
 }
 "#;
 
+/// VS Code offers to install rust-analyzer (autocomplete, errors as you type)
+/// when the project folder is opened without it.
+const VSCODE_EXTENSIONS: &str = r#"{
+    "recommendations": ["rust-lang.rust-analyzer"]
+}
+"#;
+
 /// Lines a project with code keeps out of version control.
 const GITIGNORE: [&str; 4] = ["/target/", "/.editor/", "/build/", "/.cargo/config.toml"];
 
@@ -501,6 +508,7 @@ pub fn create(project_dir: &Path, project_name: &str, engine: &EngineDir) -> Res
         ("src/bin/editor.rs", editor_bin_text(&package)),
         ("src/bin/player.rs", player_bin_text(&package)),
         (".vscode/settings.json", VSCODE_SETTINGS.to_string()),
+        (".vscode/extensions.json", VSCODE_EXTENSIONS.to_string()),
     ];
     for (rel, text) in files {
         let path = project_dir.join(rel);

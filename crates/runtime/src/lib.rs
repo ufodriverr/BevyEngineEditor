@@ -44,6 +44,7 @@ pub mod prefab_overrides;
 pub mod pro_mesh;
 pub mod project;
 pub mod project_code;
+pub mod project_templates;
 pub mod property_clip;
 pub mod quality;
 pub mod reflect_json;
