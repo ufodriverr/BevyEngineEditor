@@ -112,10 +112,31 @@ test; gate before a build); (2) the section scripts and recordings; (3)
 the edit, when the owner has answered the two questions. Progress goes in
 this list.
 
-- [ ] The Boss imports with its seven clips and plays in an Animator.
-- [ ] Recording size and the zoom method decided (a test clip).
-- [ ] Terrain textures (3, tileable).
-- [ ] Blender models: 3 trees, 3 rocks, grass, rails, cart, crate, torch.
+Where things are: the film's folder is
+`C:\Users\ufodr\Desktop\Projects\Claude_Prompt_Projects\Films\0006_BevyEngineEditor_Promo2`
+(`project/` = the showcase project "Goblin Valley", made with
+`--new-project`; `assets_src/` = Blender scripts, raw textures, previews;
+`scripts/`; `05_clips/`). The first video's `scripts/director.py` in 0005
+has the helpers to reuse (API calls, paced typing, clicks, camera orbits,
+record start / stop). Start the showcase editor hidden with
+`target/release/bevy-editor.exe --hidden --port 15799 --project <project>`.
+
+- [x] The Boss imports (2026-11-11): `models/boss/char_boss.fbx` in the
+      project, textured, humanoid avatar found, all seven clips listed
+      (`Boss_Rig|idle` ...). One warning: 183 vertices had more than 4
+      bone weights. Still to do: an Animator controller for it.
+- [x] Recording size (2026-11-11): `editor.record {window_size}` works
+      hidden at 2560x1440 and 3840x2160 (about 26 new frames a second at
+      both; 0 dropped at 4K). For zoom-ins the UI has to draw at double
+      scale in a 4K window (the layout of 1080p, twice the pixels): the
+      editor has no UI scale setting yet. To add (with a test): a window
+      scale factor override, e.g. `editor.record {ui_scale: 2}`.
+- [ ] Terrain textures (6, tileable, with normal maps): an agent is on it
+      (Codex CLI images, into `project/assets/textures/terrain/`).
+- [ ] Blender models (about 35: trees, rocks, plants, rails, cart, props,
+      ore crystals, mine entrance): an agent is on it (into
+      `project/assets/models/nature|props|goblin/`, previews in
+      `assets_src/previews/`).
 - [ ] The valley: terrain, forest, sky.
 - [ ] Mine entrance, rails on a spline, cart.
 - [ ] Hologram shader graph, ore crystals.
