@@ -43,6 +43,87 @@ What that asks for, as a checklist:
   textures (tileable for terrain), the editor's own Recorder
   (`editor.record`). Work hidden as always; a loop is allowed if it helps.
 
+**Plan (2026-11-11; started when session 10's work was pushed).**
+
+What the first video was (`C:\Users\ufodr\Desktop\Projects\Claude_Prompt_Projects\Films\0005_BevyEngineEditor_Promo`:
+`00_beats.md`, `05_clips`, `06_edit`, `scripts`): 16 sections of 8 to 16 s
+on a 120 BPM grid, footage from `editor.record` driven through the API with
+a drawn cursor, lower-third captions, one ElevenLabs music track, no voice.
+Each feature was on screen too briefly to see how it works: that is what
+the second one fixes.
+
+Open questions for the owner (asked 2026-11-11, not blocking the scene
+work): use `/film-making` for it or keep it as editor capture cut with
+ffmpeg; music (Suno) and a voice-over (ElevenLabs), which spend credits.
+
+Idea: one world, built on camera from an empty project, then walked
+through. Working title "Goblin Valley": a forest valley with a mine, the
+goblin Boss as the player. Each section starts from nothing, builds the
+thing step by step with zoom-ins on the detail, and ends on the result in
+the world. Sections are 15 to 30 s, the whole video 3 to 4 minutes.
+
+| # | Section | Built on camera (zoom on) | Result shot |
+|---|---|---|---|
+| 0 | Title | | the finished valley |
+| 1 | Start screen | New Project from the hub | the empty scene |
+| 2 | Terrain | raise hills, cut a valley, paint grass / rock / path (the brush, the layer list) | the valley from above |
+| 3 | Forest | scatter trees, rocks, grass with the brush (density, the scatter settings) | a fly-through |
+| 4 | Sky and light | time of day from noon to dusk, fog (the Environment card) | god's-eye to ground |
+| 5 | Modeling | a wooden platform with ProBuilder: extrude, bevel, a boolean door (the face being pulled) | the mine entrance |
+| 6 | Splines | draw the rail path knot by knot, rails along it, a cart following it (the knots and tangents) | the cart rolling into the mine |
+| 7 | Shader Graph | an empty graph, then node by node: fresnel, scan lines, scrolling time, colour, alpha (each wire) | hologram ore crystals |
+| 8 | Characters | drop the Boss FBX in, its clips, the Animator graph: idle / walk / run blend, an attack trigger (the transitions) | the Boss in the Game view |
+| 9 | Scripts are Rust | Create Rust Script, the code, save, "Compiling", reload, the change plays (status bar, the code) | a pick-up counted on the HUD |
+| 10 | Physics | the ball and chain: joints, a throw into crates (the debugger's casts) | crates flying |
+| 11 | Particles | torch fire and fireflies from a new emitter (modules switched on one by one) | the mine at night |
+| 12 | NavMesh | bake, agents and their paths (the baked mesh) | grunts walking to the mine |
+| 13 | Game UI | a canvas: a bar, a button wired to a Rust function | the HUD in play |
+| 14 | Prefabs | an ore node as a prefab, an override, a variant | three kinds of ore |
+| 15 | The walk | | the Boss runs through the forest to the mine, day to night |
+| 16 | For AI too | API calls building a camp while the calls scroll | the camp |
+| 17 | Build | Build Game, the report | the game running by itself |
+| 18 | End card | | |
+
+Assets:
+- The Boss: `C:\Users\ufodr\Desktop\Projects\AI_Made_Things\GameIdeas\concepts\ConceptsTurningReal\09-goblin-chain-gang\3dModels\characters\char_boss\export\char_boss.fbx`
+  (88 bones; takes idle, walk, run, carry_goblin, pan_swing, throw,
+  whip_crack; texture inside; `clips.json` has loops and events; 1 unit
+  tall, game size 1.4 m). The same folder tree has a grunt, two wolves,
+  the pan, the ball and chain, a whip, a mine entrance and ore nodes
+  (check each for an exported FBX before using it).
+- Trees, rocks, grass, rails, the cart, crates: modelled in Blender
+  (headless, `C:/Program Files/Blender Foundation/Blender 5.2/blender.exe`).
+- Terrain textures (grass, rock, dirt path): generated with the Codex CLI
+  (the owner's ChatGPT subscription, as their notes route images), made
+  tileable, checked by tiling 3x3 before use.
+
+How it is recorded: the showcase project runs in a hidden editor that is
+NOT the owner's build (`target/release/bevy-editor.exe`, the repository's
+engine; never `dist/BevyEngineEditor` while they test), driven through
+the API with synthetic input. Record larger than the final frame so
+zoom-ins are cuts into real pixels, not upscales (check what size a
+hidden window can have). One script per section, re-runnable, each ending
+with a contact sheet that is checked for the section's "built on camera"
+steps before it counts as done.
+
+Order of work: (1) the showcase project and its assets, section by
+section, fixing what the editor gets wrong on the way (each fix with a
+test; gate before a build); (2) the section scripts and recordings; (3)
+the edit, when the owner has answered the two questions. Progress goes in
+this list.
+
+- [ ] The Boss imports with its seven clips and plays in an Animator.
+- [ ] Recording size and the zoom method decided (a test clip).
+- [ ] Terrain textures (3, tileable).
+- [ ] Blender models: 3 trees, 3 rocks, grass, rails, cart, crate, torch.
+- [ ] The valley: terrain, forest, sky.
+- [ ] Mine entrance, rails on a spline, cart.
+- [ ] Hologram shader graph, ore crystals.
+- [ ] Rust scripts for the Boss (move, attack, pick-ups, HUD).
+- [ ] Physics, particles, NavMesh, UI, prefabs set pieces.
+- [ ] Section scripts and recordings (0 to 18).
+- [ ] The edit.
+
 ## In progress
 
 **Session 10: scripting in Rust** (owner, 2026-11-10, quoted in GOAL.md;
