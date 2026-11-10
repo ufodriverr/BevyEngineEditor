@@ -145,7 +145,18 @@ record start / stop). Start the showcase editor hidden with
       ore crystals, mine entrance): an agent is on it (into
       `project/assets/models/nature|props|goblin/`, previews in
       `assets_src/previews/`).
-- [ ] The valley: terrain, forest, sky.
+- [ ] The valley: terrain, forest, sky. Terrain done as a first pass
+      (2026-11-11): `scripts/world.py terrain` in the film folder builds
+      scene `scenes/valley` (160 m, valley floor at 3 m, ridges 16 to
+      26 m, a 34 m cliff for the mine at (0, -50), the path and the yard
+      painted; flat-colour placeholder layers until the textures are
+      there: it uses `textures/terrain/*.png` by itself once all four
+      exist). `world.py look` measures heights and takes pictures into
+      `assets_src/check/`. The film's `scripts/ed.py` is the API client,
+      `start_editor.py` starts / stops the hidden showcase editor, and
+      `apihelp.py <method>` in the session scratchpad prints a method's
+      help (editor.help returns all 200 at once). Next: forest scatter,
+      props, sky, when the models are there.
 - [ ] Mine entrance, rails on a spline, cart.
 - [ ] Hologram shader graph, ore crystals.
 - [ ] Rust scripts for the Boss (move, attack, pick-ups, HUD).
