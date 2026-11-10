@@ -98,7 +98,8 @@ pub fn components_in_file(world: &mut World, file: &Path) -> Vec<(TypeId, String
 fn code_not_ready(world: &World) -> Option<&'static str> {
     let state = world.get_resource::<GameCode>().map(|c| c.state().clone()).unwrap_or_default();
     match state {
-        CodeState::UpToDate => None,
+        // (Checking: the start-up check; this editor's code is what it runs.)
+        CodeState::UpToDate | CodeState::Checking => None,
         CodeState::NoCode => Some("this editor runs no game code (Create > Rust Script gives the project its code)"),
         CodeState::Changed => Some("the game code changed since this editor was built: it compiles when Play stops (or Ctrl+R)"),
         CodeState::Compiling => Some("the game code is compiling: drop it again when the editor has reloaded with it"),

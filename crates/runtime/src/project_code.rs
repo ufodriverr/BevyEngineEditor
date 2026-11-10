@@ -468,12 +468,19 @@ pub fn create(project_dir: &Path, project_name: &str, engine: &EngineDir) -> Res
     Ok(written)
 }
 
-/// What depends on this computer, checked every time a project with code is
-/// opened: `.cargo/config.toml` (the shared build folder), the engine's path
-/// in the manifest (the project or the editor may have moved), the engine's
-/// `Cargo.lock` for a project without one (the same dependency versions, so
-/// the compiled engine is reused), and the `.gitignore` lines. Returns the
-/// files it changed.
+/// What depends on this computer and on the engine, checked before every
+/// build of a project's code: `.cargo/config.toml` (the shared build folder);
+/// in the manifest, the engine's path (the project or the editor may have
+/// moved) and Bevy's version (the engine's); the engine's `Cargo.lock`; the
+/// `.gitignore` lines. Returns the files it changed.
+///
+/// The project's `Cargo.lock` follows the engine's: it is the engine's lock
+/// when the project has none, and again whenever the engine's lock changed
+/// since (an engine upgrade; [`ENGINE_LOCK_STAMP`] remembers which one was
+/// taken). With other versions than the engine's, cargo would compile Bevy
+/// again instead of reusing the shared build, or fail to resolve. cargo adds
+/// the project's own dependencies back on the next build, at the newest
+/// versions their requirements allow.
 pub fn sync_machine_files(project_dir: &Path, engine: &EngineDir) -> Result<Vec<PathBuf>, String> {
     let mut changed = Vec::new();
     let config = project_dir.join(".cargo/config.toml");
@@ -485,16 +492,21 @@ pub fn sync_machine_files(project_dir: &Path, engine: &EngineDir) -> Result<Vec<
 
     let manifest = project_dir.join(MANIFEST);
     let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    if let Some(fixed) = with_engine_path(&text, project_dir, engine) {
+    let with_path = with_engine_path(&text, project_dir, engine);
+    let with_bevy = engine.bevy_version().and_then(|v| with_bevy_version(with_path.as_deref().unwrap_or(&text), &v));
+    if let Some(fixed) = with_bevy.or(with_path) {
         write(&manifest, &fixed)?;
         changed.push(manifest);
     }
 
     let lock = project_dir.join("Cargo.lock");
-    if !lock.exists() {
-        let engine_lock = engine.root.join("Cargo.lock");
-        if engine_lock.is_file() {
-            std::fs::copy(&engine_lock, &lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    if let Ok(engine_lock) = std::fs::read_to_string(engine.root.join("Cargo.lock")) {
+        let stamp_file = project_dir.join(ENGINE_LOCK_STAMP);
+        let stamp = format!("{:016x}", fnv1a(engine_lock.as_bytes()));
+        let taken = std::fs::read_to_string(&stamp_file).ok();
+        if !lock.exists() || taken.as_deref().map(str::trim) != Some(stamp.as_str()) {
+            write(&lock, &engine_lock)?;
+            write(&stamp_file, &stamp)?;
             changed.push(lock);
         }
     }
@@ -515,6 +527,40 @@ pub fn sync_machine_files(project_dir: &Path, engine: &EngineDir) -> Result<Vec<
         changed.push(ignore);
     }
     Ok(changed)
+}
+
+/// Where a project notes which engine `Cargo.lock` its own was taken from
+/// (a hash of that file's text), see [`sync_machine_files`].
+pub const ENGINE_LOCK_STAMP: &str = ".editor/engine_lock";
+
+/// FNV-1a: a hash that is the same on every computer and Rust version.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// The manifest with `bevy = { version = "…" }` at `version` (the engine's),
+/// or `None` when it is, or when the manifest names Bevy another way.
+fn with_bevy_version(manifest: &str, version: &str) -> Option<String> {
+    let mut out = String::with_capacity(manifest.len());
+    let mut changed = false;
+    for line in manifest.split_inclusive('\n') {
+        let place = line.trim_start().starts_with("bevy = ").then(|| {
+            let at = line.find("version")?;
+            let open = at + line[at..].find('"')?;
+            let close = open + 1 + line[open + 1..].find('"')?;
+            Some((open, close))
+        });
+        match place.flatten() {
+            Some((open, close)) if &line[open + 1..close] != version => {
+                out.push_str(&line[..=open]);
+                out.push_str(version);
+                out.push_str(&line[close..]);
+                changed = true;
+            }
+            _ => out.push_str(line),
+        }
+    }
+    changed.then_some(out)
 }
 
 /// The manifest with its `engine = { path = "…" }` pointing at `engine`, or
@@ -574,12 +620,15 @@ pub fn with_module(lib: &str, module: &str) -> Option<String> {
             lines[i + 1..].iter().for_each(|l| out.push_str(l));
         }
         None => {
-            // After the header: inner docs / attributes, blank lines and `use` lines.
+            // After the header: inner docs / attributes, comments, blank lines
+            // and `use` lines. Not `///`: those are the docs of the first item
+            // and must stay on it.
             let header = lines
                 .iter()
                 .position(|l| {
                     let t = l.trim();
-                    !(t.is_empty() || t.starts_with("//") || t.starts_with("#![") || t.starts_with("use "))
+                    let comment = t.starts_with("//") && !t.starts_with("///");
+                    !(t.is_empty() || comment || t.starts_with("#![") || t.starts_with("use "))
                 })
                 .unwrap_or(lines.len());
             lines[..header].iter().for_each(|l| out.push_str(l));
@@ -973,6 +1022,21 @@ mod tests {
         let manifest = std::fs::read_to_string(project.join(MANIFEST)).unwrap();
         assert!(manifest.contains("engine = { path = \"../../elsewhere/engine/crates/engine\" }"), "{manifest}");
         assert_eq!(sync_machine_files(&project, &moved).unwrap(), Vec::<PathBuf>::new());
+
+        // An engine upgrade: its Bevy version and its lock are taken; the same engine again changes nothing.
+        write(&moved.root.join("Cargo.toml"), "[workspace.dependencies]\nbevy = { version = \"=0.19.2\", default-features = false }\n").unwrap();
+        write(&moved.root.join("Cargo.lock"), "# lock of the newer engine\n").unwrap();
+        write(&project.join("Cargo.lock"), "# the project's own, from the old engine\n").unwrap();
+        let changed = sync_machine_files(&project, &moved).unwrap();
+        assert!(changed.contains(&project.join(MANIFEST)) && changed.contains(&project.join("Cargo.lock")), "{changed:?}");
+        let manifest = std::fs::read_to_string(project.join(MANIFEST)).unwrap();
+        assert!(manifest.contains("bevy = { version = \"=0.19.2\", default-features = false }"), "{manifest}");
+        assert_eq!(std::fs::read_to_string(project.join("Cargo.lock")).unwrap(), "# lock of the newer engine\n");
+        // What cargo adds to the project's lock afterwards stays.
+        write(&project.join("Cargo.lock"), "# lock of the newer engine\n# + the project's own packages\n").unwrap();
+        assert_eq!(sync_machine_files(&project, &moved).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]
@@ -986,6 +1050,10 @@ mod tests {
         assert_eq!(with_module("pub mod door;\n", "door"), None);
         assert_eq!(with_module("mod a;\r\nfn x() {}\r\n", "b").unwrap(), "mod a;\r\nmod b;\r\nfn x() {}\r\n");
         assert_eq!(with_module("", "a").unwrap(), "mod a;\n\n");
+        // The template: the docs of `plugin` stay on `plugin`.
+        let template = with_module(&lib_text("Game"), "spinner").unwrap();
+        assert!(template.contains("use engine::prelude::*;\n\nmod spinner;\n\n/// Runs once"), "{template}");
+        assert!(template.contains("of other crates go here.\npub fn plugin(_app: &mut App) {}"), "{template}");
     }
 
     #[test]
