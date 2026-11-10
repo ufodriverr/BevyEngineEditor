@@ -38,7 +38,8 @@ What a script is:
    recent projects, the ones bundled with the editor, **Open Other…** and
    **New Project…**. Double-click a project, or make one from a template (a
    template with the **Rust** tag already has scripts, which the first open
-   compiles). From inside the editor, File ▸ Open Project… and File ▸ New
+   compiles; "Third Person (Rust)" is a small game to start from, see
+   [section 19](#19-templates-the-third-person-demo)). From inside the editor, File ▸ Open Project… and File ▸ New
    Project… go back to the hub.
 2. In the Assets panel, click ➕ ▸ 📜 **Rust Script** (or right-click the
    📜 Scripts folder ▸ Create Rust Script…). Type a name, e.g. `Spinner`, and

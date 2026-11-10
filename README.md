@@ -515,7 +515,10 @@ recent list is yours, in `%APPDATA%/BevyEditor/projects.ron`
 start on a project adds it, automated runs (`--background`, `--hidden`) don't.
 Flags: `--hub` shows the hub even with `--project`, `--hub-new` opens it on the
 New Project form, `--hub-screenshot <png>` saves a picture of it after 30
-frames and quits (tests, with `--hidden`). `--background` / `--hidden` without
+frames and quits (tests, with `--hidden`). `--new-project <dir> --template
+third_person --name "My Game"` makes a project from a template and opens it
+without the hub's window (the templates: docs/RUST_SCRIPTING.md, section 19).
+`--background` / `--hidden` without
 a hub flag still open `sample_project`, as automated runs always did, and so
 does `--no-hub` (what `bevy-editor-mcp launch` passes without a project).
 
