@@ -47,7 +47,7 @@ From MCP, the `editor_launch` tool starts the editor (the `bevy-editor` executab
 Build it:
 
 ```sh
-cargo build -p editor_mcp            # -> target/debug/bevy-editor-mcp(.exe)
+cargo build --workspace --release    # -> target/release/bevy-editor-mcp(.exe)
 ```
 
 The workspace root has a `.mcp.json` that Claude Code picks up when started in this folder:
@@ -56,7 +56,7 @@ The workspace root has a `.mcp.json` that Claude Code picks up when started in t
 {
   "mcpServers": {
     "bevy-editor": {
-      "command": "C:/Users/ufodr/Desktop/Projects/Rust_Bevy/BevyEngineEditor/target/debug/bevy-editor-mcp.exe",
+      "command": "C:/Users/ufodr/Desktop/Projects/Rust_Bevy/BevyEngineEditor/target/release/bevy-editor-mcp.exe",
       "args": []
     }
   }

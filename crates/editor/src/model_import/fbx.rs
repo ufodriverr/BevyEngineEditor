@@ -1,4 +1,5 @@
-//! FBX → [`ModelDoc`] with ufbx (design: `FBX_Import_Details/CONVERSION.md`).
+//! FBX → [`ModelDoc`] with ufbx (design: `FBX_Import_Details/CONVERSION.md`,
+//! a folder removed when the importer worked; `git show c0bdc67` has it).
 //!
 //! ufbx reads the file into right-handed, Y-up metres (Unity's and Bevy's
 //! axes) by adjusting the top nodes' transforms (`AdjustTransforms`), and

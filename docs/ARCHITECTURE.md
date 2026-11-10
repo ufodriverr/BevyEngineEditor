@@ -361,7 +361,8 @@ an `AnimationTargetId` + `AnimatedBy` when a retarget lands.
 
 `editor::model_import` imports FBX files like Unity's model importer, as a
 GLB that the existing `GltfModel` / `ModelAnimation` paths load (design:
-the owner's FBX_Import_Details handoff). `fbx.rs` decodes with ufbx
+the owner's FBX_Import_Details handoff; that folder was removed when the
+importer worked, `git show c0bdc67` has it). `fbx.rs` decodes with ufbx
 (pinned 0.11.5) into Y-up metres (`AdjustTransforms`, helper nodes for
 geometry transforms and scale inheritance) and builds a `ModelDoc`: one
 root node named after the file, the hierarchy with names unique among

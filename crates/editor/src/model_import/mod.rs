@@ -3,7 +3,8 @@
 //! loads through the usual `GltfModel` and `ModelAnimation` paths, so a
 //! placed FBX is a glTF model to the rest of the editor, the player and builds.
 //!
-//! Files (design: `FBX_Import_Details/README.md`, "Asset identity"):
+//! Files (design: `FBX_Import_Details/README.md`, "Asset identity"; the
+//! folder was removed when the importer worked, `git show c0bdc67` has it):
 //! - `assets/<path>.fbx`: the source; what the Assets panel shows and you drag;
 //! - `assets/<path>.fbx.import.ron`: its settings and stable ID (Unity's
 //!   `.meta`); moves and deletes in the editor take it along;

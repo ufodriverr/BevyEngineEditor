@@ -566,6 +566,25 @@ game's code, `bevy-editor --source ../some-game` indexes it in the Code tab.
 
 ## Layout
 
+What each folder in this repository is:
+
+| Folder | What it is | In git |
+|---|---|---|
+| `crates/` | The source code of the editor and the engine (Rust). | yes |
+| `docs/` | The guides. Start with [RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md). | yes |
+| `sample_project/` | The sample project: demo scenes and 12 Rust scripts. The packaged build's `rust_sample` is a copy of it. | yes |
+| `games/` | Ten small Bevy games and examples ported into the editor. They are tests that real Bevy code runs in it, and examples of games that live in the engine's workspace ([docs/GAME_CODE.md](docs/GAME_CODE.md)). | yes |
+| `tools/` | Python scripts: the API smoke test and the scripts that fill `dist/`. | yes |
+| `vendor/` | A patched copy of one third-party crate (the Inspector's widgets). | yes |
+| `dist/BevyEngineEditor/` | The build to test: the executables, the engine's source snapshot with its compiled cache, the samples, `README.txt` and `TEST_CHECKLIST.txt`. | no |
+| `TestingFeedbackHistory/` | The owner's test notes, one folder per session. | no |
+| `target/` | Build output: `target/release` has the executables cargo built; `target/mine` is test projects of automated checks. Can be deleted; cargo makes it again. | no |
+| `target-physics/` | Build output too: the compiled crates (the name is historical). Deleting it means compiling Bevy again, about an hour. | no |
+| `.cargo/`, `.claude/`, `.mcp.json` | Settings: cargo's, Claude Code's (its working copies while agents run), and the registration of the editor's MCP server. | partly |
+
+`GOAL.md`, `TODO.md` and `DONE.md` are the project's goal, what is being
+worked on, and what is finished.
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crate structure, the
 scene format, and how undo and play mode work. Scripting in Rust is covered
 in [docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md) (games inside the
