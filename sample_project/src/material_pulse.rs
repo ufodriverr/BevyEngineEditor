@@ -76,8 +76,11 @@ fn pulse(
 #[observer]
 fn answer(greeting: On<Greeting>, pulses: Query<NameOrEntity, With<MaterialPulse>>, names: Query<NameOrEntity>, mut commands: Commands) {
     let (Ok(me), Ok(from)) = (pulses.get(greeting.entity), names.get(greeting.sender)) else { return };
-    info!("{me} got {:?} from {from}", greeting.words);
-    if let Words::Hello { .. } = greeting.words {
-        commands.trigger(Greeting { entity: greeting.sender, sender: greeting.entity, words: Words::HiBack });
+    match greeting.words {
+        Words::Hello { at } => {
+            info!("{me} got a hello from {from}, sent {at:.1} s into the game");
+            commands.trigger(Greeting { entity: greeting.sender, sender: greeting.entity, words: Words::HiBack });
+        }
+        Words::HiBack => info!("{me} got a hi back from {from}"),
     }
 }

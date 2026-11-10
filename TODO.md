@@ -11,19 +11,25 @@ Rhai stays in the build as an optional extra until the owner says remove it.
 
 **Where it stands (read this first after a break).** Built, merged and
 checked live: see DONE.md, "Scripting in Rust". What is left, in order:
-1. The gate: `RUST_TEST_THREADS=2 cargo test --workspace --release` (the
-   debug cache is gone, so release). Running since the sample scenes were
-   swapped; its log is the scratchpad's `gate_test.log`. It started before
-   the `Start` schedule and the lock-hint edits, so run it once more at the
-   end. Then `bevy-editor-mcp docs` to regenerate the method table in
-   docs/LLM_CONTROL.md, and `tools/api_smoke_test.py --url
-   http://127.0.0.1:15799` on a hidden editor (its `game_code` step now
+1. ☑ The gate (2026-11-10 evening): `RUST_TEST_THREADS=2 cargo test
+   --workspace --release --no-fail-fast` (the debug cache is gone, so
+   release; without `--no-fail-fast` it stops at the first failing crate):
+   970 passed, 0 failed, 29 ignored, after two fixes it found (a "●" the UI
+   font can't draw in the status bar; the stale method table, regenerated
+   with `bevy-editor-mcp docs`). Still to run: `tools/api_smoke_test.py
+   --url http://127.0.0.1:15799` on a hidden editor (its `game_code` step
    covers recompile / scripts / create_script / preferences).
-2. Rebuild the project graph (`target/mine/projects/hello_rust`, then the
-   sample) with the `Start` schedule: the sample scripts now use
-   `#[system(Start)]` and have not been compiled since.
-3. Build Game with a project's code (never run): `editor.build` on
-   `hello_rust`, start the built game with `--background`.
+2. ☑ The project graph with the `Start` schedule: `sample_project` and
+   `hello_rust` build; the scripts compile with `#[system(Start)]`.
+3. ◐ Build Game with a project's code: the shipping command
+   (`--no-default-features` + the per-package shipping profile) builds
+   `sample_project`'s `player.exe` in 33 s (155 MB, engine inside, no Bevy
+   rebuild). Still to do: `editor.build` through the API, and run the
+   built game hidden (`player.exe --hidden`, new flag) on
+   `scenes/physics_demo` to see the Launcher's log lines there.
+   Lesson: stop every test editor first (`rs_loop.py stop` now matches
+   `--hidden --port 15799`, not the path): a forgotten hidden editor on
+   `sample_project` auto-recompiled for half an hour and blocked the gate.
 4. Not yet seen live: reload-on-focus with a focused window (needs the
    owner), `--no-game-code`, a file saved during Play compiling at Stop.
 5. dist: `tools/engine_snapshot.py`, build its cache from a warm-up

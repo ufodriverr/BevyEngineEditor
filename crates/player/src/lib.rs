@@ -2,7 +2,7 @@
 //! `bevy-player` calls [`run`] with no game code; a project with its own Rust
 //! code builds its own player binary that passes its plugins.
 //!
-//! Usage: `bevy-player [--project <dir>] [--scene <path relative to assets>] [--remote [port]]`
+//! Usage: `bevy-player [--project <dir>] [--scene <path relative to assets>] [--remote [port]] [--background | --hidden]`
 //! Without `--project` it looks for `project.ron` next to the executable, then
 //! in the current directory.
 
@@ -36,7 +36,9 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     // `--background`: an unfocused window behind the others (automated checks
     // of a packaged game, like the editor's flag), so it never takes the
     // keyboard or a cursor lock from the person at the computer.
-    let background = args.iter().any(|a| a == "--background");
+    // `--hidden`: the same with no window on screen at all (it still renders).
+    let hidden = args.iter().any(|a| a == "--hidden");
+    let background = hidden || args.iter().any(|a| a == "--background");
 
     let mut app = App::new();
     app.add_plugins(
@@ -65,6 +67,8 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
                         default()
                     },
                     focused: !background,
+                    visible: !hidden,
+                    skip_taskbar: hidden,
                     window_level: if background { bevy::window::WindowLevel::AlwaysOnBottom } else { default() },
                     ..default()
                 }),
@@ -142,7 +146,10 @@ fn load_startup_scene(world: &mut World) {
 
 /// A camera so something renders when neither the scene nor the game's code made one.
 fn add_fallback_camera(world: &mut World) {
-    let mut q = world.query::<&Camera>();
+    // A scene's camera is a `GameCamera` here: its `Camera` is added by the
+    // runtime's sync in the first frame. (Asking for `Camera` alone found
+    // none and gave every built game a second, default camera.)
+    let mut q = world.query_filtered::<(), Or<(With<Camera>, With<editor_runtime::GameCamera>)>>();
     if q.iter(world).next().is_none() {
         warn!("scene has no GameCamera; adding a default one");
         world.spawn((
