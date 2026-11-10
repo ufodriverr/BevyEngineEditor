@@ -18,6 +18,10 @@ pub enum Cmd {
     Save,
     SaveAs,
     SetStartupScene,
+    /// File > New Project… / Open Project…: the Project Hub (`project_hub.rs`)
+    /// replaces this editor, on its New Project form or its project list.
+    NewProject,
+    OpenProject,
     BuildGame,
     ProjectSettings,
     /// Edit > Preferences…: the user's own settings (External Script Editor, Auto Recompile).
@@ -108,6 +112,8 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::Save, "Save Scene", &[k(CTRL, Key::S)], Editing),
     c(Cmd::SaveAs, "Save Scene As…", &[k(CTRL_SHIFT, Key::S)], Editing),
     c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
+    c(Cmd::NewProject, "New Project…", &[], Editing),
+    c(Cmd::OpenProject, "Open Project…", &[], Editing),
     // Also while typing in the Code tab (it saves the open Rust file first).
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
     c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
@@ -194,6 +200,8 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::Save
         | Cmd::SaveAs
         | Cmd::SetStartupScene
+        | Cmd::NewProject
+        | Cmd::OpenProject
         | Cmd::BuildGame
         | Cmd::ProjectSettings
         | Cmd::OpenProjectFolder
@@ -219,6 +227,8 @@ pub fn enabled(world: &World, cmd: Cmd) -> bool {
         Cmd::Duplicate | Cmd::Delete | Cmd::Frame | Cmd::AlignWithView | Cmd::MoveToView | Cmd::MoveToGround => selection,
         Cmd::Rename => selection || world.resource::<super::inspector::InspectedAsset>().0.is_some(),
         Cmd::Pause => !standalone(world) || playmode::sim_state(world) != SimulationState::Editing,
+        // Switching projects ends this editor: not in the middle of Play.
+        Cmd::NewProject | Cmd::OpenProject => editing,
         // Only a project with Rust code (a Cargo.toml) has a Rust project to open.
         Cmd::OpenRustProject => {
             world.resource::<EditorState>().mode.project_dir().is_some_and(|d| editor_runtime::project_code::has_code(d))
@@ -260,6 +270,8 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::Save => s.queue(super::save_scene_or_ask),
         Cmd::SaveAs => s.dialog = Dialog::SaveSceneAs { name: super::suggested_scene_name(world) },
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
+        Cmd::NewProject => s.queue(|w| super::request_switch_project(w, crate::project_hub::HubPage::NewProject)),
+        Cmd::OpenProject => s.queue(|w| super::request_switch_project(w, crate::project_hub::HubPage::Projects)),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
         Cmd::ProjectSettings => super::project_settings_tab::open(s, world, None),
         Cmd::Preferences => s.dialog = Dialog::Preferences,

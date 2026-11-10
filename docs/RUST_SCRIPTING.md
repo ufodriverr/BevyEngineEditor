@@ -33,7 +33,13 @@ What a script is:
 
 ## 2. Your first script
 
-1. Open your project in the editor (`bevy-editor.exe`).
+1. Open your project in the editor: start `bevy-editor.exe`. Without
+   `--project` it shows the **Project Hub** (Unity Hub's start screen): your
+   recent projects, the ones bundled with the editor, **Open Other…** and
+   **New Project…**. Double-click a project, or make one from a template (a
+   template with the **Rust** tag already has scripts, which the first open
+   compiles). From inside the editor, File ▸ Open Project… and File ▸ New
+   Project… go back to the hub.
 2. In the Assets panel, click ➕ ▸ 📜 **Rust Script** (or right-click the
    📜 Scripts folder ▸ Create Rust Script…). Type a name, e.g. `Spinner`, and
    press **Create**. The editor writes `src/spinner.rs` with a `Spinner`
@@ -353,6 +359,13 @@ starts the build. A build that was already done waits for Stop too.
   `code` command is not found, the file opens with the default app.
 - **Assets ▸ Open Rust Project** (Unity's Open C# Project): the project
   folder in your External Script Editor.
+- **File ▸ Open Project… / New Project…**: the Project Hub replaces the
+  editor (after Save / Don't Save / Cancel for unsaved changes). A project
+  with Rust code runs in its own editor binary, so the hub is always the
+  stock `bevy-editor`, whose path every editor it starts gets in
+  `BEVY_EDITOR_LAUNCHER`. A project's editor started by hand (`cargo run
+  --bin editor`) doesn't have it and says in the status bar that
+  `bevy-editor` has to be started to switch projects.
 
 ## 10. How fast it is, and why
 

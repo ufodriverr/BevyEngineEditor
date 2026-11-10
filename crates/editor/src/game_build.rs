@@ -635,7 +635,8 @@ pub fn hand_over_to_project_editor(project_dir: &Path) -> bool {
     if std::env::current_exe().is_ok_and(|me| me == built.exe) {
         return false;
     }
-    match spawn_editor(&built.exe, Some(&built), false) {
+    // Only the stock editor hands over: it is the launcher.
+    match spawn_editor(&built.exe, Some(&built), false, crate::project_hub::launcher(true).as_deref()) {
         Ok(pid) => {
             println!("This project has Rust code: started its editor {} (pid {pid})", built.exe.display());
             true
@@ -679,13 +680,18 @@ pub fn restore_after_recompile(world: &mut World) {
 
 /// Start an editor binary with this process's arguments. `built` gives a
 /// project's editor the folders of its dynamic libraries; `restarted` tells
-/// it that this editor is closing (it waits for the API port).
-fn spawn_editor(exe: &Path, built: Option<&BuiltEditor>, restarted: bool) -> Result<u32, String> {
+/// it that this editor is closing (it waits for the API port); `launcher`
+/// is the stock editor that shows the Project Hub (`project_hub::launcher`),
+/// passed on so the new editor's File > Open Project… can start it.
+fn spawn_editor(exe: &Path, built: Option<&BuiltEditor>, restarted: bool, launcher: Option<&Path>) -> Result<u32, String> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let mut cmd = Command::new(exe);
     cmd.args(&args);
     if restarted {
         cmd.env(RESTARTED_ENV, "1");
+    }
+    if let Some(launcher) = launcher {
+        cmd.env(crate::project_hub::LAUNCHER_ENV, launcher);
     }
     if let Some(built) = built {
         let (name, value) = built.library_env();
@@ -702,7 +708,8 @@ fn restart(world: &mut World, exe: &Path, built: Option<&BuiltEditor>) {
         warn!("could not keep the scene's unsaved changes: {e}");
     }
     crate::session::save_now(world);
-    match spawn_editor(exe, built, true) {
+    let launcher = crate::project_hub::launcher(crate::project_hub::is_stock(world));
+    match spawn_editor(exe, built, true, launcher.as_deref()) {
         Ok(pid) => {
             info!("Compiled: restarting as {} (pid {pid})", exe.display());
             set_status(world, "Compiled: restarting…");

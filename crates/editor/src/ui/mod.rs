@@ -157,6 +157,8 @@ pub enum PendingAfterConfirm {
     NewScene,
     OpenScene(PathBuf),
     Exit,
+    /// File > New Project… / Open Project…: the Project Hub replaces this editor.
+    SwitchProject(crate::project_hub::HubPage),
 }
 
 #[derive(Resource)]
@@ -390,7 +392,8 @@ pub fn default_layout(standalone: bool) -> DockState<EditorTab> {
     state
 }
 
-fn apply_theme(ctx: &egui::Context) {
+/// The editor's look (colors, spacing); also the Project Hub's (`project_hub.rs`).
+pub fn apply_theme(ctx: &egui::Context) {
     use egui::Color32;
     let mut v = egui::Visuals::dark();
     v.panel_fill = Color32::from_gray(40);

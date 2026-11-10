@@ -32,6 +32,8 @@ pub enum AfterLeave {
     OpenScene(PathBuf),
     NewScene,
     Exit,
+    /// File > New Project… / Open Project… (the Project Hub replaces this editor).
+    SwitchProject(crate::project_hub::HubPage),
 }
 
 impl AfterLeave {
@@ -86,6 +88,7 @@ fn run_after(world: &mut World, then: AfterLeave) {
         AfterLeave::OpenScene(p) => super::request_open_scene(world, p),
         AfterLeave::NewScene => super::request_new_scene(world),
         AfterLeave::Exit => super::request_exit(world),
+        AfterLeave::SwitchProject(page) => super::request_switch_project(world, page),
     }
 }
 

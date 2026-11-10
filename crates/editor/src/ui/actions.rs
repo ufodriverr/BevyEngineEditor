@@ -100,6 +100,25 @@ pub fn request_exit(world: &mut World) {
     }
 }
 
+/// File > New Project… / Open Project…: the Project Hub replaces this editor
+/// (on `page`). Unsaved changes are asked about as when the window closes;
+/// Cancel leaves everything as it was.
+pub fn request_switch_project(world: &mut World, page: crate::project_hub::HubPage) {
+    // Without the launcher nothing could happen after the questions.
+    if crate::project_hub::launcher(crate::project_hub::is_stock(world)).is_none() {
+        crate::state::set_status(world, crate::project_hub::NO_LAUNCHER);
+        return;
+    }
+    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::SwitchProject(page)) {
+        return;
+    }
+    if world.resource::<History>().is_dirty() {
+        world.resource_mut::<EditorUiState>().dialog = Dialog::ConfirmDiscard { then: PendingAfterConfirm::SwitchProject(page) };
+    } else {
+        crate::project_hub::switch_to_hub(world, page);
+    }
+}
+
 /// Convert a Bevy color to egui.
 pub fn to_egui_color(c: Color) -> egui::Color32 {
     let s = c.to_srgba();

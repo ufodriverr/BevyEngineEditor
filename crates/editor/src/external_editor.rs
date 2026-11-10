@@ -101,14 +101,21 @@ impl Default for Preferences {
     }
 }
 
-/// `%APPDATA%/BevyEditor/preferences.ron` on Windows,
-/// `~/.config/BevyEditor/preferences.ron` elsewhere (next to the attached
-/// editor's sessions, see `session.rs`).
-pub fn preferences_file() -> Option<PathBuf> {
+/// The user's own editor folder: `%APPDATA%/BevyEditor` on Windows,
+/// `~/.config/BevyEditor` elsewhere. It holds the preferences, the recent
+/// projects (`project_hub.rs`) and the attached editor's sessions
+/// (`session.rs`). None when neither APPDATA nor HOME is set.
+pub fn user_config_dir() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("BevyEditor").join("preferences.ron"))
+    Some(base.join("BevyEditor"))
+}
+
+/// `%APPDATA%/BevyEditor/preferences.ron` on Windows,
+/// `~/.config/BevyEditor/preferences.ron` elsewhere ([`user_config_dir`]).
+pub fn preferences_file() -> Option<PathBuf> {
+    Some(user_config_dir()?.join("preferences.ron"))
 }
 
 impl Preferences {

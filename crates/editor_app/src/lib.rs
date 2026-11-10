@@ -2,7 +2,8 @@
 //! [`run`] with no game code; a project with its own Rust code builds its own
 //! editor binary that passes its plugins (see `editor_runtime::game_code`).
 //!
-//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background | --hidden]`
+//! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background | --hidden]
+//! [--hub] [--hub-new] [--hub-screenshot <png>] [--no-hub]`
 //!
 //! `--background`: open without taking focus and stay behind other windows
 //! (automated runs: the LLM drives it through `editor.*`, including the
@@ -11,7 +12,12 @@
 //! all (automated runs on a computer someone is using); it still renders,
 //! so `editor.screenshot` works.
 //! `--source` adds a folder (e.g. another Bevy game) to the Code tab's index.
-//! Without `--project` it opens the bundled `sample_project`.
+//! Without `--project` the stock editor shows the Project Hub
+//! (`editor::project_hub`): pick a project or make a new one. `--hub` shows
+//! it in any case, `--hub-new` on its New Project form, and
+//! `--hub-screenshot <png>` saves a picture of it and quits (tests). With
+//! `--background`, `--hidden` or `--no-hub` (the MCP server's launch) and no
+//! hub flag, it opens the bundled `sample_project` as before.
 
 use std::path::PathBuf;
 
@@ -20,6 +26,7 @@ use bevy::prelude::*;
 use bevy::window::{WindowLevel, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
 use editor::EditorPlugin;
+use editor::project_hub::{HubOptions, ProjectHubPlugin};
 
 /// Run the stock editor (`bevy-editor`): no game code built in. On a project
 /// with Rust code it builds that code and continues as the project's own
@@ -38,6 +45,18 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
 fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mut App)) {
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    // Automated runs: don't take focus, stay behind the user's windows
+    // (`--hidden`: don't show a window at all).
+    let hidden = args.iter().any(|a| a == "--hidden");
+    let background = hidden || args.iter().any(|a| a == "--background");
+
+    // The stock editor without a project: the Project Hub. (A project's own
+    // editor never shows it: it has that project's code built in.)
+    let options = args.get(1..).unwrap_or(&[]);
+    if stock && editor::project_hub::should_show_hub(options, background) {
+        run_hub(options, hidden, background);
+        return;
+    }
 
     let project_dir = value("--project").map(PathBuf::from).or(default_project).unwrap_or_else(default_project_dir);
     let project_dir = editor_runtime::project::absolute(&project_dir);
@@ -58,10 +77,6 @@ fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mu
         Some(value("--port").and_then(|p| p.parse().ok()).unwrap_or(editor::DEFAULT_PORT))
     };
     let assets = editor_runtime::project::assets_dir(&project_dir);
-    // Automated runs: don't take focus, stay behind the user's windows
-    // (`--hidden`: don't show a window at all).
-    let hidden = args.iter().any(|a| a == "--hidden");
-    let background = hidden || args.iter().any(|a| a == "--background");
 
     // A crash leaves its report in the project's .editor/crash.log; the next
     // start announces it in the Console.
@@ -74,6 +89,10 @@ fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mu
     }
     if background {
         app.insert_resource(editor::BackgroundWindow);
+    }
+    // This program is the launcher: File > Open Project… starts it again as the hub.
+    if stock {
+        app.insert_resource(editor::project_hub::StockEditor);
     }
     app.add_plugins(
             DefaultPlugins
@@ -134,6 +153,52 @@ fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mu
             plugin
         });
     app.run();
+}
+
+/// The Project Hub: its own small app with one window and egui (no project
+/// folder, no editor, no remote API). Opening a project starts this program
+/// again with `--project <dir>` and ends this one (`editor::project_hub`).
+/// `args` are the arguments without the program.
+fn run_hub(args: &[String], hidden: bool, background: bool) {
+    let options =
+        HubOptions::from_args(args, background, Some(editor_runtime::project::absolute(&default_project_dir())));
+    // `--hub-screenshot` counts frames, so it draws continuously; otherwise
+    // the hub draws on input, and four times a second for the folder picker's answer.
+    let wait = std::time::Duration::from_millis(250);
+    let winit = if options.screenshot.is_some() {
+        WinitSettings { focused_mode: UpdateMode::Continuous, unfocused_mode: UpdateMode::Continuous }
+    } else {
+        WinitSettings { focused_mode: UpdateMode::reactive(wait), unfocused_mode: UpdateMode::reactive_low_power(wait) }
+    };
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    // The hub loads no assets: no project folder to watch.
+                    watch_for_changes_override: Some(false),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Bevy Editor: Projects".into(),
+                        resolution: WindowResolution::new(960, 600),
+                        focused: !background,
+                        visible: !hidden,
+                        skip_taskbar: hidden,
+                        window_level: if background { WindowLevel::AlwaysOnBottom } else { WindowLevel::Normal },
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(LogPlugin {
+                    filter: "wgpu=error,naga=warn,bevy_render=warn,bevy_app=warn,offset_allocator=warn,egui::context=error"
+                        .into(),
+                    ..default()
+                }),
+        )
+        .insert_resource(winit)
+        .add_plugins(ProjectHubPlugin(options))
+        .run();
 }
 
 /// `sample_project` next to the current directory, else the one in the editor repository.

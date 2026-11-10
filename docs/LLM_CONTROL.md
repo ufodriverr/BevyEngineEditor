@@ -40,7 +40,8 @@ worlds use `scene_tree` with `max_entities` (the result has `count`, `total` and
 
 From MCP, the `editor_launch` tool starts the editor (the `bevy-editor` executable next to `bevy-editor-mcp`, else from
 `PATH`) if it is not answering, and waits up to 60 s for it. Its stdout/stderr go to
-`%TEMP%/bevy-editor-mcp-launch.log`.
+`%TEMP%/bevy-editor-mcp-launch.log`. Without a project it passes `--no-hub`, so the editor opens the bundled
+`sample_project` instead of its Project Hub (which has no API).
 
 ## 2. Register the MCP server with Claude Code
 

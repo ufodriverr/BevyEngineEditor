@@ -9,6 +9,17 @@ Bevy Engine Editor is a Unity-like editor for **Bevy 0.19.1** built with egui
 | **Standalone** | `bevy-editor --project <dir>` | Unity-style scene authoring for a project folder: hierarchy, inspector, gizmos, assets, prefabs, play mode, undo, build. |
 | **Attached** | `app.add_plugins(editor::EditorPlugin::attached())` in any Bevy 0.19 game | Opens a second window with the editor UI over the game's live world: hierarchy, inspector, systems, resources, profiler, free camera, pause/step. `crates/attach_demo` is a tiny example game (`attach-demo --editor`). |
 
+Starting `bevy-editor` without `--project` shows the **Project Hub**
+(`editor::project_hub`, started from `editor_app::run_hub`): a separate small
+Bevy app in the same executable, one window with egui only (no project
+folder, no `EditorPlugin`, no remote API). A project folder is fixed for the
+life of an editor process (it is the `AssetPlugin` folder), so opening a
+project starts the executable again with `--project <dir>` and the hub exits;
+File ▸ Open Project… in the editor starts the hub and exits the editor. The
+stock `bevy-editor` is the launcher: a project with Rust code runs in its own
+editor binary, which gets the launcher's path in `BEVY_EDITOR_LAUNCHER` and
+never shows the hub itself. Recent projects: `%APPDATA%/BevyEditor/projects.ron`.
+
 In both modes the editor serves a JSON-RPC API (Bevy Remote Protocol + `editor.*`
 methods) on `http://127.0.0.1:15702`, so an LLM can drive it
 (see [LLM_CONTROL.md](LLM_CONTROL.md)).

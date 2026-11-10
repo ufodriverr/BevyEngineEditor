@@ -497,10 +497,27 @@ A ready-built release is in `dist/BevyEngineEditor/` (not in git): double-click
 `bevy-editor.exe`, see its `README.txt`. To build it yourself:
 
 ```sh
-cargo run -p editor_app --release                    # opens sample_project/
+cargo run -p editor_app --release                    # the Project Hub (pick or make a project)
 cargo run -p editor_app --release -- --project ../my_game
 cargo run -p player --release -- --project sample_project   # run the game without the editor
 ```
+
+**The Project Hub** (Unity Hub's start screen) shows when `bevy-editor` starts
+without `--project`: the recent projects (most recently opened first, with a
+Rust tag for projects with Rust code; a project whose folder is gone is dimmed
+and can be removed from the list), the projects bundled with the editor
+(`sample_project`, `rust_sample` in the packaged build), **Open**, **Open
+Other…** (any folder with a `project.ron`) and **New Project…** (name,
+location, template). Opening a project starts the editor on it and closes the
+hub; File ▸ Open Project… / New Project… in the editor go back to it. The
+recent list is yours, in `%APPDATA%/BevyEditor/projects.ron`
+(`~/.config/BevyEditor/` elsewhere), next to `preferences.ron`; every editor
+start on a project adds it, automated runs (`--background`, `--hidden`) don't.
+Flags: `--hub` shows the hub even with `--project`, `--hub-new` opens it on the
+New Project form, `--hub-screenshot <png>` saves a picture of it after 30
+frames and quits (tests, with `--hidden`). `--background` / `--hidden` without
+a hub flag still open `sample_project`, as automated runs always did, and so
+does `--no-hub` (what `bevy-editor-mcp launch` passes without a project).
 
 Controls: right mouse + WASD to fly, Alt + left mouse to orbit, middle mouse to pan,
 wheel to zoom, F to frame, Q/W/E/R for tools, Ctrl+Z/Y undo/redo, Ctrl+S save,
