@@ -306,7 +306,8 @@ fn compile_indicator(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
     // (Right to left: the first widget is the rightmost.)
     match state {
         CodeState::NoCode => return,
-        CodeState::UpToDate => {
+        // The start-up check: this editor's code is what runs; nothing to show unless it finds a change.
+        CodeState::UpToDate | CodeState::Checking => {
             ui.weak("✔").on_hover_text("The game code is compiled and loaded");
         }
         CodeState::Compiling => {
@@ -348,7 +349,7 @@ fn compile_indicator(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
                 "New game code is compiled: the editor restarts with it when its window has the focus (where you were, unsaved changes included)",
             );
         }
-        CodeState::Failed { message } => {
+        CodeState::Failed { message, .. } => {
             let text = match game_build::compile_error_count(world) {
                 Some(n) => format!("⛔ {n} compile error{}", if n == 1 { "" } else { "s" }),
                 None => "⛔ Compile failed".to_string(),

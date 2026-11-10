@@ -17,10 +17,12 @@
 //!
 //! ```text
 //! NoCode ── Create > Rust Script ──> Changed
+//! (the editor opens, with the project's code built in) ──> Checking
+//! Checking ── nothing new ──> UpToDate        ── a new binary, a failure: as Compiling
 //! Changed ── editing, Auto Recompile on, or Ctrl+R ──> Compiling
 //! Compiling ── nothing new ──> UpToDate      ── new binary ──> Compiled
 //! Compiling ── cargo failed ──> Failed       ── a file changed meanwhile ──> Compiling
-//! Compiled ── the editor window has the focus (or runs in the background) ──> (restart)
+//! Compiled ── editing, and the editor window has the focus (or runs in the background) ──> (restart)
 //! UpToDate / Failed / Compiled ── a code file changed ──> Changed
 //! ```
 //!
@@ -75,11 +77,16 @@ pub enum CodeState {
     Changed,
     /// cargo is building.
     Compiling,
+    /// cargo compares the code with this editor's binary as the editor opens
+    /// (a second when nothing changed while it was closed). The same build
+    /// as `Compiling`, but Play is not held back for it.
+    Checking,
     /// A new binary is built; the editor restarts into it when its window
-    /// has the focus.
+    /// has the focus (and Play has stopped).
     Compiled,
     /// The last build failed; this editor still runs the code from before.
-    Failed { message: String },
+    /// `errors` counts rustc's errors (0 when cargo itself failed).
+    Failed { message: String, errors: usize },
 }
 
 impl CodeState {
@@ -89,6 +96,7 @@ impl CodeState {
             CodeState::UpToDate => "up_to_date",
             CodeState::Changed => "changed",
             CodeState::Compiling => "compiling",
+            CodeState::Checking => "checking",
             CodeState::Compiled => "compiled",
             CodeState::Failed { .. } => "failed",
         }
@@ -108,7 +116,7 @@ enum Event {
     Finished { success: bool, stderr: String },
 }
 
-/// The running build (exists exactly while the state is `Compiling`).
+/// The running build (exists exactly while the state is `Compiling` or `Checking`).
 struct Job {
     target: GameCrate,
     events: Mutex<Receiver<Event>>,
@@ -181,7 +189,7 @@ pub fn info(world: &World) -> Value {
         "compiling": code.state == CodeState::Compiling,
         "auto_recompile": code.auto_recompile,
         "last_error": match &code.state {
-            CodeState::Failed { message } => Value::String(message.clone()),
+            CodeState::Failed { message, .. } => Value::String(message.clone()),
             _ => Value::Null,
         },
     })
@@ -259,7 +267,7 @@ pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
 /// The project's code is no longer what this editor runs.
 pub fn code_changed(world: &mut World) {
     let mut code = world.resource_mut::<GameCode>();
-    if code.state == CodeState::Compiling {
+    if code.job.is_some() {
         code.changed_while_compiling = true;
         return;
     }
@@ -285,9 +293,11 @@ fn start_if_wanted(world: &mut World) {
     }
 }
 
-/// OnEnter(Editing): Play stopped; code that changed meanwhile compiles now.
+/// OnEnter(Editing): Play stopped; code that changed meanwhile compiles
+/// now, and a binary built meanwhile is loaded.
 pub fn play_stopped(world: &mut World) {
     start_if_wanted(world);
+    restart_when_focused(world);
 }
 
 /// PostStartup (standalone, after the session): where the code stands when
@@ -297,10 +307,14 @@ pub fn play_stopped(world: &mut World) {
 pub fn check_on_start(world: &mut World) {
     let Some(game) = target(world) else { return };
     match game.kind {
-        GameCrateKind::Project => {
-            if !world.contains_resource::<GameCrate>() {
-                info!("This project has Rust code: building it; the editor restarts with the game's code when it compiles");
+        // This editor has the project's code built in: usually nothing to do.
+        GameCrateKind::Project if world.contains_resource::<GameCrate>() => {
+            if let Err(e) = start_build(world, CodeState::Checking) {
+                warn!("Game code: {e}");
             }
+        }
+        GameCrateKind::Project => {
+            info!("This project has Rust code: building it; the editor restarts with the game's code when it compiles");
             code_changed(world);
         }
         // Built by hand (`cargo run --bin <game>-editor`): up to date as far as the editor knows.
@@ -311,22 +325,27 @@ pub fn check_on_start(world: &mut World) {
 /// Play is refused while the code doesn't compile or is compiling, as in Unity.
 pub fn can_play(world: &World) -> Result<(), String> {
     match world.resource::<GameCode>().state() {
-        CodeState::Failed { message } => Err(format!("the game code doesn't compile ({message}): fix it before Play")),
+        CodeState::Failed { message, .. } => Err(format!("the game code doesn't compile ({message}): fix it before Play")),
         CodeState::Compiling => Err("the game code is compiling: Play when it is done".into()),
         CodeState::Compiled => Err("new game code is compiled: the editor reloads first (give its window the focus)".into()),
-        CodeState::NoCode | CodeState::UpToDate | CodeState::Changed => Ok(()),
+        CodeState::NoCode | CodeState::UpToDate | CodeState::Changed | CodeState::Checking => Ok(()),
     }
 }
 
 /// Start a build now (Ctrl+R, `editor.recompile`, or by itself after a change).
 pub fn start_recompile(world: &mut World) -> Result<(), String> {
+    start_build(world, CodeState::Compiling)
+}
+
+/// Start cargo; `running` is the state while it runs (`Compiling` or `Checking`).
+fn start_build(world: &mut World, running: CodeState) -> Result<(), String> {
     let game = target(world).ok_or(
         "this project has no Rust code yet: Assets > Create > Rust Script makes its package (see docs/RUST_SCRIPTING.md)",
     )?;
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         return Err("stop Play mode first".into());
     }
-    if world.resource::<GameCode>().state == CodeState::Compiling {
+    if world.resource::<GameCode>().job.is_some() {
         return Err("already compiling".into());
     }
     // A project's own package: this computer's cargo settings, and its place in the shared build folder.
@@ -364,9 +383,12 @@ pub fn start_recompile(world: &mut World) -> Result<(), String> {
         return Err(format!("could not start the build: {e}"));
     }
     let started = world.resource::<Time<Real>>().elapsed_secs_f64();
-    info!("Compiling the game code (cargo {})", game.editor_build_args().join(" "));
+    let checking = running == CodeState::Checking;
+    if !checking {
+        info!("Compiling the game code (cargo {})", game.editor_build_args().join(" "));
+    }
     let mut code = world.resource_mut::<GameCode>();
-    code.state = CodeState::Compiling;
+    code.state = running;
     code.changed_while_compiling = false;
     code.job = Some(Job {
         target: game,
@@ -379,7 +401,9 @@ pub fn start_recompile(world: &mut World) -> Result<(), String> {
         moved,
         shown_seconds: 0,
     });
-    set_status(world, "Compiling game code…");
+    if !checking {
+        set_status(world, "Compiling game code…");
+    }
     Ok(())
 }
 
@@ -423,9 +447,11 @@ pub fn poll_recompile(world: &mut World) {
         let mut code = world.resource_mut::<GameCode>();
         let Some(job) = code.job.as_mut() else { return };
         let seconds = (now - job.started) as u64;
-        if job.shown_seconds != seconds {
+        // The start-up check stays quiet until it turns out to compile something.
+        if job.shown_seconds != seconds && (job.compiled > 0 || code.state == CodeState::Compiling) {
             job.shown_seconds = seconds;
             let text = format!("Compiling game code… {seconds} s ({} crates)", job.compiled);
+            code.state = CodeState::Compiling;
             set_status(world, text);
         }
         return;
@@ -442,7 +468,8 @@ pub fn poll_recompile(world: &mut World) {
         let message = failure_message(job.errors, &stderr);
         error!("The game code doesn't compile: {message}");
         set_status(world, format!("Compile failed: {message}"));
-        world.resource_mut::<GameCode>().state = if again { CodeState::Changed } else { CodeState::Failed { message } };
+        world.resource_mut::<GameCode>().state =
+            if again { CodeState::Changed } else { CodeState::Failed { message, errors: job.errors } };
         // The file that changed meanwhile may be the fix.
         start_if_wanted(world);
         return;
@@ -468,8 +495,13 @@ pub fn poll_recompile(world: &mut World) {
     let runs_this_code = world.contains_resource::<GameCrate>();
     if fresh && runs_this_code {
         put_back(&job.moved);
-        world.resource_mut::<GameCode>().state = CodeState::UpToDate;
-        set_status(world, "The game code is up to date");
+        let mut code = world.resource_mut::<GameCode>();
+        // A recompile that was asked for says so; the start-up check doesn't.
+        let asked = code.state == CodeState::Compiling;
+        code.state = CodeState::UpToDate;
+        if asked {
+            set_status(world, "The game code is up to date");
+        }
         return;
     }
     info!("Game code compiled in {seconds:.1} s ({} crates)", job.compiled);
@@ -484,6 +516,11 @@ pub fn poll_recompile(world: &mut World) {
 /// window never gets it).
 fn restart_when_focused(world: &mut World) {
     if world.resource::<GameCode>().state != CodeState::Compiled {
+        return;
+    }
+    // A restart would end the game: Stop comes first (`play_stopped`).
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        set_status(world, "Game code compiled: the editor reloads when Play stops");
         return;
     }
     let focused = world
@@ -810,7 +847,7 @@ fn put_back(moved: &Option<(PathBuf, PathBuf)>) {
 // Read-only views for the status bar's compile indicator (`ui::bars`).
 // ---------------------------------------------------------------------------
 
-/// Whole seconds the running build has taken (while `Compiling`).
+/// Whole seconds the running build has taken (while `Compiling` / `Checking`).
 pub fn compile_seconds(world: &World) -> Option<u64> {
     let job = world.resource::<GameCode>().job.as_ref()?;
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
@@ -827,33 +864,9 @@ pub fn compiled_crates(world: &World) -> Option<usize> {
 pub fn compile_error_count(world: &World) -> Option<usize> {
     let code = world.resource::<GameCode>();
     match &code.state {
-        CodeState::Compiling => code.job.as_ref().map(|job| job.errors),
-        CodeState::Failed { message } => errors_in_failure_message(message),
+        CodeState::Compiling | CodeState::Checking => code.job.as_ref().map(|job| job.errors),
+        CodeState::Failed { errors, .. } => (*errors > 0).then_some(*errors),
         _ => None,
-    }
-}
-
-/// The count [`failure_message`] starts its text with ("2 compile errors …").
-/// (The job and its count are gone once the build ends; `Failed` keeps only
-/// the message.)
-fn errors_in_failure_message(message: &str) -> Option<usize> {
-    let (count, rest) = message.split_once(' ')?;
-    if !rest.starts_with("compile error") {
-        return None;
-    }
-    count.parse().ok()
-}
-
-#[cfg(test)]
-mod indicator_tests {
-    use super::*;
-
-    #[test]
-    fn error_count_of_a_failed_build() {
-        assert_eq!(errors_in_failure_message(&failure_message(1, "")), Some(1));
-        assert_eq!(errors_in_failure_message(&failure_message(12, "")), Some(12));
-        assert_eq!(errors_in_failure_message(&failure_message(0, "error: failed to lock target dir")), None);
-        assert_eq!(errors_in_failure_message(&failure_message(0, "")), None);
     }
 }
 
