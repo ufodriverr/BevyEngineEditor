@@ -191,6 +191,62 @@ work. Three more agents run on it since 2026-11-10 (worktrees, no cargo):
 - G3 gameplay / UI: `Animators` + a public Animator system set, typed UI
   events and `#[ui_callback]` (listed in the Inspector's function picker),
   `play_sound`, `Mixer`, fullscreen request, input helpers.
+G2 is done, not merged yet (e334782 on
+`worktree-agent-a8e6f9c9caf54e5ff`; merge when no build is running). What
+it gives scripts (all in `engine::prelude`): entity events / messages
+`CollisionEnter`, `CollisionExit`, `TriggerEnter`, `TriggerExit`
+`{ entity, collider, other, other_collider }` delivered to the body's
+object and to a child collider's own object (Rhai now reads the same
+`Contact` messages, one derivation in `crates/physics/src/contacts.rs`);
+`PhysicsReady` (message + global event) and the run condition
+`physics_ready`; `commands.entity(e).push_body(BodyPush::impulse(v))`
+(`BodyCommandsExt`; also `force` / `velocity_change` / `torque` /
+`at_position` / `explosion`, `.relative()`), avian's `Forces`,
+`LinearVelocity`, `AngularVelocity`; `GameScreen` (`camera`, `cursor`,
+`size`, `mouse_ray`, `screen_ray`, `world_to_screen`). Its risk list: a
+system added to avian's `PhysicsSchedule` (ambiguity detection is Error
+there: add `.ambiguous_with_all()` if the schedule build fails); the
+avian app tests' timing; bare-World tests spawning `Camera` / `Window`.
+G3 is done, not merged yet (fcd79be on
+`worktree-agent-af761a9cd158dd929`). What it gives scripts (prelude):
+`Animators` param (`set_float` / `set_int` / `set_bool` / `trigger` /
+`reset_trigger` / `play` / `crossfade` / `set_layer_weight`; reads
+`state`, `state_time`, `get`, `live`, `layer_*`; a wrong name is logged
+once and the request not sent) and `AnimatorSystems::Apply` to order
+before; UI entity events on the control `UiClicked`, `UiValueChanged
+{ value: UiValue }`, `UiEndEdit { text }`; `#[ui_callback] fn f(call:
+In<UiCallArgs>, ..)` listed in the Inspector's function picker as
+"(Rust)"; `play_sound(&mut commands, handle, volume)`; `Hud` param
+(`set_text`, `set_bar`, by name or Entity); `Particles` (`emit`); `Mixer`
+param (`set`, `clear`, `transition_to`, `get`); `FullscreenRequest`
+(editor maximizes the Game view, the player's window goes fullscreen;
+Rhai sends it too); `InputActions` reports an unknown action once
+(`get` / `has` stay silent); `keys.axis(KeyA, KeyD)`. New
+`editor_runtime::report::ReportOnce`. Its watch list: closures with
+elided lifetimes in `run_system_once` tests, `add_ui_callback`'s borrow,
+`script_functions`' match guard, `EntityEvent` derives with extra fields.
+`sample_project/src/ui_demo.rs` will log "no #[ui_callback]" until it is
+rewritten.
+G1 is done, not merged yet (774cfb8 on
+`worktree-agent-ab9b458a4c0d8f93a`). What it gives scripts (prelude):
+`Added<T>` / `Changed<T>` right on every Play (Unity's Start): at
+Editing → Playing each game schedule is rebuilt once through a
+`ScheduleBuildPass` (`RestartPass`) that sets the game systems' last-run
+tick to "never ran" (the only public way to reach scheduled systems
+mutably in Bevy 0.19.1); `PlayTime` (`elapsed_secs()`, Paused doesn't
+count, reset at Play, not at a scene switch: Rhai's rules);
+`SceneObjects` param (`find`, `find_all`, `with_tag`, `child(root,
+"A/B")`, `name`, `parent`, `children`; the name index lives for one
+system run in a hand-written `PerRun` SystemParam with `unsafe impl`:
+review it); `SceneSwitch::reload()` / `load_index(i)` / `current_index()`;
+`ObjectRef` for references to other objects. Review before keeping
+`ObjectRef`: it stores `Entity::PLACEHOLDER` for "empty" so the existing
+`Entity` widget shows it, which is a sentinel (owner's rule: no sentinel
+values). The clean fix is an Inspector widget for `Option<Entity>` in
+`crates/editor/src/ui/object_field.rs` (today its "Some" is greyed out
+because `Entity` has no `Default`); then scripts write
+`#[entities] pub target: Option<Entity>` and `ObjectRef` goes. New
+dependency `indexmap` (already in the graph) in `crates/runtime`.
 After they are merged: rewrite the 12 sample scripts against the new API
 (they must get shorter), build `sample_project`, swap the `Script`
 components in its scenes for the Rust ones through the editor, then
