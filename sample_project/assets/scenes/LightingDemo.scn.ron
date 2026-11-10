@@ -1,7 +1,7 @@
 (
   resources: {},
   entities: {
-    4294965000: (
+    17179868066: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Environment",
@@ -95,15 +95,10 @@
         ),
       },
     ),
-    4294965001: (
+    8589933389: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sun",
-        "bevy_transform::components::transform::Transform": (
-          translation: (4.0, 8.0, 4.0),
-          rotation: (-0.4247082, 0.33985114, 0.1759199, 0.82047325),
-          scale: (1.0, 1.0, 1.0),
-        ),
         "bevy_light::directional_light::DirectionalLight": (
           color: LinearRgba((
             red: 1.0,
@@ -118,12 +113,17 @@
           shadow_depth_bias: 0.02,
           shadow_normal_bias: 1.8,
         ),
-        "editor_scripting::Script": (
-          path: "scripts/time_of_day.rhai",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 8.0, 4.0),
+          rotation: (-0.4247082, 0.33985114, 0.1759199, 0.82047325),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "sample_project::time_of_day::TimeOfDay": (
+          degrees_per_second: 6.0,
         ),
       },
     ),
-    4294965002: (
+    21474835447: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
@@ -144,7 +144,7 @@
         ),
       },
     ),
-    4294965003: (
+    21474835434: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ground",
@@ -179,7 +179,7 @@
         ),
       },
     ),
-    4294965004: (
+    12884900759: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Mirror Ball",
@@ -214,7 +214,7 @@
         ),
       },
     ),
-    4294965005: (
+    21474835433: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Satin Ball",
@@ -249,7 +249,7 @@
         ),
       },
     ),
-    4294965006: (
+    21474835432: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Rough Ball",
@@ -284,7 +284,7 @@
         ),
       },
     ),
-    4294965007: (
+    12884900768: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Back Wall",
@@ -319,7 +319,7 @@
         ),
       },
     ),
-    4294965008: (
+    21474835309: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Left Wall",
@@ -354,7 +354,7 @@
         ),
       },
     ),
-    4294965009: (
+    12884900778: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Right Wall",
@@ -389,7 +389,7 @@
         ),
       },
     ),
-    4294965010: (
+    8589933512: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Roof",
@@ -424,7 +424,7 @@
         ),
       },
     ),
-    4294965011: (
+    8589933483: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Ball",
@@ -459,7 +459,7 @@
         ),
       },
     ),
-    4294965012: (
+    8589933484: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Room Reflection Probe",

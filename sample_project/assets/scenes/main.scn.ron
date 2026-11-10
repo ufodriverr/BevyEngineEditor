@@ -1,7 +1,7 @@
 (
   resources: {},
   entities: {
-    4294966818: (
+    8589933403: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Environment",
@@ -24,10 +24,78 @@
             alpha: 1.0,
           )),
           ambient_brightness: 300.0,
+          sky: (
+            kind: r#None,
+            procedural: (
+              sun_disk: HighQuality,
+              sun_size: 0.04,
+              sun_size_convergence: 5.0,
+              atmosphere_thickness: 1.0,
+              sky_tint: Srgba((
+                red: 0.5,
+                green: 0.5,
+                blue: 0.5,
+                alpha: 1.0,
+              )),
+              ground: Srgba((
+                red: 0.369,
+                green: 0.349,
+                blue: 0.341,
+                alpha: 1.0,
+              )),
+              exposure: 1.3,
+            ),
+            texture: "",
+            faces: (
+              front: "",
+              back: "",
+              left: "",
+              right: "",
+              up: "",
+              down: "",
+            ),
+            tint: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            exposure: 1.0,
+            rotation: 0.0,
+          ),
+          sun: "",
+          ambient_source: Color,
+          ambient_gradient: (
+            sky: Srgba((
+              red: 0.212,
+              green: 0.227,
+              blue: 0.259,
+              alpha: 1.0,
+            )),
+            equator: Srgba((
+              red: 0.114,
+              green: 0.125,
+              blue: 0.133,
+              alpha: 1.0,
+            )),
+            ground: Srgba((
+              red: 0.047,
+              green: 0.043,
+              blue: 0.035,
+              alpha: 1.0,
+            )),
+          ),
+          ambient_intensity: 1.0,
+          reflections: (
+            source: Skybox,
+            cubemap: "",
+            resolution: R128,
+            intensity: 1.0,
+          ),
         ),
       },
     ),
-    4294966817: (
+    8589933402: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sun",
@@ -52,7 +120,7 @@
         ),
       },
     ),
-    4294966816: (
+    8589933404: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
@@ -69,10 +137,11 @@
           orthographic: false,
           ortho_height: 10.0,
           order: 0,
+          two_d: false,
         ),
       },
     ),
-    4294966815: (
+    8589933413: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ground",
@@ -107,7 +176,7 @@
         ),
       },
     ),
-    4294966807: (
+    12884900756: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Red Cube",
@@ -146,7 +215,7 @@
         ),
       },
     ),
-    4294966806: (
+    8589933414: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ball",
@@ -179,12 +248,15 @@
         "editor_runtime::components::MeshPrimitive": Sphere(
           radius: 0.5,
         ),
-        "editor_scripting::Script": (
-          path: "scripts/spinner.rhai",
+        "sample_project::spinner::Spinner": (
+          degrees_per_second: 90.0,
+          bob: true,
+          bob_speed: 2.0,
+          bob_height: 0.25,
         ),
       },
     ),
-    4294966805: (
+    8589933415: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "tree",

@@ -1,7 +1,7 @@
 (
   resources: {},
   entities: {
-    4294966722: (
+    12884900786: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Environment",
@@ -24,10 +24,78 @@
             alpha: 1.0,
           )),
           ambient_brightness: 250.0,
+          sky: (
+            kind: r#None,
+            procedural: (
+              sun_disk: HighQuality,
+              sun_size: 0.04,
+              sun_size_convergence: 5.0,
+              atmosphere_thickness: 1.0,
+              sky_tint: Srgba((
+                red: 0.5,
+                green: 0.5,
+                blue: 0.5,
+                alpha: 1.0,
+              )),
+              ground: Srgba((
+                red: 0.369,
+                green: 0.349,
+                blue: 0.341,
+                alpha: 1.0,
+              )),
+              exposure: 1.3,
+            ),
+            texture: "",
+            faces: (
+              front: "",
+              back: "",
+              left: "",
+              right: "",
+              up: "",
+              down: "",
+            ),
+            tint: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            exposure: 1.0,
+            rotation: 0.0,
+          ),
+          sun: "",
+          ambient_source: Color,
+          ambient_gradient: (
+            sky: Srgba((
+              red: 0.212,
+              green: 0.227,
+              blue: 0.259,
+              alpha: 1.0,
+            )),
+            equator: Srgba((
+              red: 0.114,
+              green: 0.125,
+              blue: 0.133,
+              alpha: 1.0,
+            )),
+            ground: Srgba((
+              red: 0.047,
+              green: 0.043,
+              blue: 0.035,
+              alpha: 1.0,
+            )),
+          ),
+          ambient_intensity: 1.0,
+          reflections: (
+            source: Skybox,
+            cubemap: "",
+            resolution: R128,
+            intensity: 1.0,
+          ),
         ),
       },
     ),
-    4294966721: (
+    12884900787: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sun",
@@ -52,7 +120,7 @@
         ),
       },
     ),
-    4294966720: (
+    17179868096: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Main Camera",
@@ -84,6 +152,7 @@
             alpha: 0.5,
           )),
           editor_camera: true,
+          impulse_gain: 1.0,
         ),
         "editor_runtime::components::GameCamera": (
           primary: true,
@@ -93,10 +162,11 @@
           orthographic: false,
           ortho_height: 10.0,
           order: 0,
+          two_d: false,
         ),
       },
     ),
-    4294966719: (
+    21474835357: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ground",
@@ -131,7 +201,7 @@
         ),
       },
     ),
-    4294966718: (
+    25769802620: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Windmill",
@@ -153,7 +223,7 @@
         ),
       },
     ),
-    4294966717: (
+    12884900693: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Firewood",
@@ -188,7 +258,7 @@
         ),
       },
     ),
-    4294966716: (
+    17179868101: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Campfire",
@@ -214,42 +284,395 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
-        "editor_gameplay::particles::ParticleEmitter": (
-          emitting: true,
-          rate: 140.0,
-          burst_on_start: 0,
-          max_particles: 600,
-          lifetime: 1.1,
-          lifetime_random: 0.3,
-          speed: 1.4,
-          speed_random: 0.4,
-          spread_degrees: 18.0,
-          gravity: (0.0, 1.2, 0.0),
-          drag: 0.6,
-          start_size: 0.45,
-          end_size: 0.05,
-          start_color: Srgba((
-            red: 1.0,
-            green: 0.6,
-            blue: 0.2,
-            alpha: 1.0,
-          )),
-          end_color: Srgba((
-            red: 0.9,
-            green: 0.1,
-            blue: 0.02,
-            alpha: 0.0,
-          )),
-          intensity: 4.0,
-          shape: Disc(
-            radius: 0.3,
+        "editor_runtime::particles::modules::ParticleSystem": (
+          main: (
+            duration: 5.0,
+            looping: true,
+            prewarm: false,
+            start_delay: Constant(0.0),
+            start_lifetime: RandomBetweenTwoConstants(
+              min: 0.77,
+              max: 1.43,
+            ),
+            start_speed: RandomBetweenTwoConstants(
+              min: 0.84000003,
+              max: 1.9599999,
+            ),
+            start_size_3d: false,
+            start_size: Constant(0.45),
+            start_size_y: Constant(1.0),
+            start_size_z: Constant(1.0),
+            start_rotation: Constant(0.0),
+            start_rotation_3d: false,
+            start_rotation_x: Constant(0.0),
+            start_rotation_y: Constant(0.0),
+            start_color: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            gravity_modifier: Constant(0.0),
+            simulation_space: World,
+            simulation_speed: 1.0,
+            scaling_mode: Local,
+            play_on_awake: true,
+            max_particles: 600,
+            stop_action: r#None,
+            random_seed: 0,
           ),
-          blend: Additive,
-          preview: true,
+          emission: (
+            enabled: true,
+            rate_over_time: Constant(140.0),
+            rate_over_distance: Constant(0.0),
+            bursts: [],
+          ),
+          shape: (
+            enabled: true,
+            shape: Cone,
+            angle: 18.0,
+            radius: 0.3,
+            radius_thickness: 1.0,
+            arc: 360.0,
+            length: 5.0,
+            cone_emit_from: Base,
+            box_emit_from: Volume,
+            position: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0),
+            scale: (1.0, 1.0, 1.0),
+            randomize_direction: 0.0,
+            spherize_direction: 0.0,
+          ),
+          velocity_over_lifetime: (
+            enabled: false,
+            linear: (
+              x: Constant(0.0),
+              y: Constant(0.0),
+              z: Constant(0.0),
+            ),
+            space: Local,
+            orbital: (
+              x: Constant(0.0),
+              y: Constant(0.0),
+              z: Constant(0.0),
+            ),
+            offset: (0.0, 0.0, 0.0),
+            radial: Constant(0.0),
+            speed_modifier: Constant(1.0),
+          ),
+          limit_velocity_over_lifetime: (
+            enabled: true,
+            speed: Constant(1000000.0),
+            dampen: 1.0,
+            drag: Constant(0.6),
+            multiply_drag_by_size: false,
+            multiply_drag_by_velocity: false,
+          ),
+          inherit_velocity: (
+            enabled: false,
+            mode: Initial,
+            multiplier: Constant(1.0),
+          ),
+          force_over_lifetime: (
+            enabled: true,
+            force: (
+              x: Constant(0.0),
+              y: Constant(1.2),
+              z: Constant(0.0),
+            ),
+            space: World,
+          ),
+          color_over_lifetime: (
+            enabled: true,
+            color: Gradient((
+              mode: Blend,
+              color_keys: [
+                (
+                  time: 0.0,
+                  color: Srgba((
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.2,
+                    alpha: 1.0,
+                  )),
+                ),
+                (
+                  time: 1.0,
+                  color: Srgba((
+                    red: 0.9,
+                    green: 0.1,
+                    blue: 0.02,
+                    alpha: 0.0,
+                  )),
+                ),
+              ],
+              alpha_keys: [
+                (
+                  time: 0.0,
+                  alpha: 1.0,
+                ),
+                (
+                  time: 1.0,
+                  alpha: 0.0,
+                ),
+              ],
+            )),
+          ),
+          color_by_speed: (
+            enabled: false,
+            color: Gradient((
+              mode: Blend,
+              color_keys: [
+                (
+                  time: 0.0,
+                  color: LinearRgba((
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                  )),
+                ),
+                (
+                  time: 1.0,
+                  color: LinearRgba((
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                  )),
+                ),
+              ],
+              alpha_keys: [
+                (
+                  time: 0.0,
+                  alpha: 1.0,
+                ),
+                (
+                  time: 1.0,
+                  alpha: 1.0,
+                ),
+              ],
+            )),
+            range: (0.0, 1.0),
+          ),
+          size_over_lifetime: (
+            enabled: true,
+            separate_axes: false,
+            size: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 1.0,
+                    in_tangent: -0.8888889,
+                    out_tangent: -0.8888889,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 0.11111112,
+                    in_tangent: -0.8888889,
+                    out_tangent: -0.8888889,
+                  ),
+                ],
+              ),
+            ),
+            y: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            z: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          size_by_speed: (
+            enabled: false,
+            size: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            range: (0.0, 1.0),
+          ),
+          rotation_over_lifetime: (
+            enabled: false,
+            angular_velocity: Constant(45.0),
+            separate_axes: false,
+            x: Constant(0.0),
+            y: Constant(0.0),
+          ),
+          external_forces: (
+            enabled: false,
+            multiplier: 1.0,
+            influence_filter: LayerMask,
+            influence_mask: [],
+            influence_list: [],
+          ),
+          noise: (
+            enabled: false,
+            strength: Constant(1.0),
+            frequency: 0.5,
+            scroll_speed: Constant(0.0),
+            damping: true,
+            octaves: 1,
+            octave_multiplier: 0.5,
+            octave_scale: 2.0,
+            position_amount: Constant(1.0),
+          ),
+          collision: (
+            enabled: false,
+            mode: Planes,
+            planes: [],
+            dampen: Constant(0.0),
+            bounce: Constant(1.0),
+            lifetime_loss: Constant(0.0),
+            min_kill_speed: 0.0,
+            max_kill_speed: 10000.0,
+            radius_scale: 1.0,
+            collides_with: [],
+            send_collision_messages: false,
+          ),
+          sub_emitters: (
+            enabled: false,
+            emitters: [],
+          ),
+          texture_sheet_animation: (
+            enabled: false,
+            tiles_x: 1,
+            tiles_y: 1,
+            animation: WholeSheet,
+            random_row: true,
+            row_index: 0,
+            frame_over_time: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            start_frame: Constant(0.0),
+            cycles: 1.0,
+          ),
+          lights: (
+            enabled: false,
+            ratio: 1.0,
+            random_distribution: true,
+            light_color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            light_intensity: 50000.0,
+            light_range: 3.0,
+            light_shadows: false,
+            use_particle_color: true,
+            size_affects_range: false,
+            alpha_affects_intensity: true,
+            range_multiplier: Constant(1.0),
+            intensity_multiplier: Constant(1.0),
+            max_lights: 20,
+          ),
+          trails: (
+            enabled: false,
+            mode: Particles,
+            ratio: 1.0,
+            lifetime: Constant(1.0),
+            minimum_vertex_distance: 0.2,
+            world_space: false,
+            die_with_particles: true,
+            texture_mode: Stretch,
+            size_affects_width: true,
+            inherit_particle_color: true,
+            color_over_lifetime: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            width_over_trail: Constant(1.0),
+            color_over_trail: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            texture: "",
+          ),
+          renderer: (
+            render_mode: Billboard,
+            speed_scale: 0.0,
+            length_scale: 2.0,
+            mesh: Cube,
+            mesh_path: "",
+            texture: "",
+            blend: Additive,
+            sort_mode: r#None,
+            min_particle_size: 0.0,
+            max_particle_size: 0.5,
+            intensity: 4.0,
+          ),
         ),
       },
     ),
-    4294966715: (
+    17179868109: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Smoke",
@@ -258,42 +681,395 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
-        "editor_gameplay::particles::ParticleEmitter": (
-          emitting: true,
-          rate: 12.0,
-          burst_on_start: 0,
-          max_particles: 200,
-          lifetime: 4.0,
-          lifetime_random: 0.25,
-          speed: 0.6,
-          speed_random: 0.3,
-          spread_degrees: 15.0,
-          gravity: (0.25, 0.35, 0.0),
-          drag: 0.2,
-          start_size: 0.4,
-          end_size: 1.8,
-          start_color: Srgba((
-            red: 0.35,
-            green: 0.35,
-            blue: 0.37,
-            alpha: 0.45,
-          )),
-          end_color: Srgba((
-            red: 0.6,
-            green: 0.6,
-            blue: 0.62,
-            alpha: 0.0,
-          )),
-          intensity: 1.0,
-          shape: Sphere(
-            radius: 0.15,
+        "editor_runtime::particles::modules::ParticleSystem": (
+          main: (
+            duration: 5.0,
+            looping: true,
+            prewarm: false,
+            start_delay: Constant(0.0),
+            start_lifetime: RandomBetweenTwoConstants(
+              min: 3.0,
+              max: 5.0,
+            ),
+            start_speed: RandomBetweenTwoConstants(
+              min: 0.42000002,
+              max: 0.78000003,
+            ),
+            start_size_3d: false,
+            start_size: Constant(1.8),
+            start_size_y: Constant(1.0),
+            start_size_z: Constant(1.0),
+            start_rotation: Constant(0.0),
+            start_rotation_3d: false,
+            start_rotation_x: Constant(0.0),
+            start_rotation_y: Constant(0.0),
+            start_color: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            gravity_modifier: Constant(0.0),
+            simulation_space: World,
+            simulation_speed: 1.0,
+            scaling_mode: Local,
+            play_on_awake: true,
+            max_particles: 200,
+            stop_action: r#None,
+            random_seed: 0,
           ),
-          blend: Alpha,
-          preview: false,
+          emission: (
+            enabled: true,
+            rate_over_time: Constant(12.0),
+            rate_over_distance: Constant(0.0),
+            bursts: [],
+          ),
+          shape: (
+            enabled: true,
+            shape: Sphere,
+            angle: 25.0,
+            radius: 0.15,
+            radius_thickness: 1.0,
+            arc: 360.0,
+            length: 5.0,
+            cone_emit_from: Base,
+            box_emit_from: Volume,
+            position: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0),
+            scale: (1.0, 1.0, 1.0),
+            randomize_direction: 0.0,
+            spherize_direction: 0.0,
+          ),
+          velocity_over_lifetime: (
+            enabled: false,
+            linear: (
+              x: Constant(0.0),
+              y: Constant(0.0),
+              z: Constant(0.0),
+            ),
+            space: Local,
+            orbital: (
+              x: Constant(0.0),
+              y: Constant(0.0),
+              z: Constant(0.0),
+            ),
+            offset: (0.0, 0.0, 0.0),
+            radial: Constant(0.0),
+            speed_modifier: Constant(1.0),
+          ),
+          limit_velocity_over_lifetime: (
+            enabled: true,
+            speed: Constant(1000000.0),
+            dampen: 1.0,
+            drag: Constant(0.2),
+            multiply_drag_by_size: false,
+            multiply_drag_by_velocity: false,
+          ),
+          inherit_velocity: (
+            enabled: false,
+            mode: Initial,
+            multiplier: Constant(1.0),
+          ),
+          force_over_lifetime: (
+            enabled: true,
+            force: (
+              x: Constant(0.25),
+              y: Constant(0.35),
+              z: Constant(0.0),
+            ),
+            space: World,
+          ),
+          color_over_lifetime: (
+            enabled: true,
+            color: Gradient((
+              mode: Blend,
+              color_keys: [
+                (
+                  time: 0.0,
+                  color: Srgba((
+                    red: 0.35,
+                    green: 0.35,
+                    blue: 0.37,
+                    alpha: 0.45,
+                  )),
+                ),
+                (
+                  time: 1.0,
+                  color: Srgba((
+                    red: 0.6,
+                    green: 0.6,
+                    blue: 0.62,
+                    alpha: 0.0,
+                  )),
+                ),
+              ],
+              alpha_keys: [
+                (
+                  time: 0.0,
+                  alpha: 0.45,
+                ),
+                (
+                  time: 1.0,
+                  alpha: 0.0,
+                ),
+              ],
+            )),
+          ),
+          color_by_speed: (
+            enabled: false,
+            color: Gradient((
+              mode: Blend,
+              color_keys: [
+                (
+                  time: 0.0,
+                  color: LinearRgba((
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                  )),
+                ),
+                (
+                  time: 1.0,
+                  color: LinearRgba((
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                  )),
+                ),
+              ],
+              alpha_keys: [
+                (
+                  time: 0.0,
+                  alpha: 1.0,
+                ),
+                (
+                  time: 1.0,
+                  alpha: 1.0,
+                ),
+              ],
+            )),
+            range: (0.0, 1.0),
+          ),
+          size_over_lifetime: (
+            enabled: true,
+            separate_axes: false,
+            size: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.22222224,
+                    in_tangent: 0.7777778,
+                    out_tangent: 0.7777778,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 0.7777778,
+                    out_tangent: 0.7777778,
+                  ),
+                ],
+              ),
+            ),
+            y: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            z: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          size_by_speed: (
+            enabled: false,
+            size: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            range: (0.0, 1.0),
+          ),
+          rotation_over_lifetime: (
+            enabled: false,
+            angular_velocity: Constant(45.0),
+            separate_axes: false,
+            x: Constant(0.0),
+            y: Constant(0.0),
+          ),
+          external_forces: (
+            enabled: false,
+            multiplier: 1.0,
+            influence_filter: LayerMask,
+            influence_mask: [],
+            influence_list: [],
+          ),
+          noise: (
+            enabled: false,
+            strength: Constant(1.0),
+            frequency: 0.5,
+            scroll_speed: Constant(0.0),
+            damping: true,
+            octaves: 1,
+            octave_multiplier: 0.5,
+            octave_scale: 2.0,
+            position_amount: Constant(1.0),
+          ),
+          collision: (
+            enabled: false,
+            mode: Planes,
+            planes: [],
+            dampen: Constant(0.0),
+            bounce: Constant(1.0),
+            lifetime_loss: Constant(0.0),
+            min_kill_speed: 0.0,
+            max_kill_speed: 10000.0,
+            radius_scale: 1.0,
+            collides_with: [],
+            send_collision_messages: false,
+          ),
+          sub_emitters: (
+            enabled: false,
+            emitters: [],
+          ),
+          texture_sheet_animation: (
+            enabled: false,
+            tiles_x: 1,
+            tiles_y: 1,
+            animation: WholeSheet,
+            random_row: true,
+            row_index: 0,
+            frame_over_time: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            start_frame: Constant(0.0),
+            cycles: 1.0,
+          ),
+          lights: (
+            enabled: false,
+            ratio: 1.0,
+            random_distribution: true,
+            light_color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            light_intensity: 50000.0,
+            light_range: 3.0,
+            light_shadows: false,
+            use_particle_color: true,
+            size_affects_range: false,
+            alpha_affects_intensity: true,
+            range_multiplier: Constant(1.0),
+            intensity_multiplier: Constant(1.0),
+            max_lights: 20,
+          ),
+          trails: (
+            enabled: false,
+            mode: Particles,
+            ratio: 1.0,
+            lifetime: Constant(1.0),
+            minimum_vertex_distance: 0.2,
+            world_space: false,
+            die_with_particles: true,
+            texture_mode: Stretch,
+            size_affects_width: true,
+            inherit_particle_color: true,
+            color_over_lifetime: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            width_over_trail: Constant(1.0),
+            color_over_trail: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            texture: "",
+          ),
+          renderer: (
+            render_mode: Billboard,
+            speed_scale: 0.0,
+            length_scale: 2.0,
+            mesh: Cube,
+            mesh_path: "",
+            texture: "",
+            blend: Alpha,
+            sort_mode: r#None,
+            min_particle_size: 0.0,
+            max_particle_size: 0.5,
+            intensity: 1.0,
+          ),
         ),
       },
     ),
-    4294966714: (
+    12884900814: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sparkle",
@@ -302,40 +1078,395 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
-        "editor_gameplay::particles::ParticleEmitter": (
-          emitting: false,
-          rate: 0.0,
-          burst_on_start: 0,
-          max_particles: 2000,
-          lifetime: 0.8,
-          lifetime_random: 0.3,
-          speed: 4.0,
-          speed_random: 0.5,
-          spread_degrees: 70.0,
-          gravity: (0.0, -9.0, 0.0),
-          drag: 0.5,
-          start_size: 0.14,
-          end_size: 0.0,
-          start_color: Srgba((
-            red: 1.0,
-            green: 0.9,
-            blue: 0.4,
-            alpha: 1.0,
-          )),
-          end_color: Srgba((
-            red: 1.0,
-            green: 0.5,
-            blue: 0.1,
-            alpha: 0.0,
-          )),
-          intensity: 5.0,
-          shape: Point,
-          blend: Additive,
-          preview: false,
+        "editor_runtime::particles::modules::ParticleSystem": (
+          main: (
+            duration: 5.0,
+            looping: true,
+            prewarm: false,
+            start_delay: Constant(0.0),
+            start_lifetime: RandomBetweenTwoConstants(
+              min: 0.56,
+              max: 1.04,
+            ),
+            start_speed: RandomBetweenTwoConstants(
+              min: 2.0,
+              max: 6.0,
+            ),
+            start_size_3d: false,
+            start_size: Constant(0.14),
+            start_size_y: Constant(1.0),
+            start_size_z: Constant(1.0),
+            start_rotation: Constant(0.0),
+            start_rotation_3d: false,
+            start_rotation_x: Constant(0.0),
+            start_rotation_y: Constant(0.0),
+            start_color: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            gravity_modifier: Constant(0.0),
+            simulation_space: World,
+            simulation_speed: 1.0,
+            scaling_mode: Local,
+            play_on_awake: true,
+            max_particles: 2000,
+            stop_action: r#None,
+            random_seed: 0,
+          ),
+          emission: (
+            enabled: true,
+            rate_over_time: Constant(0.0),
+            rate_over_distance: Constant(0.0),
+            bursts: [],
+          ),
+          shape: (
+            enabled: true,
+            shape: Cone,
+            angle: 70.0,
+            radius: 0.0,
+            radius_thickness: 1.0,
+            arc: 360.0,
+            length: 5.0,
+            cone_emit_from: Base,
+            box_emit_from: Volume,
+            position: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0),
+            scale: (1.0, 1.0, 1.0),
+            randomize_direction: 0.0,
+            spherize_direction: 0.0,
+          ),
+          velocity_over_lifetime: (
+            enabled: false,
+            linear: (
+              x: Constant(0.0),
+              y: Constant(0.0),
+              z: Constant(0.0),
+            ),
+            space: Local,
+            orbital: (
+              x: Constant(0.0),
+              y: Constant(0.0),
+              z: Constant(0.0),
+            ),
+            offset: (0.0, 0.0, 0.0),
+            radial: Constant(0.0),
+            speed_modifier: Constant(1.0),
+          ),
+          limit_velocity_over_lifetime: (
+            enabled: true,
+            speed: Constant(1000000.0),
+            dampen: 1.0,
+            drag: Constant(0.5),
+            multiply_drag_by_size: false,
+            multiply_drag_by_velocity: false,
+          ),
+          inherit_velocity: (
+            enabled: false,
+            mode: Initial,
+            multiplier: Constant(1.0),
+          ),
+          force_over_lifetime: (
+            enabled: true,
+            force: (
+              x: Constant(0.0),
+              y: Constant(-9.0),
+              z: Constant(0.0),
+            ),
+            space: World,
+          ),
+          color_over_lifetime: (
+            enabled: true,
+            color: Gradient((
+              mode: Blend,
+              color_keys: [
+                (
+                  time: 0.0,
+                  color: Srgba((
+                    red: 1.0,
+                    green: 0.9,
+                    blue: 0.4,
+                    alpha: 1.0,
+                  )),
+                ),
+                (
+                  time: 1.0,
+                  color: Srgba((
+                    red: 1.0,
+                    green: 0.5,
+                    blue: 0.1,
+                    alpha: 0.0,
+                  )),
+                ),
+              ],
+              alpha_keys: [
+                (
+                  time: 0.0,
+                  alpha: 1.0,
+                ),
+                (
+                  time: 1.0,
+                  alpha: 0.0,
+                ),
+              ],
+            )),
+          ),
+          color_by_speed: (
+            enabled: false,
+            color: Gradient((
+              mode: Blend,
+              color_keys: [
+                (
+                  time: 0.0,
+                  color: LinearRgba((
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                  )),
+                ),
+                (
+                  time: 1.0,
+                  color: LinearRgba((
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                  )),
+                ),
+              ],
+              alpha_keys: [
+                (
+                  time: 0.0,
+                  alpha: 1.0,
+                ),
+                (
+                  time: 1.0,
+                  alpha: 1.0,
+                ),
+              ],
+            )),
+            range: (0.0, 1.0),
+          ),
+          size_over_lifetime: (
+            enabled: true,
+            separate_axes: false,
+            size: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 1.0,
+                    in_tangent: -1.0,
+                    out_tangent: -1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 0.0,
+                    in_tangent: -1.0,
+                    out_tangent: -1.0,
+                  ),
+                ],
+              ),
+            ),
+            y: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            z: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          size_by_speed: (
+            enabled: false,
+            size: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            range: (0.0, 1.0),
+          ),
+          rotation_over_lifetime: (
+            enabled: false,
+            angular_velocity: Constant(45.0),
+            separate_axes: false,
+            x: Constant(0.0),
+            y: Constant(0.0),
+          ),
+          external_forces: (
+            enabled: false,
+            multiplier: 1.0,
+            influence_filter: LayerMask,
+            influence_mask: [],
+            influence_list: [],
+          ),
+          noise: (
+            enabled: false,
+            strength: Constant(1.0),
+            frequency: 0.5,
+            scroll_speed: Constant(0.0),
+            damping: true,
+            octaves: 1,
+            octave_multiplier: 0.5,
+            octave_scale: 2.0,
+            position_amount: Constant(1.0),
+          ),
+          collision: (
+            enabled: false,
+            mode: Planes,
+            planes: [],
+            dampen: Constant(0.0),
+            bounce: Constant(1.0),
+            lifetime_loss: Constant(0.0),
+            min_kill_speed: 0.0,
+            max_kill_speed: 10000.0,
+            radius_scale: 1.0,
+            collides_with: [],
+            send_collision_messages: false,
+          ),
+          sub_emitters: (
+            enabled: false,
+            emitters: [],
+          ),
+          texture_sheet_animation: (
+            enabled: false,
+            tiles_x: 1,
+            tiles_y: 1,
+            animation: WholeSheet,
+            random_row: true,
+            row_index: 0,
+            frame_over_time: Curve(
+              multiplier: 1.0,
+              curve: (
+                keys: [
+                  (
+                    time: 0.0,
+                    value: 0.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                  (
+                    time: 1.0,
+                    value: 1.0,
+                    in_tangent: 1.0,
+                    out_tangent: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            start_frame: Constant(0.0),
+            cycles: 1.0,
+          ),
+          lights: (
+            enabled: false,
+            ratio: 1.0,
+            random_distribution: true,
+            light_color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            light_intensity: 50000.0,
+            light_range: 3.0,
+            light_shadows: false,
+            use_particle_color: true,
+            size_affects_range: false,
+            alpha_affects_intensity: true,
+            range_multiplier: Constant(1.0),
+            intensity_multiplier: Constant(1.0),
+            max_lights: 20,
+          ),
+          trails: (
+            enabled: false,
+            mode: Particles,
+            ratio: 1.0,
+            lifetime: Constant(1.0),
+            minimum_vertex_distance: 0.2,
+            world_space: false,
+            die_with_particles: true,
+            texture_mode: Stretch,
+            size_affects_width: true,
+            inherit_particle_color: true,
+            color_over_lifetime: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            width_over_trail: Constant(1.0),
+            color_over_trail: Color(LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            ))),
+            texture: "",
+          ),
+          renderer: (
+            render_mode: Billboard,
+            speed_scale: 0.0,
+            length_scale: 2.0,
+            mesh: Cube,
+            mesh_path: "",
+            texture: "",
+            blend: Additive,
+            sort_mode: r#None,
+            min_particle_size: 0.0,
+            max_particle_size: 0.5,
+            intensity: 5.0,
+          ),
         ),
       },
     ),
-    4294966713: (
+    17179868100: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Coin Rain",
@@ -363,7 +1494,7 @@
         ),
       },
     ),
-    4294966712: (
+    17179868033: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ambience",
@@ -384,7 +1515,7 @@
         ),
       },
     ),
-    4294966711: (
+    12884900816: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Game Manager",
@@ -393,12 +1524,10 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
-        "editor_scripting::Script": (
-          path: "scripts/gameplay_demo.rhai",
-        ),
+        "sample_project::gameplay_demo::GameplayDemo": (),
       },
     ),
-    4294966710: (
+    12884900815: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Title",
@@ -420,10 +1549,12 @@
           offset: (0.0, 18.0),
           shadow: true,
           camera: "",
+          follow: "",
+          world_offset: (0.0, 0.0, 0.0),
         ),
       },
     ),
-    4294966709: (
+    17179868099: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Score",
@@ -445,10 +1576,12 @@
           offset: (20.0, 20.0),
           shadow: true,
           camera: "",
+          follow: "",
+          world_offset: (0.0, 0.0, 0.0),
         ),
       },
     ),
-    4294966708: (
+    17179868102: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Timer",
@@ -470,10 +1603,12 @@
           offset: (20.0, 22.0),
           shadow: true,
           camera: "",
+          follow: "",
+          world_offset: (0.0, 0.0, 0.0),
         ),
       },
     ),
-    4294966707: (
+    17179868032: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Hint",
@@ -495,6 +1630,8 @@
           offset: (0.0, 16.0),
           shadow: true,
           camera: "",
+          follow: "",
+          world_offset: (0.0, 0.0, 0.0),
         ),
       },
     ),
