@@ -9,6 +9,9 @@ target-*/
 /screenshots/
 /.claude/worktrees/
 /sample_project/.editor/
+# The sample project's code: the editor writes these per computer
+/sample_project/.cargo/
+/sample_project/Cargo.lock
 /sample_project/assets/scenes/_smoke/
 # Dogfooding games: packaged builds and screenshots stay local
 /games/*/build/
