@@ -682,7 +682,7 @@ impl GameAppExt for App {
         if first_game {
             self.add_systems(
                 OnTransition { exited: SimulationState::Editing, entered: SimulationState::Playing },
-                (reset_private_fields, restart_game_systems),
+                (reset_private_fields, restart_game_systems, crate::script_guard::play_started),
             );
         }
         self.add_systems(PostStartup, mark_game_spawned);

@@ -28,6 +28,11 @@ pub fn install(project_dir: &Path) {
     let path = editor_dir(project_dir).join(CRASH_FILE);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // A panic inside a script function is caught and reported by its
+        // guard (`editor_runtime::script_guard`): not a crash.
+        if editor_runtime::script_guard::note_guarded_panic(info) {
+            return;
+        }
         if !WRITTEN.swap(true, Ordering::SeqCst) {
             let _ = write_report(&path, info);
         }

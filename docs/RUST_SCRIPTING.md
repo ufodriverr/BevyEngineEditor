@@ -19,6 +19,9 @@ Code: `crates/runtime/src/project_code.rs` (the project's files),
   open the project folder and it works like any Rust project. Cursor or any
   other editor also work (Edit ▸ Preferences ▸ External Script Editor).
 
+Never written Rust? [Section 18](#18-new-to-rust-the-first-hour) explains
+the starter script line by line and the rules behind the usual first errors.
+
 What a script is:
 
 - one `.rs` file in the project's `src/` folder, a module of the project's crate;
@@ -475,6 +478,32 @@ Code changed. Ctrl+R builds and restarts into the project's editor. Use it
 when the project's own editor does not start (for example a panic in your
 `plugin` function or a `Startup` system).
 
+**A script function panicked** (Rust's exception: an `unwrap()` on
+nothing, an index past the end, `panic!`). The Console shows one error with
+the function, the message and the file and line, for example
+`my_game::player::move_player panicked: called Option::unwrap() on a None
+value (src\player.rs:42:30)`. That one function is switched off until Play
+starts again; the editor and the rest of the game go on, as Unity goes on
+after a script's exception. What the function changed before the panic
+stays changed.
+
+**"… can't run: error[B0001] …"** in the Console right after a reload. Two
+parameters of that function reach the same component and at least one
+changes it, for example `Query<&mut Transform>` twice, or `Query<&mut
+Transform>` next to `Query<&Transform, With<Enemy>>`. Rust compiles it; Bevy
+refuses it when the function is set up, because both could hold the same
+object's Transform at once. The function never runs until it is fixed:
+use one query for both, or add `Without<Enemy>` to the other so they can
+never meet on the same object. (B0002 is the same with a resource: `Res<T>`
+and `ResMut<T>` in one function.)
+
+These two guards cover the functions registered by attribute (`#[system]`,
+`#[observer]`, `#[scene_gizmos]`, `#[ui_callback]`). A system added by hand
+in `plugin` with `app.add_systems` is a plain Bevy system: a panic there
+ends the editor (the reason is then in `<project>/.editor/crash.log`, and
+the next start names it in the Console). Wrap it to get the guard:
+`app.add_systems(Update, engine::scripts::guarded(my_system))`.
+
 **"could not run cargo … (Rust is not installed?)".** Install Rust with
 rustup, then close and open the editor again, so it sees the new `PATH`.
 
@@ -573,3 +602,109 @@ an extra fast path on top of the restart, never replace it. The matching
 Rhai scripts still work, as an optional extra: a `Script` component with a
 `.rhai` file, reloaded without compiling (Assets ▸ ➕ ▸ 📜 Rhai Script). See
 [SCRIPTING.md](SCRIPTING.md). Rust is the main way to write game code.
+
+## 18. New to Rust: the first hour
+
+For someone who knows C# and Unity and has not written Rust. It covers what
+the starter script and the sample scripts use, nothing more.
+
+The compiler is strict and its messages are part of the work: each names
+the file and line, and most say what to write instead. They show in the
+Console (double-click opens the line) and in VS Code as red underlines.
+Read the first error only; later ones are often its consequences.
+
+### The starter script, line by line
+
+Create ▸ Rust Script writes this (with your name instead of `Spinner`):
+
+```rust
+use engine::prelude::*;
+
+#[derive(Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct Spinner {
+    /// Turns per second.
+    pub speed: f32,
+}
+
+impl Default for Spinner {
+    fn default() -> Self {
+        Self { speed: 0.25 }
+    }
+}
+
+#[system(Update)]
+fn update_spinner(time: Res<Time>, mut objects: Query<(&Spinner, &mut Transform)>) {
+    for (spinner, mut transform) in &mut objects {
+        transform.rotate_y(spinner.speed * std::f32::consts::TAU * time.delta_secs());
+    }
+}
+```
+
+| In the file | Meaning | C# / Unity |
+|---|---|---|
+| `use engine::prelude::*;` | import what scripts need | `using UnityEngine;` |
+| `pub struct Spinner { pub speed: f32 }` | a type with one field; `pub` makes it visible outside this file; `f32` is `float` | a class with a public field |
+| `#[derive(Component, Reflect)]` | the compiler writes code for the type: it can sit on objects, and the editor can show and save it | `: MonoBehaviour`, `[Serializable]` |
+| `/// Turns per second.` | a doc comment: the field's tooltip in the Inspector | `[Tooltip("…")]` |
+| `impl Default for Spinner { … }` | the values a new component starts with | `public float speed = 0.25f;` |
+| `#[system(Update)] fn update_spinner(…)` | a function that runs every frame while playing | `void Update()` |
+| `time: Res<Time>` | a parameter asks for what the function needs; `Res<T>` is the one global `T` | `Time.deltaTime` |
+| `mut objects: Query<(&Spinner, &mut Transform)>` | every object that has both; `&` reads, `&mut` changes | the objects that have the script, and their `transform` |
+| `for (spinner, mut transform) in &mut objects { … }` | once per such object | the body of `Update()` |
+
+The big difference from Unity: a function is not a method of one object. It
+runs once per frame and loops over all objects that have the component.
+There is no `this`: the loop's variables are the object's components.
+
+### The rules behind the usual first errors
+
+- **`mut`.** `let x = 5.0;` can't change; `let mut x = 5.0;` can. The same
+  word marks a parameter you change through (`mut objects`) and a
+  reference you change through (`&mut Transform`). "cannot borrow as
+  mutable" means one of these is missing.
+- **Numbers don't convert by themselves.** Next to an `f32` write `2.0`, not
+  `2` and not `2.0f`. Convert with `as`: `count as f32`.
+- **`;` matters.** The last line of a function without `;` is its return
+  value: `fn double(x: f32) -> f32 { x * 2.0 }`. A missing or extra `;`
+  shows as "mismatched types".
+- **No `null`.** Something that may be missing is an `Option`: `Some(value)`
+  or `None`. Take the value out with
+  `let Some(door) = objects.find("Door") else { return };` (leave when there
+  is none) or `if let Some(door) = objects.find("Door") { … }`. A call that
+  may fail gives a `Result` and reads the same way:
+  `if let Ok(mut transform) = transforms.get_mut(door) { … }`.
+  `.unwrap()` takes the value out without a check and panics when there is
+  none (see section 14): fine for a quick test, not for a game.
+- **Text.** `"hello"` is a `&str` (text you read); `String` owns its text.
+  `"hello".to_string()` and `format!("Score: {score}")` make a `String`.
+  `info!("speed {}", spinner.speed);` writes to the Console (`Debug.Log`).
+- **`!` after a name** (`info!`, `format!`, `vec!`) is a macro. Call it like
+  a function.
+- **`..default()`** fills the fields you don't name:
+  `Spinner { speed: 2.0, ..default() }`.
+- **One owner per value.** "value used here after move" means you gave a
+  value away (to a function, into a struct) and used it again. Pass a
+  reference instead (`&name`) or copy it (`name.clone()`). In scripts this
+  shows up with `String` and `Vec`; numbers, `Vec3` and `Entity` are simply
+  copied.
+- **Two parameters, one component.** `Query<&mut Transform>` twice in one
+  function compiles, and Bevy refuses the function when the game loads
+  (section 14, B0001). One query, or `With<Player>` on one and
+  `Without<Player>` on the other.
+
+### How to work
+
+- Let rust-analyzer help in VS Code: hover a name for its type and
+  documentation, Ctrl+click goes to the definition (also into Bevy's own
+  source), Ctrl+. offers fixes such as a missing `use` line.
+- Change one thing, save, look at the status bar. A red count there is a
+  compile error: click it.
+- Copy from the sample (`rust_sample\src`, "Open Rust Sample.bat"):
+  `spinner.rs` (start and update), `trigger_zone.rs` (17 lines: an event),
+  `player.rs` (keys), `ui_demo.rs` (buttons), `gameplay_demo.rs` (HUD,
+  sound, scene reload).
+- The Unity → Rust table is [section 6](#6-unity--rust).
+- The language itself: "The Rust Programming Language"
+  (https://doc.rust-lang.org/book/), chapters 3 to 6 are enough to start.
+  Bevy's API: https://docs.rs/bevy/0.19.1.

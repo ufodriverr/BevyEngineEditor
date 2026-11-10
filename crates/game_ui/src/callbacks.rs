@@ -124,7 +124,8 @@ impl UiCallbackAppExt for App {
             error!("#[ui_callback] fn {name}: another function has that name already; the event lists call the first");
             return self;
         }
-        let id = world.register_system(callback);
+        // With the guard of every script function: a panic in a callback is an error in the Console.
+        let id = world.register_system(editor_runtime::script_guard::guarded_with_input::<In<UiCallArgs>, M, _>(callback));
         world.resource_mut::<UiCallbacks>().by_name.insert(name.to_string(), id);
         self
     }

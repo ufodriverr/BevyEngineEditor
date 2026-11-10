@@ -110,7 +110,7 @@ pub fn system(args: TokenStream, item: TokenStream) -> TokenStream {
         "System",
         quote! {
             use ::engine::bevy::ecs::schedule::IntoScheduleConfigs as _;
-            app.add_systems(#schedule, #name #(.#keys(#values))*);
+            app.add_systems(#schedule, ::engine::scripts::guarded(#name) #(.#keys(#values))*);
         },
     )
 }
@@ -125,7 +125,7 @@ pub fn observer(args: TokenStream, item: TokenStream) -> TokenStream {
     }
     let function = parse_macro_input!(item as ItemFn);
     let name = &function.sig.ident;
-    registered(&function, "Observer", quote! { app.add_observer(#name); })
+    registered(&function, "Observer", quote! { app.add_observer(::engine::scripts::guarded_observer(#name)); })
 }
 
 /// A function the UI's event lists call by name (Unity's UnityEvent method):
@@ -197,7 +197,7 @@ pub fn scene_gizmos(args: TokenStream, item: TokenStream) -> TokenStream {
         "SceneGizmos",
         quote! {
             use ::engine::runtime::GameAppExt as _;
-            app.add_scene_gizmos(#name);
+            app.add_scene_gizmos(::engine::scripts::guarded(#name));
         },
     )
 }

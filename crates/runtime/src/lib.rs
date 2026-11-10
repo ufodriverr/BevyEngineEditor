@@ -59,6 +59,7 @@ pub mod scatter;
 pub mod shape_edit;
 pub mod scene_switch;
 pub mod script_api;
+pub mod script_guard;
 pub mod scripts;
 pub mod script_debug;
 pub mod script_params;

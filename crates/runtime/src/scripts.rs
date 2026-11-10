@@ -11,6 +11,10 @@
 
 use bevy::prelude::*;
 
+/// What the attributes wrap a script's function in, so a panic in it is an
+/// error in the Console instead of the end of the program.
+pub use crate::script_guard::{guarded, guarded_observer, guarded_with_input};
+
 /// What an attribute registered.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScriptKind {

@@ -19,6 +19,8 @@ struct StartupScene(PathBuf);
 /// Run the player. `default_project` is used without `--project`; `game` adds
 /// the project's Rust code (`app.add_game_plugins(MyGamePlugin)`).
 pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
+    // A panic inside a script function is reported by its guard and the game goes on.
+    editor_runtime::script_guard::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
     let arg_value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
 
