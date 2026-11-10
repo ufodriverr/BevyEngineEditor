@@ -277,7 +277,7 @@ state is `editor.game_code`'s `state`:
 |---|---|---|
 | `up_to_date` | ✔ | The editor runs the code on disk. |
 | `checking` | ✔ | The check when the editor opens (about 1 s when nothing changed). Play is allowed. |
-| `changed` | ● Code changed (yellow) | The code changed and no build runs: Play is running (it compiles when Play stops) or Auto Recompile is off. Click it to compile. |
+| `changed` | Code changed (yellow) | The code changed and no build runs: Play is running (it compiles when Play stops) or Auto Recompile is off. Click it to compile. |
 | `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. |
 | `compiled` | ⟳ Reloading when you return | A new build waits for the editor's window to have the focus (and for Play to stop). Play is refused. |
 | `failed` | ⛔ N compile errors (click: Console) | The build failed. The editor still runs the code from before. Play is refused. |
@@ -308,7 +308,7 @@ refused with the reason until the code compiles. A compile error shows 2 to
 
 **By hand.** File ▸ Recompile Game Code (**Ctrl+R**, also while typing in the
 Code tab, which saves the open file first) compiles now. Edit ▸ Preferences ▸
-**Auto Recompile** off: saving only marks ● Code changed, and Ctrl+R or a
+**Auto Recompile** off: saving only marks Code changed, and Ctrl+R or a
 click on it compiles.
 
 **While playing.** A file saved during Play does not stop the game. The
@@ -467,7 +467,7 @@ How long the first Build Game takes is not measured yet.
 --no-game-code` opens the project in the stock editor without starting or
 building its code. Your components show as Missing (kept and saved back
 unchanged), Auto Recompile is off for this session and the status bar shows
-● Code changed. Ctrl+R builds and restarts into the project's editor. Use it
+Code changed. Ctrl+R builds and restarts into the project's editor. Use it
 when the project's own editor does not start (for example a panic in your
 `plugin` function or a `Startup` system).
 

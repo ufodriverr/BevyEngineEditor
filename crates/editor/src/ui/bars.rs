@@ -339,7 +339,7 @@ fn compile_indicator(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
             } else {
                 "The game code changed. Click to compile now.".to_string()
             };
-            let label = egui::Label::new(egui::RichText::new("● Code changed").color(CHANGED)).sense(egui::Sense::click());
+            let label = egui::Label::new(egui::RichText::new("Code changed").color(CHANGED)).sense(egui::Sense::click());
             if ui.add(label).on_hover_text(hover).clicked() && !playing {
                 commands::run(world, s, commands::Cmd::RecompileGame);
             }
