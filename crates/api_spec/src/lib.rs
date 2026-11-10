@@ -2087,6 +2087,24 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: true,
     },
     MethodSpec {
+        name: "editor.scripts",
+        help: "The project's Rust scripts (the Assets panel's Scripts root, src/): {has_code, src, files: [{file \
+               (absolute), rel ('src/door.rs'), module ('door', '' for lib.rs, null for src/bin/*), declared (false: \
+               src/lib.rs has no `mod` line for it, so cargo doesn't compile it; right-click > Add to lib.rs), \
+               components: [type paths of the game components it defines, as this editor's build knows them]}], \
+               panel: {shown, folder (under src/), selected, rows: [{kind (folder, file), path, selected, declared, \
+               rect: [x, y, w, h] in window screenshot pixels, visible}]} as last drawn, game_code (see \
+               editor.game_code)}. show=true switches the Assets panel to the Scripts root (at `folder`), false back \
+               to the assets; the rows are there from the next frame. Dragging a file row onto the Inspector, a \
+               Hierarchy row or an object in the Scene view (editor.ui_drag) adds the components it defines; \
+               double-click opens it in the external code editor.",
+        params_schema: schema!({
+            "show": boolean!("true: the Assets panel shows the Scripts root; false: the assets folder. Omitted: unchanged."),
+            "folder": string!("With show=true: the folder under src/ to show, e.g. 'bin'. Default: src/ itself."),
+        }),
+        mutates: false,
+    },
+    MethodSpec {
         name: "editor.game_code",
         help: "The project's Rust game code: {state: no_code | up_to_date | changed | compiling | failed, \
                loaded (false in the stock editor before the first build: the game's components show as \

@@ -141,6 +141,9 @@ pub enum Dialog {
     /// Delete files and folders in assets/ (they go to .editor/deleted/),
     /// listing what uses them: one confirmation for a multi-selection.
     DeleteAsset { rels: Vec<String>, used_by: Vec<String>, named_in: Vec<String> },
+    /// Delete a Rust script (Assets > Scripts): its `mod` line goes, the file
+    /// moves to .editor/deleted/; `components` are the types it defines.
+    DeleteScript { file: PathBuf, components: Vec<String> },
     Build { status: String },
     Help,
     About,

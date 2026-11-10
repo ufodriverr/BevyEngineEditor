@@ -611,6 +611,8 @@ fn component_card(
             super::prefab_stage::apply_override_button(ui, world, s, e, &path);
             revert_override_button(ui, s, e, path);
         }
+        // A game component: its script file (Unity's Script field).
+        script_button(ui, world, &row.name);
         mixed_badge(ui, world, e, others, row.type_id.filter(|_| row.reflected));
         super::code::type_link(ui, world, &row.name);
         uses_button(ui, world, &row.name);
@@ -742,6 +744,20 @@ fn component_card(
             super::animator_window::open(world, &path, Some(e));
         }
     });
+}
+
+/// A game component's script, like Unity's Script field: the file that
+/// defines the type (`spinner.rs`); a click opens it in the external code
+/// editor at the type's line. Nothing for the engine's and the editor's own
+/// types, or when the source isn't known.
+fn script_button(ui: &mut egui::Ui, world: &mut World, type_path: &str) {
+    let Some(file) = crate::script_files::script_of_component(world, type_path) else { return };
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let hover = format!("Script: {}\nClick: open it in your code editor at the type", file.display());
+    if ui.small_button(format!("📜 {name}")).on_hover_text(hover).clicked() {
+        let msg = crate::script_files::open_script_of(world, type_path);
+        crate::state::set_status(world, msg);
+    }
 }
 
 /// Unity's blue of instance overrides.

@@ -445,12 +445,8 @@ pub fn delete_asset(world: &mut World, rel: &str) -> Result<PathBuf, String> {
     let EditorMode::Standalone { project_dir, .. } = &world.resource::<EditorState>().mode else {
         return Err("assets are only managed for a project".into());
     };
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let dst = project_dir.join(".editor").join("deleted").join(stamp.to_string()).join(&rel);
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
-    }
-    std::fs::rename(&src, &dst).map_err(|e| format!("could not delete {rel}: {e}"))?;
+    // The same place a deleted script goes (`project_code::delete_script`).
+    let dst = editor_runtime::project_code::move_to_deleted(project_dir, &src, Path::new(&rel))?;
     // An FBX's import settings go with it (put back together); its generated
     // GLB stays, so scenes still using it keep their model.
     let sidecar = crate::model_import::sidecar_of(&src);

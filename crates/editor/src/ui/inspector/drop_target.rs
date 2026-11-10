@@ -10,7 +10,7 @@ use bevy_egui::egui;
 
 use crate::ui::EditorUiState;
 use crate::state::Selection;
-use crate::ui::assets::AssetPayload;
+use crate::ui::assets::{AssetPayload, ScriptPayload};
 
 /// The outline of a panel that takes the dragged file.
 const ACCEPT: egui::Color32 = egui::Color32::from_rgb(90, 170, 255);
@@ -21,6 +21,10 @@ const REFUSE: egui::Color32 = egui::Color32::from_rgb(230, 110, 110);
 /// over it goes onto the shown object, unless a field in it took the file
 /// already (an object field drops it there).
 pub(super) fn asset_drop(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, panel: egui::Rect) {
+    if egui::DragAndDrop::has_payload_of_type::<ScriptPayload>(ui.ctx()) {
+        script_drop(ui, world, s, panel);
+        return;
+    }
     let Some(file) = egui::DragAndDrop::payload::<AssetPayload>(ui.ctx()) else { return };
     let Some(target) = world.resource::<Selection>().primary().filter(|e| world.get_entity(*e).is_ok()) else { return };
     if !ui.rect_contains_pointer(panel) {
@@ -36,6 +40,33 @@ pub(super) fn asset_drop(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiS
         }
         return;
     }
+    show_plan(ui, panel, plan);
+}
+
+/// A Rust script from the Assets panel's Scripts root over the Inspector:
+/// dropped, the components its file defines are added to the shown object
+/// (`script_files::add_script_components`); while dragged, the outline and
+/// the bottom line say what the drop will do, or why it can't (no component
+/// in the file, the code not compiled into this editor yet).
+fn script_drop(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, panel: egui::Rect) {
+    let Some(file) = egui::DragAndDrop::payload::<ScriptPayload>(ui.ctx()) else { return };
+    let Some(target) = world.resource::<Selection>().primary().filter(|e| world.get_entity(*e).is_ok()) else { return };
+    if !ui.rect_contains_pointer(panel) {
+        return;
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        let path = file.file.clone();
+        // It says why in the status bar when nothing can be added.
+        s.queue(move |w| crate::script_files::add_script_components(w, target, &path));
+        return;
+    }
+    let plan = crate::script_files::script_drop(world, target, &file.file).map(|(what, _)| what);
+    show_plan(ui, panel, plan);
+}
+
+/// The panel's outline and bottom line while a file is dragged over it.
+fn show_plan(ui: &mut egui::Ui, panel: egui::Rect, plan: Result<String, String>) {
     let (color, text) = match &plan {
         Ok(what) => (ACCEPT, format!("Drop: {what}")),
         Err(why) => (REFUSE, format!("Can't drop here: {why}")),
