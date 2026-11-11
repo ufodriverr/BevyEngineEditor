@@ -31,13 +31,24 @@ project; their first edit, a forced jump on collecting a coin, worked):
   to the method is the unfamiliar part; the guide could show this exact
   case next to Unity's line, and the event way ("player, jump").
 
-**The owner's build (2026-11-11, evening):** `dist/BevyEngineEditor` is
-the release build of `cfe911e` (a project on another drive compiles;
-compiling shows on screen), warmed up (its Rust sample compiled in 14 min,
-Play, Build Game 35 s, `cargo check` 28 s) and checked with that build on
-`E:`: New Project from the Third Person template, first build, the
-start-up check that failed before, a changed script twice (8 s each),
-Play, File > Exit. A second new project there took 27 s to its own editor.
+**The owner's build (2026-11-11, late):** `dist/BevyEngineEditor` is the
+release build of `03f4845` (scripts compile on Recompile; no `bin` in the
+Scripts folder; the precise package clean; a project on another drive
+compiles), warmed up (its Rust sample compiled in 13 min, Play, Build Game
+37 s, `cargo check` 18 s) and checked with that build on `E:`
+(`t_manual_recompile.py`): a new Third Person project's first build ran by
+itself and once (28 s to its own editor); a changed script and a new one
+left the code `changed`; the Recompile button compiled and reloaded (22 s
+with the new script, 9 s after that); a broken script failed and its fix
+compiled; no `bin` in the Scripts folder; the same project name in another
+folder was cleaned and built in 26 s. README.txt and TEST_CHECKLIST.txt
+there describe the button.
+
+The owner parked the work after this ("lets park it for now"). Left on
+their drive `E:` for them to delete by hand (saferm refuses both: a folder
+next to the drive root, and a project's own folder):
+`E:\BEE_drive_check_before` with the test project `after_fix` in it.
+`E:\.claude-trash` holds the other test projects of these rounds.
 
 **Still open from these two rounds:**
 - `tools/api_smoke_test.py` was not run again after its change (it makes
