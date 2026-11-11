@@ -45,10 +45,10 @@ folder was cleaned and built in 26 s. README.txt and TEST_CHECKLIST.txt
 there describe the button.
 
 The owner parked the work after this ("lets park it for now"). Left on
-their drive `E:` for them to delete by hand (saferm refuses both: a folder
-next to the drive root, and a project's own folder):
-`E:\BEE_drive_check_before` with the test project `after_fix` in it.
-`E:\.claude-trash` holds the other test projects of these rounds.
+their drive `E:` for them to delete by hand: the empty folder
+`E:\BEE_drive_check_before` (saferm refuses a folder next to the drive
+root; the test project `after_fix` that was in it is gone, not by me) and
+`E:\.claude-trash` with the test projects of these rounds (2.7 GB).
 
 **Still open from these two rounds:**
 - `tools/api_smoke_test.py` was not run again after its change (it makes
