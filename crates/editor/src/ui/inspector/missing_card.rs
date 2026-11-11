@@ -18,7 +18,7 @@ pub(super) fn missing_cards(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
             .show_header(ui, |ui| {
                 // A component whose script was just created is not a problem: it is on its way.
                 let (title, kept) = match m.reason {
-                    MissingReason::NotCompiledYet => (format!("{} (compiling)", m.short_name()), "It is saved with the scene under its name."),
+                    MissingReason::NotCompiledYet => (format!("{} (not compiled yet)", m.short_name()), "It is saved with the scene under its name."),
                     MissingReason::UnknownType | MissingReason::Unreadable(_) => {
                         (format!("⚠ {} (Missing)", m.short_name()), "Kept as the file had it and saved back unchanged.")
                     }
@@ -33,7 +33,7 @@ pub(super) fn missing_cards(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
             .body(|ui| {
                 ui.colored_label(WARN, m.explain());
                 match m.reason {
-                    MissingReason::NotCompiledYet => ui.weak("Its fields show here after the reload, with the values the script's Default gives them."),
+                    MissingReason::NotCompiledYet => ui.weak("Its fields show here once the script is compiled (Recompile in the toolbar), with the values the script's Default gives them."),
                     MissingReason::UnknownType | MissingReason::Unreadable(_) => ui
                         .weak("Its values are kept as the file had them and saved back unchanged; open the scene in the game's own editor to edit them."),
                 };

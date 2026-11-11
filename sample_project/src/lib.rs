@@ -2,8 +2,8 @@
 //!
 //! Every file in this folder is a script: a module with components
 //! (`#[derive(Component, Reflect)]`) and systems (`#[system(Update)]`). The
-//! editor compiles this crate when a file changes; Create > Rust Script adds
-//! the file and its `mod` line below.
+//! editor compiles this crate when you press Recompile (Ctrl+R); Create >
+//! Rust Script adds the file and its `mod` line below.
 
 use engine::prelude::*;
 

@@ -91,13 +91,14 @@ pub struct Preferences {
     /// External Tools > External Script Editor.
     pub external_editor: ExternalEditor,
     /// Scripts > Auto Recompile: the game code compiles by itself when a code
-    /// file changes (`game_build::GameCode::auto_recompile`).
+    /// file changes (`game_build::GameCode::auto_recompile`). Off by default:
+    /// the toolbar's Recompile is pressed when the code is ready.
     pub auto_recompile: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { external_editor: ExternalEditor::VsCode, auto_recompile: true }
+        Self { external_editor: ExternalEditor::VsCode, auto_recompile: false }
     }
 }
 
@@ -545,7 +546,7 @@ mod tests {
         let file = dir.join("BevyEditor").join("preferences.ron");
         let prefs = Preferences {
             external_editor: ExternalEditor::Custom { command: r#""C:/Tools/ed.exe" -l {line} {file}"#.into() },
-            auto_recompile: false,
+            auto_recompile: true,
         };
         prefs.save_to(&file).unwrap();
         assert_eq!(Preferences::load_from(&file), prefs);
@@ -553,8 +554,9 @@ mod tests {
         assert_eq!(Preferences::load_from(&dir.join("none.ron")), Preferences::default());
         std::fs::write(&file, "not ron at all {").unwrap();
         assert_eq!(Preferences::load_from(&file), Preferences::default());
-        std::fs::write(&file, "(auto_recompile: false)").unwrap();
-        assert_eq!(Preferences::load_from(&file), Preferences { auto_recompile: false, ..Preferences::default() });
+        assert!(!Preferences::default().auto_recompile, "scripts compile on Recompile unless the user asks for more");
+        std::fs::write(&file, "(auto_recompile: true)").unwrap();
+        assert_eq!(Preferences::load_from(&file), Preferences { auto_recompile: true, ..Preferences::default() });
     }
 
     #[test]

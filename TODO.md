@@ -18,15 +18,13 @@ The owner's notes from that first session (2026-11-11, a new Third Person
 project; their first edit, a forced jump on collecting a coin, worked):
 - "Editor has to reload every time it recompiles?" and, after the answer,
   "its just that Unity doesnt have whole Editor close and reopen". The
-  visible close and reopen is what they notice. Ideas, none started: keep
-  the restart but hide it (the new window up before the old one goes), and
-  the hot-patching experiment (step 9 of session 10) for changed function
-  bodies.
-- "What are those 2 scripts in bin folder?" (`src/bin/editor.rs` and
-  `player.rs`, shown under Scripts ▸ bin). They are the two programs'
-  entry points, not scripts: the Scripts folder should not show them as
-  scripts (hide them, or mark them "the editor's and the game's start
-  files, nothing to edit").
+  visible close and reopen is what they notice. Since then compiling is
+  theirs to start (the Recompile button, DONE.md); the restart itself is
+  as it was. Ideas, none started: keep the restart but hide it (the new
+  window up before the old one goes), and the hot-patching experiment
+  (step 9 of session 10) for changed function bodies.
+- "What are those 2 scripts in bin folder?": hidden from the Scripts
+  folder (DONE.md).
 - Calling a method of another script (`force_jump` on Player from
   `collect_coin`): "its not even close to unity GetComponent(ur
   script).function". The query + `get_mut` + handing sibling components
@@ -41,28 +39,7 @@ Play, Build Game 35 s, `cargo check` 28 s) and checked with that build on
 start-up check that failed before, a changed script twice (8 s each),
 Play, File > Exit. A second new project there took 27 s to its own editor.
 
-**Found by that check, not fixed yet (next engine round):**
-- A package name that was last built in another folder costs 5 minutes
-  instead of seconds. `game_build::clean_package` runs
-  `cargo clean --release -p <package>`; cargo cleans by target name, and a
-  project's two programs are named `editor` and `player` like two of the
-  engine's own crates, so their dep-info files in the shared build folder
-  (`deps/editor-<hash>.d`, `deps/player-<hash>.d`) go too and both crates
-  compile again (measured: 312 s, then everything after it links again).
-  It happens when a project folder is moved, renamed or copied, or a
-  deleted project's name is used again in another place (the owner
-  deleted `E:\BEE_Test`; the build folder's `projects.json` still gives
-  `bee_test` to that path, so the same name in the same place is fine).
-  Fix: don't run `cargo clean`; remove only the package's own fingerprint
-  folders (`release/.fingerprint/<package>-<16 hex digits>`), which makes
-  cargo build its units again and touches nothing of the engine.
-- A new project's first build runs twice: the files the editor itself
-  writes for it (`Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`) reach
-  the file watcher after the build started and count as "changed while
-  compiling" (the second build: 2 s, nothing compiled).
-- The card "Compiling your scripts" sits over the Scene view's toolbar
-  (2D / UI / Skybox) for the seconds a recompile takes; it takes no
-  clicks, but a place that covers nothing would be better.
+**Still open from these two rounds:**
 - `tools/api_smoke_test.py` was not run again after its change (it makes
   `assets/scripts` for its run, the sample has none now): run it at the
   next gate.

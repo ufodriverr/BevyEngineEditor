@@ -2063,9 +2063,9 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.recompile",
-        help: "Compile the project's Rust game code now (Recompile Game Code, Ctrl+R; docs/RUST_SCRIPTING.md). A \
-               project with a Cargo.toml compiles by itself when a file under src/ changes, so this is for Auto \
-               Recompile off, or a game crate inside the engine's workspace. cargo builds in the background \
+        help: "Compile the project's Rust game code now (the toolbar's Recompile, Ctrl+R; docs/RUST_SCRIPTING.md). \
+               A changed file under src/ only makes editor.game_code's state 'changed': this builds it (with Auto \
+               Recompile on, the editor does it by itself). cargo builds in the background \
                (editor.game_code state 'compiling', progress in the status bar, compile errors in editor.logs \
                and editor.code_errors); when a new binary was built the editor restarts into it where it was \
                (scene with its unsaved changes, camera, window) and the API answers again on the same port \
@@ -2080,11 +2080,11 @@ pub static METHODS: &[MethodSpec] = &[
                system that drives it, declared with a `mod` line in src/lib.rs. `name` may be 'DoorOpener', \
                'door opener' or 'door_opener' (the file is door_opener.rs, the component DoorOpener). A project \
                without code gets its cargo package first (Cargo.toml, src/lib.rs, src/bin/editor.rs, \
-               src/bin/player.rs, .cargo/config.toml). The code then compiles by itself and the editor \
-               restarts with it (see editor.recompile); after that the component is in editor.component_types \
-               (category Game) and can be added to objects. Returns {file, module, component, \
-               package_created, files, game_code}. Write the script's real code into `file` with your own \
-               tools: every save compiles.",
+               src/bin/player.rs, .cargo/config.toml). Nothing compiles yet (editor.game_code says \
+               'changed'): write the script's real code into `file` with your own tools, then call \
+               editor.recompile; the editor restarts with the code, and after that the component is in \
+               editor.component_types (category Game) and can be added to objects. Returns {file, module, \
+               component, package_created, files, game_code}. (With Auto Recompile on, every save compiles.)",
         params_schema: schema!({ "name": string!("The script's name: a Rust module name, or words / CamelCase that become one.") }, required: ["name"]),
         mutates: true,
     },
@@ -2113,12 +2113,13 @@ pub static METHODS: &[MethodSpec] = &[
                the focus and Play has stopped; a --background / --hidden editor restarts at once) | failed, \
                loaded (false in the stock editor before the first build: the game's components show as \
                Missing), compiling, last_error, auto_recompile, kind, crate_dir, editor_bin, player_bin}; \
-               null for a project without code. auto_recompile=false stops the editor from compiling when a \
-               code file changes (then editor.recompile does it). Play is refused while the state is \
-               compiling or failed. Poll this after writing code: 'compiling', then the editor restarts (the \
-               API is away for a few seconds), then 'up_to_date'; or 'failed' with the errors in \
-               editor.code_errors.",
-        params_schema: schema!({ "auto_recompile": boolean!("Compile by itself when a code file changes. Default true; omitted: unchanged.") }),
+               null for a project without code. A changed code file makes the state 'changed' and \
+               editor.recompile builds it; auto_recompile=true makes the editor compile by itself on every \
+               change (off by default: the user presses Recompile when the code is ready). Play is refused \
+               while the state is compiling or failed. After writing code: editor.recompile, then poll this: \
+               'compiling', then the editor restarts (the API is away for a few seconds), then 'up_to_date'; \
+               or 'failed' with the errors in editor.code_errors.",
+        params_schema: schema!({ "auto_recompile": boolean!("Compile by itself when a code file changes, for this session. Default false; omitted: unchanged.") }),
         mutates: false,
     },
     MethodSpec {
@@ -2136,7 +2137,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_schema: schema!({
             "external_editor": enumeration!("The External Script Editor. 'custom' needs custom_command (or keeps the one it had).", ["vscode", "cursor", "system_default", "custom"]),
             "custom_command": string!("The custom editor's command line: {file}, {line}, {column} and {project} are replaced, double quotes group words; without {file} the file goes last. E.g. 'nvim-qt +{line} {file}'. Given alone it switches to custom."),
-            "auto_recompile": boolean!("Compile the game code by itself when a code file changes (saved; default true)."),
+            "auto_recompile": boolean!("Compile the game code by itself when a code file changes (saved; default false: Recompile is pressed)."),
         }),
         mutates: false,
     },

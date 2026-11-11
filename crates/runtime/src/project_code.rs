@@ -338,8 +338,8 @@ pub fn lib_text(project_name: &str) -> String {
 //!
 //! Every file in this folder is a script: a module with components
 //! (`#[derive(Component, Reflect)]`) and systems (`#[system(Update)]`). The
-//! editor compiles this crate when a file changes; Create > Rust Script adds
-//! the file and its `mod` line below.
+//! editor compiles this crate when you press Recompile (Ctrl+R); Create >
+//! Rust Script adds the file and its `mod` line below.
 
 use engine::prelude::*;
 
@@ -990,6 +990,21 @@ pub fn is_package_file(project_dir: &Path, file: &Path) -> bool {
         .any(|f| absolute(f) == absolute(file))
 }
 
+/// Is `dir` the project's `src/bin` with nothing but the two start files
+/// (`editor.rs`, `player.rs`) in it? The Assets panel's Scripts folder leaves
+/// that folder out: they are the two programs' entry points, with nothing
+/// to edit, and they looked like scripts (the owner: "What are those 2
+/// scripts in bin folder?"). A file of the user's own in it shows the folder.
+/// `src` is the project's `src` folder.
+pub fn is_start_files_folder(src: &Path, dir: &Path) -> bool {
+    let Some(project_dir) = src.parent() else { return false };
+    if absolute(dir) != absolute(&src.join("bin")) {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().all(|entry| is_package_file(project_dir, &entry.path()))
+}
+
 /// Delete a script (Assets > Scripts > Delete): a file directly in `src/`
 /// loses its `mod` line in `src/lib.rs`, then the file moves to
 /// `.editor/deleted/` like a deleted asset ([`move_to_deleted`]). `file` is
@@ -1317,6 +1332,14 @@ mod tests {
         let files = script_files(&project);
         assert_eq!(files.len(), 5, "{files:?}");
         assert!(files.contains(&project.join("src").join("bin").join("editor.rs")));
+        // The Scripts folder leaves `src/bin` out while only the start files are in it.
+        let src = project.join("src");
+        std::fs::create_dir_all(src.join("bin")).unwrap();
+        std::fs::write(src.join("bin").join("player.rs"), "fn main() {}").unwrap();
+        assert!(is_start_files_folder(&src, &src.join("bin")));
+        assert!(!is_start_files_folder(&src, &src.join("ai")), "a folder of scripts");
+        std::fs::write(src.join("bin").join("tool.rs"), "fn main() {}").unwrap();
+        assert!(!is_start_files_folder(&src, &src.join("bin")), "a program of the user's own shows the folder");
     }
 
     #[test]

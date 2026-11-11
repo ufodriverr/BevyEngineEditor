@@ -2,9 +2,9 @@
 
 Game code is real Rust with Bevy's API, as Unity's game code is C#. You write
 plain Bevy code in your own code editor (VS Code with rust-analyzer gives
-autocomplete), save, and a few seconds later the editor runs it: components in
-Add Component and the Inspector, systems in Play, compile errors in the
-Console. The built game runs the same code. Rhai scripts still work as an
+autocomplete), save, press Recompile in the editor's toolbar, and a few
+seconds later the editor runs it: components in Add Component and the
+Inspector, systems in Play, compile errors in the Console. The built game runs the same code. Rhai scripts still work as an
 optional extra ([SCRIPTING.md](SCRIPTING.md)).
 
 Code: `crates/runtime/src/project_code.rs` (the project's files),
@@ -47,15 +47,17 @@ What a script is:
    component and a system that turns every object that has one, and adds
    `mod spinner;` to `src/lib.rs`. A project without code gets its cargo
    package first (`Cargo.toml`, `src/lib.rs`, `src/bin/`). The status bar says
-   "Created src/spinner.rs with the component Spinner: it compiles now and the
-   editor reloads with it."
-3. The editor says on screen that it compiles (the Console gets one line,
-   not one per second). A project's first build covers the window with
-   **Building your project**, the time and the crates compiled so far:
-   nothing of the project can be used until its own editor is built. Every
-   compile after that is a small card at the top of the window, **Compiling
-   your scripts 0:03**, and the editor stays usable. The right end of the
-   status bar shows the same (a spinner and **Compiling… N s**).
+   "Created src/spinner.rs with the component Spinner: press Recompile in
+   the toolbar (Ctrl+R) when its code is ready."
+3. Nothing compiles while you write. The toolbar's **⟳ Recompile** button
+   (right of Scene view / Game view) turns yellow, with "scripts changed"
+   next to it: make more scripts, write their code, and press it (or
+   **Ctrl+R**) when the code is ready. A project's first build covers the
+   window with **Building your project**, the time and the crates compiled
+   so far: nothing of the project can be used until its own editor is
+   built. Every compile after that shows in the button's place (a spinner
+   and **Compiling 0:03**) and at the right end of the status bar, and the
+   editor stays usable. The Console gets one line, not one per second.
    The first build against an engine folder compiles the engine's own crates
    once: 13 min 22 s measured (2 cargo jobs). Every build after that, for
    every project, reuses them.
@@ -69,11 +71,11 @@ What a script is:
    doc comment.
 6. Press ▶ Play. The cube turns. Press ⏹ Stop: the scene comes back as it was.
 7. Double-click `spinner.rs`: it opens in VS Code. Change `rotate_y` to
-   `rotate_x` and save. The card at the top shows **Compiling your scripts**
-   (the status bar **Compiling… 3 s**), then the status bar shows
-   **⟳ Reloading when you return** while VS Code has the focus. Click on the
-   editor's window: it restarts in about a second with the new code. From
-   save to new code running: 5.5 to 6.4 s.
+   `rotate_x` and save. Back in the editor the Recompile button is yellow:
+   press it. It shows **Compiling 0:03**, then the editor restarts in about
+   a second with the new code (a few seconds from the press for a small
+   project). If you went back to VS Code meanwhile, the status bar shows
+   **⟳ Reloading when you return** and the restart waits for you.
 
 ## 3. The project folder
 
@@ -288,22 +290,32 @@ objects and its resources; Stop puts all of it back. The details are in
 
 ## 8. Compiling and reloading
 
-**When you save** a file under `src/` (or `Cargo.toml`, or a `build.rs`), the
-editor notices it (0.3 s), runs cargo in the background, and restarts into
-the new build. The status bar's right end shows where it stands; the same
-state is `editor.game_code`'s `state`:
+**You say when.** Saving a file under `src/` (or `Cargo.toml`, or a
+`build.rs`) only marks the code as changed (the editor notices in 0.3 s):
+the toolbar's **⟳ Recompile** button turns yellow. Press it (or **Ctrl+R**,
+or File ▸ Recompile Game Code) when the code is ready: cargo runs in the
+background and the editor restarts into the new build. So a half-written
+script is never compiled behind your back while you make the next one. Two
+builds don't wait for you: a project's first one (without it its components
+are Missing) and the check when the editor opens (it compiles what changed
+while the editor was closed).
+
+The button and the status bar's right end show where the code stands; the
+same state is `editor.game_code`'s `state`:
 
 | `state` | Status bar | Meaning |
 |---|---|---|
 | `up_to_date` | ✔ | The editor runs the code on disk. |
 | `checking` | ✔ | The check when the editor opens (about 1 s when nothing changed). Play is allowed. |
-| `changed` | Code changed (yellow) | The code changed and no build runs: Play is running (it compiles when Play stops) or Auto Recompile is off. Click it to compile. |
-| `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. Also on screen: the card "Compiling your scripts", or "Building your project" over the whole window for a project's first build. |
+| `changed` | Code changed (yellow; the Recompile button is yellow too) | The code changed and no build runs: it waits for Recompile. Play runs the code from before. (With Auto Recompile: Play is running, it compiles when Play stops.) |
+| `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. The Recompile button's place shows "Compiling 0:03"; a project's first build covers the whole window ("Building your project"). |
 | `compiled` | ⟳ Reloading when you return | A new build waits for the editor's window to have the focus (and for Play to stop). Play is refused. |
-| `failed` | ⛔ N compile errors (click: Console) | The build failed. The editor still runs the code from before. Play is refused. |
-| `no_code` | nothing | The project has no `Cargo.toml`. |
+| `failed` | ⛔ N compile errors (click: Console) | The build failed. The editor still runs the code from before. Play is refused. The Recompile button is red: fix the errors, press it again. |
+| `no_code` | nothing | The project has no `Cargo.toml` (and the toolbar has no Recompile button). |
 
-A file saved while cargo runs starts one more build when this one ends.
+A file saved while cargo runs is not in that build: the button is yellow
+again when it ends ("A script changed while this was compiling: press
+Recompile again for the newest code").
 
 **Why a restart.** A Bevy plugin can't be taken out of a running app: its
 systems sit in the schedules and its component types in the world, and their
@@ -314,31 +326,37 @@ open scene with its unsaved changes (they come back as one undo step,
 panel layout and the API port. What does not: the undo history before the
 reload, and the Console's old lines (a new process).
 
-**Reload on focus.** The build starts as soon as you save, but the restart
-waits until the editor's window has the focus, like Unity reloads scripts
-when you come back to it. So the editor never takes the keyboard from VS
-Code. Runs with `--background` or `--hidden` restart at once.
+**Reload on focus.** The restart waits until the editor's window has the
+focus: you pressed Recompile there, so usually it restarts the moment the
+build is done; if you went back to VS Code meanwhile, the editor never
+takes the keyboard from it, and restarts when you come back. Runs with
+`--background` or `--hidden` restart at once.
 
 **Compile errors.** rustc's errors and warnings go to the Console with the
 absolute file, line and column. Double-click such a line to open that place
 in your External Script Editor (right-click: Show in Code Tab). The Code tab
 marks the line, `editor.code_errors` lists it (kind `rust`), and Play is
 refused with the reason until the code compiles. A compile error shows 2 to
-3 s after the save. Fix and save: it compiles and reloads by itself.
+3 s after Recompile. Fix, save and press Recompile again.
 
-**By hand.** File ▸ Recompile Game Code (**Ctrl+R**, also while typing in the
-Code tab, which saves the open file first) compiles now. Edit ▸ Preferences ▸
-**Auto Recompile** off: saving only marks Code changed, and Ctrl+R or a
-click on it compiles.
+**Ctrl+R** works also while typing in the Code tab (it saves the open file
+first).
 
-**While playing.** A file saved during Play does not stop the game. The
-status bar says "The game code changed: it compiles when Play stops"; Stop
-starts the build. A build that was already done waits for Stop too.
+**Auto Recompile** (Edit ▸ Preferences, off by default) is the other way,
+Unity's: every save compiles by itself and the editor reloads when you come
+back to it. Then a file saved during Play compiles when Play stops ("The
+game code changed: it compiles when Play stops").
+
+**While playing.** A file saved during Play does not stop the game, and the
+Recompile button waits for Stop (a restart would end the game).
 
 ## 9. In the editor
 
 - **The Scripts folder.** The Assets panel's folder tree has 📜 **Scripts**
-  under the assets folder: the project's `src/` (with `src/bin/`). The path
+  under the assets folder: the project's `src/`. (`src/bin/` is not shown
+  while it holds only `editor.rs` and `player.rs`: those are the start
+  files of the two programs the project builds, the editor with your code
+  and the game on its own, with nothing to edit. Don't delete them.) The path
   row's 📜 src button shows it too. A file that `src/lib.rs` doesn't declare
   is yellow with ⚠ (cargo doesn't compile it); right-click ▸ Add to lib.rs.
 - **Create.** ➕ ▸ 📜 Rust Script, or right-click in the Scripts folder ▸
@@ -349,8 +367,8 @@ starts the build. A build that was already done waits for Stop too.
   📜 New Rust script "name" (Unity's Add Component ▸ New script; the entry
   under it makes a Rhai script). The file is made the same way and opens in
   the Code tab, and the object gets the component at once: until the code
-  has compiled it shows as "Name (compiling)", after the reload it is the
-  real component with its default values.
+  has compiled (Recompile) it shows as "Name (not compiled yet)", after the
+  reload it is the real component with its default values.
 - **Attach.** Drag a script onto an object in the Inspector, a Hierarchy row
   or the Scene view: the components the file defines are added with their
   defaults, as one undo step. While the code is compiling, failed or not yet
@@ -600,17 +618,18 @@ the engine's and Rust's library folders on the path) or with
 2. `editor.create_script {name: "DoorOpener"}` returns `{file, module,
    component, package_created, files, game_code}`. A project without code
    gets its package first.
-3. Write the script's code into `file` with your own file tools. Every save
-   starts a build (`editor.recompile` only when `auto_recompile` is off).
+3. Write the script's code into `file` with your own file tools (the state
+   becomes `changed`), then call `editor.recompile`. (With `auto_recompile`
+   on, every save starts a build by itself.)
 4. Poll `editor.game_code` (or `editor.info`'s `game_code`) about once a
-   second: `changed` → `compiling` → `compiled`, then the editor restarts.
+   second: `compiling` → `compiled`, then the editor restarts.
    For a second or two the API does not answer (the old process ends, the
    new one opens the same port): retry until it answers. The new editor
    reports `checking` for about a second, then `up_to_date` with
    `loaded: true`.
 5. On `failed`: `editor.code_errors` lists the errors (kind `rust`, file,
-   line, column, message); `last_error` has the summary. Fix the file and
-   save; go back to step 4.
+   line, column, message); `last_error` has the summary. Fix the file,
+   `editor.recompile` again; go back to step 4.
 6. `editor.component_types {filter: "DoorOpener"}`, then
    `editor.add_component {entity, component: "DoorOpener"}`, or drag the
    file with `editor.ui_drag` (rows from `editor.scripts {show: true}`).

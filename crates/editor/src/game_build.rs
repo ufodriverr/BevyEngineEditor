@@ -19,12 +19,20 @@
 //! NoCode ── Create > Rust Script ──> Changed
 //! (the editor opens, with the project's code built in) ──> Checking
 //! Checking ── nothing new ──> UpToDate        ── a new binary, a failure: as Compiling
-//! Changed ── editing, Auto Recompile on, or Ctrl+R ──> Compiling
+//! Changed ── Recompile (the toolbar's button, Ctrl+R), or editing with Auto Recompile on ──> Compiling
 //! Compiling ── nothing new ──> UpToDate      ── new binary ──> Compiled
 //! Compiling ── cargo failed ──> Failed       ── a file changed meanwhile ──> Compiling
 //! Compiled ── editing, and the editor window has the focus (or runs in the background) ──> (restart)
 //! UpToDate / Failed / Compiled ── a code file changed ──> Changed
 //! ```
+//!
+//! Compiling is asked for (the owner, 2026-11-11: "i will add new script,
+//! open it, go back to add new script and BOOM failed to compile"): a
+//! changed script only makes the state `Changed`, which lights the toolbar's
+//! Recompile button. Auto Recompile (Preferences, off by default) compiles
+//! on every change instead. Two builds are never waited for: the first one
+//! of a project (without it its components are Missing) and the check when
+//! the editor opens.
 //!
 //! The restart waits for the editor's window to have the focus, like Unity
 //! reloads scripts when you come back to it: someone typing in VS Code keeps
@@ -73,7 +81,7 @@ pub enum CodeState {
     /// This editor runs the code that is on disk.
     UpToDate,
     /// The code on disk is newer than what this editor runs and no build is
-    /// running: waiting for Play to stop, or Auto Recompile is off.
+    /// running: waiting for Recompile (or, with Auto Recompile, for Play to stop).
     Changed,
     /// cargo is building.
     Compiling,
@@ -145,9 +153,14 @@ struct NewBinary {
 pub struct GameCode {
     state: CodeState,
     /// Build by itself when the code changes (a project's own package only).
+    /// Off unless the user turns it on: Recompile is pressed when the code is ready.
     pub auto_recompile: bool,
     /// A code file changed while cargo was running: build again when it finishes.
     changed_while_compiling: bool,
+    /// When the last build of this process started. That build read every
+    /// code file as it was then, so only a file written later is a change
+    /// ([`files_changed`]). `None`: nothing was built here yet.
+    last_build_started: Option<std::time::SystemTime>,
     /// A build since this editor started made a new binary: this process
     /// runs older code than what is built, until it restarts. (A later
     /// build that finds nothing to do must not call that "up to date".)
@@ -165,8 +178,9 @@ impl Default for GameCode {
     fn default() -> Self {
         Self {
             state: CodeState::NoCode,
-            auto_recompile: true,
+            auto_recompile: false,
             changed_while_compiling: false,
+            last_build_started: None,
             newer_binary_built: false,
             runs_on_engine: None,
             job: None,
@@ -235,7 +249,8 @@ fn engine_dir() -> Result<EngineDir, String> {
 /// Assets > Create > Rust Script, `editor.create_script`: a new script file
 /// (`src/<name>.rs`, declared in `src/lib.rs`), from the template. A project
 /// without code gets its package first (`Cargo.toml`, `src/lib.rs`, the
-/// editor and player binaries). The new code compiles by itself.
+/// editor and player binaries). The new code compiles on Recompile (by
+/// itself with Auto Recompile).
 pub fn create_script(world: &mut World, name: &str) -> Result<Value, String> {
     let project = world.resource::<EditorState>().mode.project_dir().cloned().ok_or("no project open")?;
     if let Some(game) = world.get_resource::<GameCrate>()
@@ -257,8 +272,8 @@ pub fn create_script(world: &mut World, name: &str) -> Result<Value, String> {
     let file = project_code::create_script(&project, name)?;
     files.push(file.clone());
     info!("Game code: created {}", file.display());
-    // The file watcher reports the new files (`files_changed`), which starts
-    // the build; without a watcher nobody would, so say it here.
+    // The file watcher reports the new files (`files_changed`), which marks
+    // the code as changed; without a watcher nobody would, so say it here.
     if !world.contains_resource::<crate::file_watch::FileWatch>() {
         code_changed(world);
     }
@@ -282,10 +297,37 @@ pub fn set_auto_recompile(world: &mut World, on: bool) {
 /// The file watcher reported changes (`file_watch::dispatch`, also while playing).
 pub fn files_changed(world: &mut World, changed: &[PathBuf]) {
     let Some(game) = target(world) else { return };
-    if game.kind != GameCrateKind::Project || !changed.iter().any(|p| is_code_file(&game.manifest_dir, p)) {
+    if game.kind != GameCrateKind::Project {
+        return;
+    }
+    // The watcher also reports, a moment late, files as the last build
+    // already read them (the ones the editor writes for a new project, a
+    // script saved just before Recompile): those are no change.
+    let since = world.resource::<GameCode>().last_build_started;
+    if !changed.iter().any(|p| is_code_file(&game.manifest_dir, p) && written_after(p, since)) {
         return;
     }
     code_changed(world);
+}
+
+/// Was `file` written after `since` (when the last build started)? A file
+/// that is gone (deleted, renamed away) counts, and so does every file while
+/// nothing was built yet.
+fn written_after(file: &Path, since: Option<std::time::SystemTime>) -> bool {
+    match (since, std::fs::metadata(file).and_then(|m| m.modified())) {
+        (Some(since), Ok(modified)) => modified > since,
+        _ => true,
+    }
+}
+
+/// What happens next to code that was just written, for a status line
+/// ("Created src/spin.rs with the component Spin: …").
+pub fn next_step_text(world: &World) -> &'static str {
+    if world.resource::<GameCode>().auto_recompile {
+        "it compiles now and the editor reloads with it"
+    } else {
+        "press Recompile in the toolbar (Ctrl+R) when its code is ready"
+    }
 }
 
 /// The project's code is no longer what this editor runs.
@@ -301,8 +343,9 @@ pub fn code_changed(world: &mut World) {
     start_if_wanted(world);
 }
 
-/// `Changed` to `Compiling` when the editor may build by itself: Auto
-/// Recompile on and not playing (a restart would end the game).
+/// `Changed` to `Compiling` when the editor builds by itself: Auto
+/// Recompile on and not playing (a restart would end the game). Without
+/// Auto Recompile the state stays `Changed` until Recompile is asked for.
 fn start_if_wanted(world: &mut World) {
     let code = world.resource::<GameCode>();
     if code.state != CodeState::Changed || !code.auto_recompile {
@@ -351,7 +394,12 @@ pub fn check_on_start(world: &mut World) {
         }
         GameCrateKind::Project => {
             info!("This project has Rust code: building it; the editor restarts with the game's code when it compiles");
-            code_changed(world);
+            // The project's first build here is not one to wait with (Auto
+            // Recompile or not): until it is done its components are Missing.
+            world.resource_mut::<GameCode>().state = CodeState::Changed;
+            if let Err(e) = start_recompile(world) {
+                warn!("Game code: {e}");
+            }
         }
         // Built by hand (`cargo run --bin <game>-editor`): up to date as far as the editor knows.
         GameCrateKind::EngineWorkspace { .. } => world.resource_mut::<GameCode>().state = CodeState::UpToDate,
@@ -442,6 +490,7 @@ fn start_build(world: &mut World, running: CodeState) -> Result<(), String> {
     let mut code = world.resource_mut::<GameCode>();
     code.state = running;
     code.changed_while_compiling = false;
+    code.last_build_started = Some(std::time::SystemTime::now());
     code.job = Some(Job {
         target: game,
         events: Mutex::new(rx),
@@ -552,10 +601,14 @@ pub fn poll_recompile(world: &mut World) {
         world.resource_mut::<GameCode>().newer_binary_built = true;
     }
     if again {
-        // Built from files that changed while cargo ran: build what is there now.
+        // Built from files that changed while cargo ran: what is there now
+        // is built next (by itself with Auto Recompile, else on Recompile).
         job.moved.put_back();
         world.resource_mut::<GameCode>().state = CodeState::Changed;
         start_if_wanted(world);
+        if world.resource::<GameCode>().state == CodeState::Changed {
+            set_status(world, "A script changed while this was compiling: press Recompile again for the newest code");
+        }
         return;
     }
     let runs_this_code = world.contains_resource::<GameCrate>() && !world.resource::<GameCode>().newer_binary_built;
@@ -779,14 +832,37 @@ fn standard_library_dirs(project_dir: &Path) -> Vec<PathBuf> {
     if dir.is_dir() { vec![dir] } else { Vec::new() }
 }
 
-/// `cargo clean -p <package>` for a project whose package name was last
-/// built for another folder (see `project_code::claim_package`).
+/// A project whose package name was last built for another folder (see
+/// `project_code::claim_package`): cargo has to build this package's units
+/// again, so their fingerprints go, `<build folder>/release/.fingerprint/
+/// <package>-<hash>`, and nothing else.
+///
+/// Not `cargo clean -p <package>`: that removes files by target name, and a
+/// project's two programs are named `editor` and `player` like two of the
+/// engine's own crates. Their dep-info in the shared build folder went too,
+/// and the next build compiled both crates again (5 minutes instead of
+/// seconds for a project that was moved, copied or made again elsewhere).
 fn clean_package(game: &GameCrate) -> Result<(), String> {
     let package = project_code::package_name(&game.manifest_dir).ok_or("the project's Cargo.toml has no package name")?;
-    let mut cmd = quiet(Command::new(cargo_program()));
-    cmd.current_dir(&game.manifest_dir).args(["clean", "--release", "-p", &package]);
-    let out = cmd.output().map_err(|e| format!("could not run cargo: {e}"))?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    let fingerprints = engine_dir()?.build_dir().join("release").join(".fingerprint");
+    // (No such folder: nothing was built yet.)
+    let Ok(entries) = std::fs::read_dir(&fingerprints) else { return Ok(()) };
+    for entry in entries.flatten() {
+        if is_fingerprint_of(&entry.file_name().to_string_lossy(), &package) {
+            std::fs::remove_dir_all(entry.path()).map_err(|e| format!("{}: {e}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Is `folder` (a name in cargo's `.fingerprint`) one of `package`'s:
+/// `<package>-<16 hex digits>`? Not a package whose name only starts the
+/// same (`coin` and `coin-game-0123…`).
+fn is_fingerprint_of(folder: &str, package: &str) -> bool {
+    folder
+        .strip_prefix(package)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Run cargo with `args` (which build `bin`) and report what it does (blocking).
@@ -1016,28 +1092,27 @@ fn hard_links(_path: &Path) -> Option<u32> {
 // on-screen one (`ui::compile_overlay`).
 // ---------------------------------------------------------------------------
 
-/// A build that compiles something, for the screen.
+/// A project's first build, for the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompileProgress {
     pub seconds: u64,
     /// Crates compiled so far.
     pub crates: usize,
-    /// The project's code is not in this program yet (the stock editor is
-    /// building the project's own editor): nothing in the project can be
-    /// used until it is done, and the editor reopens with it.
-    pub first_build: bool,
 }
 
-/// The running build, once it compiles (the start-up check that finds
-/// nothing to do never shows).
-pub fn compile_progress(world: &World) -> Option<CompileProgress> {
+/// The running build when it is a project's first one: the project's code
+/// is not in this program yet (the stock editor is building the project's
+/// own editor), nothing of the project can be used until it is done, and
+/// the editor reopens with it. (A recompile shows in the toolbar's
+/// Recompile button and the status bar.)
+pub fn first_build_progress(world: &World) -> Option<CompileProgress> {
     let code = world.get_resource::<GameCode>()?;
-    if code.state != CodeState::Compiling {
+    if code.state != CodeState::Compiling || world.contains_resource::<GameCrate>() {
         return None;
     }
     let job = code.job.as_ref()?;
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    Some(CompileProgress { seconds: (now - job.started).max(0.0) as u64, crates: job.compiled, first_build: !world.contains_resource::<GameCrate>() })
+    Some(CompileProgress { seconds: (now - job.started).max(0.0) as u64, crates: job.compiled })
 }
 
 /// Whole seconds the running build has taken (while `Compiling` / `Checking`).
@@ -1102,6 +1177,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn only_a_file_written_after_the_build_started_is_a_change() {
+        use std::time::{Duration, SystemTime};
+        let dir = std::env::temp_dir().join(format!("bevy_editor_written_after_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("spin.rs");
+        std::fs::write(&file, "// a script").unwrap();
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        // The build started after the file was written: it read this text.
+        assert!(!written_after(&file, Some(written + Duration::from_secs(5))));
+        // Written while (or after) the build ran.
+        assert!(written_after(&file, Some(written - Duration::from_secs(5))));
+        // Nothing was built yet; a file that is gone.
+        assert!(written_after(&file, None));
+        assert!(written_after(&dir.join("deleted.rs"), Some(SystemTime::now())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An editor that is closing still has the file it set aside loaded:
     /// the next one takes the next name, and the first is removed once free.
     #[cfg(windows)]
@@ -1148,6 +1242,18 @@ mod tests {
         let want = format!("  --> {}:3:5", editor_runtime::project::absolute(&src.join("lib.rs")).display());
         assert_eq!(out.lines().nth(1), Some(want.as_str()), "{out}");
         assert_eq!(absolute_paths(&root, "error: y\n  --> nowhere.rs:1:1"), "error: y\n  --> nowhere.rs:1:1");
+    }
+
+    #[test]
+    fn a_packages_fingerprint_folders() {
+        assert!(is_fingerprint_of("drive_check-09cd0c70ed828c86", "drive_check"));
+        assert!(is_fingerprint_of("coin-0123456789abcdef", "coin"));
+        // Another package whose name starts the same; the engine's crates with a program's name.
+        assert!(!is_fingerprint_of("coin-game-0123456789abcdef", "coin"));
+        assert!(!is_fingerprint_of("coin_game-0123456789abcdef", "coin"));
+        assert!(!is_fingerprint_of("editor-6f3b1ac6ee130ded", "drive_check"));
+        assert!(!is_fingerprint_of("drive_check", "drive_check"));
+        assert!(!is_fingerprint_of("drive_check-09cd0c70", "drive_check"));
     }
 
     #[test]

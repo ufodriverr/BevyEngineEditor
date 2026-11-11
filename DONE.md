@@ -322,6 +322,58 @@ otherwise.
   removed by the owner, README.md "Layout" says what each folder is, and
   the packaged build's README.txt starts with what each file is.
   `tools/dist_refresh.py` does a whole dist refresh in one command.
+- Scripts compile when Recompile is pressed; the Scripts folder shows no
+  `bin` (2026-11-11, the owner after the first edit in their own project:
+  "instead of HotReload on Focus we should make it a Button in the center
+  of the screen or something, aka I go back and forth created scripts /
+  write code, then i click Recompile and then i can play around with
+  values / scenes ... Cos otherwise, i will add new script, open it, go
+  back to add new script and BOOM failed to compile"; about `src/bin`:
+  "What are those 2 scripts in bin folder?", then "maybe we should Hide
+  them").
+  - The toolbar has **⟳ Recompile** right of Scene view / Game view
+    (`bars::recompile_button`; Unreal's Compile): yellow with "scripts
+    changed" when a code file changed since the editor loaded its code,
+    "Compiling 0:03" with a spinner while cargo runs, red with the error
+    count after a failed build (a click on the count opens the Console),
+    disabled while playing. Ctrl+R and File > Recompile Game Code as
+    before.
+  - Auto Recompile (Edit > Preferences) is off by default
+    (`Preferences::default`, `GameCode::default`): a changed or a new
+    script only makes the state `changed`. Two builds don't wait: a
+    project's first one in the stock editor (`check_on_start` starts it
+    itself) and the check when a project's editor opens.
+  - What counts as a change is no longer a guess: `files_changed` takes a
+    code file only when it was written after the last build started
+    (`GameCode::last_build_started`, `written_after`). The watcher's late
+    reports of files the build had already read used to set "changed
+    while compiling": a new project's first build ran twice, and with
+    Auto Recompile off a build asked for right after a save left the
+    state at `changed`.
+  - The recompile card over the Scene toolbar is gone (the button shows
+    the progress); a project's first build still covers the window
+    (`compile_overlay`, `game_build::first_build_progress`).
+  - Texts: Create > Rust Script and Add Component > New Rust script say
+    "press Recompile in the toolbar (Ctrl+R) when its code is ready"
+    (`game_build::next_step_text`); a component to come is "Name (not
+    compiled yet)"; the API's help for `recompile`, `create_script`,
+    `game_code`, `preferences`; RUST_SCRIPTING.md sections 2, 8, 9, 15.
+  - `project_code::is_start_files_folder`: the Assets panel's Scripts
+    folder (tree and listing) leaves out `src/bin` while it holds only
+    `editor.rs` and `player.rs`.
+  - A package name last built in another folder (a project moved, copied,
+    or made again elsewhere): `game_build::clean_package` removes only
+    that package's fingerprint folders in the shared build folder.
+    `cargo clean -p` also removed the dep-info of the engine's `editor`
+    and `player` crates (a project's programs have those names), which
+    cost a 5 minute rebuild; now 24 s.
+  Gate 1010 passed. Live, hidden (`t_manual_recompile.py` in the session's
+  scratch folder): the first build runs by itself, once; a changed script
+  and a new script leave `changed` for as long as watched; a click on the
+  button compiles and reloads (19 s with a new script, 6 s after that);
+  nothing is `changed` after a reload; a broken script fails, the fix
+  compiles; no `bin` in the Scripts folder; the same project name in
+  another folder is cleaned and builds in 24 s.
 - A project on another drive than the editor compiles, and compiling shows
   on screen (2026-11-11, the owner's first own project, Third Person
   template in `E:\BEE_Test`: "we dont need to show in logs Compiling. put

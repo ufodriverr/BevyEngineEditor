@@ -104,8 +104,8 @@ impl MissingComponent {
             }
             MissingReason::Unreadable(err) => format!("Missing component: {} - its saved value could not be read: {err}", self.type_path),
             MissingReason::NotCompiledYet => format!(
-                "{}: its script was just created. It becomes a real component when the game code has compiled and the editor has reloaded \
-                 (a compile error shows in the Console; fix it and save)",
+                "{}: its script was just created. It becomes a real component when the game code has compiled (Recompile) and the editor \
+                 has reloaded (a compile error shows in the Console; fix it and compile again)",
                 self.type_path
             ),
         }

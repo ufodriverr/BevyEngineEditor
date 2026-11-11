@@ -297,7 +297,82 @@ pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
         if ui.selectable_label(view == ViewMode::Game, "Game view").on_hover_text("The game's own camera").clicked() {
             super::set_view(world, ViewMode::Game);
         }
+        recompile_button(ui, world, s);
     });
+}
+
+const CODE_ERROR: egui::Color32 = egui::Color32::from_rgb(235, 100, 100);
+const CODE_CHANGED: egui::Color32 = egui::Color32::from_rgb(230, 190, 80);
+
+/// The toolbar's Recompile button (Unreal's Compile): the project's scripts
+/// compile when it is pressed (or Ctrl+R), not while they are being written.
+/// It also says where the code stands: lit when a script changed since the
+/// editor loaded its code, the time while cargo runs, red after a build
+/// that failed. Not there for a project without code.
+fn recompile_button(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
+    use crate::game_build::{self, CodeState, GameCode};
+    if !commands::enabled(world, commands::Cmd::RecompileGame) {
+        return;
+    }
+    let state = world.resource::<GameCode>().state().clone();
+    ui.separator();
+    match &state {
+        CodeState::Compiling => {
+            let seconds = game_build::compile_seconds(world).unwrap_or(0);
+            ui.add(egui::Spinner::new().size(14.0));
+            ui.label(format!("Compiling {}:{:02}", seconds / 60, seconds % 60))
+                .on_hover_text("Your scripts are compiling. The editor reloads with the new code when it is done.");
+            return;
+        }
+        CodeState::Compiled => {
+            ui.label("⟳ Reloading…")
+                .on_hover_text("The new code is compiled: the editor restarts with it, where you were (unsaved changes included).");
+            return;
+        }
+        _ => {}
+    }
+    let key = commands::key_text(ui.ctx(), commands::Cmd::RecompileGame).unwrap_or_default();
+    let label = "⟳ Recompile";
+    let (button, hover) = match &state {
+        CodeState::Changed => (
+            egui::Button::new(egui::RichText::new(label).strong().color(egui::Color32::BLACK)).fill(CODE_CHANGED),
+            format!("Your scripts changed since the editor loaded them. Click to compile them ({key}): the editor reloads with the new code."),
+        ),
+        CodeState::Failed { message, .. } => (
+            egui::Button::new(egui::RichText::new(label).strong().color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(150, 55, 55)),
+            format!("The last compile failed: {message}\nFix the errors (they are in the Console), then click to compile again ({key})."),
+        ),
+        _ => (
+            egui::Button::new(label),
+            format!("The editor runs your scripts as they are on disk. After you change a script, click here ({key}) to compile it and reload."),
+        ),
+    };
+    // A restart would end the game.
+    let playing = playmode::sim_state(world) != SimulationState::Editing;
+    let pressed = ui
+        .add_enabled(!playing, button)
+        .on_hover_text(hover)
+        .on_disabled_hover_text("Stop Play first: the editor restarts with the new code.")
+        .clicked();
+    match &state {
+        CodeState::Changed => {
+            ui.label(egui::RichText::new("scripts changed").color(CODE_CHANGED));
+        }
+        CodeState::Failed { .. } => {
+            let text = match game_build::compile_error_count(world) {
+                Some(n) => format!("⛔ {n} error{}", if n == 1 { "" } else { "s" }),
+                None => "⛔ failed".to_string(),
+            };
+            let errors = egui::Label::new(egui::RichText::new(text).color(CODE_ERROR)).sense(egui::Sense::click());
+            if ui.add(errors).on_hover_text("Click to show the Console.").clicked() {
+                s.open_tab(EditorTab::Console);
+            }
+        }
+        _ => {}
+    }
+    if pressed {
+        commands::run(world, s, commands::Cmd::RecompileGame);
+    }
 }
 
 /// The game code's state at the right end of the status bar, read from
@@ -305,8 +380,8 @@ pub(super) fn toolbar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
 /// red error count that opens the Console).
 fn compile_indicator(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState) {
     use crate::game_build::{self, CodeState, GameCode};
-    const ERROR: egui::Color32 = egui::Color32::from_rgb(235, 100, 100);
-    const CHANGED: egui::Color32 = egui::Color32::from_rgb(230, 190, 80);
+    const ERROR: egui::Color32 = CODE_ERROR;
+    const CHANGED: egui::Color32 = CODE_CHANGED;
     let state = world.resource::<GameCode>().state().clone();
     // (Right to left: the first widget is the rightmost.)
     match state {
@@ -334,15 +409,14 @@ fn compile_indicator(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState
         }
         CodeState::Changed => {
             let playing = playmode::sim_state(world) != SimulationState::Editing;
-            let hover = if playing {
-                "The game code changed: it compiles when Play stops".to_string()
-            } else if !world.resource::<GameCode>().auto_recompile {
-                format!(
-                    "The game code changed and Auto Recompile is off (Edit > Preferences). Click to compile now ({}).",
+            let auto = world.resource::<GameCode>().auto_recompile;
+            let hover = match (playing, auto) {
+                (true, true) => "The game code changed: it compiles when Play stops".to_string(),
+                (true, false) => "The game code changed: stop Play, then press Recompile".to_string(),
+                (false, _) => format!(
+                    "The game code changed. Click (or Recompile in the toolbar, {}) to compile it; the editor reloads with it.",
                     commands::key_text(ui.ctx(), commands::Cmd::RecompileGame).unwrap_or_default()
-                )
-            } else {
-                "The game code changed. Click to compile now.".to_string()
+                ),
             };
             let label = egui::Label::new(egui::RichText::new("Code changed").color(CHANGED)).sense(egui::Sense::click());
             if ui.add(label).on_hover_text(hover).clicked() && !playing {

@@ -101,7 +101,7 @@ fn code_not_ready(world: &World) -> Option<&'static str> {
         // (Checking: the start-up check; this editor's code is what it runs.)
         CodeState::UpToDate | CodeState::Checking => None,
         CodeState::NoCode => Some("this editor runs no game code (Create > Rust Script gives the project its code)"),
-        CodeState::Changed => Some("the game code changed since this editor was built: it compiles when Play stops (or Ctrl+R)"),
+        CodeState::Changed => Some("the game code changed since this editor loaded it: press Recompile (Ctrl+R) first"),
         CodeState::Compiling => Some("the game code is compiling: drop it again when the editor has reloaded with it"),
         CodeState::Compiled => Some("new game code is compiled: the editor reloads first (give its window the focus)"),
         CodeState::Failed { .. } => Some("the game code doesn't compile: fix the errors in the Console first"),

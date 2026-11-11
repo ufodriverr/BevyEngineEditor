@@ -1,12 +1,8 @@
-//! Compiling, on screen (Unity's "Compiling scripts" progress): while the
-//! project's Rust code builds the editor says so where it is seen, not in
-//! the Console.
-//!
-//! - A project's first build (the stock editor is building the project's
-//!   own editor: nothing of the project can be used meanwhile) covers the
-//!   whole window like a loading screen.
-//! - A recompile after a script changed is a small card at the top: the
-//!   editor stays usable, and reloads when the build is through.
+//! A project's first build, on screen: the stock editor is building the
+//! project's own editor and nothing of the project can be used meanwhile,
+//! so the whole window is covered like a loading screen (not lines in the
+//! Console). A recompile after that shows in the toolbar's Recompile button
+//! (`bars::recompile_button`) and the status bar; the editor stays usable.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -25,12 +21,8 @@ pub fn progress_line(progress: &CompileProgress) -> String {
 
 /// Draw it (after the editor's own panels, before the dialogs' turn is over).
 pub fn show(ctx: &egui::Context, world: &World) {
-    let Some(progress) = game_build::compile_progress(world) else { return };
-    if progress.first_build {
-        loading_screen(ctx, &progress);
-    } else {
-        card(ctx, &progress);
-    }
+    let Some(progress) = game_build::first_build_progress(world) else { return };
+    loading_screen(ctx, &progress);
     // The seconds tick also while nothing else changes on screen.
     ctx.request_repaint_after(std::time::Duration::from_millis(250));
 }
@@ -61,31 +53,13 @@ fn loading_screen(ctx: &egui::Context, progress: &CompileProgress) {
     });
 }
 
-/// A recompile: a small card at the top of the window, out of the way.
-fn card(ctx: &egui::Context, progress: &CompileProgress) {
-    egui::Area::new(egui::Id::new("compile_card"))
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 64.0))
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(16.0));
-                    ui.label(egui::RichText::new("Compiling your scripts").strong());
-                    ui.label(egui::RichText::new(progress_line(progress)).monospace());
-                    ui.weak("the editor reloads when it is done");
-                });
-            });
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_progress_line_reads_as_a_clock_and_a_count() {
-        let at = |seconds, crates| progress_line(&CompileProgress { seconds, crates, first_build: false });
+        let at = |seconds, crates| progress_line(&CompileProgress { seconds, crates });
         assert_eq!(at(7, 0), "0:07");
         assert_eq!(at(42, 1), "0:42 · 1 crate compiled");
         assert_eq!(at(605, 12), "10:05 · 12 crates compiled");

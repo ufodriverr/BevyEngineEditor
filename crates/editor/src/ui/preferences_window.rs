@@ -89,9 +89,9 @@ pub(super) fn preferences_ui(ui: &mut egui::Ui, world: &mut World) {
     // The game code's own switch (also set by editor.game_code for a session).
     let mut auto = world.resource::<crate::game_build::GameCode>().auto_recompile;
     let r = ui.checkbox(&mut auto, "Auto Recompile").on_hover_text(
-        "Compile the project's Rust code by itself when a file under src/ or Cargo.toml is saved (while \
-         playing: when Play stops). The editor then reloads with the new code when you come back to it. Off: \
-         File > Recompile Game Code (Ctrl+R), or a click on 'Code changed' in the status bar, compiles.",
+        "Off (the default): your scripts compile when you press Recompile in the toolbar (Ctrl+R), so half-written \
+         code is never compiled behind your back. On: the code compiles by itself whenever a file under src/ or \
+         Cargo.toml is saved (while playing: when Play stops), and the editor reloads with it when you come back.",
     );
     if r.changed() {
         result = Some(external_editor::set_auto_recompile(world, auto));

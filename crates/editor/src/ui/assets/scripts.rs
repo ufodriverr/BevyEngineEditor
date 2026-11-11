@@ -94,9 +94,10 @@ impl ScriptsState {
     }
 
     fn subfolders(&mut self, src: &Path, rel: &Path) -> &[String] {
-        self.folders
-            .entry(rel.to_path_buf())
-            .or_insert_with(|| read_dir(&src.join(rel)).into_iter().filter(|e| e.is_dir).map(|e| e.name).collect())
+        self.folders.entry(rel.to_path_buf()).or_insert_with(|| {
+            let dir = src.join(rel);
+            read_dir(&dir).into_iter().filter(|e| e.is_dir && !project_code::is_start_files_folder(src, &dir.join(&e.name))).map(|e| e.name).collect()
+        })
     }
 }
 
@@ -154,8 +155,8 @@ fn tree_node(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, src: &
         let mut resp = ui.add(egui::Button::selectable(shown, format!("{icon} {name}")));
         if is_root {
             resp = resp.on_hover_text(
-                "The project's Rust code (src/): one script per file. Create > Rust Script adds one; the editor \
-                 compiles the code when a file changes.",
+                "The project's Rust code (src/): one script per file. Create > Rust Script adds one; Recompile \
+                 in the toolbar (Ctrl+R) compiles what you wrote and reloads the editor with it.",
             );
         }
         if resp.clicked() {
@@ -226,7 +227,7 @@ struct MadeScript {
     rel: String,
     module: String,
     component: String,
-    /// Said after "it compiles now" when the project got its cargo package with this script.
+    /// Said after what happens next when the project got its cargo package with this script.
     package_note: &'static str,
 }
 
@@ -261,14 +262,14 @@ fn show_made(world: &mut World, file: PathBuf) {
 
 /// Create > Rust Script's name row was confirmed (queued): the script, then
 /// the Scripts root shows it selected; the status bar says what happens next
-/// (it compiles, the editor reloads with it) or why it failed.
+/// (`game_build::next_step_text`) or why it failed.
 pub(crate) fn create(world: &mut World, name: &str) {
     let Some(made) = make_script(world, name) else { return };
+    let next = crate::game_build::next_step_text(world);
     set_status(
         world,
         format!(
-            "Created {} with the component {}: it compiles now and the editor reloads with it.{} \
-             Double-click it to open it in your code editor.",
+            "Created {} with the component {}: {next}.{} Double-click it to open it in your code editor.",
             made.rel, made.component, made.package_note
         ),
     );
@@ -316,13 +317,8 @@ pub(crate) fn create_and_add(world: &mut World, name: &str, targets: &[Entity]) 
         1 => "it is on the object already".to_string(),
         n => format!("it is on the {n} objects already"),
     };
-    set_status(
-        world,
-        format!(
-            "Created {} with the component {}: it compiles now and the editor reloads with it ({on_objects}).{}",
-            made.rel, made.component, made.package_note
-        ),
-    );
+    let next = crate::game_build::next_step_text(world);
+    set_status(world, format!("Created {} with the component {}: {next} ({on_objects}).{}", made.rel, made.component, made.package_note));
     show_made(world, made.file.clone());
     crate::ui::code::request_open(world, made.file, 1);
 }
@@ -333,7 +329,11 @@ pub(super) fn listing(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiStat
     let src = project.join("src");
     let dir = s.assets.scripts.shown_dir(project);
     if s.assets.scripts.listing.as_ref().is_none_or(|l| l.dir != dir) {
-        let entries = read_dir(&dir).into_iter().filter(|e| e.is_dir || e.name.to_ascii_lowercase().ends_with(".rs")).collect();
+        // (Not `src/bin` with the two start files: nothing in it is a script.)
+        let entries = read_dir(&dir)
+            .into_iter()
+            .filter(|e| if e.is_dir { !project_code::is_start_files_folder(&src, &dir.join(&e.name)) } else { e.name.to_ascii_lowercase().ends_with(".rs") })
+            .collect();
         let undeclared = project_code::undeclared_scripts(project);
         s.assets.scripts.listing = Some(Listing { dir: dir.clone(), entries, undeclared });
     }

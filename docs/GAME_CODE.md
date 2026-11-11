@@ -53,8 +53,9 @@ this binary, the game's player binary, this build's profile). Then:
 
 - **File > Recompile Game Code (Ctrl+R, `editor.recompile`)**, like Unity's
   script reload. A game in the engine's workspace compiles only when you ask:
-  the editor doesn't watch its files (a project package compiles by itself
-  on every save, see [RUST_SCRIPTING.md](RUST_SCRIPTING.md#8-compiling-and-reloading)).
+  the editor doesn't watch its files (for a project package it does: a
+  changed script lights the toolbar's Recompile button, see
+  [RUST_SCRIPTING.md](RUST_SCRIPTING.md#8-compiling-and-reloading)).
   Edit the game's Rust code (in the Code tab, where the project's `.rs`
   files are editable, or anywhere else), press Ctrl+R (it saves the open
   file first and works while you type; not during Play). cargo builds in
