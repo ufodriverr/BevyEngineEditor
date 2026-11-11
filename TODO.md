@@ -234,12 +234,12 @@ record start / stop). Start the showcase editor hidden with
       fell through terrains, and sensor spheres near a terrain cost
       milliseconds per step (DONE.md, physics). The showcase editor has to
       be rebuilt against that fix before the pick-ups are measured again.
-- [ ] Physics, particles, NavMesh, UI, prefabs set pieces. Particles are
+- [x] Physics, particles, prefabs as short shots (2026-11-11, see the recordings below); NavMesh and a canvas UI are not in. Particles are
       in (torches, campfire). Still to place: a physics corner (the ball
       and chain, crates to knock over), wolves or grunts on a baked
       NavMesh (`goblin/creature_wolf.glb` has walk / run / idle clips), a
       canvas UI, an ore prefab with a variant.
-- [ ] Section scripts and recordings (0 to 18). The owner's answer to
+- [x] Section scripts and recordings (2026-11-11; what is in and what is not is listed below). The owner's answer to
       the open questions (2026-11-11): none wanted, "i told u what to do":
       decide and carry on. Decided: editor capture cut by our own
       compositor, captions and no voice, the first video's music track
@@ -290,9 +290,20 @@ record start / stop). Start the showcase editor hidden with
       up, the HUD counts).
       The valley scene now has Spin (the script written on camera) on
       the five ore gems, saved.
-      Not recorded: 1 (start screen), 5 (modeling), 10 to 14 (physics,
-      particles, NavMesh, UI, prefabs), 16 (API), 17 (build). If there
-      is time they go in as short shots before the end card.
+      The other features as short shots (`sec_more.py`, layout "full",
+      set up through the API and shown in the editor): `05_modeling` (a
+      tower by inset / extrude, a doorway by a boolean), `10_physics` (a
+      wall of 20 crates and a 60 kg ball with an initial velocity),
+      `11_particles` (Firework and Magic Swirl from GameObject > Effects
+      > Particle Presets, at dusk), `14_prefabs` (an ore node as a
+      prefab, three instances, Prefab Mode: the change reaches all),
+      `16_api` (a stone ring and a spiral of steps, 48 spawn calls).
+      Not in the film: the start screen (the hub cannot be driven in a
+      hidden run), NavMesh agents (no quick way found to give an agent a
+      destination without a script; the wolves are not in), a canvas UI
+      built on camera (the menu-made controls all land in the middle of
+      the panel and need placing; the game's HUD is in the walk), Build
+      Game (it would open the built game's window on the owner's screen).
       Editor problems the recordings found. Fixed (gate before the
       commit): no drawn cursor in recordings; a spline knot or a line
       point clicked on a terrain landed on the plane y = 0 under it
@@ -317,11 +328,12 @@ record start / stop). Start the showcase editor hidden with
       `python cut.py <section>` renders one section, `python cut.py`
       the film to `06_edit/promo2.mp4` with the music (the first video's
       track, its 60..120 s played twice on a bar line when the film is
-      longer than the track) and `chapters.txt`. First cut (2026-11-11):
-      218 s: title 10, terrain 23, forest 19, splines 27, Shader Graph
-      40, characters 33, Rust scripts 27, lighting 8, the walk 23, end 8.
-      Check the contact sheet (`promo2.sheet.jpg`) and each section's
-      zooms before calling it done.
+      longer than the track) and `chapters.txt`. Second cut (2026-11-11):
+      251 s: title 10, terrain 23, forest 19, splines 27, Shader Graph
+      40, characters 33, Rust scripts 27, more features 33 (modeling,
+      physics, particles, prefabs, API), lighting 8, the walk 23, end 8.
+      A render takes about 20 minutes (4K decoding). Check the contact
+      sheet (`promo2.sheet.jpg`) after every render.
 
 ## In progress
 
