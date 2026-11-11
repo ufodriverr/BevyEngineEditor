@@ -157,16 +157,42 @@ pub fn build_collider(
     }
 }
 
-/// A terrain's heightfield collider (Unity's TerrainCollider): one height
-/// per grid point of its data, spanning the terrain from its origin along +X
-/// and +Z (avian's heightfield is centered, so it is shifted by half the size).
+/// A terrain's collider (Unity's TerrainCollider): the triangles of the
+/// terrain's own mesh, one point per grid point of its data, spanning the
+/// terrain from its origin along +X and +Z, with the same diagonal in every
+/// cell as the drawn mesh (`editor_runtime::terrain::mesh::chunk_mesh`).
+///
+/// A triangle mesh, not parry's heightfield shape: that one is centred on
+/// its origin, so it had to sit inside a compound to be shifted by half the
+/// terrain, and parry gives a compound's parts contacts as convex shapes
+/// only. A box or a capsule got none from the heightfield inside (dynamic
+/// bodies fell through the terrain; only balls collided, through a point
+/// projection over every cell, which also made a sensor ball near a terrain
+/// cost milliseconds per step). Ray and shape casts worked, which hid it.
 pub fn terrain_collider(t: &editor_runtime::terrain::Terrain, data: &editor_runtime::terrain::TerrainData, offset: Vec3) -> Collider {
     let res = data.resolution();
-    // avian: the outer list runs along X, the inner along Z.
-    let heights: Vec<Vec<f32>> = (0..res).map(|x| (0..res).map(|z| data.height(x, z) * t.max_height).collect()).collect();
     let size = t.size.max(Vec2::splat(1e-3));
-    let field = Collider::heightfield(heights, Vec3::new(size.x, 1.0, size.y));
-    Collider::compound(vec![(offset + Vec3::new(size.x * 0.5, 0.0, size.y * 0.5), Quat::IDENTITY, field)])
+    let cell = size / (res.max(2) - 1) as f32;
+    let mut vertices = Vec::with_capacity((res * res) as usize);
+    for z in 0..res {
+        for x in 0..res {
+            vertices.push(offset + Vec3::new(x as f32 * cell.x, data.height(x, z) * t.max_height, z as f32 * cell.y));
+        }
+    }
+    let cells = res.saturating_sub(1);
+    let mut indices = Vec::with_capacity((cells * cells * 2) as usize);
+    for z in 0..cells {
+        for x in 0..cells {
+            let a = z * res + x;
+            let (b, c, d) = (a + 1, a + res, a + res + 1);
+            // Counter-clockwise seen from above, as the drawn mesh.
+            indices.push([a, c, b]);
+            indices.push([b, c, d]);
+        }
+    }
+    // The edges between a terrain's triangles are not corners: without this
+    // flag a body sliding over them is bumped by each one.
+    Collider::trimesh_with_config(vertices, indices, TrimeshFlags::FIX_INTERNAL_EDGES)
 }
 
 #[derive(Default)]
@@ -200,6 +226,35 @@ impl MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every kind of shape gets contacts from a terrain it rests on (a box
+    /// and a capsule got none while the terrain was a heightfield inside a
+    /// compound, and fell through).
+    #[test]
+    fn shapes_resting_on_a_terrain_touch_it() {
+        use avian3d::collision::collider::contact_query::contact_manifolds;
+        use editor_runtime::terrain::{Terrain, TerrainData};
+        // Flat ground 4 m up, 64 x 64 m from the terrain's origin.
+        let d = TerrainData::flat(65, 0.25);
+        let t = Terrain { size: Vec2::splat(64.0), max_height: 16.0, ..default() };
+        let ground = terrain_collider(&t, &d, Vec3::ZERO);
+        for (name, shape, half_height) in [
+            ("box", Collider::cuboid(1.0, 1.0, 1.0), 0.5),
+            ("capsule", Collider::capsule(0.4, 1.0), 0.9),
+            ("ball", Collider::sphere(0.5), 0.5),
+            ("cylinder", Collider::cylinder(0.5, 1.0), 0.5),
+        ] {
+            let mut manifolds = Vec::new();
+            // Sunk 2 cm into the ground, in the middle of the terrain.
+            let at = Vec3::new(20.3, 4.0 + half_height - 0.02, 31.7);
+            contact_manifolds(&ground, Vec3::ZERO, Quat::IDENTITY, &shape, at, Quat::IDENTITY, 0.05, &mut manifolds);
+            let points: usize = manifolds.iter().map(|m| m.points.len()).sum();
+            assert!(points > 0, "a {name} on the terrain has no contact with it");
+            // And none when it is well above the ground.
+            contact_manifolds(&ground, Vec3::ZERO, Quat::IDENTITY, &shape, at + Vec3::Y * 3.0, Quat::IDENTITY, 0.05, &mut manifolds);
+            assert_eq!(manifolds.iter().map(|m| m.points.len()).sum::<usize>(), 0, "a {name} 3 m above the terrain");
+        }
+    }
 
     #[test]
     fn a_terrain_heightfield_matches_the_terrain() {
