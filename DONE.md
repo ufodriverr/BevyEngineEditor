@@ -322,6 +322,20 @@ otherwise.
   removed by the owner, README.md "Layout" says what each folder is, and
   the packaged build's README.txt starts with what each file is.
   `tools/dist_refresh.py` does a whole dist refresh in one command.
+- The second promo video (2026-11-11): `Films/0006_BevyEngineEditor_Promo2/
+  06_edit/promo2.mp4`, 4 min 11 s. One world ("Goblin Valley", a Rust
+  project made with the editor) and each feature used on camera with a
+  visible cursor: a terrain from the menu sculpted and painted with
+  brushes; a forest painted with the Scatter Brush; a spline drawn knot
+  by knot, rails instantiated along it, a cart that rides it; a hologram
+  Shader Graph built from a new graph (12 nodes, 13 wires dragged, values
+  typed) and shown on the ore crystals; the Boss FBX dropped in, its
+  clips, an Animator Controller built by dragging clips and Make
+  Transition, previewed live with its blend tree and triggers; a Rust
+  script created, typed, compiled and used; modeling, physics, particles,
+  prefabs and the API as short shots; a sunset; the game played with the
+  third-person controller. How it is made (scripts, layouts, marks, the
+  compositor) is in TODO.md.
 - Recordings show a cursor (2026-11-11): while the Recorder records,
   synthetic input (`editor.ui_*`) has a drawn arrow, a disc while a
   button is down and a ring from each press

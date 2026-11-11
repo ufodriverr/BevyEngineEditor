@@ -5,7 +5,7 @@ What is being worked on and what comes next. Finished items move to
 
 ## Next, after everything in "In progress" is finished, committed and compiled
 
-**A new promo video** (owner, 2026-11-10, while session 10 was still
+**A new promo video: made (2026-11-11), waiting for the owner's verdict.** (owner, 2026-11-10, while session 10 was still
 running: "add it to ToDo and make it AFTER all what u been doing before is
 finished/commited/compiled"). Not started. The owner's brief, in their words:
 
@@ -322,7 +322,10 @@ record start / stop). Start the showcase editor hidden with
       Settings (the fields on a node are only widgets at zoom 0.8 and
       up); an engine source edit makes the running project editor
       rebuild itself (about 5 min) and restart with a new scene.
-- [ ] The edit. `scripts/cut.py`: one function per section returns its
+- [x] The edit (2026-11-11): `06_edit/promo2.mp4` (4 min 11 s, 1080p30,
+      245 MB) and `promo2_web.mp4` (the same, smaller), `chapters.txt`,
+      `promo2.sheet.jpg`. For the owner to watch and judge; what they
+      want changed is the next step. `scripts/cut.py`: one function per section returns its
       shots (stretch of a clip, speed, zoom keyframes from the marks,
       caption, step notes); `python cut.py list` prints the lengths,
       `python cut.py <section>` renders one section, `python cut.py`
@@ -384,9 +387,12 @@ clean-up of the repository's folders.
 
 The owner's build (`dist/BevyEngineEditor`) is the one refreshed on
 2026-11-11 before they started testing: it does NOT have what came after
-(the Recorder's ui_scale, the terrain collider fix). Refresh it only when
-they say their test is over or ask for it; tell them the terrain fix is
-waiting.
+(the Recorder's ui_scale, the terrain collider fix, the drawn cursor,
+spline knots and dropped models landing on terrains). A refresh was
+tried on 2026-11-11 after the video and refused by the permission check
+(it overwrites their test build): it is the owner's to start or to OK.
+`target/release` is built from the pushed code, so the refresh is
+`python tools/dist_refresh.py` and the warm-up below.
 
 What is left, in order:
 1. The owner's test of the build (`dist/BevyEngineEditor/TEST_CHECKLIST.txt`,
