@@ -146,12 +146,26 @@ record start / stop). Start the showcase editor hidden with
       (`assets_src/textures/make_tiles.py`, checks in
       `assets_src/textures/check/`). Weakest: rock_cliff (its strata
       repeat by rows).
-- [x] Blender models (2026-11-11, an agent; its final report was still
-      to come when this was written): 17 nature models, 16 props and
-      three converted goblin-project models (wolf, pan, ball and chain)
-      in `project/assets/models/`; lineups in
-      `assets_src/previews/_lineup_*.png`; generators in
-      `assets_src/blender/`.
+- [x] Blender models (2026-11-11, an agent): 17 nature models, 16 props
+      and three converted goblin-project models in
+      `project/assets/models/`; lineups in
+      `assets_src/previews/_lineup_*.png`, sizes and triangle counts in
+      `_report.json`; `python assets_src/blender/build_all.py` rebuilds
+      all (1 minute). Vertex colours, no textures, UVs everywhere. To
+      know when placing them: `rail_segment` runs z 0 to -2 with the
+      rail top at y 0.215 (the cart's origin is its wheel contact: put
+      it at that height); `minecart` has nodes Body, Wheels_Front,
+      Wheels_Back (turn the wheel pairs about local X); `mine_entrance`
+      faces -Z, opening 3 x 3 m, its sign board has its own material
+      SignBoard; ore crystals have materials Crystal and Rock, the
+      crystals' UV v runs foot to tip (for the hologram's scan lines);
+      `wooden_platform`'s ramp runs toward -Z. Goblin project:
+      `goblin/creature_wolf.glb` (skinned, clips bite, death, growl,
+      hit, howl, idle, run, sit_scratch, sleep, walk; scaled 1.4),
+      `tool_pan.glb`, `tool_ball_and_chain.glb` (hand-prop pivots). Its
+      mine entrance and ore nodes were raw zips only, not used. Weaker:
+      oak canopies are smooth "cloud" blobs, the fern is generic, rocks
+      are a plain grey.
 - [ ] The valley: terrain, forest, sky. Terrain done as a first pass
       (2026-11-11): `scripts/world.py terrain` in the film folder builds
       scene `scenes/valley` (160 m, valley floor at 3 m, ridges 16 to
