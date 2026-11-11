@@ -423,14 +423,14 @@ The owner's first look (2026-11-10, late) asked for three things, all done
 Rust demo ("simple 3rd person walk around coins collect with jump"); a
 clean-up of the repository's folders.
 
-The owner's build (`dist/BevyEngineEditor`) is the one refreshed on
-2026-11-11 before they started testing: it does NOT have what came after
-(the Recorder's ui_scale, the terrain collider fix, the drawn cursor,
-spline knots and dropped models landing on terrains). A refresh was
-tried on 2026-11-11 after the video and refused by the permission check
-(it overwrites their test build): it is the owner's to start or to OK.
-`target/release` is built from the pushed code, so the refresh is
-`python tools/dist_refresh.py` and the warm-up below.
+The owner's build (`dist/BevyEngineEditor`) was refreshed on 2026-11-11
+in the afternoon from commit a52e0b0 (everything in DONE.md up to the two
+New script entries), with the warm-up: its Rust sample compiled against
+the new engine snapshot (17 min), opens with nothing Missing, plays,
+Build Game works (40 s), `cargo check` in the sample is warm. The refusal
+earlier that day was Claude Code's automatic permission check, not a
+rule of the owner's ("i never set any RULES that u cant override
+build"): the refresh is the last step of gated work, no question needed.
 
 What is left, in order:
 1. The owner's test of the build (`dist/BevyEngineEditor/TEST_CHECKLIST.txt`,
