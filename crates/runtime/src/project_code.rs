@@ -285,6 +285,14 @@ pub fn type_name_for(module: &str) -> String {
         .collect()
 }
 
+/// The type path of the component Create > Rust Script makes in `module`
+/// of the package `package`, as scene files name it:
+/// (`goblin-valley`, `door_opener`) → `goblin_valley::door_opener::DoorOpener`
+/// (a crate's name in code has `_` for the package's `-`).
+pub fn script_type_path(package: &str, module: &str) -> String {
+    format!("{}::{}::{}", package.replace('-', "_"), module, type_name_for(module))
+}
+
 /// The project's manifest.
 pub fn manifest_text(package: &str, bevy_version: &str, engine_path: &str) -> String {
     format!(
@@ -1026,6 +1034,12 @@ pub fn delete_script(project_dir: &Path, file: &Path) -> Result<PathBuf, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scripts_type_path_is_crate_module_type() {
+        assert_eq!(script_type_path("goblin-valley", "door_opener"), "goblin_valley::door_opener::DoorOpener");
+        assert_eq!(script_type_path("my_game", "spin"), "my_game::spin::Spin");
+    }
 
     /// A fresh folder under the system's temp folder (left there: tests never delete).
     fn scratch(name: &str) -> PathBuf {

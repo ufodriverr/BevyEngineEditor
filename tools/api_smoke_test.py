@@ -12,7 +12,7 @@ and stops, takes a screenshot (<project>/screenshots/), saves a scratch scene
 under <project>/assets/scenes/_smoke/, packages the game into <project>/build/
 (skip with --skip-build), and finally re-opens the scene that was open at the
 start. It refuses to run if that scene has unsaved changes (use --force).
-It never deletes files. Python standard library only.
+It removes only the scratch files it made (`discard`). Python standard library only.
 """
 
 import argparse
@@ -27,6 +27,36 @@ import urllib.error
 import urllib.request
 
 URL = "http://127.0.0.1:15702"
+# The owner's checked delete tool (it moves things to a trash folder and logs them), when this machine has it.
+SAFERM_DIR = os.path.expanduser("~/.claude/tools")
+
+
+# Scratch files that could not be removed when their check ended (in use by the editor at that moment, or
+# refused by the delete tool): [(path, why)]. They are listed at the end; the next run starts by removing them.
+left_behind = []
+
+
+def discard(path):
+    """Remove a scratch file or folder this test made (nothing when it is not there).
+
+    One try: a file that cannot go right now stays where it is and is listed in the report. It says
+    nothing about the editor, so it does not fail the check it belonged to.
+    """
+    if not os.path.exists(path):
+        return
+    try:
+        if os.path.isfile(os.path.join(SAFERM_DIR, "saferm.py")):
+            if SAFERM_DIR not in sys.path:
+                sys.path.insert(0, SAFERM_DIR)
+            import saferm
+            saferm.remove(os.path.abspath(path))
+        elif os.path.isdir(path):
+            import shutil
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+    except Exception as e:  # noqa: BLE001 - whatever the reason, it is reported
+        left_behind.append((path, f"{type(e).__name__}: {e}"))
 _next_id = 0
 
 
@@ -205,9 +235,16 @@ def main():
             print(f"FAIL  {m}  (not exercised)")
         else:
             print(f"PASS  {m}  ({passes[m]} checks)")
+    # A check block named after something that is not an API method (a whole
+    # scenario) failed: it is in no row above, and it fails the run all the same.
+    other = sorted(m for m in failures if m not in all_methods)
+    for m in other:
+        print(f"FAIL  {m}  ({len(failures[m])} failed: {failures[m][0]})")
+    for path, why in left_behind:
+        print(f"LEFT  {path}  (a scratch file that could not be removed: {why[:160]})")
     print()
-    print(f"{len(all_methods) - bad}/{len(all_methods)} methods passed")
-    return 1 if bad else 0
+    print(f"{len(all_methods) - bad}/{len(all_methods)} methods passed" + (f", {len(other)} other check(s) failed" if other else ""))
+    return 1 if bad or other else 0
 
 
 def run_checks(args, project_dir, assets_dir, original_scene):
@@ -319,9 +356,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("delete", {"entity": cube})
             # The test's own files (kept under .editor/deleted by the delete).
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
             if os.path.isdir(d):
-                shutil.rmtree(d, ignore_errors=True)
+                discard(d)
     step("move_asset", asset_ops)
 
     # --- UI objects (GameObject > UI) and their layout ------------------------
@@ -532,7 +569,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("edit_material_file", "nothing to change" in call_err("edit_material_file", {"path": rel}), "no properties error")
         finally:
             if os.path.exists(dst):
-                os.remove(dst)
+                discard(dst)
     step("edit_material_file", edit_material_file)
 
     # --- hierarchy ---------------------------------------------------------------
@@ -584,7 +621,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             for p in (path, "prefabs/SmokeNamed.scn.ron"):
                 f = os.path.join(assets_dir, *p.split("/"))
                 if p.startswith("prefabs/Smoke") and os.path.isfile(f):
-                    os.remove(f)
+                    discard(f)
     step("create_prefab", prefabs)
 
     def prefab_overrides():
@@ -660,7 +697,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("delete", {"entity": inst})
         finally:
             if path.startswith("prefabs/Smoke") and os.path.isfile(file):
-                os.remove(file)
+                discard(file)
     step("prefab_overrides", prefab_overrides)
 
     def prefab_mode_and_variants():
@@ -770,7 +807,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 call("prefab_close", {"all": True, "save": False})
             for f in files:
                 if os.path.basename(f).startswith("SmokeModeBase") and os.path.isfile(f):
-                    os.remove(f)
+                    discard(f)
     step("prefab_open", prefab_mode_and_variants)
 
     def reparent():
@@ -1131,7 +1168,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     call("delete", {"entity": e})
                 except Exception:
                     pass
-            os.remove(path)
+            discard(path)
     step("physics_replay", physics_replay)
 
     # Shape casts (Unity's SphereCast / BoxCast and *All), the Physics Debugger's
@@ -1236,7 +1273,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     call("delete", {"entity": e})
                 except Exception:
                     pass
-            os.remove(path)
+            discard(path)
     step("physics_queries", physics_queries)
 
     # Presets (Unity's): save a component's values as a file, apply them elsewhere.
@@ -1266,7 +1303,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 except Exception:
                     pass
             if os.path.isfile(path):
-                os.remove(path)
+                discard(path)
     step("presets", presets)
 
     # Joints: a 10 kg weight on a 1 N fixed joint to the world breaks it at
@@ -1309,7 +1346,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     call("delete", {"entity": e})
                 except Exception:
                     pass
-            os.remove(path)
+            discard(path)
     step("joints", joints)
 
     def scene_switch():
@@ -1317,6 +1354,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         target = os.path.join(assets_dir, "scenes", "_smoke", "switch_target.scn.ron")
         rel = "scripts/_smoke_switch.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_switch.rhai")
+        # (On a project the test has not run on before, the scratch folder is not there yet.)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", newline="\n") as f:
             f.write('(\n  resources: {},\n  entities: {\n    1: (\n      components: {\n'
                     '        "bevy_ecs::name::Name": "SwitchedIn",\n'
@@ -1365,8 +1404,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 call("remove_component", {"entity": "SmokeCube", "component": "Script"})
             except Exception:
                 pass
-            os.remove(path)
-            os.remove(target)
+            discard(path)
+            discard(target)
     step("scene_switch", scene_switch)
 
     def nested_instances():
@@ -1391,7 +1430,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             except Exception:
                 pass
             if os.path.exists(prefab_file):
-                os.remove(prefab_file)
+                discard(prefab_file)
     step("nested_instances", nested_instances)
 
     def held_keys():
@@ -1418,7 +1457,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 call("remove_component", {"entity": "SmokeCube", "component": "Script"})
             except Exception:
                 pass
-            os.remove(path)
+            discard(path)
     step("held_keys", held_keys)
 
     def import_project():
@@ -1535,7 +1574,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 call("remove_component", {"entity": "SmokeCube", "component": "Script"})
             except Exception:
                 pass
-            os.remove(path)
+            discard(path)
             # The source index polls the folders: let it drop the file before code_navigation.
             wait_for(lambda: not any(h["file"].endswith("_smoke_debug.rhai") for h in call("find_symbol", {"query": "helper", "limit": 50})), 10)
     step("script_debug", script_debug)
@@ -1572,7 +1611,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("code_errors", wait_for(lambda: err_of(rel) is None, 5), "saving the fixed shader clears it")
         finally:
             call("delete", {"entity": cube})
-            os.remove(path)
+            discard(path)
         # A shader with a vertex stage (the prelude's displaced_world) compiles on a plane.
         plane = call("spawn", {"kind": "plane", "name": "SmokeWaves", "position": pivot})["id"]
         try:
@@ -1605,7 +1644,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("remove_component", {"entity": cam, "component": "PostProcessShader"})
             call("set_view", {"view": "scene"})
             if os.path.exists(path):
-                os.remove(path)
+                discard(path)
         # A script with a runtime error on line 3.
         rel = "scripts/_smoke_err.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_err.rhai")
@@ -1629,7 +1668,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")
             call("delete", {"entity": obj})
-            os.remove(path)
+            discard(path)
         # Lint warnings, without playing: code outside a fn, a \n in a backtick string.
         rel = "scripts/_smoke_lint.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_lint.rhai")
@@ -1643,7 +1682,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             src = call("read_source", {"path": rel, "line": 3})
             ok("read_source", src["total_lines"] == 4, "reads an assets-relative file the index has not seen yet")
         finally:
-            os.remove(path)
+            discard(path)
     step("code_errors", code_errors)
 
     def game_quit():
@@ -1664,7 +1703,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")
             call("delete", {"entity": obj})
-            os.remove(path)
+            discard(path)
     step("game_quit", game_quit)
 
     def hud_first_frame():
@@ -1710,7 +1749,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("stop")
             wait_for(lambda: call("info")["simulation"] == "Editing")
             call("delete", {"entity": obj})
-            os.remove(path)
+            discard(path)
     step("hud_first_frame", hud_first_frame)
 
     def logs():
@@ -1920,7 +1959,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 r = call("delete_asset", {"path": "_smoke_s3"})
                 moved_to = r["moved_to"]
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
     step("import_files", session3)
 
     # --- Session 4: model parts, extract, texture settings, clip fields, Assets panel --------
@@ -1991,7 +2030,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 r = call("delete_asset", {"path": "_smoke_s4"})
                 moved_to = r["moved_to"]
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
             call("show_tab", {"tab": "scene"})
     step("model_sub_assets", session4)
 
@@ -2167,7 +2206,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 r = call("delete_asset", {"path": "_smoke_terrain"})
                 moved_to = r["moved_to"]
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
     step("terrain_create", terrain)
     # --- ProBuilder modeling: shapes, element edits, raw data, ProBuilderize, export, the element tool ----
     def promesh():
@@ -2247,7 +2286,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 r = call("delete_asset", {"path": "_smoke_pb"})
                 moved_to = r["moved_to"]
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
     step("promesh_create", promesh)
     # --- Mesh Boolean (ProBuilder's Boolean tool) ----------------------------
     def mesh_boolean():
@@ -2339,9 +2378,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
             nav_file = os.path.join(d, "smoke.navmesh")
             if os.path.isfile(nav_file):
-                os.remove(nav_file)
+                discard(nav_file)
             if os.path.isdir(d) and not os.listdir(d):
-                os.rmdir(d)
+                discard(d)
     step("navmesh_bake", navmesh)
     # --- Animation Rigging: a chain IK on the Fox's leg reaches a temp target ----------
     def ik():
@@ -2762,7 +2801,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 r = call("delete_asset", {"path": "_smoke_anim7"})
                 moved_to = r["moved_to"]
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
     step("animator_layers", animator_layers_blend)
 
     # --- Animator follow-ups: moves keep clip references, root motion, layers from scripts --
@@ -2877,7 +2916,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 r = call("delete_asset", {"path": "_smoke_anim8"})
                 moved_to = r["moved_to"]
             if moved_to and os.sep + ".editor" + os.sep + "deleted" + os.sep in moved_to:
-                shutil.rmtree(os.path.dirname(moved_to), ignore_errors=True)
+                discard(os.path.dirname(moved_to))
     step("move_asset", animator_followups)
 
     # --- ProBuilder, part 2: more operations, selection commands, vertex colours, UVs, Poly Shape ----
@@ -2974,7 +3013,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         path = os.path.join(assets_dir, "shaders", "_smoke", "smoke_graph.shadergraph.ron")
         cube = None
         if os.path.exists(path):
-            os.remove(path)
+            discard(path)
         try:
             lib = call("shadergraph_nodes")
             kinds = {n["kind"] for n in lib["nodes"]}
@@ -3050,6 +3089,15 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             # The window shows it (its rects come from the next frame).
             call("shadergraph_info", {"path": rel, "open": True, "wgsl": False})
             ok("shadergraph_info", wait_for(lambda: "window" in call("shadergraph_info", {"path": rel, "wgsl": False}), 5), "the Shader Graph window draws it")
+
+            # Deleted and made again under the same name: the new graph, not the one that was open.
+            had = len(call("shadergraph_info", {"path": rel, "wgsl": False})["nodes"])
+            call("delete", {"entity": cube})
+            cube = None
+            call("delete_asset", {"path": rel})
+            again = call("shadergraph_create", {"path": rel, "template": "lit"})
+            ok("shadergraph_create", had > 2 and [n["id"] for n in again["nodes"]] == ["n1", "output"],
+               f"a graph made where a deleted one was is a new graph: {had} nodes before, now {[n['id'] for n in again['nodes']]}")
         finally:
             if cube is not None:
                 try:
@@ -3058,7 +3106,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
             call("show_tab", {"tab": "scene"})
             if os.path.exists(path):
-                os.remove(path)
+                discard(path)
     step("shadergraph_edit", shader_graph)
 
     # --- Particle systems: a burst, colour over lifetime and plane collision; preview, then play ---------
@@ -3161,7 +3209,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         cube = None
         for p in paths:
             if os.path.exists(p):
-                os.remove(p)
+                discard(p)
         try:
             call("shadergraph_create", {"path": rel, "template": "unlit"})
             ops = [{"op": "add_property", "name": f"F{k}", "type": "Float", "default": k} for k in range(12)]   # 0..11
@@ -3242,10 +3290,10 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             call("show_tab", {"tab": "scene"})
             for p in paths:
                 if os.path.exists(p):
-                    os.remove(p)
+                    discard(p)
             folder = os.path.dirname(paths[0])
             if os.path.isdir(folder) and not os.listdir(folder):
-                os.rmdir(folder)
+                discard(folder)
     step("shadergraph_more", shader_graph_more)
 
     def prefabs_part3():
@@ -3373,9 +3421,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             for p in (base, other, vpath):
                 f = os.path.join(assets_dir, *p.split("/"))
                 if p.startswith("prefabs/_smoke9/") and os.path.isfile(f):
-                    os.remove(f)
+                    discard(f)
             if os.path.isdir(folder) and not os.listdir(folder):
-                os.rmdir(folder)
+                discard(folder)
     step("prefab_fields", prefabs_part3)
 
     # --- UI: scrollbars, masks, a world-space canvas, navigation arrows --------
@@ -3439,7 +3487,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         rel = "audio/_smoke9/smoke.mixer.ron"
         path = os.path.join(assets_dir, "audio", "_smoke9", "smoke.mixer.ron")
         if os.path.exists(path):
-            os.remove(path)
+            discard(path)
         sound = None
         try:
             r = call("mixer_create", {"path": "audio/_smoke9/smoke", "open": True})
@@ -3527,6 +3575,15 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             ok("build_dependencies", full["included"] >= d["included"], full["summary"])
             if full["strip_unused_assets"]:
                 ok("build_dependencies", any(f["path"] == rel for f in full["excluded_files"]), "an unused mixer is left out")
+
+            # Deleted and made again under the same name: the starter mixer, not the edited one.
+            if sound is not None:
+                call("delete", {"entity": sound})
+                sound = None
+            call("delete_asset", {"path": rel})
+            again = call("mixer_create", {"path": rel})
+            ok("mixer_create", [g["name"] for g in again["groups"]] == ["Master", "Music", "SFX", "UI", "Voice"],
+               f"a mixer made where a deleted one was is a new mixer: {[g['name'] for g in again['groups']]}")
         finally:
             if call("info")["simulation"] != "Editing":
                 call("stop")
@@ -3538,10 +3595,10 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
             call("show_tab", {"tab": "scene"})
             if os.path.exists(path):
-                os.remove(path)
+                discard(path)
             folder = os.path.dirname(path)
             if os.path.isdir(folder) and not os.listdir(folder):
-                os.rmdir(folder)
+                discard(folder)
     step("mixer_create", audio_mixer_and_build_deps)
 
     # --- Lighting: the procedural sky lights the scene; a reflection probe bakes into lighting/<scene>/ ----
@@ -3615,14 +3672,14 @@ def run_checks(args, project_dir, assets_dir, original_scene):
             for f in written:
                 path = os.path.join(assets_dir, f)
                 if os.path.isfile(path):
-                    os.remove(path)
+                    discard(path)
             if written:
                 d = os.path.dirname(os.path.join(assets_dir, written[0]))
                 if os.path.isdir(d) and not os.listdir(d):
-                    os.rmdir(d)
+                    discard(d)
                 top = os.path.join(assets_dir, "lighting")
                 if os.path.isdir(top) and not os.listdir(top):
-                    os.rmdir(top)
+                    discard(top)
     step("lighting", lighting)
 
     # --- Property clips and the Animation window: a door that opens and a lamp that dims;
@@ -3634,7 +3691,7 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         names = ["SmokeDoorHinge"]
         try:
             if os.path.exists(path):
-                os.remove(path)
+                discard(path)
             hinge = call("spawn", {"kind": "empty", "name": "SmokeDoorHinge", "position": [70, 0, 70], "select": False})["id"]
             call("spawn", {"kind": "cube", "name": "SmokeDoorPanel", "parent": hinge, "position": [0.75, 1, 0], "select": False})
             call("spawn", {"kind": "point_light", "name": "SmokeDoorLamp", "parent": hinge, "position": [0, 2, 0], "select": False})
@@ -3721,9 +3778,9 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                     pass
             call("show_tab", {"tab": "scene"})
             if os.path.exists(path):
-                os.remove(path)
+                discard(path)
             if os.path.isdir(folder) and not os.listdir(folder):
-                os.rmdir(folder)
+                discard(folder)
     step("anim_clip_create", animation_clips)
 
 
@@ -3751,10 +3808,10 @@ def run_checks(args, project_dir, assets_dir, original_scene):
                 wait_for(lambda: call("record")["state"] == "idle", 15)
             for f in (path, path[:-4] + ".ffmpeg.log"):
                 if os.path.exists(f):
-                    os.remove(f)
+                    discard(f)
             folder = os.path.dirname(path)
             if os.path.isdir(folder) and not os.listdir(folder):
-                os.rmdir(folder)
+                discard(folder)
     step("record", recorder)
 
     def build():

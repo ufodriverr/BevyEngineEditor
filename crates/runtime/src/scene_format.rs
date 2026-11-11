@@ -74,9 +74,23 @@ pub enum MissingReason {
     UnknownType,
     /// The type is known but this value could not be read (the error).
     Unreadable(String),
+    /// Its script was just made in the editor (Add Component > New Rust
+    /// script) and has not been compiled: the type exists once the game
+    /// code has built and the editor has reloaded with it. Only the editor
+    /// gives this reason, to the entry it adds: the scene's text holds the
+    /// type path and the value, so an entry read back from text before the
+    /// reload (undo, a reopened scene) is an `UnknownType` until then.
+    NotCompiledYet,
 }
 
 impl MissingComponent {
+    /// A component of a script that was just created: its type path, and an
+    /// empty value, which the scene reader turns into the type's defaults
+    /// (every field the text lacks takes its default) once the type exists.
+    pub fn not_compiled_yet(type_path: impl Into<String>) -> Self {
+        Self { type_path: type_path.into(), ron: "()".into(), reason: MissingReason::NotCompiledYet }
+    }
+
     /// The type's short name ("ArenaRules" for "arena_test::rules::ArenaRules").
     pub fn short_name(&self) -> &str {
         short_path(&self.type_path)
@@ -89,6 +103,11 @@ impl MissingComponent {
                 format!("Missing component: {} - the game that defines it isn't loaded", self.type_path)
             }
             MissingReason::Unreadable(err) => format!("Missing component: {} - its saved value could not be read: {err}", self.type_path),
+            MissingReason::NotCompiledYet => format!(
+                "{}: its script was just created. It becomes a real component when the game code has compiled and the editor has reloaded \
+                 (a compile error shows in the Console; fix it and save)",
+                self.type_path
+            ),
         }
     }
 }
@@ -193,6 +212,8 @@ pub fn read_world(text: &str, registry: &TypeRegistry, load_from_path: &mut dyn 
                 report.missing.push(match &k.reason {
                     MissingReason::UnknownType => format!("{} (unknown type)", k.type_path),
                     MissingReason::Unreadable(e) => format!("{} ({e})", k.type_path),
+                    // (The reader gives the two reasons above; this one is the editor's.)
+                    MissingReason::NotCompiledYet => format!("{} (not compiled yet)", k.type_path),
                 });
             }
             // Re-reading a file with entries of this type kept already: one
@@ -1214,6 +1235,22 @@ mod tests {
         let runner = scene.entities[0].components[0].try_downcast_ref::<Runner>().expect("a real Runner");
         assert_eq!(*runner, Runner { stats: Stats { speed: 7.0, jump: 0.0 }, name: "a".into() });
         assert_eq!(report.defaulted, vec!["Runner.stats.jump".to_string()]);
+    }
+
+    /// What Add Component > New Rust script relies on: a component written
+    /// with an empty value is the type's Default once the type is known.
+    #[test]
+    fn a_component_to_come_loads_as_its_default() {
+        let registry = registry();
+        let registry = registry.read();
+        let to_come = MissingComponent::not_compiled_yet("editor_runtime::scene_format::tests::Hp");
+        assert_eq!((to_come.ron.as_str(), to_come.short_name()), ("()", "Hp"));
+        assert!(to_come.explain().contains("just created"), "{}", to_come.explain());
+        let text = format!("(resources: {{}}, entities: {{1: (components: {{\"{}\": {}}})}})", to_come.type_path, to_come.ron);
+        let (scene, report) = read(&text, &registry);
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+        let hp = scene.entities[0].components[0].try_downcast_ref::<Hp>().expect("a real Hp");
+        assert_eq!(*hp, Hp::default());
     }
 
     #[test]

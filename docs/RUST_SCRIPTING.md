@@ -338,6 +338,12 @@ starts the build. A build that was already done waits for Stop too.
   Create Rust Script…. The name may be `DoorOpener`, `door opener` or
   `door_opener`: the file is `src/door_opener.rs`, the component
   `DoorOpener`. It always goes directly into `src/`.
+- **Create on an object.** Inspector ▸ Add Component, type the name, then
+  📜 New Rust script "name" (Unity's Add Component ▸ New script; the entry
+  under it makes a Rhai script). The file is made the same way and opens in
+  the Code tab, and the object gets the component at once: until the code
+  has compiled it shows as "Name (compiling)", after the reload it is the
+  real component with its default values.
 - **Attach.** Drag a script onto an object in the Inspector, a Hierarchy row
   or the Scene view: the components the file defines are added with their
   defaults, as one undo step. While the code is compiling, failed or not yet

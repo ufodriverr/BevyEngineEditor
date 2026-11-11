@@ -1,6 +1,8 @@
 //! A component card's context menu (copy / paste / reset / remove) and the
 //! Add Component popup.
 
+use editor_runtime::game_code::{GameCrate, GameCrateKind};
+
 use super::*;
 
 /// The ⋮ / right-click menu of a component card (Unity's component context menu).
@@ -191,6 +193,12 @@ pub(super) fn queue_add(s: &mut EditorUiState, targets: &[Entity], t: TypeId, la
     });
 }
 
+/// The label of a New script entry: `📜 New Rust script "Spin"`, or with `…`
+/// while the search box (the script's name) is empty.
+pub(super) fn new_script_label(kind: &str, name: &str) -> String {
+    if name.is_empty() { format!("📜 New {kind} script…") } else { format!("📜 New {kind} script \"{name}\"") }
+}
+
 pub(super) fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiState, e: Entity, targets: &[Entity]) {
     ui.set_min_width(260.0);
     let r = ui.add(egui::TextEdit::singleline(&mut s.inspector.add_search).hint_text("🔍 Search components"));
@@ -199,20 +207,36 @@ pub(super) fn add_component_popup(ui: &mut egui::Ui, world: &mut World, s: &mut 
     let standalone = world.resource::<EditorState>().mode.is_standalone();
     let present: Vec<TypeId> = components_of(world, e).iter().filter_map(|r| r.type_id).collect();
 
-    // Unity's "New script": create assets/scripts/<name>.rhai from the template and attach it.
-    if standalone && ops::resolve_component_type(world, "Script").is_ok() {
+    // Unity's "New script", one entry per kind of script: Rust first (the
+    // project's code), then Rhai. The search box's text is the name.
+    if standalone {
         let name = s.inspector.add_search.trim().to_string();
-        let label = if name.is_empty() { "📜 New script…".to_string() } else { format!("📜 New script \"{name}\"") };
-        if ui
-            .button(label)
-            .on_hover_text("Create assets/scripts/<name>.rhai from the template, attach it and open it in the Code tab (type a name in the search box first)")
-            .clicked()
+        let file_name = if name.is_empty() { "new_script".to_string() } else { name.clone() };
+        // A game whose code is a crate of the engine's workspace gets its files by hand.
+        let workspace_crate = world.get_resource::<GameCrate>().is_some_and(|game| game.kind != GameCrateKind::Project);
+        let rust = ui
+            .add_enabled(!workspace_crate, egui::Button::new(new_script_label("Rust", &name)))
+            .on_hover_text(
+                "Create src/<name>.rs with a component and the system that drives it, put the component on this object and open the file in \
+                 the Code tab. The editor compiles it and reloads (type a name in the search box first)",
+            )
+            .on_disabled_hover_text("This game's code is a crate of the engine's workspace: add the file there by hand");
+        if rust.clicked() {
+            let (targets, file_name) = (targets.to_vec(), file_name.clone());
+            s.queue(move |w| crate::ui::assets::scripts::create_and_add(w, &file_name, &targets));
+            s.inspector.add_search.clear();
+            ui.close();
+        }
+        if ops::resolve_component_type(world, "Script").is_ok()
+            && ui
+                .button(new_script_label("Rhai", &name))
+                .on_hover_text("Create assets/scripts/<name>.rhai from the template, attach it and open it in the Code tab (type a name in the search box first)")
+                .clicked()
         {
             let targets = targets.to_vec();
-            let name = if name.is_empty() { "new_script".to_string() } else { name };
             s.queue(move |w| {
                 let Some(dir) = w.resource::<EditorState>().mode.assets_dir().map(|d| d.join("scripts")) else { return };
-                if let Some(path) = crate::project_ops::new_script_file(w, &dir, &name)
+                if let Some(path) = crate::project_ops::new_script_file(w, &dir, &file_name)
                     && let Some(rel) = crate::project_ops::assets_relative(w, &path)
                 {
                     crate::project_ops::attach_script(w, &targets, &rel);

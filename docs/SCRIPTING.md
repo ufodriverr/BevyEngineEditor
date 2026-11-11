@@ -37,8 +37,10 @@ Console (once per error).
 ## Creating and attaching scripts
 
 * **New script:** Assets ▸ ➕ ▸ Rhai Script (in the current folder), or Inspector ▸
-  Add Component ▸ 📜 New script (type a name in the search box first; the file
-  goes to `assets/scripts/` and is attached to the selected objects). Both
+  Add Component ▸ 📜 New Rhai script (type a name in the search box first; the file
+  goes to `assets/scripts/` and is attached to the selected objects; the entry
+  above it, 📜 New Rust script, makes a Rust script instead, see
+  [RUST_SCRIPTING.md](RUST_SCRIPTING.md)). Both
   write a commented template with `start`, `update`, `on_message` and the
   physics callbacks, and open it in the Code tab.
 * **Attach:** drag a `.rhai` file from the Assets panel onto an object in the

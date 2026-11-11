@@ -307,8 +307,16 @@ pub fn create(world: &mut World, rel: &str, starter: bool, unique: bool) -> Resu
     }
     let mixer = if starter { AudioMixer::starter() } else { AudioMixer::default() };
     std::fs::write(&path, mixer.to_ron()).map_err(|e| format!("can't write assets/{rel}: {e}"))?;
-    world.resource_mut::<MixerEdits>().index = MixerIndex::Stale;
-    handle(world, &rel);
+    // There was no file at this path: an edit kept for it and the asset still
+    // loaded under it belong to a file that is gone (deleted, moved away).
+    // The editor shows what it just wrote, as after a save; left alone, the
+    // new mixer read as the old one until the file watcher's reload.
+    let mut edits = world.resource_mut::<MixerEdits>();
+    edits.drafts.remove(&rel);
+    edits.index = MixerIndex::Stale;
+    let h = handle(world, &rel);
+    crate::written_files::record(world, &rel, h, mixer.clone());
+    show_live(world, &rel, &mixer);
     crate::ui::request(world, crate::ui::UiRequest::FilesChanged(vec![path]));
     Ok(rel)
 }

@@ -226,6 +226,7 @@ pub fn m_entity(world: &mut World, params: Option<Value>) -> Result<Value, Strin
                 let reason = match &k.reason {
                     MissingReason::UnknownType => "unknown type".to_string(),
                     MissingReason::Unreadable(err) => format!("unreadable: {err}"),
+                    MissingReason::NotCompiledYet => "not compiled yet".to_string(),
                 };
                 json!({ "type": k.type_path, "short": k.short_name(), "reason": reason, "note": k.explain(), "ron": k.ron })
             })

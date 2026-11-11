@@ -105,6 +105,17 @@ pub struct GraphDocs {
     pub docs: HashMap<String, GraphDoc>,
 }
 
+impl GraphDocs {
+    /// A file was just made at `rel` where there was none: a document still
+    /// open under that path belongs to a file that is gone (deleted, moved
+    /// away), so it is closed. Kept, it would be taken for the new file:
+    /// the window showed the old graph, and the next edit saved it over the
+    /// new one. True when there was such a document.
+    pub fn close_replaced(&mut self, rel: &str) -> bool {
+        self.docs.remove(&normalize(rel)).is_some()
+    }
+}
+
 pub fn normalize(rel: &str) -> String {
     rel.trim().replace('\\', "/").trim_start_matches('/').to_string()
 }
@@ -461,6 +472,9 @@ pub fn create(world: &mut World, rel: &str, lighting: Lighting, unique: bool) ->
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::fs::write(&path, ShaderGraph::template(lighting).to_ron()).map_err(|e| format!("can't write assets/{rel}: {e}"))?;
+    if let Some(mut open) = world.get_resource_mut::<GraphDocs>() {
+        open.close_replaced(&rel);
+    }
     crate::ui::request(world, crate::ui::UiRequest::FilesChanged(vec![path]));
     Ok(rel)
 }
@@ -1120,6 +1134,33 @@ mod tests {
         assert!(graph.settings.two_sided && graph.settings.surface == SurfaceType::Transparent);
         assert!(parse_op(&graph, &json!({"op": "explode"}), &[]).is_err());
         assert!(parse_op(&graph, &json!({"op": "connect", "from": "$9", "to": "output", "to_port": "Alpha"}), &created).is_err());
+    }
+
+    /// A graph made where a deleted one was is the new file (the old
+    /// document stayed open under the path and was taken for it).
+    #[test]
+    fn a_graph_made_anew_replaces_the_open_document() {
+        let mut old = g();
+        let add_clock = parse_op(&old, &json!({"op": "add_node", "kind": "Time", "id": "clock"}), &[]).unwrap();
+        ops::apply(&mut old, &add_clock).unwrap();
+        let doc = GraphDoc {
+            saved: old.clone(),
+            graph: old,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            group: None,
+            compiled: Err(GraphError::new("not generated")),
+            check: None,
+            pending: false,
+            _handle: Handle::default(),
+            _prepass_handle: Handle::default(),
+        };
+        let mut open = GraphDocs::default();
+        open.docs.insert("shaders/glow.shadergraph.ron".into(), doc);
+        assert!(!open.close_replaced("shaders/other.shadergraph.ron"), "another path");
+        assert_eq!(open.docs.len(), 1);
+        assert!(open.close_replaced("shaders\\glow.shadergraph.ron"), "the same file, whichever way its path is written");
+        assert!(open.docs.is_empty());
     }
 
     #[test]

@@ -1,7 +1,43 @@
 # To do
 
+The editor's name is **BEE** (Bevy Engine Editor): the owner, 2026-11-11,
+"i think we will stick to name BEE". Use it where a short name fits; what
+exists (window titles, files, the repository) is renamed when they ask.
+
 What is being worked on and what comes next. Finished items move to
 [DONE.md](DONE.md); the goal is in [GOAL.md](GOAL.md).
+
+**Last full check (2026-11-11, the owner: "make sure everything properly
+opens / closes / works, no missing components in demos, projects open
+properly").** With `target/release` built from the pushed code, hidden:
+- every demo project (sample_project with its 10 scenes and the Lamp
+  prefab, the 10 games, the promo's Goblin Valley): each scene opens with
+  no component kept as Missing and no warning, Play runs, Stop returns,
+  File > Exit ends the editor. The 8 games that have Rust code are opened
+  with their own editor (`target/release/<game>-editor.exe`); the plain
+  editor shows their components as Missing by design (arena_test: 49);
+- the start screen draws both pages; New Project from "Third Person
+  (Rust)" compiles, opens, W walks the player, exits; the same project
+  opens again; a new empty project opens, plays, exits;
+- Add Component > New Rust script on an object: compiling, then the real
+  component after the reload;
+- `tools/api_smoke_test.py` on sample_project: 175 of 175 methods in
+  each of five first runs (a freshly started editor). Run a second time
+  in the same editor it passed three times of five. **Open:** twice,
+  right after a full first run (with the build step), the prefab
+  scenario failed in the second run (`prefab_open`: "missing 'entity'",
+  an object the test looks for by name was not there); two later pairs
+  of runs with tracebacks on passed, so it is a race, not chased. Once a
+  scratch script could not be moved away because the editor still had it
+  open: such a file is now listed as LEFT and does not fail the run.
+How: the scripts were in the session's scratch folder (`t_sweep.py`,
+`t_projects.py`, `t_new_rust_script.py`); what they do is described here
+so they can be written again. A prefab file played by itself warns about
+what its scene would give it (a HUD, the player): that is expected.
+Clean-up after it: the test projects under `target/mine`, the film
+folder's test clips and check pictures, the session files the sweep
+changed in `games/*/.editor` (set aside in `git stash`, entry "sweep
+2026-11-11", never applied: it can be dropped).
 
 ## Next, after everything in "In progress" is finished, committed and compiled
 
@@ -212,11 +248,11 @@ record start / stop). Start the showcase editor hidden with
       ball rest on the ground; Play at 75 FPS with the ore sensors (the
       status bar shows 20 FPS in a hidden window: that is the unfocused
       window's own limit, the Recorder runs it at full speed).
-      Editor problems met on the way, not fixed yet: a Shader Graph file
-      deleted and created again under the same path is still the old
-      graph in memory (`shadergraph_edit` said "a node 'pos' exists
-      already"); `editor.help` ignores its `method` argument and returns
-      every method; the profiler's FPS right after opening a scene still
+      Editor problems met on the way: a Shader Graph file deleted and
+      created again under the same path was still the old graph in
+      memory (`shadergraph_edit` said "a node 'pos' exists already":
+      fixed 2026-11-11, DONE.md). Not fixed yet: `editor.help` ignores
+      its `method` argument and returns every method; the profiler's FPS right after opening a scene still
       averages the loading frames.
 - [x] Rust scripts for the Boss (2026-11-11): the showcase project is a
       Rust project (package `goblin_valley`; its first build compiled the
@@ -310,9 +346,11 @@ record start / stop). Start the showcase editor hidden with
       (`scene_tools::surface_under`, click-picking's filter); a model
       dragged into the Scene view landed on y = 0 as well
       (`project_ops::drop_point`: the surface under the cursor first).
-      Not fixed: Add Component's `New script "X"` makes a Rhai script
-      even in a Rust project (it should offer a Rust one first); the Add
-      Component search keeps the last text; with Auto Recompile off a
+      Fixed later the same day on the owner's word ("should be maybe
+      split into 2? New Script Rust/New Script rhai"): Add Component's
+      `New script "X"` made a Rhai script even in a Rust project; it is
+      two entries now, Rust first (DONE.md).
+      Not fixed: the Add Component search keeps the last text; with Auto Recompile off a
       manual recompile after files changed outside the editor needed a
       second one before the new component showed; the Physics Debugger's
       Show Colliders stays on between sessions (it was mine, left on).

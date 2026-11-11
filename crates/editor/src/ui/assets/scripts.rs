@@ -219,35 +219,112 @@ fn create_item(ui: &mut egui::Ui, s: &mut EditorUiState) {
     }
 }
 
-/// Create > Rust Script's name row was confirmed (queued): the script, then
-/// the Scripts root shows it selected; the status bar says what happens next
-/// (it compiles, the editor reloads with it) or why it failed.
-pub(crate) fn create(world: &mut World, name: &str) {
+/// A script `game_build::create_script` just made.
+struct MadeScript {
+    file: PathBuf,
+    /// The file, relative to the project ("src/spin.rs").
+    rel: String,
+    module: String,
+    component: String,
+    /// Said after "it compiles now" when the project got its cargo package with this script.
+    package_note: &'static str,
+}
+
+/// Make the script (the status bar says why when it can't).
+fn make_script(world: &mut World, name: &str) -> Option<MadeScript> {
     let made = match crate::game_build::create_script(world, name) {
         Ok(made) => made,
         Err(e) => {
             set_status(world, format!("Could not create the Rust script: {e}"));
-            return;
+            return None;
         }
     };
     let file = PathBuf::from(made["file"].as_str().unwrap_or_default());
-    let component = made["component"].as_str().unwrap_or_default().to_string();
     let project = world.resource::<EditorState>().mode.project_dir().cloned().unwrap_or_default();
-    let rel = crate::script_files::project_relative(&project, &file);
-    let package = if made["package_created"] == true { " The project now has a Rust package (Cargo.toml, src/lib.rs)." } else { "" };
-    set_status(
-        world,
-        format!(
-            "Created {rel} with the component {component}: it compiles now and the editor reloads with it.{package} \
-             Double-click it to open it in your code editor."
-        ),
-    );
+    Some(MadeScript {
+        rel: crate::script_files::project_relative(&project, &file),
+        file,
+        module: made["module"].as_str().unwrap_or_default().to_string(),
+        component: made["component"].as_str().unwrap_or_default().to_string(),
+        package_note: if made["package_created"] == true { " The project now has a Rust package (Cargo.toml, src/lib.rs)." } else { "" },
+    })
+}
+
+/// The Scripts root shows the new file, selected.
+fn show_made(world: &mut World, file: PathBuf) {
     if let Some(mut s) = world.get_resource_mut::<EditorUiState>() {
         s.assets.invalidate();
         show_folder(&mut s, PathBuf::new());
         s.assets.scripts.selected = Some(file);
+    }
+}
+
+/// Create > Rust Script's name row was confirmed (queued): the script, then
+/// the Scripts root shows it selected; the status bar says what happens next
+/// (it compiles, the editor reloads with it) or why it failed.
+pub(crate) fn create(world: &mut World, name: &str) {
+    let Some(made) = make_script(world, name) else { return };
+    set_status(
+        world,
+        format!(
+            "Created {} with the component {}: it compiles now and the editor reloads with it.{} \
+             Double-click it to open it in your code editor.",
+            made.rel, made.component, made.package_note
+        ),
+    );
+    show_made(world, made.file);
+    if let Some(mut s) = world.get_resource_mut::<EditorUiState>() {
         s.open_tab(EditorTab::Assets);
     }
+}
+
+/// Add Component > New Rust script (queued; Unity's Add Component > New
+/// script): the script as Create > Rust Script makes it, opened in the Code
+/// tab, and its component on `targets` right away.
+///
+/// The component's type does not exist until the code has compiled, so each
+/// object gets it as a component to come (`MissingReason::NotCompiledYet`).
+/// The scene's text names it like any other component, and the editor that
+/// restarts with the new code reads that text as the real component with
+/// its default values; saved before the compile is through, the scene file
+/// holds it the same way.
+pub(crate) fn create_and_add(world: &mut World, name: &str, targets: &[Entity]) {
+    use editor_runtime::scene_format::{MissingComponent, MissingComponents};
+    let Some(made) = make_script(world, name) else { return };
+    let project = world.resource::<EditorState>().mode.project_dir().cloned().unwrap_or_default();
+    let added = match project_code::package_name(&project) {
+        Some(package) => {
+            let type_path = project_code::script_type_path(&package, &made.module);
+            let mut added = 0;
+            for &e in targets {
+                let Ok(mut entity) = world.get_entity_mut(e) else { continue };
+                let mut kept = entity.get::<MissingComponents>().cloned().unwrap_or_default();
+                kept.entries.push(MissingComponent::not_compiled_yet(type_path.clone()));
+                entity.insert(kept);
+                added += 1;
+            }
+            if added > 0 {
+                crate::history::commit(world, &format!("Add {}", made.component));
+            }
+            added
+        }
+        // No package name to build the type path from (a manifest that cannot be read).
+        None => 0,
+    };
+    let on_objects = match added {
+        0 => "add it from Add Component after the reload".to_string(),
+        1 => "it is on the object already".to_string(),
+        n => format!("it is on the {n} objects already"),
+    };
+    set_status(
+        world,
+        format!(
+            "Created {} with the component {}: it compiles now and the editor reloads with it ({on_objects}).{}",
+            made.rel, made.component, made.package_note
+        ),
+    );
+    show_made(world, made.file.clone());
+    crate::ui::code::request_open(world, made.file, 1);
 }
 
 /// The Scripts root's listing (instead of the assets listing).

@@ -5,7 +5,7 @@
 //! back unchanged; ✖ removes one (one undo step).
 
 use super::*;
-use editor_runtime::scene_format::MissingComponents;
+use editor_runtime::scene_format::{MissingComponents, MissingReason};
 
 const WARN: egui::Color32 = egui::Color32::from_rgb(235, 170, 70);
 
@@ -16,8 +16,14 @@ pub(super) fn missing_cards(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
         let id = egui::Id::new(("missing_component", e, i));
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
             .show_header(ui, |ui| {
-                ui.label(egui::RichText::new(format!("⚠ {} (Missing)", m.short_name())).strong().color(WARN))
-                    .on_hover_text(format!("{}\nKept as the file had it and saved back unchanged.", m.explain()));
+                // A component whose script was just created is not a problem: it is on its way.
+                let (title, kept) = match m.reason {
+                    MissingReason::NotCompiledYet => (format!("{} (compiling)", m.short_name()), "It is saved with the scene under its name."),
+                    MissingReason::UnknownType | MissingReason::Unreadable(_) => {
+                        (format!("⚠ {} (Missing)", m.short_name()), "Kept as the file had it and saved back unchanged.")
+                    }
+                };
+                ui.label(egui::RichText::new(title).strong().color(WARN)).on_hover_text(format!("{}\n{kept}", m.explain()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("✖").on_hover_text("Remove it: it is no longer saved with the scene").clicked() {
                         remove = Some(i);
@@ -26,7 +32,11 @@ pub(super) fn missing_cards(ui: &mut egui::Ui, world: &mut World, s: &mut Editor
             })
             .body(|ui| {
                 ui.colored_label(WARN, m.explain());
-                ui.weak("Its values are kept as the file had them and saved back unchanged; open the scene in the game's own editor to edit them.");
+                match m.reason {
+                    MissingReason::NotCompiledYet => ui.weak("Its fields show here after the reload, with the values the script's Default gives them."),
+                    MissingReason::UnknownType | MissingReason::Unreadable(_) => ui
+                        .weak("Its values are kept as the file had them and saved back unchanged; open the scene in the game's own editor to edit them."),
+                };
                 egui::ScrollArea::vertical().id_salt(("missing_ron", e, i)).max_height(180.0).show(ui, |ui| {
                     ui.label(egui::RichText::new(&m.ron).monospace().small());
                 });

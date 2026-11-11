@@ -322,6 +322,30 @@ otherwise.
   removed by the owner, README.md "Layout" says what each folder is, and
   the packaged build's README.txt starts with what each file is.
   `tools/dist_refresh.py` does a whole dist refresh in one command.
+- A Shader Graph or an Audio Mixer made anew is the new file (2026-11-11,
+  found by running the API smoke test twice): deleted and created again
+  under the same name, a graph still showed the old nodes (its document
+  stayed open by path: `GraphDocs::close_replaced`, test
+  `a_graph_made_anew_replaces_the_open_document`), a mixer the old groups
+  (the asset still loaded from the deleted file: `mixer_ops::create` now
+  records what it wrote, as a save does). The smoke test checks both
+  cases in every run now, fails when a scenario that is not an API method
+  fails, makes its scratch folder itself, and removes its scratch files
+  through one function (`discard`: the checked trash tool where the
+  machine has it).
+- Add Component has two New script entries (2026-11-11, the owner's
+  word): `New Rust script "Name"` first, `New Rhai script "Name"` under
+  it (before: one `New script`, always Rhai). The Rust one makes
+  `src/name.rs` as Create > Rust Script does, opens it in the Code tab
+  and puts the component on the selected objects at once: until the code
+  has compiled the object holds it as a component to come
+  (`MissingReason::NotCompiledYet`, the Inspector card says "Name
+  (compiling)"), and the editor that reloads with the new code reads it
+  as the real component with its default values. Disabled with the
+  reason for a game whose code is a crate of the engine's workspace.
+  Tests `a_component_to_come_loads_as_its_default`,
+  `a_scripts_type_path_is_crate_module_type`; checked live (a script
+  made on an object: compiling, then the real component after 25 s).
 - The second promo video (2026-11-11): `Films/0006_BevyEngineEditor_Promo2/
   06_edit/promo2.mp4`, 4 min 11 s. One world ("Goblin Valley", a Rust
   project made with the editor) and each feature used on camera with a
