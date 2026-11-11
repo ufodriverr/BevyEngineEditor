@@ -411,20 +411,27 @@ pub fn default_settings(world: &World) -> RecordSettings {
     RecordSettings { path: base.join("recordings").join(format!("rec-{n}.mp4")), fps: 30.0, crf: 18, ffmpeg: "ffmpeg".into() }
 }
 
-/// `editor.record {action, path, fps, crf, ffmpeg, window_size}`.
+/// `editor.record {action, path, fps, crf, ffmpeg, window_size, ui_scale}`.
 pub fn m_record(world: &mut World, params: Option<Value>) -> Result<Value, String> {
-    if let Some(size) = p(&params, "window_size") {
-        let size = crate::remote::json_vec2(size)?;
-        if size.x < 320.0 || size.y < 240.0 {
-            return Err("window_size must be at least [320, 240]".into());
-        }
+    let size = p(&params, "window_size").map(crate::remote::json_vec2).transpose()?;
+    if size.is_some_and(|size| size.x < 320.0 || size.y < 240.0) {
+        return Err("window_size must be at least [320, 240]".into());
+    }
+    let ui_scale = p(&params, "ui_scale").map(ui_scale_param).transpose()?;
+    if size.is_some() || ui_scale.is_some() {
         let window = world
             .resource::<crate::EditorWindow>()
             .0
             .or_else(|| world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next())
             .ok_or("no window")?;
         if let Some(mut w) = world.get_mut::<Window>(window) {
-            w.resolution.set_physical_resolution(size.x as u32, size.y as u32);
+            // The scale first: the physical size then stays what was asked for.
+            if let Some(scale) = ui_scale {
+                w.resolution.set_scale_factor_override(scale);
+            }
+            if let Some(size) = size {
+                w.resolution.set_physical_resolution(size.x as u32, size.y as u32);
+            }
         }
     }
     match p_str(&params, "action").as_deref().unwrap_or("status") {
@@ -458,9 +465,33 @@ pub fn m_record(world: &mut World, params: Option<Value>) -> Result<Value, Strin
     Ok(status_json(world))
 }
 
+/// `ui_scale`: how many pixels one UI point takes (2 in a 3840x2160 window
+/// gives the layout of 1920x1080 with twice the detail, for zoom-ins in a
+/// video), or `"system"` for the display's own scale again. `Some(n)` is the
+/// window's scale factor override, `None` removes it.
+fn ui_scale_param(value: &Value) -> Result<Option<f32>, String> {
+    if value.as_str() == Some("system") {
+        return Ok(None);
+    }
+    match value.as_f64() {
+        Some(scale) if (0.5..=4.0).contains(&scale) => Ok(Some(scale as f32)),
+        _ => Err("ui_scale must be a number from 0.5 to 4, or \"system\"".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_scale_is_a_number_in_range_or_system() {
+        assert_eq!(ui_scale_param(&json!(2)), Ok(Some(2.0)));
+        assert_eq!(ui_scale_param(&json!(1.5)), Ok(Some(1.5)));
+        assert_eq!(ui_scale_param(&json!("system")), Ok(None));
+        assert!(ui_scale_param(&json!(0)).is_err());
+        assert!(ui_scale_param(&json!(8)).is_err());
+        assert!(ui_scale_param(&json!("big")).is_err());
+    }
 
     #[test]
     fn ffmpeg_gets_raw_frames_of_the_window_size() {

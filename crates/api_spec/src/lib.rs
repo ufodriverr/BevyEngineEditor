@@ -929,6 +929,7 @@ pub static METHODS: &[MethodSpec] = &[
             "crf": integer!("H.264 quality 0-51, lower is better (default 18)."),
             "ffmpeg": string!("The ffmpeg program (default 'ffmpeg' on PATH)."),
             "window_size": any!("[width, height]: first resize the editor window to these physical pixels (e.g. [1920, 1080] for a 1080p video; set it, wait a moment, then start)."),
+            "ui_scale": any!("Pixels per UI point: 2 with window_size [3840, 2160] draws the 1080p layout with twice the detail (zoom-ins stay sharp); the text system goes back to the display's own scale."),
         }),
         mutates: false,
     },
