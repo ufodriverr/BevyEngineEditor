@@ -207,9 +207,16 @@ def main():
     assets_dir = os.path.join(project_dir, "assets")
     print(f"editor at {URL}, project {project_dir}, scene {original_scene}")
 
+    # The Rhai scratch scripts go to assets/scripts. A Rust project has no such
+    # folder: it is made for the run and removed after it.
+    scripts_dir = os.path.join(assets_dir, "scripts")
+    made_scripts_dir = not os.path.isdir(scripts_dir)
+    os.makedirs(scripts_dir, exist_ok=True)
     try:
         run_checks(args, project_dir, assets_dir, original_scene)
     finally:
+        if made_scripts_dir and not os.listdir(scripts_dir):
+            discard(scripts_dir)
         # Always leave the editor on the scene it had at the start.
         try:
             if call("info")["simulation"] != "Editing":

@@ -276,10 +276,16 @@ impl EditorState {
 
 /// Set a status-bar message.
 pub fn set_status(world: &mut World, msg: impl Into<String>) {
-    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let msg = msg.into();
     info!("{msg}");
-    world.resource_mut::<EditorState>().status = Some((msg, now));
+    show_status(world, msg);
+}
+
+/// The status bar's line without a Console entry: for something that
+/// repeats (a build's seconds), where the Console would fill with it.
+pub fn show_status(world: &mut World, msg: impl Into<String>) {
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    world.resource_mut::<EditorState>().status = Some((msg.into(), now));
 }
 
 #[cfg(test)]

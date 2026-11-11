@@ -7,6 +7,13 @@ exists (window titles, files, the repository) is renamed when they ask.
 What is being worked on and what comes next. Finished items move to
 [DONE.md](DONE.md); the goal is in [GOAL.md](GOAL.md).
 
+**Next (the owner, 2026-11-11):** "i will create empyt project and u will
+help me to make my 1st game using rust in our BEE." They start an empty
+project from the start screen; the help is to be given as to someone who
+has never written Rust (Unity terms, small steps, what to click and what
+to type), and whatever the editor makes awkward on the way is the next
+thing to fix. All focus is on Rust: no Rhai in what they see.
+
 **Last full check (2026-11-11, the owner: "make sure everything properly
 opens / closes / works, no missing components in demos, projects open
 properly").** With `target/release` built from the pushed code, hidden:
@@ -30,6 +37,10 @@ properly").** With `target/release` built from the pushed code, hidden:
   of runs with tracebacks on passed, so it is a race, not chased. Once a
   scratch script could not be moved away because the editor still had it
   open: such a file is now listed as LEFT and does not fail the run.
+- later the same day, after the owner's first project failed on `E:`
+  (DONE.md, "A project on another drive"): New Project from the Third
+  Person template on `E:`, its first build, the start-up check, a changed
+  script twice, Play, File > Exit, with the fixed build.
 How: the scripts were in the session's scratch folder (`t_sweep.py`,
 `t_projects.py`, `t_new_rust_script.py`); what they do is described here
 so they can be written again. A prefab file played by itself warns about
@@ -415,8 +426,9 @@ dist's `bevy-editor.exe` hidden on `dist/BevyEngineEditor/rust_sample`
 `loaded: true` (`wait_loaded.py`; about 13 min when runtime changed, 56 min
 from nothing); `editor.build` there (warms the shipping link, 33 s); stop
 the editor; `cargo check --workspace --all-targets` in `rust_sample` (warms
-rust-analyzer's build, 4 min 45 s from nothing). Never touch
-`dist/BevyEngineEditor/sample_project` (the owner's own work).
+rust-analyzer's build, 4 min 45 s from nothing). (The build folder has no
+`sample_project` any more: the owner had the old Rhai sample removed on
+2026-11-11. A project the owner made themselves is never overwritten.)
 
 The owner's first look (2026-11-10, late) asked for three things, all done
 (DONE.md): a project picker at start with a way to make a new project; a
@@ -463,7 +475,7 @@ What is left, in order:
    owner; hidden runs reload at once), `--no-game-code`, a file saved
    during Play compiling at Stop, opening VS Code / Cursor (never triggered
    on purpose), rust-analyzer on a project, "right-click > Add to lib.rs".
-3. Next API round, from `sample_project/RUST_PORT_NOTES.md` "Still clumsy":
+3. Next API round, from `docs/SAMPLE_RUST_PORT_NOTES.md` "Still clumsy":
    `SceneObjects::get(&query, name)`; a `UiTexts` parameter (set a UI text
    by object name, like `Hud`); `#[ui_callback(Component)]` (a callback
    that gets the target's component, as a UnityEvent calls a method of a
@@ -642,11 +654,11 @@ a script on an object, the Inspector's Script row, `editor.scripts`;
 (2) compile indicator in the status bar, Play button, Console → external
 editor, `external_editor.rs`, Edit ▸ Preferences, Assets ▸ Open Rust
 Project, `editor.preferences`; (3) the sample project's 12 Rhai scripts as
-Rust scripts + `sample_project/RUST_PORT_NOTES.md` (the gap list).
+Rust scripts + `docs/SAMPLE_RUST_PORT_NOTES.md` (the gap list).
 Still to brief: docs/RUST_SCRIPTING.md once the timings are measured.
 Agent (3) is merged too (6a80fba): `sample_project` is a project with
 code, 12 scripts in `sample_project/src`, never compiled yet. Its gap list
-(`sample_project/RUST_PORT_NOTES.md`, 15 items) is the Rust scripting API
+(`docs/SAMPLE_RUST_PORT_NOTES.md`, 15 items) is the Rust scripting API
 work. Three more agents run on it since 2026-11-10 (worktrees, no cargo):
 - G1 runtime: `Added<T>` right on every Play (Unity's Start), `PlayTime`,
   `SceneObjects` (find / find_all / child), object references in
@@ -1151,8 +1163,12 @@ Found while playing and profiling the games (2026-11-07):
   the real mouse or keyboard, and without moving or focusing the window.
 - After a feature: smoke test, docs, commit, refresh `dist/`.
 - One owner checkpoint only: the release exes in `dist/BevyEngineEditor`
-  (never overwrite its `sample_project`, it holds the owner's work), with
+  (a project the owner made there is theirs: never overwrite it), with
   TEST_CHECKLIST.txt for what changed. No extra checkpoint folders.
+- The owner makes their projects on another drive (`E:`): a check of New
+  Project, a template or compiling runs there once too, not only in a
+  folder of the repository (2026-11-11: their first project failed on
+  `E:` with what every check on `C:` had passed).
 - Independent features go to parallel agents in worktrees (they don't run
   cargo); the lead prepares shared hooks first (e.g. `SceneTool`), merges,
   compiles, tests live and keeps the agents fed.

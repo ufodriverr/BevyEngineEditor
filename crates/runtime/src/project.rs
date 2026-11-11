@@ -382,7 +382,10 @@ pub fn save_project(project_dir: &Path, config: &ProjectConfig) -> Result<(), St
 /// Create the folder structure of a new project (does not overwrite anything).
 pub fn create_project(project_dir: &Path, name: &str) -> Result<ProjectConfig, String> {
     let assets = assets_dir(project_dir);
-    for sub in ["scenes", "models", "textures", "scripts", "audio"] {
+    // (No `scripts`: a project's scripts are Rust, in `src/`, shown as the
+    // Assets panel's Scripts folder. A Rhai script makes `assets/scripts`
+    // when it is created.)
+    for sub in ["scenes", "models", "textures", "audio"] {
         std::fs::create_dir_all(assets.join(sub)).map_err(|e| e.to_string())?;
     }
     let cfg_path = project_dir.join(PROJECT_FILE);

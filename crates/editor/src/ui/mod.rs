@@ -8,6 +8,7 @@ pub mod audio_mixer_window;
 mod bars;
 mod clip_field;
 mod commands;
+mod compile_overlay;
 mod completion;
 pub mod curve_field;
 pub mod gradient_field;
@@ -547,6 +548,8 @@ pub fn editor_ui_system(world: &mut World) {
         let t = std::time::Instant::now();
         commands::handle_keys(&ctx, world, &mut ui_state);
         ui_state.tab_ms.push(("Shortcuts", ms_since(t)));
+        // Compiling shows on screen (a project's first build covers the editor).
+        compile_overlay::show(&ctx, world);
         // Over everything else: the cursor of synthetic input, in recordings.
         crate::synthetic_input::draw_cursor(&ctx, world);
 

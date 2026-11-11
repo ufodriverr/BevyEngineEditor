@@ -49,7 +49,13 @@ What a script is:
    package first (`Cargo.toml`, `src/lib.rs`, `src/bin/`). The status bar says
    "Created src/spinner.rs with the component Spinner: it compiles now and the
    editor reloads with it."
-3. The right end of the status bar shows a spinner and **Compiling… N s**.
+3. The editor says on screen that it compiles (the Console gets one line,
+   not one per second). A project's first build covers the window with
+   **Building your project**, the time and the crates compiled so far:
+   nothing of the project can be used until its own editor is built. Every
+   compile after that is a small card at the top of the window, **Compiling
+   your scripts 0:03**, and the editor stays usable. The right end of the
+   status bar shows the same (a spinner and **Compiling… N s**).
    The first build against an engine folder compiles the engine's own crates
    once: 13 min 22 s measured (2 cargo jobs). Every build after that, for
    every project, reuses them.
@@ -63,7 +69,8 @@ What a script is:
    doc comment.
 6. Press ▶ Play. The cube turns. Press ⏹ Stop: the scene comes back as it was.
 7. Double-click `spinner.rs`: it opens in VS Code. Change `rotate_y` to
-   `rotate_x` and save. The status bar shows **Compiling… 3 s**, then
+   `rotate_x` and save. The card at the top shows **Compiling your scripts**
+   (the status bar **Compiling… 3 s**), then the status bar shows
    **⟳ Reloading when you return** while VS Code has the focus. Click on the
    editor's window: it restarts in about a second with the new code. From
    save to new code running: 5.5 to 6.4 s.
@@ -291,7 +298,7 @@ state is `editor.game_code`'s `state`:
 | `up_to_date` | ✔ | The editor runs the code on disk. |
 | `checking` | ✔ | The check when the editor opens (about 1 s when nothing changed). Play is allowed. |
 | `changed` | Code changed (yellow) | The code changed and no build runs: Play is running (it compiles when Play stops) or Auto Recompile is off. Click it to compile. |
-| `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. |
+| `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. Also on screen: the card "Compiling your scripts", or "Building your project" over the whole window for a project's first build. |
 | `compiled` | ⟳ Reloading when you return | A new build waits for the editor's window to have the focus (and for Play to stop). Play is refused. |
 | `failed` | ⛔ N compile errors (click: Console) | The build failed. The editor still runs the code from before. Play is refused. |
 | `no_code` | nothing | The project has no `Cargo.toml`. |
@@ -538,6 +545,14 @@ executable, or the folder in `BEVY_EDITOR_ENGINE_DIR`.
 **The first build takes long.** It compiles the engine's own crates for
 this engine folder once (13 min 22 s measured). Builds after that take
 seconds, for every project.
+
+**A project on another drive than the editor** (the editor on `C:`, the
+project on `E:`) works like any other. One difference you may notice in
+its `target/release` folder: cargo cannot hard-link the engine's two
+libraries across drives, so it copies them there on every build (about
+210 MB), and the copies the running editor has loaded wait as
+`engine_bevy.old.dll` / `engine_dylib.old.dll` until the next start
+removes them.
 
 **Compiling… counts seconds and no crates compile.** cargo waits for
 another cargo that uses the same build folder: another project's build, a

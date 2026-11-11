@@ -129,7 +129,7 @@ struct Job {
     /// started (`EngineDir::source_stamp`), for the build's record.
     engine_stamp: Option<u64>,
     /// The running editor moved aside: (its path, where it is now).
-    moved: Option<(PathBuf, PathBuf)>,
+    moved: MovedAside,
     shown_seconds: u64,
 }
 
@@ -413,7 +413,7 @@ fn start_build(world: &mut World, running: CodeState) -> Result<(), String> {
             clean_first = true;
         }
     }
-    let moved = move_running_exe_aside(&game.editor_bin);
+    let moved = move_running_program_aside(&game.editor_bin);
     let (tx, rx) = channel();
     let thread_game = game.clone();
     let spawned = std::thread::Builder::new().name("recompile".into()).spawn(move || {
@@ -430,13 +430,14 @@ fn start_build(world: &mut World, running: CodeState) -> Result<(), String> {
         run_cargo(&thread_game, thread_game.editor_build_args(), &thread_game.editor_bin, send);
     });
     if let Err(e) = spawned {
-        put_back(&moved);
+        moved.put_back();
         return Err(format!("could not start the build: {e}"));
     }
     let started = world.resource::<Time<Real>>().elapsed_secs_f64();
     let checking = running == CodeState::Checking;
     if !checking {
-        info!("Compiling the game code (cargo {})", game.editor_build_args().join(" "));
+        // (The cargo line is for whoever debugs the editor: the Console gets one "Compiling game code…".)
+        debug!("Compiling the game code (cargo {})", game.editor_build_args().join(" "));
     }
     let mut code = world.resource_mut::<GameCode>();
     code.state = running;
@@ -505,8 +506,14 @@ pub fn poll_recompile(world: &mut World) {
         if job.shown_seconds != seconds && (job.compiled > 0 || code.state == CodeState::Compiling) {
             job.shown_seconds = seconds;
             let text = format!("Compiling game code… {seconds} s ({} crates)", job.compiled);
-            code.state = CodeState::Compiling;
-            set_status(world, text);
+            let said = std::mem::replace(&mut code.state, CodeState::Compiling) == CodeState::Compiling;
+            // On screen (`ui::compile_overlay`) and in the status bar, second by
+            // second; in the Console once, when the build turns out to compile.
+            if said {
+                crate::state::show_status(world, text);
+            } else {
+                set_status(world, text);
+            }
         }
         return;
     };
@@ -518,7 +525,7 @@ pub fn poll_recompile(world: &mut World) {
     let seconds = now - job.started;
     let built = job.exe.clone().filter(|(exe, _)| success && exe.is_file());
     let Some((exe, fresh)) = built else {
-        put_back(&job.moved);
+        job.moved.put_back();
         let message = failure_message(job.errors, &stderr);
         error!("The game code doesn't compile: {message}");
         set_status(world, format!("Compile failed: {message}"));
@@ -546,14 +553,14 @@ pub fn poll_recompile(world: &mut World) {
     }
     if again {
         // Built from files that changed while cargo ran: build what is there now.
-        put_back(&job.moved);
+        job.moved.put_back();
         world.resource_mut::<GameCode>().state = CodeState::Changed;
         start_if_wanted(world);
         return;
     }
     let runs_this_code = world.contains_resource::<GameCrate>() && !world.resource::<GameCode>().newer_binary_built;
     if runs_this_code {
-        put_back(&job.moved);
+        job.moved.put_back();
         let mut code = world.resource_mut::<GameCode>();
         // A recompile that was asked for says so; the start-up check doesn't.
         let asked = code.state == CodeState::Compiling;
@@ -652,10 +659,10 @@ pub fn hand_over_to_project_editor(project_dir: &Path) -> bool {
 /// the scene's unsaved changes; every start removes a moved-aside old binary.
 pub fn restore_after_recompile(world: &mut World) {
     if let Ok(exe) = std::env::current_exe() {
-        let old = old_exe_path(&exe);
-        if old.is_file() {
-            // The editor's own previous binary, renamed by `move_running_exe_aside`.
-            let _ = std::fs::remove_file(&old);
+        // The editor's own previous binary and libraries, renamed by `move_running_program_aside`.
+        remove_set_aside(&exe);
+        if let Some(dir) = exe.parent() {
+            remove_old_libraries(dir);
         }
     }
     if std::env::var_os(RESTARTED_ENV).is_none() {
@@ -865,10 +872,15 @@ fn failure_message(errors: usize, stderr: &str) -> String {
     if errors > 0 {
         return format!("{errors} compile error{} (see the Console)", if errors == 1 { "" } else { "s" });
     }
-    // The engine's own source changed, so cargo wants to replace the engine's
-    // libraries, which Windows refuses while an editor has them loaded.
+    // Cargo wants to replace one of the engine's libraries (the engine's own
+    // source changed, or a second program runs this project's build), which
+    // Windows refuses while a program has it loaded. Which file: cargo's own line.
     if stderr.contains("engine_") && stderr.contains("(os error 5)") {
-        return "the engine itself changed and a running editor still uses its libraries: close every editor of this engine and start it again (it rebuilds, then opens)".into();
+        let named = stderr.lines().map(str::trim).rfind(|l| l.contains("engine_") && l.contains('`')).unwrap_or("Access is denied");
+        return format!(
+            "a running program still has the engine's libraries loaded, so cargo can't replace them: close every editor \
+             of this engine and start it again (it rebuilds, then opens). Cargo: {named}"
+        );
     }
     // Cargo's own error (a locked file, a missing tool…): its last lines.
     let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -876,47 +888,157 @@ fn failure_message(errors: usize, stderr: &str) -> String {
     if tail.is_empty() { "cargo failed".into() } else { tail }
 }
 
-fn old_exe_path(exe: &Path) -> PathBuf {
-    let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("editor");
-    match exe.extension().and_then(|e| e.to_str()) {
-        Some(ext) => exe.with_file_name(format!("{stem}.old.{ext}")),
-        None => exe.with_file_name(format!("{stem}.old")),
+/// How many set-aside names a file has: the first is the usual one, the
+/// next ones are for the moment an editor that is closing still has the
+/// earlier name loaded.
+const ASIDE_NAMES: usize = 6;
+
+/// The names a file steps aside under while cargo writes its own:
+/// `editor.old.exe`, then `editor.old2.exe`, `editor.old3.exe`…
+fn aside_path(file: &Path, n: usize) -> PathBuf {
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("editor");
+    let tag = if n <= 1 { "old".to_string() } else { format!("old{n}") };
+    match file.extension().and_then(|e| e.to_str()) {
+        Some(ext) => file.with_file_name(format!("{stem}.{tag}.{ext}")),
+        None => file.with_file_name(format!("{stem}.{tag}")),
+    }
+}
+
+/// Rename a file that a running program may have loaded, so cargo can write
+/// its name (Windows lets a loaded file be renamed, not replaced). It takes
+/// the first set-aside name that is free; one left by an earlier build is
+/// removed on the way, unless a program still has that one loaded.
+/// Returns (the name, the name the file has meanwhile).
+fn step_aside(file: &Path) -> Option<(PathBuf, PathBuf)> {
+    let old = (1..=ASIDE_NAMES).map(|n| aside_path(file, n)).find(|old| !old.exists() || std::fs::remove_file(old).is_ok())?;
+    std::fs::rename(file, &old).ok()?;
+    Some((file.to_path_buf(), old))
+}
+
+/// Remove what earlier builds set aside for a file and nobody has loaded any more.
+fn remove_set_aside(file: &Path) {
+    for old in (1..=ASIDE_NAMES).map(|n| aside_path(file, n)) {
+        if old.is_file() {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+}
+
+/// What this running program renamed out of cargo's way before a build:
+/// (the name cargo writes, the name the file has meanwhile).
+#[derive(Default)]
+struct MovedAside {
+    exe: Option<(PathBuf, PathBuf)>,
+    libraries: Vec<(PathBuf, PathBuf)>,
+}
+
+impl MovedAside {
+    /// The build made no new file under a name (it failed, or nothing
+    /// changed): the running one goes back to it.
+    fn put_back(&self) {
+        for (name, old) in self.exe.iter().chain(&self.libraries) {
+            if !name.exists() {
+                let _ = std::fs::rename(old, name);
+            }
+        }
     }
 }
 
 /// Windows: when this program is the binary cargo is about to write
-/// (`target/<profile>/<bin>.exe`), rename it so cargo can.
-fn move_running_exe_aside(bin: &str) -> Option<(PathBuf, PathBuf)> {
+/// (`target/<profile>/<bin>.exe`), rename it so cargo can, and with it the
+/// engine's libraries in its folder that cargo would overwrite.
+fn move_running_program_aside(bin: &str) -> MovedAside {
     if !cfg!(windows) {
-        return None;
+        return MovedAside::default();
     }
-    let exe = std::env::current_exe().ok()?;
-    let profile = exe.parent()?.file_name()?.to_str()?;
-    if exe.file_stem()?.to_str()? != bin || !(profile == "debug" || profile == "release") {
-        return None;
-    }
-    let old = old_exe_path(&exe);
-    if old.is_file() {
-        // The editor's own binary from an earlier recompile, already renamed aside.
-        let _ = std::fs::remove_file(&old);
-    }
-    std::fs::rename(&exe, &old).ok()?;
-    Some((exe, old))
+    let ours = || {
+        let exe = std::env::current_exe().ok()?;
+        let profile = exe.parent()?.file_name()?.to_str()?;
+        (exe.file_stem()?.to_str()? == bin && (profile == "debug" || profile == "release")).then_some(exe)
+    };
+    let Some(exe) = ours() else { return MovedAside::default() };
+    let libraries = exe.parent().map(move_libraries_aside).unwrap_or_default();
+    MovedAside { exe: step_aside(&exe), libraries }
 }
 
-/// The build made no new binary (it failed, or nothing changed): the running
-/// one goes back to its name.
-fn put_back(moved: &Option<(PathBuf, PathBuf)>) {
-    if let Some((exe, old)) = moved
-        && !exe.exists()
-    {
-        let _ = std::fs::rename(old, exe);
-    }
+/// The engine's libraries next to a program, by the names cargo gives them.
+fn engine_libraries_in(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    project_code::ENGINE_LIBRARIES.iter().map(move |name| dir.join(format!("{prefix}{name}{suffix}")))
+}
+
+/// Rename the engine's libraries in the running program's folder that cargo
+/// is going to overwrite. Returns (name, name it has meanwhile).
+///
+/// Cargo puts a program's dynamic libraries next to it as hard links to the
+/// files in the build folder, and leaves a link alone that is already that
+/// file. A project on another drive than the engine's build folder (or on a
+/// disk without hard links) gets copies instead, and cargo replaces a copy
+/// on every build: Windows refuses that while this program has it loaded
+/// ("Access is denied", which looked like "the engine changed"). A loaded
+/// file can be renamed though, so the copies step aside like the program
+/// itself ([`step_aside`]); a later start removes them
+/// ([`remove_old_libraries`]).
+fn move_libraries_aside(dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+    engine_libraries_in(dir)
+        // One name: a copy of its own. More: the build folder's file, which cargo keeps.
+        .filter(|library| hard_links(library) == Some(1))
+        .filter_map(|library| step_aside(&library))
+        .collect()
+}
+
+/// Every start: the libraries an earlier run set aside, no longer loaded by anyone.
+fn remove_old_libraries(dir: &Path) {
+    engine_libraries_in(dir).for_each(|library| remove_set_aside(&library));
+}
+
+/// How many names (hard links) a file has; None when it can't be asked.
+#[cfg(windows)]
+fn hard_links(path: &Path) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let file = std::fs::File::open(path).ok()?;
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+    // SAFETY: the handle is the open file's for the whole call, and `info`
+    // is the struct the call fills (all-zero is a valid value of it).
+    let filled = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, info.as_mut_ptr()) } != 0;
+    // SAFETY: zero-initialised above, and written by the call when `filled`.
+    filled.then(|| unsafe { info.assume_init() }.nNumberOfLinks)
+}
+
+#[cfg(not(windows))]
+fn hard_links(_path: &Path) -> Option<u32> {
+    None
 }
 
 // ---------------------------------------------------------------------------
-// Read-only views for the status bar's compile indicator (`ui::bars`).
+// Read-only views for the status bar's compile indicator (`ui::bars`) and the
+// on-screen one (`ui::compile_overlay`).
 // ---------------------------------------------------------------------------
+
+/// A build that compiles something, for the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompileProgress {
+    pub seconds: u64,
+    /// Crates compiled so far.
+    pub crates: usize,
+    /// The project's code is not in this program yet (the stock editor is
+    /// building the project's own editor): nothing in the project can be
+    /// used until it is done, and the editor reopens with it.
+    pub first_build: bool,
+}
+
+/// The running build, once it compiles (the start-up check that finds
+/// nothing to do never shows).
+pub fn compile_progress(world: &World) -> Option<CompileProgress> {
+    let code = world.get_resource::<GameCode>()?;
+    if code.state != CodeState::Compiling {
+        return None;
+    }
+    let job = code.job.as_ref()?;
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    Some(CompileProgress { seconds: (now - job.started).max(0.0) as u64, crates: job.compiled, first_build: !world.contains_resource::<GameCrate>() })
+}
 
 /// Whole seconds the running build has taken (while `Compiling` / `Checking`).
 pub fn compile_seconds(world: &World) -> Option<u64> {
@@ -945,10 +1067,74 @@ pub fn compile_error_count(world: &World) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// A project on another drive: its copies of the engine's libraries step
+    /// out of cargo's way and come back when cargo wrote nothing; a hard
+    /// link (the usual case) is the build folder's file and stays.
+    #[cfg(windows)]
     #[test]
-    fn old_binary_name() {
-        assert_eq!(old_exe_path(Path::new("t/debug/x-editor.exe")), PathBuf::from("t/debug/x-editor.old.exe"));
-        assert_eq!(old_exe_path(Path::new("t/debug/x-editor")), PathBuf::from("t/debug/x-editor.old"));
+    fn copied_engine_libraries_step_aside_for_cargo() {
+        let dir = std::env::temp_dir().join(format!("bevy_editor_libraries_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("engine_bevy.dll");
+        let old = dir.join("engine_bevy.old.dll");
+        std::fs::write(&copy, "loaded").unwrap();
+        // The build folder's file and cargo's hard link to it.
+        std::fs::write(dir.join("in_build_folder.dll"), "shared").unwrap();
+        std::fs::hard_link(dir.join("in_build_folder.dll"), dir.join("engine_dylib.dll")).unwrap();
+        assert_eq!((hard_links(&copy), hard_links(&dir.join("engine_dylib.dll"))), (Some(1), Some(2)));
+
+        let moved = MovedAside { exe: None, libraries: move_libraries_aside(&dir) };
+        assert_eq!(moved.libraries, vec![(copy.clone(), old.clone())], "only the copy");
+        assert!(!copy.exists() && old.is_file() && dir.join("engine_dylib.dll").is_file());
+        // Cargo wrote nothing new: the loaded one has its name again.
+        moved.put_back();
+        assert!(copy.is_file() && !old.exists());
+
+        // Cargo wrote a new copy: it keeps the name, the old one waits for the next start.
+        let moved = MovedAside { exe: None, libraries: move_libraries_aside(&dir) };
+        std::fs::write(&copy, "new").unwrap();
+        moved.put_back();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "loaded");
+        remove_old_libraries(&dir);
+        assert!(!old.exists() && copy.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An editor that is closing still has the file it set aside loaded:
+    /// the next one takes the next name, and the first is removed once free.
+    #[cfg(windows)]
+    #[test]
+    fn a_set_aside_name_in_use_is_skipped() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("bevy_editor_aside_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("editor.exe");
+        std::fs::write(&exe, "first").unwrap();
+        assert_eq!(step_aside(&exe), Some((exe.clone(), dir.join("editor.old.exe"))));
+        // Held like a loaded program: readable by others, not removable (share mode: read only).
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("editor.old.exe")).unwrap();
+        std::fs::write(&exe, "second").unwrap();
+        assert_eq!(step_aside(&exe), Some((exe.clone(), dir.join("editor.old2.exe"))));
+        std::fs::write(&exe, "third").unwrap();
+        // The second name is nobody's any more: removed and taken again.
+        assert_eq!(step_aside(&exe), Some((exe.clone(), dir.join("editor.old2.exe"))));
+        assert_eq!(std::fs::read_to_string(dir.join("editor.old2.exe")).unwrap(), "third");
+        drop(held);
+        std::fs::write(&exe, "fourth").unwrap();
+        remove_set_aside(&exe);
+        assert!(!dir.join("editor.old.exe").exists() && !dir.join("editor.old2.exe").exists() && exe.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_aside_names() {
+        assert_eq!(aside_path(Path::new("t/debug/x-editor.exe"), 1), PathBuf::from("t/debug/x-editor.old.exe"));
+        assert_eq!(aside_path(Path::new("t/debug/x-editor.exe"), 2), PathBuf::from("t/debug/x-editor.old2.exe"));
+        assert_eq!(aside_path(Path::new("t/debug/x-editor"), 1), PathBuf::from("t/debug/x-editor.old"));
+        assert_eq!(aside_path(Path::new("t/release/engine_bevy.dll"), 1), PathBuf::from("t/release/engine_bevy.old.dll"));
     }
 
     #[test]
@@ -971,7 +1157,9 @@ mod tests {
         assert_eq!(failure_message(0, ""), "cargo failed");
         // An editor has the engine's libraries loaded while the engine is rebuilt.
         let locked = "   Compiling engine_dylib v0.1.0\nerror: failed to remove file `C:/p/target/release/engine_dylib.dll`\n\nCaused by:\n  Access is denied. (os error 5)";
-        assert!(failure_message(0, locked).starts_with("the engine itself changed"), "{}", failure_message(0, locked));
+        let message = failure_message(0, locked);
+        assert!(message.starts_with("a running program still has the engine's libraries loaded"), "{message}");
+        assert!(message.ends_with("Cargo: error: failed to remove file `C:/p/target/release/engine_dylib.dll`"), "{message}");
     }
 
     #[test]

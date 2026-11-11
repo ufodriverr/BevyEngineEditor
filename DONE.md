@@ -322,6 +322,55 @@ otherwise.
   removed by the owner, README.md "Layout" says what each folder is, and
   the packaged build's README.txt starts with what each file is.
   `tools/dist_refresh.py` does a whole dist refresh in one command.
+- A project on another drive than the editor compiles, and compiling shows
+  on screen (2026-11-11, the owner's first own project, Third Person
+  template in `E:\BEE_Test`: "we dont need to show in logs Compiling. put
+  it on screen as loading screen or something" and "it failed": "the
+  engine itself changed and a running editor still uses its libraries").
+  The failure: cargo puts the engine's two DLLs next to a project's editor
+  as hard links to the shared build folder and leaves a link alone that is
+  already that file; across drives it cannot link, so it copies, and it
+  replaces the copies on every build (the start-up check too), which
+  Windows refuses while that editor has them loaded. Nothing in the engine
+  had changed: the message was a guess from "Access is denied". Reproduced
+  with the owner's build (a new project on `E:` failed 1 s after its own
+  editor started; the libraries next to it had 1 name each, the sample's
+  on `C:` 2). Fix (`game_build.rs`): before a build the running editor
+  renames its copies of the engine's libraries out of cargo's way, as it
+  already did with its own program (`step_aside`: `engine_bevy.old.dll`,
+  or the next free name when an editor that is closing still has that one
+  loaded; a later start removes them), and only a file with one name
+  (`hard_links`). The message no longer says the engine changed and ends
+  with cargo's own line naming the file. On screen
+  (`ui/compile_overlay.rs`): a project's first build covers the window
+  ("Building your project", a clock, the crates compiled), a recompile is
+  a card at the top ("Compiling your scripts") with the editor usable
+  behind it; the Console gets one "Compiling game code…" line instead of
+  one per second (`state::show_status`), the cargo command line is debug
+  level. Also: a new project has no empty `assets/scripts` folder (the
+  Rhai one; a Rhai script makes it when created), and the API smoke test
+  makes that folder for its run. Checked hidden on `E:`
+  (`t_other_drive.py` in the session's scratch folder: New Project from
+  the Third Person template, the first build, the start-up check, a
+  changed script twice, Play, File > Exit): all passed, a recompile took
+  7 and 8 s.
+- The samples are Rust only (2026-11-11, the owner after opening the Rust
+  sample: "in scripts folder i see only rhai scripts ... I need RUST demo
+  project to have only Rust things. and rhai demo we can remove
+  completely for now"). The sample project's twelve `.rhai` files (unused
+  since its scenes moved to Rust scripts) are the scripting crate's test
+  scripts now (`crates/scripting/tests/sample_scripts/`, read by
+  `sample_scripts_and_template_compile`); its port notes moved to
+  `docs/SAMPLE_RUST_PORT_NOTES.md`; the docs about the sample name its
+  Rust scripts. In the owner's build folder: `rust_sample` synced (no
+  `assets/scripts`, no notes file), the old Rhai `sample_project` and
+  `PROTOTYPE_GUIDE.txt` moved to the trash (`~/.claude-trash`, entries
+  `20261111-150615_sample_project`, `20261111-150621_PROTOTYPE_GUIDE.txt`),
+  README.txt and TEST_CHECKLIST.txt updated. Checked with the build's own
+  editor: the sample compiles (26 s), all ten scenes open with nothing
+  Missing, Play, Build Game, File > Exit. The engine still has Rhai; two
+  Rhai-scripted games stay in `games/` (arena_brawler,
+  capture_kit_scripted).
 - A Shader Graph or an Audio Mixer made anew is the new file (2026-11-11,
   found by running the API smoke test twice): deleted and created again
   under the same name, a graph still showed the old nodes (its document
@@ -404,7 +453,7 @@ otherwise.
   scripts in `sample_project/src` (they compiled on the first try, 38 s
   first build), and its eight scripted scenes use the Rust components
   (each played without a warning). What is still clumsy is listed in
-  `sample_project/RUST_PORT_NOTES.md`.
+  `docs/SAMPLE_RUST_PORT_NOTES.md`.
 
 ## Scripting, shaders, components
 - Rhai scripts: callbacks, component get / set / add / remove, messages,

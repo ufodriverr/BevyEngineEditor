@@ -40,4 +40,5 @@ editor_api_spec = { workspace = true }
 # Cargo.lock (windows-sys 0.61 is the one most crates and rfd use).
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+# (Win32_Storage_FileSystem: game_build.rs asks how many names a library file has.)
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
