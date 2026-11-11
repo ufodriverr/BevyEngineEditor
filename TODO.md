@@ -192,7 +192,32 @@ record start / stop). Start the showcase editor hidden with
       torches along the path. `world.py views` takes the pictures. To
       refine: the top cliff piece floats, the terrain's stretched rock
       shows behind the portal.
-- [ ] Hologram shader graph, ore crystals.
+- [x] Hologram shader graph, ore crystals (2026-11-11): `world.py shader`
+      builds `shaders/hologram.shadergraph.ron` through
+      `editor.shadergraph_edit` (19 nodes: world position y x Lines + Time
+      x Speed, Fraction, Smoothstep for the scan lines; Fresnel for the
+      rim; Glow Color; transparent, two-sided). A ShaderMaterial on a
+      model's root covers every mesh of the model, so each ore node is an
+      empty with two models under it, `ore_crystal_X_rock.glb` and
+      `ore_crystal_X_gems.glb` (made by
+      `assets_src/blender/split_crystals.py`), and only Gems has the
+      shader.
+- [x] The whole world rebuilds from one command (2026-11-11):
+      `python world.py terrain forest shader mine boss fx` (about 6
+      minutes; every stage can be run again by itself, but `terrain`
+      starts a new scene, so the others follow it). Pictures of the
+      result: `assets_src/check/mine_front.png`, `play_run.png`,
+      `valley_eye_level.png`, `view_yard.png`, `dusk_valley.png`.
+      Verified in it after the terrain fix: a dropped box, capsule and
+      ball rest on the ground; Play at 75 FPS with the ore sensors (the
+      status bar shows 20 FPS in a hidden window: that is the unfocused
+      window's own limit, the Recorder runs it at full speed).
+      Editor problems met on the way, not fixed yet: a Shader Graph file
+      deleted and created again under the same path is still the old
+      graph in memory (`shadergraph_edit` said "a node 'pos' exists
+      already"); `editor.help` ignores its `method` argument and returns
+      every method; the profiler's FPS right after opening a scene still
+      averages the loading frames.
 - [x] Rust scripts for the Boss (2026-11-11): the showcase project is a
       Rust project (package `goblin_valley`; its first build compiled the
       engine's crates for the repository's project graph in 13 min).
@@ -209,7 +234,11 @@ record start / stop). Start the showcase editor hidden with
       fell through terrains, and sensor spheres near a terrain cost
       milliseconds per step (DONE.md, physics). The showcase editor has to
       be rebuilt against that fix before the pick-ups are measured again.
-- [ ] Physics, particles, NavMesh, UI, prefabs set pieces.
+- [ ] Physics, particles, NavMesh, UI, prefabs set pieces. Particles are
+      in (torches, campfire). Still to place: a physics corner (the ball
+      and chain, crates to knock over), wolves or grunts on a baked
+      NavMesh (`goblin/creature_wolf.glb` has walk / run / idle clips), a
+      canvas UI, an ore prefab with a variant.
 - [ ] Section scripts and recordings (0 to 18).
 - [ ] The edit.
 
