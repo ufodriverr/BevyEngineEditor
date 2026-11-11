@@ -14,6 +14,43 @@ has never written Rust (Unity terms, small steps, what to click and what
 to type), and whatever the editor makes awkward on the way is the next
 thing to fix. All focus is on Rust: no Rhai in what they see.
 
+**The owner's build (2026-11-11, evening):** `dist/BevyEngineEditor` is
+the release build of `cfe911e` (a project on another drive compiles;
+compiling shows on screen), warmed up (its Rust sample compiled in 14 min,
+Play, Build Game 35 s, `cargo check` 28 s) and checked with that build on
+`E:`: New Project from the Third Person template, first build, the
+start-up check that failed before, a changed script twice (8 s each),
+Play, File > Exit. A second new project there took 27 s to its own editor.
+
+**Found by that check, not fixed yet (next engine round):**
+- A package name that was last built in another folder costs 5 minutes
+  instead of seconds. `game_build::clean_package` runs
+  `cargo clean --release -p <package>`; cargo cleans by target name, and a
+  project's two programs are named `editor` and `player` like two of the
+  engine's own crates, so their dep-info files in the shared build folder
+  (`deps/editor-<hash>.d`, `deps/player-<hash>.d`) go too and both crates
+  compile again (measured: 312 s, then everything after it links again).
+  It happens when a project folder is moved, renamed or copied, or a
+  deleted project's name is used again in another place (the owner
+  deleted `E:\BEE_Test`; the build folder's `projects.json` still gives
+  `bee_test` to that path, so the same name in the same place is fine).
+  Fix: don't run `cargo clean`; remove only the package's own fingerprint
+  folders (`release/.fingerprint/<package>-<16 hex digits>`), which makes
+  cargo build its units again and touches nothing of the engine.
+- A new project's first build runs twice: the files the editor itself
+  writes for it (`Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`) reach
+  the file watcher after the build started and count as "changed while
+  compiling" (the second build: 2 s, nothing compiled).
+- The card "Compiling your scripts" sits over the Scene view's toolbar
+  (2D / UI / Skybox) for the seconds a recompile takes; it takes no
+  clicks, but a place that covers nothing would be better.
+- `tools/api_smoke_test.py` was not run again after its change (it makes
+  `assets/scripts` for its run, the sample has none now): run it at the
+  next gate.
+- `dist_warmup.py`'s File > Exit check answered once "the UI tree is being
+  captured ... call again in a moment": the script has to ask twice, as
+  `t_sweep.py --exit-only` does.
+
 **Last full check (2026-11-11, the owner: "make sure everything properly
 opens / closes / works, no missing components in demos, projects open
 properly").** With `target/release` built from the pushed code, hidden:
