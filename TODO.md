@@ -139,12 +139,19 @@ record start / stop). Start the showcase editor hidden with
       (`bevy-editor-mcp docs`) if its test asks, and try a 4K clip.
       While cargo builds, the showcase editor runs from a copy:
       `target/mine/promo_bin/bevy-editor.exe`.
-- [ ] Terrain textures (6, tileable, with normal maps): an agent is on it
-      (Codex CLI images, into `project/assets/textures/terrain/`).
-- [ ] Blender models (about 35: trees, rocks, plants, rails, cart, props,
-      ore crystals, mine entrance): an agent is on it (into
-      `project/assets/models/nature|props|goblin/`, previews in
-      `assets_src/previews/`).
+- [x] Terrain textures (2026-11-11, an agent, 12 Codex image calls):
+      grass, forest_floor, dirt_path, rock_cliff, gravel_mine, sand, each
+      with a normal map, in `project/assets/textures/terrain/`; made
+      tileable with a second generation patched over the seams
+      (`assets_src/textures/make_tiles.py`, checks in
+      `assets_src/textures/check/`). Weakest: rock_cliff (its strata
+      repeat by rows).
+- [x] Blender models (2026-11-11, an agent; its final report was still
+      to come when this was written): 17 nature models, 16 props and
+      three converted goblin-project models (wolf, pan, ball and chain)
+      in `project/assets/models/`; lineups in
+      `assets_src/previews/_lineup_*.png`; generators in
+      `assets_src/blender/`.
 - [ ] The valley: terrain, forest, sky. Terrain done as a first pass
       (2026-11-11): `scripts/world.py terrain` in the film folder builds
       scene `scenes/valley` (160 m, valley floor at 3 m, ridges 16 to
@@ -155,9 +162,22 @@ record start / stop). Start the showcase editor hidden with
       `assets_src/check/`. The film's `scripts/ed.py` is the API client,
       `start_editor.py` starts / stops the hidden showcase editor, and
       `apihelp.py <method>` in the session scratchpad prints a method's
-      help (editor.help returns all 200 at once). Next: forest scatter,
-      props, sky, when the models are there.
-- [ ] Mine entrance, rails on a spline, cart.
+      help (editor.help returns all 200 at once).
+      Forest (2026-11-11): `world.py forest` scatters 350 trees, 87
+      rocks, 265 bushes / ferns / stumps and 832 grass tufts and flowers,
+      keeping the path, the yard, the mine front and the start clear.
+      Still to do here: sky and light, trees on the steeper slopes (the
+      slope limit leaves bare bands), a larger tile for forest_floor
+      (it shimmers far away).
+- [x] Mine entrance, rails on a spline, cart (2026-11-11): `world.py
+      mine` places cliff pieces around a timber portal with a dark
+      tunnel, ore crystals, torch stands, the "Rails" spline (42 m, a
+      SplineInstantiate of `rail_segment.glb` every 2 m), the Minecart
+      with a SplineAnimate on it (ping-pong, 14 s), the loading yard
+      (platform, crates, barrels, fence), a camp at the start and
+      torches along the path. `world.py views` takes the pictures. To
+      refine: the top cliff piece floats, the terrain's stretched rock
+      shows behind the portal.
 - [ ] Hologram shader graph, ore crystals.
 - [ ] Rust scripts for the Boss (move, attack, pick-ups, HUD).
 - [ ] Physics, particles, NavMesh, UI, prefabs set pieces.
