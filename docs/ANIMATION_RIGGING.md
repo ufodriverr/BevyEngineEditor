@@ -376,6 +376,6 @@ fn on_anim_event(name, arg) { .. }    // the clip's events
 
 The sample: `scenes/animation_demo.scn.ron`: a door (`Door Hinge`, its
 Animation plays `animations/door_open.anim.ron`: the hinge turns 95 degrees
-and the panel glows; `scripts/door_demo.rhai` logs the `DoorOpened` event and
+and the panel glows; the Rust script `src/door_demo.rs` logs the `DoorOpened` event and
 plays it again on Space) and a lamp (`Lamp`, `animations/lamp_pulse.anim.ron`
 on Loop: its PointLight intensity and its bulb's emission pulse).

@@ -4,8 +4,9 @@
     python tools/dist_rust_sample.py                 # dist/BevyEngineEditor/rust_sample
     python tools/dist_rust_sample.py --dist <folder>
 
-The packaged editor's own `sample_project` is the owner's work and is never touched. This copies
-the repository's `sample_project` (assets, src, Cargo.toml, project.ron, notes) to
+The packaged build has one sample, this one (its older Rhai `sample_project` was removed on
+2026-11-11 on the owner's word; a `sample_project` folder found there is still left alone). This copies
+the repository's `sample_project` (assets, src, Cargo.toml, project.ron, credits) to
 `<dist>/rust_sample` under another package name, so a project the owner calls "Sample Project"
 (package `sample_project`) and this one never share a name in the engine's build folder.
 

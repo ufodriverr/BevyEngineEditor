@@ -12,7 +12,7 @@ Run `cargo build --workspace --release` first. Steps:
 4. `templates/`: the New Project templates (the repository's templates/ without build output);
 5. `RUST_SCRIPTING.md`: the scripting guide.
 
-It never touches `<dist>/sample_project` (the owner's own project). Files that left a template
+It never touches a project the owner made in that folder (it writes only the names above). Files that left a template
 are removed from the copy through saferm (they go to ~/.claude-trash). After a refresh, open
 `<dist>/rust_sample` once with the packaged editor so the engine's changed crates are compiled
 before the owner's first build (TODO.md, "A dist refresh"). Python standard library only.

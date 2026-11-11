@@ -202,7 +202,8 @@ follow one object of many with the same name:
 `find("TargetPlate").set("HudText", #{ follow: creature })`. An object
 spawned this frame gets its real id there too.
 `this.color = vec3(..)` is the shortcut for a MaterialSpec base color. See
-`scripts/material_pulse.rhai`.
+`material_pulse.rhai` in `crates/scripting/tests/sample_scripts/` (the Rhai scripts the sample
+project used before its scenes moved to Rust).
 
 ## Globals
 
@@ -303,7 +304,7 @@ fn update(dt) {
 }
 ```
 
-That is `scripts/character_animator.rhai` in the sample project; the
+That is `character_animator.rhai` in `crates/scripting/tests/sample_scripts/`; the
 controller is [COMPONENTS.md](COMPONENTS.md#animator--editor_gameplayanimatoranimator).
 
 **The Animation component** (property clips made in the Animation window,
@@ -319,7 +320,7 @@ a method on another one:
 
 A clip's events reach the object's `fn on_anim_event(name, arg)` like the
 Animator's. See [ANIMATION_RIGGING.md](ANIMATION_RIGGING.md#property-clips-and-the-animation-window);
-`scripts/door_demo.rhai` in the sample project.
+`door_demo.rhai` in `crates/scripting/tests/sample_scripts/`.
 
 ## Splines
 
@@ -583,8 +584,8 @@ Unity's: `raycast` / `raycast_all`, `sphere_cast(origin, radius, dir, max)`,
 `check_box` / `check_capsule`, and `_layers` forms that take layer names. They
 skip the Ignore Raycast layer and hit triggers, as Unity's do; the same rules
 as Rust games' `PhysicsQueries` ([PHYSICS.md](PHYSICS.md#queries-unitys-physicsraycast-spherecast-overlapsphere)). See
-[PHYSICS.md](PHYSICS.md#scripting), `scripts/launcher.rhai` and
-`scripts/click_push.rhai` (click objects to push them: `mouse_ray()` + `raycast`).
+[PHYSICS.md](PHYSICS.md#scripting), `launcher.rhai` and
+`click_push.rhai` in `crates/scripting/tests/sample_scripts/` (click objects to push them: `mouse_ray()` + `raycast`).
 
 More of Unity's `Physics` and `Rigidbody`:
 

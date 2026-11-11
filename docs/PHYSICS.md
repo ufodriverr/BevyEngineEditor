@@ -5,9 +5,9 @@ The `editor_physics` crate (`crates/physics`, plugin `PhysicsPlugin`, registered
 [avian3d 0.7](https://docs.rs/avian3d/0.7.0). Try it with
 `sample_project/assets/scenes/physics_demo.scn.ron`: press ▶ Play and the cubes,
 balls and the glTF crate fall, bounce and stack. Space launches the orange ball at
-the pyramid, W/A/S/D push it and R resets it (`scripts/launcher.rhai`).
-Clicking an object in the Game view knocks it away (`scripts/click_push.rhai`
-on the camera: `mouse_ray()` + `raycast`, a flash with `after(..)`).
+the pyramid, W/A/S/D push it and R resets it (the Rust script `src/launcher.rs`).
+Clicking an object in the Game view knocks it away (`src/click_push.rs`
+on the camera: the mouse's ray, a ray cast, a push and a flash).
 
 ## Components (category "Physics" in Add Component)
 

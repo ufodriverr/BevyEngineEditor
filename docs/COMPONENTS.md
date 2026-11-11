@@ -636,7 +636,7 @@ Tests: `IsTrue` / `IsFalse` (Bool; `IsTrue` for a Trigger), `Greater(x)` /
 with `anim_set_float`, `anim_set_bool`, `anim_trigger`, `anim_state()`…
 ([SCRIPTING.md](SCRIPTING.md#animator)). Sample: `animators/character.animator.ron`
 (Idle / Run / Jump on Speed, Grounded and a Jump trigger) with
-`scripts/character_animator.rhai`, which feeds them from a
+the Rust script `src/character_animator.rs`, which feeds them from a
 `CharacterController3d`.
 
 **From Rust**: the `Animators` system parameter, by the Animator's object:
@@ -841,7 +841,7 @@ its `Root` bone: *Idle* in place, *Walk* 1.4 m/s forward (a clean loop),
 *TurnLeft* 90°. Its Animator (`animators/root_motion_dummy.animator.ron`:
 Idle ↔ Walk on `Speed`, a `TurnLeft` trigger from any state, back to Idle
 when played) has Root Motion *Apply* with `root_bone: "Root"`, and
-`scripts/root_motion_walker.rhai` sets the parameters: on Play it walks
+`src/root_motion_walker.rs` sets the parameters: on Play it walks
 three seconds, turns left, walks on, round a square. The object moves only
 by the clips' root motion (the Fox's clips walk in place).
 
@@ -982,7 +982,7 @@ Input Field / Scrollbar / Scroll View / Dropdown (`editor.spawn` kinds
 Canvas first when there is none. `editor.ui_layout` lists every UI object's
 rectangle on screen. `scenes/ui_demo.scn.ron` in the sample project is a
 settings menu using every control, wired with event lists only (its one
-script, `scripts/ui_demo.rhai`, holds the functions they call).
+script, `src/ui_demo.rs`, holds the functions they call).
 `scenes/UiWorldSpaceDemo.scn.ron` has a world-space canvas (a sign with a
 button, a slider and a scrolling list) in front of a game camera.
 
@@ -1263,5 +1263,5 @@ event data an entity is `{"entity": id}` (`gameplay::EventTarget` resolves both)
 `scenes/gameplay_demo.scn.ron` uses all of the above: a game camera with bloom and
 linear fog, an animated windmill, a campfire (additive fire + alpha smoke + point
 light), an ambient sound loop, HUD title / score / timer / hint, a coin spawner and
-`scripts/gameplay_demo.rhai`, which catches falling coins, updates the score with
+`src/gameplay_demo.rs`, which catches falling coins, updates the score with
 `set_text`, plays a chime and fires a sparkle burst.

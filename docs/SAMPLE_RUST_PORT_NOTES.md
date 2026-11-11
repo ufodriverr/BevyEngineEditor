@@ -1,14 +1,19 @@
 # The sample project's scripts in Rust
 
-The twelve Rhai scripts in `assets/scripts/` as Rust scripts in `src/` (one
+(Notes for the engine's makers: how the sample's twelve scripts were ported
+from Rhai, and what the port showed is still clumsy in the Rust API. The
+sample project itself holds only Rust.)
+
+The twelve Rhai scripts the sample had as Rust scripts in `src/` (one
 module each, same file stem), rewritten on the engine API that closed the
 first port's gaps (`Added<T>` as Start, `PlayTime`, `SceneObjects`,
 `Option<Entity>` object fields, contact events, `PhysicsReady`, `BodyPush`,
 `GameScreen`, `Animators`, `#[ui_callback]`, `Hud`, `Particles`,
 `Sounds`, `Mixer`, `FullscreenRequest`, `keys.axis`). The scenes use these
 components (the `Script` components were swapped, table under "The scenes'
-components"); the `.rhai` files are still in `assets/scripts/` for
-comparison.
+components"). The sample is Rust only since 2026-11-11: the `.rhai` files
+are the scripting crate's test scripts now (`crates/scripting/tests/sample_scripts/`),
+there for comparison.
 
 Compiled and played: all eight scenes run in the editor without warnings,
 and the built game runs them too.

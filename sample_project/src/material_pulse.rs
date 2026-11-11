@@ -1,7 +1,6 @@
 //! Pulses this object's material and talks to other objects. Components are
-//! types here (query them, change their fields, insert them; Rhai's get /
-//! set / add / has_component by name), and a message between objects is an
-//! event of its own type (Rhai's send / on_message).
+//! types: a system queries them, changes their fields, inserts them. A
+//! message between objects is an event of its own type.
 
 use engine::prelude::*;
 
