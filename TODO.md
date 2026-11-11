@@ -193,7 +193,22 @@ record start / stop). Start the showcase editor hidden with
       refine: the top cliff piece floats, the terrain's stretched rock
       shows behind the portal.
 - [ ] Hologram shader graph, ore crystals.
-- [ ] Rust scripts for the Boss (move, attack, pick-ups, HUD).
+- [x] Rust scripts for the Boss (2026-11-11): the showcase project is a
+      Rust project (package `goblin_valley`; its first build compiled the
+      engine's crates for the repository's project graph in 13 min).
+      `src/boss.rs` (camera-relative walk, sprint, jump; Animator Speed,
+      triggers on left mouse / Q / E), `src/ore.rs` (TriggerEnter pick-up),
+      `src/game.rs` (HUD count, R restarts), `src/day_night.rs` (turn the
+      sun). `world.py boss` makes the Third Person Player with the Boss
+      model (scale 1.4, yaw 180) and its Animator as a child, Ore on the
+      five crystals, Game / Score / Help. Played with synthetic keys: he
+      walks down the path with the walk clip blended in, HUD "Ore: 0 / 5".
+      `world.py fx`: `particle_torch` and a warm point light on the ten
+      torch stands, `particle_fire` on the campfire.
+      Found on the way and fixed in the engine: dynamic boxes and capsules
+      fell through terrains, and sensor spheres near a terrain cost
+      milliseconds per step (DONE.md, physics). The showcase editor has to
+      be rebuilt against that fix before the pick-ups are measured again.
 - [ ] Physics, particles, NavMesh, UI, prefabs set pieces.
 - [ ] Section scripts and recordings (0 to 18).
 - [ ] The edit.
@@ -244,6 +259,12 @@ The owner's first look (2026-11-10, late) asked for three things, all done
 (DONE.md): a project picker at start with a way to make a new project; a
 Rust demo ("simple 3rd person walk around coins collect with jump"); a
 clean-up of the repository's folders.
+
+The owner's build (`dist/BevyEngineEditor`) is the one refreshed on
+2026-11-11 before they started testing: it does NOT have what came after
+(the Recorder's ui_scale, the terrain collider fix). Refresh it only when
+they say their test is over or ask for it; tell them the terrain fix is
+waiting.
 
 What is left, in order:
 1. The owner's test of the build (`dist/BevyEngineEditor/TEST_CHECKLIST.txt`,

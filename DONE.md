@@ -322,6 +322,18 @@ otherwise.
   removed by the owner, README.md "Layout" says what each folder is, and
   the packaged build's README.txt starts with what each file is.
   `tools/dist_refresh.py` does a whole dist refresh in one command.
+- Terrains collide with everything (2026-11-11, found while building the
+  promo's world): a terrain's collider was parry's heightfield inside a
+  compound, which only gave balls contacts. A dynamic box or capsule
+  dropped on a terrain fell through it, and each sensor sphere near a
+  terrain cost about 3 ms per physics step (Play at 12 to 30 FPS with
+  five pick-ups). It is now the terrain mesh's own triangles
+  (`physics/src/shapes.rs` `terrain_collider`, FIX_INTERNAL_EDGES); test
+  `shapes_resting_on_a_terrain_touch_it`. Not in the owner's build yet.
+- The Recorder takes `ui_scale` (`editor.record {window_size: [3840,
+  2160], ui_scale: 2}`): the 1080p layout with twice the pixels, for
+  zoom-ins in a video. Recording a hidden editor at 4K gives about 21 new
+  frames a second on this machine.
 - Build Game with a project's code: `editor.build` compiles the project's
   `player` (engine linked in, the project's crate fully optimized) in 33 to
   38 s for the sample (155 MB exe); the built game runs the scripts
