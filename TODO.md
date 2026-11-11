@@ -14,6 +14,25 @@ has never written Rust (Unity terms, small steps, what to click and what
 to type), and whatever the editor makes awkward on the way is the next
 thing to fix. All focus is on Rust: no Rhai in what they see.
 
+The owner's notes from that first session (2026-11-11, a new Third Person
+project; their first edit, a forced jump on collecting a coin, worked):
+- "Editor has to reload every time it recompiles?" and, after the answer,
+  "its just that Unity doesnt have whole Editor close and reopen". The
+  visible close and reopen is what they notice. Ideas, none started: keep
+  the restart but hide it (the new window up before the old one goes), and
+  the hot-patching experiment (step 9 of session 10) for changed function
+  bodies.
+- "What are those 2 scripts in bin folder?" (`src/bin/editor.rs` and
+  `player.rs`, shown under Scripts ▸ bin). They are the two programs'
+  entry points, not scripts: the Scripts folder should not show them as
+  scripts (hide them, or mark them "the editor's and the game's start
+  files, nothing to edit").
+- Calling a method of another script (`force_jump` on Player from
+  `collect_coin`): "its not even close to unity GetComponent(ur
+  script).function". The query + `get_mut` + handing sibling components
+  to the method is the unfamiliar part; the guide could show this exact
+  case next to Unity's line, and the event way ("player, jump").
+
 **The owner's build (2026-11-11, evening):** `dist/BevyEngineEditor` is
 the release build of `cfe911e` (a project on another drive compiles;
 compiling shows on screen), warmed up (its Rust sample compiled in 14 min,
