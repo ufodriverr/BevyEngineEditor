@@ -322,6 +322,21 @@ otherwise.
   removed by the owner, README.md "Layout" says what each folder is, and
   the packaged build's README.txt starts with what each file is.
   `tools/dist_refresh.py` does a whole dist refresh in one command.
+- Recordings show a cursor (2026-11-11): while the Recorder records,
+  synthetic input (`editor.ui_*`) has a drawn arrow, a disc while a
+  button is down and a ring from each press
+  (`synthetic_input::draw_cursor`; the API help had promised it, nothing
+  drew it). Screenshots stay without it. Test
+  `the_drawn_cursor_follows_presses`.
+- Points placed in the Scene view land on terrains (2026-11-11): a
+  spline knot or a Line Renderer point clicked on a terrain went through
+  it to the plane y = 0 (the tools skipped every generated object, a
+  terrain's chunks among them); `scene_tools::surface_under` uses
+  click-picking's filter. Test `a_terrain_is_a_surface_for_point_tools`.
+- A model dragged into the Scene view lands on the surface under the
+  cursor (Unity's behaviour), not on y = 0: on a terrain it was under
+  the ground (`project_ops::drop_point`). Test
+  `a_drop_lands_on_the_surface_under_the_cursor`.
 - Terrains collide with everything (2026-11-11, found while building the
   promo's world): a terrain's collider was parry's heightfield inside a
   compound, which only gave balls contacts. A dynamic box or capsule

@@ -547,6 +547,8 @@ pub fn editor_ui_system(world: &mut World) {
         let t = std::time::Instant::now();
         commands::handle_keys(&ctx, world, &mut ui_state);
         ui_state.tab_ms.push(("Shortcuts", ms_since(t)));
+        // Over everything else: the cursor of synthetic input, in recordings.
+        crate::synthetic_input::draw_cursor(&ctx, world);
 
         let mut focus = world.resource_mut::<EguiFocus>();
         focus.pointer_over_ui = ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer();

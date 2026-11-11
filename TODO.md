@@ -239,8 +239,89 @@ record start / stop). Start the showcase editor hidden with
       and chain, crates to knock over), wolves or grunts on a baked
       NavMesh (`goblin/creature_wolf.glb` has walk / run / idle clips), a
       canvas UI, an ore prefab with a variant.
-- [ ] Section scripts and recordings (0 to 18).
-- [ ] The edit.
+- [ ] Section scripts and recordings (0 to 18). The owner's answer to
+      the open questions (2026-11-11): none wanted, "i told u what to do":
+      decide and carry on. Decided: editor capture cut by our own
+      compositor, captions and no voice, the first video's music track
+      (200 s, `0005.../04_audio/music.mp3`) unless they ask for a new one.
+      How a section is recorded (film folder, `scripts/`):
+      - `layouts.py <name>` writes a dock layout into the project's
+        `.editor/session.ron` and restarts the hidden editor at 3840x2160
+        with the UI at double scale (layouts: graphwide, tools, scatter,
+        full, view ...).
+      - `film.py`: paced synthetic input (`click`, `menu`, `drag`,
+        `type_slowly`, `key`, a cursor that glides), camera moves
+        (`orbit`, `fly`), `record_start` / `record_stop`, and `mark(label,
+        rect)`: each step notes its time and where on screen it happens,
+        saved as `05_clips/<clip>.marks.json` for the edit's zooms.
+      - `sec_<name>.py record` records one section and makes
+        `05_clips/<clip>.sheet.jpg` (16 frames) to check it.
+      - `compose.py`: shots (clip, in, out, speed), zoom keyframes eased
+        between marks, a lower-third caption and step notes, rendered
+        frame by frame to 1080p.
+      Everything on camera is real input in the real window (menus,
+      brush strokes, wires dragged port to port, typed values), shown by
+      a drawn cursor. That cursor did not exist (the API help promised
+      it): `synthetic_input::draw_cursor` now paints an arrow, a disc
+      while a button is down and a ring from each press, only while the
+      Recorder records (test `the_drawn_cursor_follows_presses`; NOT
+      gated or committed yet: run the gate before the next commit).
+      Recorded (05_clips, each with marks and a contact sheet):
+      `02_terrain` (terrain from the menu, hills raised with the brush,
+      smoothed, rock and a path painted), `03_forest` (the Scatter Brush:
+      trees, undergrowth, a meadow, Shift erases), `06_spline` (Draw
+      Spline, six knots clicked on the ground, Add Component
+      SplineInstantiate, the rail model dragged from the Assets panel
+      onto Source, a cart dropped in with a SplineAnimate, Play),
+      `07_shader` (the hologram from a new graph: 12 nodes by
+      right-click + search, 13 wires dragged, values typed, Transparent +
+      Two Sided), `08_animator` (the Boss FBX dropped into the scene, its
+      clips, states made by dragging clips onto the Animator, Make
+      Transition, Preview with the blend tree's Speed and the triggers),
+      `09a_script` / `09b_script` (Create > Rust Script, the code typed
+      in the Code tab, save, compiling; then the component added to the
+      five ore gems and Play).
+      Clean shots through the game camera at 1440p (`sec_shots.py`, the
+      project's `src/film_camera.rs`: a FilmShot component flies the
+      Main Camera in Play mode): `00_title`, `03r_forest`,
+      `07r_crystals`, `06r_cart`, `04r_dusk` (the sun turned down by the
+      API during the shot), and the game itself: `15a_walk` (W, Shift),
+      `15b_action` (jump, pan, whip, throw), `15c_ore` (two ore picked
+      up, the HUD counts).
+      The valley scene now has Spin (the script written on camera) on
+      the five ore gems, saved.
+      Not recorded: 1 (start screen), 5 (modeling), 10 to 14 (physics,
+      particles, NavMesh, UI, prefabs), 16 (API), 17 (build). If there
+      is time they go in as short shots before the end card.
+      Editor problems the recordings found. Fixed (gate before the
+      commit): no drawn cursor in recordings; a spline knot or a line
+      point clicked on a terrain landed on the plane y = 0 under it
+      (`scene_tools::surface_under`, click-picking's filter); a model
+      dragged into the Scene view landed on y = 0 as well
+      (`project_ops::drop_point`: the surface under the cursor first).
+      Not fixed: Add Component's `New script "X"` makes a Rhai script
+      even in a Rust project (it should offer a Rust one first); the Add
+      Component search keeps the last text; with Auto Recompile off a
+      manual recompile after files changed outside the editor needed a
+      second one before the new component showed; the Physics Debugger's
+      Show Colliders stays on between sessions (it was mine, left on).
+      Learned: a wire dropped on empty canvas opens Create Node and wires
+      the new node's first fitting input; a submenu needs the cursor to
+      go sideways first (`film.menu`); node values are typed in Node
+      Settings (the fields on a node are only widgets at zoom 0.8 and
+      up); an engine source edit makes the running project editor
+      rebuild itself (about 5 min) and restart with a new scene.
+- [ ] The edit. `scripts/cut.py`: one function per section returns its
+      shots (stretch of a clip, speed, zoom keyframes from the marks,
+      caption, step notes); `python cut.py list` prints the lengths,
+      `python cut.py <section>` renders one section, `python cut.py`
+      the film to `06_edit/promo2.mp4` with the music (the first video's
+      track, its 60..120 s played twice on a bar line when the film is
+      longer than the track) and `chapters.txt`. First cut (2026-11-11):
+      218 s: title 10, terrain 23, forest 19, splines 27, Shader Graph
+      40, characters 33, Rust scripts 27, lighting 8, the walk 23, end 8.
+      Check the contact sheet (`promo2.sheet.jpg`) and each section's
+      zooms before calling it done.
 
 ## In progress
 

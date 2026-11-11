@@ -21,6 +21,7 @@ use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::window::{CursorMoved, PrimaryWindow, RequestRedraw, WindowEvent};
+use bevy_egui::egui;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Synth {
@@ -56,6 +57,20 @@ pub struct SyntheticInput {
     /// The editor window's OS cursor (physical pixels) while
     /// [`show_synthetic_cursor`] has replaced it for this frame.
     saved_os_cursor: Option<(Entity, Option<Vec2>)>,
+    /// Synthetic mouse buttons that are down now.
+    buttons_down: Vec<MouseButton>,
+    /// Real time of the last synthetic button press.
+    last_press: Option<f64>,
+}
+
+/// What [`draw_cursor`] paints: where the synthetic pointer is (logical
+/// window pixels), whether a synthetic button is down, and how long ago the
+/// last press was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnCursor {
+    pub at: Vec2,
+    pub held: bool,
+    pub since_press: Option<f64>,
 }
 
 impl SyntheticInput {
@@ -74,6 +89,68 @@ impl SyntheticInput {
     /// cursor) uses this instead, so Scene-view picking and drops follow it.
     pub fn pointer_override(&self, now: f64) -> Option<Vec2> {
         self.pointer.filter(|_| !self.frames.is_empty() || now - self.last_fed < 1.5)
+    }
+
+    /// A synthetic button went down or up at `now` (the feed says so).
+    fn note_button(&mut self, button: MouseButton, pressed: bool, now: f64) {
+        self.buttons_down.retain(|b| *b != button);
+        if pressed {
+            self.buttons_down.push(button);
+            self.last_press = Some(now);
+        } else {
+            self.last_release = now;
+        }
+    }
+
+    /// The cursor to draw: none until synthetic input has moved the pointer.
+    pub fn drawn_cursor(&self, now: f64) -> Option<DrawnCursor> {
+        let at = self.pointer?;
+        Some(DrawnCursor { at, held: !self.buttons_down.is_empty(), since_press: self.last_press.map(|t| now - t) })
+    }
+}
+
+/// The arrow's outline as two convex parts (head, tail), tip at `tip`,
+/// `scale` 1 = 19 logical pixels tall (a standard pointer).
+pub fn cursor_shape(tip: Vec2, scale: f32) -> [Vec<Vec2>; 2] {
+    let at = |x: f32, y: f32| tip + Vec2::new(x, y) * scale;
+    [vec![at(0.0, 0.0), at(0.0, 15.5), at(11.0, 11.2)], vec![at(3.4, 12.4), at(6.0, 11.2), at(9.2, 17.8), at(6.6, 19.0)]]
+}
+
+/// Seconds the ring that grows from a press stays.
+const PRESS_RING_SECONDS: f64 = 0.35;
+
+/// The cursor of synthetic input, painted over the whole editor UI while the
+/// Recorder records: the real cursor never moves, and a window read back
+/// from the GPU has no OS cursor in it, so without this a recorded demo
+/// would not show what it clicks. An arrow at the synthetic pointer, a disc
+/// while a synthetic button is down, and a ring that grows from each press.
+/// (Screenshots are not recordings: they stay without it.)
+pub fn draw_cursor(ctx: &egui::Context, world: &World) {
+    if !crate::recorder::is_recording(world) {
+        return;
+    }
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let Some(cursor) = world.get_resource::<SyntheticInput>().and_then(|s| s.drawn_cursor(now)) else { return };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("synthetic_cursor")));
+    let tip = egui::pos2(cursor.at.x, cursor.at.y);
+    let white = egui::Color32::WHITE;
+    if cursor.held {
+        painter.circle(tip, 11.0, white.gamma_multiply(0.22), egui::Stroke::new(1.5f32, white.gamma_multiply(0.85)));
+    }
+    if let Some(age) = cursor.since_press.filter(|a| (0.0..PRESS_RING_SECONDS).contains(a)) {
+        let k = (age / PRESS_RING_SECONDS) as f32;
+        painter.circle_stroke(tip, 7.0 + 17.0 * k, egui::Stroke::new(2.0f32, white.gamma_multiply(0.9 * (1.0 - k))));
+        ctx.request_repaint();
+    }
+    const SCALE: f32 = 1.15;
+    let parts = cursor_shape(cursor.at, SCALE).map(|part| part.into_iter().map(|p| egui::pos2(p.x, p.y)).collect::<Vec<_>>());
+    // The dark outline first (both parts, grown by a stroke), then the white fill over it.
+    let dark = egui::Color32::from_gray(16);
+    for part in &parts {
+        painter.add(egui::Shape::convex_polygon(part.clone(), dark, egui::Stroke::new(2.4f32, dark)));
+    }
+    for part in parts {
+        painter.add(egui::Shape::convex_polygon(part, white, egui::Stroke::NONE));
     }
 }
 
@@ -349,9 +426,7 @@ pub fn feed_synthetic_input(world: &mut World) {
                 let e = MouseButtonInput { button, state, window };
                 world.write_message(WindowEvent::MouseButtonInput(e));
                 world.write_message(e);
-                if !pressed {
-                    world.resource_mut::<SyntheticInput>().last_release = now;
-                }
+                world.resource_mut::<SyntheticInput>().note_button(button, pressed, now);
             }
             Synth::Gap(_) => {}
             Synth::Wheel(lines) => {
@@ -395,6 +470,26 @@ mod tests {
         assert_eq!(d.first(), Some(&vec![Synth::Move(Vec2::ZERO)]));
         assert_eq!(d.last(), Some(&vec![Synth::Button(MouseButton::Left, false)]));
         assert!(d.contains(&vec![Synth::Move(Vec2::new(50.0, 0.0))]));
+    }
+
+    /// The drawn cursor follows the pointer and knows about presses.
+    #[test]
+    fn the_drawn_cursor_follows_presses() {
+        let mut s = SyntheticInput::default();
+        assert_eq!(s.drawn_cursor(1.0), None, "no pointer yet");
+        s.pointer = Some(Vec2::new(40.0, 30.0));
+        assert_eq!(s.drawn_cursor(1.0), Some(DrawnCursor { at: Vec2::new(40.0, 30.0), held: false, since_press: None }));
+        s.note_button(MouseButton::Left, true, 2.0);
+        assert_eq!(s.drawn_cursor(2.25), Some(DrawnCursor { at: Vec2::new(40.0, 30.0), held: true, since_press: Some(0.25) }));
+        s.note_button(MouseButton::Left, false, 2.5);
+        let after = s.drawn_cursor(3.0).unwrap();
+        assert!(!after.held && after.since_press == Some(1.0));
+        assert_eq!(s.last_release, 2.5, "a release still times the gap between clicks");
+        // The arrow: its tip is the pointer, and it is a pointer's size.
+        let [head, tail] = cursor_shape(Vec2::new(40.0, 30.0), 1.0);
+        assert_eq!(head[0], Vec2::new(40.0, 30.0));
+        let lowest = head.iter().chain(&tail).map(|p| p.y).fold(f32::MIN, f32::max);
+        assert!((lowest - 49.0).abs() < 0.01, "19 pixels tall: {lowest}");
     }
 
     #[test]

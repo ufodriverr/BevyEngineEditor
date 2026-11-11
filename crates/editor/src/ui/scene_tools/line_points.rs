@@ -12,7 +12,6 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use editor_runtime::EditorOnly;
 use editor_runtime::effects::LineRenderer;
 
 use super::{SceneTool, SceneView};
@@ -71,16 +70,7 @@ fn to_screen(view: &SceneView, p: Vec3) -> Option<egui::Pos2> {
 /// The first surface under the ray (meshes; not the line's own helper mesh
 /// or anything else generated).
 fn surface_point(world: &mut World, ray: Ray3d) -> Option<Vec3> {
-    use bevy::ecs::system::RunSystemOnce;
-    use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
-    world
-        .run_system_once(move |mut cast: MeshRayCast, editor_only: Query<(), With<EditorOnly>>| {
-            let filter = |e: Entity| !editor_only.contains(e);
-            let settings = MeshRayCastSettings::default().with_visibility(RayCastVisibility::VisibleInView).with_filter(&filter);
-            cast.cast_ray(ray, &settings).first().map(|(_, hit)| hit.point)
-        })
-        .ok()
-        .flatten()
+    super::surface_under(world, ray, None)
 }
 
 /// The line's points in the world, and the matrix back to its own space.

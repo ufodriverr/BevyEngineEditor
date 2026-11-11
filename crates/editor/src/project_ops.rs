@@ -537,6 +537,10 @@ pub fn spawn_asset_at_cursor(world: &mut World, rel: &str) {
     spawn_asset(world, rel, pos);
 }
 
+/// Where something dropped into the Scene view goes: the point under the
+/// cursor. 2D: at z = 0. 3D: on the surface there (a terrain, a floor, any
+/// mesh in view; Unity places a dragged prefab the same way), else on the
+/// ground plane.
 pub fn cursor_ground_point(world: &mut World) -> Option<Vec3> {
     let window_entity = world.resource::<crate::EditorWindow>().0;
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
@@ -550,14 +554,25 @@ pub fn cursor_ground_point(world: &mut World) -> Option<Vec3> {
         .iter(world)
         .next()?;
     let ray = camera.viewport_to_world(cam_t, cursor).ok()?;
-    // 2D: the point under the cursor at z = 0; 3D: on the ground plane.
-    let p = if world.resource::<EditorState>().scene_2d {
-        ray.origin.truncate().extend(0.0)
-    } else {
+    if world.resource::<EditorState>().scene_2d {
+        return Some(snap_to_half(ray.origin.truncate().extend(0.0)));
+    }
+    let surface = crate::ui::scene_tools::surface_under(world, ray, None);
+    drop_point(surface, ray)
+}
+
+fn snap_to_half(p: Vec3) -> Vec3 {
+    (p * 2.0).round() / 2.0
+}
+
+/// The 3D drop point: the surface hit as it is (snapping it would lift it
+/// off a slope or sink it in), else the ground plane y = 0 snapped to half
+/// a unit; none when the ray meets neither.
+fn drop_point(surface: Option<Vec3>, ray: Ray3d) -> Option<Vec3> {
+    surface.or_else(|| {
         let t = ray.intersect_plane(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y))?;
-        ray.get_point(t)
-    };
-    Some((p * 2.0).round() / 2.0)
+        Some(snap_to_half(ray.get_point(t)))
+    })
 }
 
 pub fn apply_texture_to_selection(world: &mut World, rel: &str) {
@@ -1087,6 +1102,19 @@ pub fn update_window_title(world: &mut World) {
 #[cfg(test)]
 mod drop_tests {
     use super::*;
+
+    /// A drop lands on what is under the cursor, and only without a surface
+    /// on the ground plane (a model dragged onto a terrain went to y = 0,
+    /// under the ground).
+    #[test]
+    fn a_drop_lands_on_the_surface_under_the_cursor() {
+        let down = Ray3d::new(Vec3::new(1.26, 10.0, -3.4), Dir3::NEG_Y);
+        let hill = Vec3::new(1.26, 3.07, -3.4);
+        assert_eq!(drop_point(Some(hill), down), Some(hill), "the surface point, unsnapped");
+        assert_eq!(drop_point(None, down), Some(Vec3::new(1.5, 0.0, -3.5)), "the ground plane, snapped to half units");
+        let up = Ray3d::new(Vec3::new(0.0, 10.0, 0.0), Dir3::Y);
+        assert_eq!(drop_point(None, up), None, "looking at the sky");
+    }
 
     fn world() -> World {
         let mut w = World::new();

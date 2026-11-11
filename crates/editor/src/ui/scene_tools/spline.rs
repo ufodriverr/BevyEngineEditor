@@ -19,7 +19,6 @@ use std::any::TypeId;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use editor_runtime::EditorOnly;
 use editor_runtime::spline::{Spline, SplineAnimate, SplineCache, SplineLut, TangentMode, TangentSide};
 
 use super::{SceneTool, SceneView};
@@ -152,19 +151,10 @@ fn tangent_handles(spline: &Spline, i: usize, a: &bevy::math::Affine3A) -> Vec<(
     out
 }
 
-/// The first surface under the ray (meshes; not the spline's own mesh and
-/// nothing generated).
+/// The first surface under the ray (meshes and terrains; not the spline's
+/// own mesh).
 fn surface_point(world: &mut World, ray: Ray3d, skip: Entity) -> Option<Vec3> {
-    use bevy::ecs::system::RunSystemOnce;
-    use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
-    world
-        .run_system_once(move |mut cast: MeshRayCast, editor_only: Query<(), With<EditorOnly>>| {
-            let filter = |e: Entity| e != skip && !editor_only.contains(e);
-            let settings = MeshRayCastSettings::default().with_visibility(RayCastVisibility::VisibleInView).with_filter(&filter);
-            cast.cast_ray(ray, &settings).first().map(|(_, hit)| hit.point)
-        })
-        .ok()
-        .flatten()
+    super::surface_under(world, ray, Some(skip))
 }
 
 /// Where the ray meets the ground plane (y = 0), in front of the camera.

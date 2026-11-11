@@ -77,6 +77,27 @@ pub fn label(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, text
     painter.galley(rect.min, galley, color);
 }
 
+/// The first surface under `ray` for a tool that places points (a spline's
+/// knots, a line's points): the meshes in view, a terrain among them, but
+/// not the editor's own helpers and not `skip` (the object being edited).
+///
+/// The filter is click-picking's ([`crate::picking::Unpickable`]): a
+/// terrain's chunks are generated objects too, and a filter on `EditorOnly`
+/// alone let the ray pass through the ground, so a knot clicked on a terrain
+/// landed on the plane y = 0 under it.
+pub fn surface_under(world: &mut World, ray: Ray3d, skip: Option<Entity>) -> Option<Vec3> {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+    world
+        .run_system_once(move |mut cast: MeshRayCast, passed_through: Query<(), crate::picking::Unpickable>| {
+            let filter = |e: Entity| Some(e) != skip && !passed_through.contains(e);
+            let settings = MeshRayCastSettings::default().with_visibility(RayCastVisibility::VisibleInView).with_filter(&filter);
+            cast.cast_ray(ray, &settings).first().map(|(_, hit)| hit.point)
+        })
+        .ok()
+        .flatten()
+}
+
 /// The world ray from the Scene camera through the cursor, as click-picking
 /// casts it (window cursor in logical pixels; synthetic input included).
 fn pointer_ray(world: &mut World, camera: &Camera, cam_t: &GlobalTransform) -> Option<Ray3d> {
@@ -128,5 +149,24 @@ pub fn scene_input(
         SceneTool::LinePoints(e) => line_points::scene_input(ui, world, s, &view, e),
         SceneTool::PolyShape => poly_shape::scene_input(ui, world, s, &view),
         SceneTool::PhysicsQuery => physics_query::scene_input(ui, world, s, &view),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+    use editor_runtime::EditorOnly;
+    use editor_runtime::terrain::TerrainChunk;
+
+    /// What a point tool's ray passes through: the editor's helpers, not a
+    /// terrain's chunks (they are generated objects, and the ground).
+    #[test]
+    fn a_terrain_is_a_surface_for_point_tools() {
+        let mut world = World::new();
+        let helper = world.spawn(EditorOnly).id();
+        let terrain = world.spawn_empty().id();
+        world.spawn((EditorOnly, TerrainChunk { terrain, x: 0, z: 0 }));
+        let mut passed_through = world.query_filtered::<Entity, crate::picking::Unpickable>();
+        assert_eq!(passed_through.iter(&world).collect::<Vec<_>>(), vec![helper]);
     }
 }

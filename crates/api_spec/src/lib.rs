@@ -920,8 +920,9 @@ pub static METHODS: &[MethodSpec] = &[
                be on PATH, or pass its path). The video keeps real time: a frame the editor missed repeats the one \
                before (repeated). stop: ends it; the writer then finishes the file (state finishing, then idle with \
                exists: true). status (default): the state. Returns {state idle|recording|finishing, path, elapsed, \
-               frames, repeated, dropped, seconds, size [w, h], error, exists}. Synthetic input (editor.ui_*) shows a \
-               drawn cursor, so a recorded demo shows where it clicks.",
+               frames, repeated, dropped, seconds, size [w, h], error, exists}. While it records, synthetic input \
+               (editor.ui_*) has a drawn cursor (an arrow, a ring on each press), so a recorded demo shows where it \
+               clicks; screenshots stay without it.",
         params_schema: schema!({
             "action": enumeration!("start, stop or status (default).", ["start", "stop", "status"]),
             "path": string!("Output .mp4 (start), absolute or relative to the project dir (default <project>/recordings/rec-<time>.mp4)."),
