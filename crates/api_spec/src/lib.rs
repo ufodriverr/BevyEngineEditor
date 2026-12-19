@@ -1048,6 +1048,35 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: true,
     },
     MethodSpec {
+        name: "editor.projects",
+        help: "The projects this editor knows without being told a folder: the engine's sample project and the games \
+               in its games/ folder. Returns {projects: [{name, path, open}], games_dir}.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.open_project",
+        help: "Open another project (File > Open Project): this editor closes and starts again on that project, on \
+               the same port; wait until editor.info answers and names it. Unsaved changes in the current scene are \
+               lost. Not while playing.",
+        params_schema: schema!({
+            "path": string!("The project's folder (it holds project.ron), absolute or relative to where the editor was started, e.g. 'games/arena_test'."),
+        }, required: ["path"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.new_game",
+        help: "Make a new game project with Rust code in the engine's games/ folder (File > New Game Project, \
+               bevy-editor --new-game): project.ron, a crate with a sample component, system and plugin, a player \
+               binary, README and AGENTS.md. By default the editor then restarts on it (as editor.open_project), \
+               builds its code and loads it. Returns {path, restarting}.",
+        params_schema: schema!({
+            "name": string!("The game's name: letters, digits, spaces, '-' and '_' ('Space Miner' becomes games/space_miner)."),
+            "open": boolean!("Open the new project in this editor (default true). false: only create it."),
+        }, required: ["name"]),
+        mutates: true,
+    },
+    MethodSpec {
         name: "editor.open_scene",
         help: "Open a scene file (.scn.ron). Unsaved changes in the current scene are lost.",
         params_schema: schema!({

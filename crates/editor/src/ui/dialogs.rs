@@ -71,6 +71,115 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                 s.dialog = Dialog::SaveSceneAs { name };
             }
         }
+        Dialog::NewGame { mut name, mut error } => {
+            let mut confirmed = false;
+            let m = egui::Modal::new(egui::Id::new("new_game")).show(ctx, |ui| {
+                ui.heading("New Game Project");
+                ui.label("A game with Rust code, made in the engine's games folder and opened here.");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("My Game").desired_width(280.0));
+                    r.request_focus();
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        confirmed = true;
+                    }
+                });
+                match crate::new_game::crate_name(&name) {
+                    Ok(krate) if !name.trim().is_empty() => {
+                        ui.weak(format!("games/{krate}/ (crate {krate}, a sample component and system, a player binary)"));
+                    }
+                    _ => {
+                        ui.weak("Letters, digits, spaces, '-' and '_'.");
+                    }
+                }
+                if !error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &error);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Create and Open").clicked() {
+                        confirmed = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            if confirmed {
+                match crate::project_ops::new_game(&name) {
+                    Ok(dir) => {
+                        s.queue(move |w| {
+                            crate::state::set_status(w, format!("Created {}", dir.display()));
+                            if let Err(e) = request_open_project(w, dir) {
+                                crate::state::set_status(w, format!("Open Project failed: {e}"));
+                            }
+                        });
+                        close = true;
+                    }
+                    Err(e) => s.dialog = Dialog::NewGame { name, error: e },
+                }
+            } else if m.should_close() {
+                close = true;
+            } else {
+                error.truncate(400);
+                s.dialog = Dialog::NewGame { name, error };
+            }
+        }
+        Dialog::OpenProject { mut path, mut error } => {
+            let open = world.resource::<EditorState>().mode.project_dir().map(|d| editor_runtime::project::absolute(d));
+            let projects = crate::project_ops::known_projects();
+            let mut chosen: Option<PathBuf> = None;
+            let m = egui::Modal::new(egui::Id::new("open_project")).show(ctx, |ui| {
+                ui.heading("Open Project");
+                ui.label("This editor closes and starts again on the project.");
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for (name, dir) in &projects {
+                        let is_open = Some(dir) == open.as_ref();
+                        let folder = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        let label = if is_open { format!("{name}   ({folder}, open)") } else { format!("{name}   ({folder})") };
+                        if ui.add_enabled(!is_open, egui::Button::new(label)).on_hover_text(dir.display().to_string()).clicked() {
+                            chosen = Some(dir.clone());
+                        }
+                    }
+                });
+                ui.separator();
+                ui.label("Another folder (it holds project.ron):");
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::TextEdit::singleline(&mut path).desired_width(360.0));
+                    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.button("Open").clicked() || entered) && !path.trim().is_empty() {
+                        chosen = Some(PathBuf::from(path.trim()));
+                    }
+                });
+                if !error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &error);
+                }
+                ui.add_space(4.0);
+                if ui.button("Cancel").clicked() {
+                    ui.close();
+                }
+            });
+            if let Some(dir) = chosen {
+                let dir = editor_runtime::project::absolute(&dir);
+                if !dir.join(editor_runtime::project::PROJECT_FILE).is_file() {
+                    error = format!("{} has no {}: not a project folder.", dir.display(), editor_runtime::project::PROJECT_FILE);
+                    s.dialog = Dialog::OpenProject { path, error };
+                } else {
+                    s.queue(move |w| {
+                        if let Err(e) = request_open_project(w, dir) {
+                            crate::state::set_status(w, format!("Open Project: {e}"));
+                        }
+                    });
+                    close = true;
+                }
+            } else if m.should_close() {
+                close = true;
+            } else {
+                s.dialog = Dialog::OpenProject { path, error };
+            }
+        }
         Dialog::ConfirmDiscard { then } => {
             let mut choice: Option<bool> = None; // Some(true) = save first, Some(false) = discard
             let m = egui::Modal::new(egui::Id::new("confirm_discard")).show(ctx, |ui| {
@@ -98,6 +207,11 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                         PendingAfterConfirm::OpenScene(p) => {
                             if let Err(e) = crate::project_ops::open_scene(w, &p) {
                                 crate::state::set_status(w, format!("Open failed: {e}"));
+                            }
+                        }
+                        PendingAfterConfirm::OpenProject(dir) => {
+                            if let Err(e) = crate::project_ops::switch_project(w, &dir) {
+                                crate::state::set_status(w, format!("Open Project failed: {e}"));
                             }
                         }
                         PendingAfterConfirm::Exit => {

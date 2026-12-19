@@ -505,7 +505,9 @@ cargo run --bin bevy-editor -- --new-game "My Game"          # a new game in gam
 cargo run --bin bevy-player -- --project sample_project      # run a project without the editor
 ```
 
-[docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through a first game with Rust code.
+[docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through a first game with Rust code. Inside the editor,
+**File ▸ New Game Project…** makes one and **File ▸ Open Project…** switches to another project (the sample
+project and the games under `games/` are listed).
 
 Always build through the whole workspace (`cargo run --bin …`, `cargo build --workspace`), never with `-p`: one
 crate alone resolves other Bevy features, which rebuilds Bevy and no longer fits the game's code. The default

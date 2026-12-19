@@ -390,7 +390,6 @@ making a whole game together would miss first, by how much it blocks):
   whole edited crate: 2 s for 3,500 lines, 13 s for 12,000 (7 s
   unoptimized). Faster would need the Cranelift backend (nightly), or
   patching single functions instead of loading a new library.
-- Recompile from scratch (`editor.recompile` `clean`) has no menu item.
 - Old libraries stay in memory until the editor closes.
 
 *Making a whole game*
@@ -405,9 +404,10 @@ making a whole game together would miss first, by how much it blocks):
 - Multiplayer: nothing in the engine (a game can bring its own crate).
 
 *Working on a project*
-- No project launcher: a project is opened with `--project`; File has
-  "Open Project Folder" (the file manager) but no Open / New Project. New
-  games with Rust code come from `bevy-editor --new-game` (the command line).
+- File ▸ Open Project lists the engine's own projects (`sample_project`,
+  `games/*`) and takes a typed folder: no folder picker, no list of recent
+  projects, and a project without Rust code can't be created from the menu
+  (`--project <new folder>` makes one).
 - No "Create ▸ Rust Component" in the Assets tab (write the file, add the
   `mod`, show it in Add Component after the reload).
 - Rust-code projects live inside the engine's workspace (`games/`); a

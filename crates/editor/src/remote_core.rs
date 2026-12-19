@@ -366,6 +366,43 @@ pub fn m_new_scene(world: &mut World, _params: Option<Value>) -> Result<Value, S
     Ok(json!({ "ok": true, "entities": n, "note": "new unsaved scene with a default environment, sun, camera and ground; save it with editor.save_scene {path}" }))
 }
 
+pub fn m_projects(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+    let open = world.resource::<EditorState>().mode.project_dir().map(|d| editor_runtime::project::absolute(d));
+    let projects: Vec<Value> = crate::project_ops::known_projects()
+        .into_iter()
+        .map(|(name, dir)| json!({ "name": name, "path": dir.display().to_string(), "open": Some(&dir) == open.as_ref() }))
+        .collect();
+    Ok(json!({ "projects": projects, "games_dir": crate::new_game::engine_root().join("games").display().to_string() }))
+}
+
+pub fn m_open_project(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    let path = p_str(&params, "path").ok_or("missing 'path' (a project folder, e.g. games/arena_test; editor.projects lists the known ones)")?;
+    let dir = crate::project_ops::switch_project(world, std::path::Path::new(&path))?;
+    Ok(json!({
+        "path": dir.display().to_string(),
+        "restarting": true,
+        "note": "The editor closes and starts again on that project (same port): wait until editor.info answers and names it.",
+    }))
+}
+
+pub fn m_new_game(world: &mut World, params: Option<Value>) -> Result<Value, String> {
+    require_project(world)?;
+    let name = p_str(&params, "name").ok_or("missing 'name' (e.g. \"Space Miner\")")?;
+    let open = p_bool(&params, "open").unwrap_or(true);
+    if open && crate::playmode::sim_state(world) != SimulationState::Editing {
+        return Err("stop Play mode before opening another project (or pass open: false)".into());
+    }
+    let dir = crate::project_ops::new_game(&name)?;
+    let mut out = json!({ "path": dir.display().to_string(), "restarting": false });
+    if open {
+        crate::project_ops::switch_project(world, &dir)?;
+        out["restarting"] = json!(true);
+        out["note"] = json!("The editor closes and starts again on the new game (same port): wait until editor.info answers and names it.");
+    }
+    Ok(out)
+}
+
 pub fn m_open_scene(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     require_project(world)?;
     let path = p_str(&params, "path").ok_or("missing 'path' (e.g. scenes/main.scn.ron)")?;

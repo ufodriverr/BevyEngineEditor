@@ -46,6 +46,8 @@ use crate::state::{EditorState, set_status};
 
 /// Set for the editor that a recompile started (it waits for the old one's port).
 pub const RESTARTED_ENV: &str = "BEVY_EDITOR_RESTARTED";
+/// Set for the editor that File > Open Project starts in place of this one.
+pub const SWITCHED_ENV: &str = "BEVY_EDITOR_SWITCHED_PROJECT";
 
 /// One message from cargo.
 enum Event {
@@ -105,9 +107,11 @@ pub fn recompile(world: &mut World, clean: bool) -> Result<(), String> {
 
 /// Start Recompile Game Code for a game linked into this editor.
 pub fn start_recompile(world: &mut World) -> Result<(), String> {
-    let game = world.get_resource::<GameCrate>().cloned().ok_or(
-        "this editor has no game code: open the project with its own editor binary (see docs/GAME_CODE.md)",
-    )?;
+    let game = world.get_resource::<GameCrate>().cloned().ok_or(if crate::hot_reload::ENABLED {
+        "this project has no game code to compile (File > New Game Project makes a project with Rust code; docs/GAME_CODE.md)"
+    } else {
+        "this editor has no game code: open the project with its own editor binary (see docs/GAME_CODE.md)"
+    })?;
     if crate::playmode::sim_state(world) != SimulationState::Editing {
         return Err("stop Play mode first".into());
     }

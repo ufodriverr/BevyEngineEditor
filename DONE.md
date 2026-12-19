@@ -236,6 +236,12 @@ tests (`cargo test --workspace`) and the API smoke test
   included. A game's plugins see the editor's Bevy plugins as added
   (`generation::EnginePlugins`), so `init_state` no longer warns and a
   guarded `add_plugins` does not add a second copy.
+- File ▸ New Game Project… and File ▸ Open Project… (`editor.new_game`,
+  `editor.open_project`, `editor.projects`): the editor asks about unsaved
+  changes, then starts itself again on the chosen project (same window
+  arguments and port). Checked through the menu and the API: switching
+  between games, and a new game made from the menu with unsaved changes
+  in the open scene (its code was built and loaded in the new editor).
 - The MCP tool `editor_recompile` waits for the build and answers with the
   outcome; saving and asking for a recompile at once no longer queues a
   second build (`written_after`).

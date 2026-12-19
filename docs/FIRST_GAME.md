@@ -30,6 +30,10 @@ The status bar says "Compiling game code…" and then "Game code loaded". Next
 time, open the project with
 `cargo run --bin bevy-editor -- --project games/my_game`.
 
+With the editor already open, **File ▸ New Game Project…** does the same
+(type the name, Create and Open: the editor restarts on the new game), and
+**File ▸ Open Project…** lists the games to switch between.
+
 ## 2. Put something in the scene
 
 - Right-click the Hierarchy ▸ 3D Object ▸ Cube (or GameObject ▸ 3D Object).

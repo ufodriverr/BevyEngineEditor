@@ -1,6 +1,6 @@
-//! `bevy-editor --new-game <name>`: a new project with Rust game code in the
-//! engine's workspace (`games/<name>`), ready for the editor to load and
-//! reload (docs/GAME_CODE.md).
+//! `bevy-editor --new-game <name>` and File > New Game Project: a new
+//! project with Rust game code in the engine's workspace (`games/<name>`),
+//! ready for the editor to load and reload (docs/GAME_CODE.md).
 //!
 //! The workspace's members are `games/*/crates/*`, so the new crate builds
 //! with the editor and shares its compiled Bevy.
