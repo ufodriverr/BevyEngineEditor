@@ -29,9 +29,10 @@ The editor compiles a project's Rust code and swaps it in while it runs (docs/GA
 1. Start it: `cargo run --bin bevy-editor -- --project games/<name>` (or the MCP tool `editor_launch`).
 2. Edit the game's `.rs` files with your normal tools. Saving is enough: the editor notices, builds in the
    background and loads the result.
-3. Poll `editor.info` → `game_code` until `compiling` is false. `last_error` null: the new code is loaded
-   (`generation` went up). Otherwise read `editor.code_errors` (file, line, message), fix, save again.
-4. While the game plays, a finished build waits for Stop (`pending`).
+3. Call the MCP tool `editor_recompile` (shell: `bevy-editor-mcp call recompile '{"wait": true}'`). It waits
+   for the build and the reload and answers `result`: `loaded`, or `failed` with rustc's `errors` (file,
+   line, message; the old code keeps running: fix, save, call again), or `pending` (the game is playing: the
+   build loads at Stop). Without the wait, poll `editor.info` → `game_code` until `compiling` is false.
 
 Do not run `cargo build` / `cargo run` for the workspace while the editor is open just to see whether the code
 compiles: it rewrites the game's library files and costs the editor one full rebuild. Use `cargo check`, or

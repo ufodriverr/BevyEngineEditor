@@ -121,6 +121,16 @@ fn main() -> ExitCode {
                         .map_err(|e| e.to_string()),
                 );
             }
+            // `"wait": true` (the MCP tool's default): until the build is over.
+            if method == "editor.recompile" && params.as_ref().is_some_and(|p| p["wait"] == true) {
+                let mut params = params.unwrap_or_default();
+                let timeout = params["timeout"].as_f64().unwrap_or(600.0).clamp(1.0, 3600.0);
+                if let Some(map) = params.as_object_mut() {
+                    map.remove("wait");
+                    map.remove("timeout");
+                }
+                return report(editor.recompile_and_wait(Some(params), Duration::from_secs_f64(timeout)).map_err(|e| e.to_string()));
+            }
             report(editor.call(&method, params).map_err(|e| e.to_string()))
         }
         Some(other) => {

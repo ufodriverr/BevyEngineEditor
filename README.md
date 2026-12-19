@@ -586,7 +586,8 @@ scene format, and how undo and play mode work. Scripting is covered in
 This is a hobby project, shared as it is: it is developed on Windows against one pinned Bevy version, tested by
 its own test suite (`cargo test --workspace`) and by the games under `games/`, and makes no promise of support.
 In-editor code reload was developed on Linux and is untested on Windows and macOS (see
-[docs/GAME_CODE.md](docs/GAME_CODE.md#platforms)). [CHANGELOG.md](CHANGELOG.md) has the latest changes,
+[docs/GAME_CODE.md](docs/GAME_CODE.md#platforms); `python tools/reload_smoke_test.py` checks it on a running
+editor). [CHANGELOG.md](CHANGELOG.md) has the latest changes,
 [CONTRIBUTING.md](CONTRIBUTING.md) how to work on it, [AGENTS.md](AGENTS.md) what a coding agent should know.
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your

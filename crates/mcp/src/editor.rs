@@ -47,9 +47,68 @@ impl std::fmt::Display for CallError {
     }
 }
 
+/// What `editor.recompile` came to, from `editor.info`'s `game_code` once
+/// the build is over and `editor.code_errors` (see [`Editor::recompile_and_wait`]).
+pub fn recompile_report(code: &Value, errors: Option<&Value>) -> Value {
+    let rust_errors: Vec<Value> = errors
+        .and_then(|e| e["errors"].as_array())
+        .map(|list| list.iter().filter(|e| e["kind"] == "rust").cloned().collect())
+        .unwrap_or_default();
+    let (result, note) = if code["needs_restart"] == true {
+        ("needs_restart", "The engine's own crates were rebuilt while the editor ran: close the editor and start it again.")
+    } else if !code["last_error"].is_null() {
+        ("failed", "Nothing was loaded: the code that was loaded before keeps running. Fix the errors and recompile.")
+    } else if code["pending"] == true {
+        ("pending", "Compiled. The game is playing: the new code loads when Play stops (editor_stop).")
+    } else {
+        ("loaded", "The editor runs this code now.")
+    };
+    json!({
+        "result": result,
+        "note": note,
+        "generation": code["generation"],
+        "last_error": code["last_error"],
+        "errors": rust_errors,
+        "last_reload": code["last_reload"],
+    })
+}
+
 impl Editor {
     pub fn new(url: &str) -> Result<Self, String> {
         Ok(Self { endpoint: Endpoint::parse(url)?, next_id: AtomicU64::new(1) })
+    }
+
+    /// `editor.recompile`, then wait until the build is over and its library
+    /// is loaded (the editor builds in the background and answers the call
+    /// at once). The answer says how it went ([`recompile_report`]). An
+    /// editor that links the game in (no hot reload) restarts instead: its
+    /// own answer is returned as it is.
+    pub fn recompile_and_wait(&self, params: Option<Value>, timeout: Duration) -> Result<Value, CallError> {
+        let started = self.call("editor.recompile", params)?;
+        if started["game_code"]["mode"] != "hot_reload" {
+            return Ok(started);
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let info = self.call("editor.info", None)?;
+            if info["game_code"]["compiling"] == true {
+                if Instant::now() < deadline {
+                    continue;
+                }
+                return Ok(json!({
+                    "result": "compiling",
+                    "note": format!("Still compiling after {:.0} s: read game_code in editor_info until compiling is false.", timeout.as_secs_f32()),
+                    "generation": info["game_code"]["generation"],
+                }));
+            }
+            // The library is swapped in on the frame after it arrives.
+            std::thread::sleep(Duration::from_millis(150));
+            let info = self.call("editor.info", None)?;
+            let code = &info["game_code"];
+            let errors = if code["last_error"].is_null() { None } else { self.call("editor.code_errors", None).ok() };
+            return Ok(recompile_report(code, errors.as_ref()));
+        }
     }
 
     /// Call any BRP method. `params: None` omits the field.

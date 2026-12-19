@@ -38,7 +38,7 @@ pub mod signature;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use bevy::prelude::*;
 use editor_runtime::SimulationState;
@@ -74,6 +74,8 @@ pub struct GameCode {
     ready: Option<Built>,
     /// When the sources last changed since the last build started.
     changed_at: Option<f64>,
+    /// When the last build started (see [`written_after`]).
+    built_from: Option<SystemTime>,
     /// Why the last build or load failed.
     pub last_error: Option<String>,
     /// The engine itself changed: only a restart loads game code again.
@@ -119,6 +121,7 @@ impl GameCode {
             job: None,
             ready: None,
             changed_at: None,
+            built_from: None,
             last_error: None,
             needs_restart: false,
             last_reload: None,
@@ -150,7 +153,9 @@ pub fn info(world: &World) -> Value {
         "release": !cfg!(debug_assertions),
         "auto_recompile": code.auto,
         // Until the library is built (cargo may still be linking the game's player).
-        "compiling": code.job.as_ref().is_some_and(|j| !j.delivered),
+        // Also a build that is about to start: files changed a moment ago,
+        // or a request came while the last build was finishing.
+        "compiling": code.job.as_ref().is_some_and(|j| !j.delivered) || (code.changed_at.is_some() && !code.needs_restart),
         // Built and waiting for Stop.
         "pending": code.ready.is_some(),
         "loaded": current.is_some(),
@@ -243,11 +248,24 @@ pub fn request(world: &mut World, clean: bool) -> Result<(), String> {
 /// start a build once they are quiet.
 pub fn files_changed(world: &mut World, paths: &[PathBuf]) {
     let Some(code) = world.get_resource::<GameCode>() else { return };
-    if !code.auto || !paths.iter().any(|p| is_source(p)) {
+    if !code.auto || !paths.iter().any(|p| is_source(p) && written_after(p, code.built_from)) {
         return;
     }
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     world.resource_mut::<GameCode>().changed_at = Some(now);
+}
+
+/// Whether the build that started at `build` can have missed what is in
+/// `path` now. The OS reports a save a moment after it happened, which can
+/// be after Recompile was asked for it: a file last written before the build
+/// started is in that build (cargo, too, goes by these times).
+fn written_after(path: &Path, build: Option<SystemTime>) -> bool {
+    let Some(build) = build else { return true };
+    // Gone, or unreadable: something changed.
+    let Ok(modified) = std::fs::metadata(path).and_then(|m| m.modified()) else { return true };
+    // A file system that keeps whole seconds can't tell the order.
+    let whole_seconds = modified.duration_since(SystemTime::UNIX_EPOCH).is_ok_and(|d| d.subsec_nanos() == 0);
+    whole_seconds || modified > build
 }
 
 /// A file whose change means the game's code must be built again.
@@ -286,6 +304,7 @@ fn start_build(world: &mut World) {
         })
     });
     code.changed_at = None;
+    code.built_from = Some(SystemTime::now());
     match spawned {
         Ok(_) => {
             code.job = Some(Job { delivered: false, events: Mutex::new(rx), started: now, compiled: 0, errors: 0, shown_seconds: 0 });
@@ -549,6 +568,23 @@ fn swap(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_a_running_build_already_has() {
+        let file = std::env::temp_dir().join(format!("bevy_editor_written_after_{}.rs", std::process::id()));
+        std::fs::write(&file, "fn a() {}").unwrap();
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let second = std::time::Duration::from_secs(1);
+        // No build yet, and a build that started before the save.
+        assert!(written_after(&file, None));
+        assert!(written_after(&file, Some(written - second)));
+        // A build that started after the save has it (where the file system keeps fractions of a second).
+        let keeps_fractions = written.duration_since(SystemTime::UNIX_EPOCH).unwrap().subsec_nanos() != 0;
+        assert_eq!(written_after(&file, Some(written + second)), !keeps_fractions);
+        // A file that is gone is a change.
+        std::fs::remove_file(&file).unwrap();
+        assert!(written_after(&file, Some(written + second)));
+    }
 
     #[test]
     fn source_files() {

@@ -321,10 +321,80 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "a panic without a message".into())
 }
 
+/// The names of well-known plugins the editor's app was built with.
+///
+/// A library's plugins are built on a stand-in `App` around the editor's
+/// world ([`build_plugins`]), which has no plugins of its own: a game that
+/// asks `app.is_plugin_added::<EguiPlugin>()` before adding one would add
+/// the editor's plugins a second time. Bevy has no list of an app's
+/// plugins, so the common ones are asked for by type when the editor starts
+/// ([`remember_engine_plugins`]) and the stand-in gets a plugin of the same
+/// name for each: the question is answered as in a built game, and adding
+/// one of them again fails with Bevy's own "plugin was already added".
+#[derive(Resource, Default, Clone)]
+pub struct EnginePlugins(Vec<&'static str>);
+
+/// Call from the editor plugin's `finish`, when every plugin is added.
+pub fn remember_engine_plugins(app: &mut App) {
+    macro_rules! added {
+        ($($plugin:ty),* $(,)?) => {
+            [$((app.is_plugin_added::<$plugin>(), core::any::type_name::<$plugin>())),*]
+        };
+    }
+    let known = added![
+        bevy::state::app::StatesPlugin,
+        bevy::app::TaskPoolPlugin,
+        bevy::time::TimePlugin,
+        bevy::transform::TransformPlugin,
+        bevy::diagnostic::DiagnosticsPlugin,
+        bevy::diagnostic::FrameCountPlugin,
+        bevy::diagnostic::FrameTimeDiagnosticsPlugin,
+        bevy::diagnostic::EntityCountDiagnosticsPlugin,
+        bevy::diagnostic::LogDiagnosticsPlugin,
+        bevy::diagnostic::SystemInformationDiagnosticsPlugin,
+        bevy::input::InputPlugin,
+        bevy::window::WindowPlugin,
+        bevy::asset::AssetPlugin,
+        bevy::scene::ScenePlugin,
+        bevy::render::RenderPlugin,
+        bevy::image::ImagePlugin,
+        bevy::core_pipeline::CorePipelinePlugin,
+        bevy::sprite::SpritePlugin,
+        bevy::text::TextPlugin,
+        bevy::ui::UiPlugin,
+        bevy::pbr::PbrPlugin,
+        bevy::gltf::GltfPlugin,
+        bevy::audio::AudioPlugin,
+        bevy::animation::AnimationPlugin,
+        bevy::gizmos::GizmoPlugin,
+        bevy::picking::PickingPlugin,
+        bevy::picking::InteractionPlugin,
+        bevy::picking::mesh_picking::MeshPickingPlugin,
+        bevy_egui::EguiPlugin,
+    ];
+    let names = known.into_iter().filter(|(added, _)| *added).map(|(_, name)| name).collect();
+    app.insert_resource(EnginePlugins(names));
+}
+
+/// A plugin that does nothing, under the name of one the editor has.
+struct AlreadyAdded(&'static str);
+
+impl Plugin for AlreadyAdded {
+    fn build(&self, _app: &mut App) {}
+
+    fn name(&self) -> &str {
+        self.0
+    }
+}
+
 /// Run the game's plugins on the editor's world (module docs). Returns
 /// whether they set anything up in the render app.
 fn build_plugins(world: &mut World, add: fn(&mut App)) -> Result<bool, String> {
     let mut app = App::empty();
+    // The editor's app has these plugins; the stand-in says so too.
+    for name in world.get_resource::<EnginePlugins>().map(|p| p.0.clone()).unwrap_or_default() {
+        app.add_plugins(AlreadyAdded(name));
+    }
     // Where a plugin's render setup lands instead of in the real render app.
     app.insert_sub_app(bevy::render::RenderApp, bevy::app::SubApp::new());
     let render_before = render_setup(&mut app);
@@ -1145,6 +1215,36 @@ mod tests {
         );
         garbage.extend(kept.1);
         (stay, garbage)
+    }
+
+    #[test]
+    fn a_game_sees_the_editors_plugins() {
+        use bevy::state::app::StatesPlugin;
+
+        #[derive(Resource)]
+        struct Saw(bool);
+
+        fn asks(app: &mut App) {
+            let saw = app.is_plugin_added::<StatesPlugin>() && !app.is_plugin_added::<bevy::time::TimePlugin>();
+            app.insert_resource(Saw(saw));
+        }
+        fn adds_again(app: &mut App) {
+            app.add_plugins(StatesPlugin);
+        }
+
+        // Only what the editor's app was built with is remembered.
+        let mut editor = App::new();
+        editor.add_plugins(StatesPlugin);
+        remember_engine_plugins(&mut editor);
+        let plugins = editor.world().resource::<EnginePlugins>().clone();
+        assert_eq!(plugins.0, [core::any::type_name::<StatesPlugin>()]);
+
+        let mut world = World::new();
+        world.insert_resource(plugins);
+        assert_eq!(build_plugins(&mut world, asks), Ok(false));
+        assert!(world.resource::<Saw>().0);
+        let err = build_plugins(&mut world, adds_again).unwrap_err();
+        assert!(err.contains("already added"), "{err}");
     }
 
     #[test]

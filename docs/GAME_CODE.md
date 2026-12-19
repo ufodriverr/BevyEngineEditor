@@ -177,6 +177,12 @@ loaded code misbehaves in a way a fresh start would cure).
   restarts even when the new code no longer asks for them.
 - `static` variables of the game start fresh with every reload (each library
   has its own).
+- `app.is_plugin_added::<P>()` answers for Bevy's own plugins and
+  `EguiPlugin` as it would in the built game (the editor has them; adding
+  one again is the same "plugin was already added" error). For another
+  crate's plugin that the editor happens to have, the answer while loading
+  into the running editor is "no": a game should add only plugins that are
+  its own to add.
 - **`cargo build` in a terminal** compiles the game's crates without their
   identity, into the same files. The editor notices and builds them again
   (one full build). To check that the code compiles without that, use
@@ -190,6 +196,15 @@ copy of the engine. It was developed and tested on Linux. On Windows and
 macOS it is expected to work but is untested: if the editor does not start or
 the game's library does not load there, use an editor without hot reload
 (below) and please report it.
+
+To check it on your machine, start the editor on a game and run the smoke
+test, which makes each kind of edit to one of the game's source files, checks
+what the editor did and puts the file back:
+
+```
+cargo run --bin bevy-editor -- --project games/arena_test
+python tools/reload_smoke_test.py
+```
 
 `cargo run` and the editor's MCP launcher (`bevy-editor-mcp launch`) set the
 library path for the editor. On Linux and macOS the built `bevy-editor` also
