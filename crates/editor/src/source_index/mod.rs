@@ -534,12 +534,16 @@ trait Shape {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Index the user's Bevy games (read-only) and print counts + timing:
-    /// `cargo test -p editor --lib source_index::tests::index_user_repos -- --ignored --nocapture`
+    /// Index Bevy games on this machine (read-only) and print counts + timing.
+    /// `BEVY_EDITOR_TEST_REPOS` is the folder that holds them:
+    /// `cargo test --workspace --lib source_index::tests::index_user_repos -- --ignored --nocapture`
     #[test]
     #[ignore = "reads repositories on the developer's machine"]
     fn index_user_repos() {
-        let base = PathBuf::from("C:/Users/ufodr/Desktop/Projects/Rust_Bevy");
+        let Some(base) = std::env::var_os("BEVY_EDITOR_TEST_REPOS").map(PathBuf::from) else {
+            println!("set BEVY_EDITOR_TEST_REPOS to the folder with the games to index");
+            return;
+        };
         for name in ["capture-kit-bevy", "palworld-bevy", "dungeonborne-bevy", "dmon-1-bevy", "s4league-bevy", "jade-cocoon-bevy", "dmon-1-bevy-public-v1", "jade-cocoon-bevy-public-v1"] {
             let root = base.join(name);
             if !root.is_dir() {

@@ -24,6 +24,8 @@ fn main() {
     let rustc = args.remove(0);
     if let Some(build) = game_build(&args) {
         args.extend(identity_args(&build));
+        let debuginfo = std::env::var_os("BEVY_EDITOR_GAME_DEBUGINFO").is_some_and(|v| !v.is_empty() && v != "0");
+        args.extend(speed_args(std::env::var("BEVY_EDITOR_GAME_OPT_LEVEL").ok().as_deref(), debuginfo));
     }
     match Command::new(&rustc).args(&args).status() {
         Ok(status) => exit(status.code().unwrap_or(1)),
@@ -37,6 +39,31 @@ fn main() {
 /// What makes rustc compile a crate as part of build `build`.
 fn identity_args(build: &str) -> [String; 2] {
     ["-C".to_string(), format!("metadata=bevy-editor-game-{build}")]
+}
+
+/// Flags that make the game's crates quicker to build again and again,
+/// after cargo's own (the last one of a kind wins).
+///
+/// - `lto=off`: without it rustc runs ThinLTO over a crate's codegen units
+///   when it optimizes, which on a 12,000 line game was 16 of the 29
+///   seconds of a build after a one-line edit.
+/// - No debug info, unless `debuginfo` (`BEVY_EDITOR_GAME_DEBUGINFO=1`): the
+///   library the editor loads also holds the workspace crates it links
+///   (the runtime, physics…), and nine tenths of its file were their debug
+///   info (490 MB of a small game's library, written and copied for every
+///   reload). A panic still says its file and line, a backtrace its
+///   functions; line numbers inside a backtrace are what goes.
+/// - `opt_level` (the project's "Fast code builds"): the game's own code
+///   unoptimized, which halves the build time again.
+fn speed_args(opt_level: Option<&str>, debuginfo: bool) -> Vec<String> {
+    let mut args = vec!["-C".to_string(), "lto=off".to_string()];
+    if !debuginfo {
+        args.extend(["-C", "debuginfo=0", "-C", "strip=debuginfo"].map(String::from));
+    }
+    if let Some(level) = opt_level.filter(|l| matches!(*l, "0" | "1" | "2" | "3" | "s" | "z")) {
+        args.extend(["-C".to_string(), format!("opt-level={level}")]);
+    }
+    args
 }
 
 /// The build id, when this call compiles one of the game's crates.

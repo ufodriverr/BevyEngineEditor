@@ -41,6 +41,13 @@ EXAMPLES:
   echo '{\"entity\":\"Box\",\"position\":[2,1,0]}' | bevy-editor-mcp call set_transform -
 ";
 
+/// A result on stdout. A reader that stopped reading (`| head`) is not an
+/// error worth a panic message.
+fn print_out(text: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stdout().lock(), "{text}");
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut url = std::env::var("BEVY_EDITOR_URL").ok().filter(|u| !u.trim().is_empty());
@@ -77,7 +84,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("tools") => {
-            println!("{}", tools::pretty(&Value::Array(tools::tool_list())));
+            print_out(&tools::pretty(&Value::Array(tools::tool_list())));
             ExitCode::SUCCESS
         }
         Some("docs") => {
@@ -126,7 +133,7 @@ fn main() -> ExitCode {
 fn report(r: Result<Value, String>) -> ExitCode {
     match r {
         Ok(v) => {
-            println!("{}", tools::pretty(&v));
+            print_out(&tools::pretty(&v));
             ExitCode::SUCCESS
         }
         Err(e) => {

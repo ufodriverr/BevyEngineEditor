@@ -1075,7 +1075,8 @@ pub static METHODS: &[MethodSpec] = &[
         help: "The project's settings (project.ron, Edit > Project Settings): name, startup_scene (opened by the \
                built game and by the editor on start), window_width / window_height (the game's window: the Game \
                view shows the game at this size), transparent_window and vsync (built game only), source_dirs \
-               (more code folders indexed with the project), and Unity's Project Settings sections: physics \
+               (more code folders indexed with the project), fast_code_builds (the game's Rust code unoptimized in \
+               the editor: quicker reloads), and Unity's Project Settings sections: physics \
                {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that \
                don't collide, queries_hit_triggers: queries hit triggers unless they say otherwise}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
                time_scale: game speed while playing, target_frame_rate: regular frames a second while playing (0 = \
@@ -1113,6 +1114,7 @@ pub static METHODS: &[MethodSpec] = &[
             "window_height": integer!("The game's window height in pixels."),
             "transparent_window": boolean!("The built game's window is see-through where it clears to a transparent color."),
             "source_dirs": any!("Array of code folders (absolute or relative to the project folder)."),
+            "fast_code_builds": boolean!("Compile the game's own Rust code unoptimized in the editor: edits reload in about half the time, the code runs slower while playing in the editor. Not the built game. Changing it builds the game's code once in full."),
             "vsync": boolean!("The built game waits for the display between frames."),
             "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix), queries_hit_triggers: bool (Unity's Queries Hit Triggers, default true)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),

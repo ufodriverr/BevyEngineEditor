@@ -88,12 +88,17 @@ pub struct Generation {
     new_schedules: Vec<InternedScheduleLabel>,
     systems: HashMap<InternedScheduleLabel, Vec<SystemKey>>,
     sets: HashMap<InternedScheduleLabel, Vec<SystemSetKey>>,
+    /// Run conditions it put on sets that were there before it
+    /// ([`adopt_conditions`]): per set, the conditions' addresses.
+    conditions: HashMap<InternedScheduleLabel, Vec<(SystemSetKey, Vec<usize>)>>,
     resources: Vec<ComponentId>,
     entities: Vec<Entity>,
     types: Vec<TypeId>,
     registries: Option<RegistryBackup>,
     /// The messages its plugins registered (updated by [`update_messages`]).
     messages: MessageRegistry,
+    /// Schedules it put into the frame's order ([`ScheduleOrder`]).
+    ordered: Vec<InternedScheduleLabel>,
     pub counts: Counts,
 }
 
@@ -129,14 +134,24 @@ pub struct Loaded {
     pub retired: HashSet<String>,
 }
 
-/// The library's exported functions.
-struct Entry {
-    build_id: Option<String>,
+/// A game library in the process, checked: its plugins can be built ([`load`]).
+pub struct Entry {
     add: fn(&mut App),
 }
 
+/// Bring the library at `path` into the process and check that it is the
+/// build `build_id` for this editor. Nothing of the world is touched: a
+/// library that fails here leaves the loaded code as it is.
+pub fn open(path: &Path, build_id: &str) -> Result<Entry, String> {
+    let (entry, reported) = open_library(path)?;
+    if reported.as_deref() != Some(build_id) {
+        return Err(format!("{} is not the build the editor asked for (it reports {reported:?}, expected {build_id:?})", path.display()));
+    }
+    Ok(entry)
+}
+
 #[cfg(feature = "hot_reload")]
-fn open(path: &Path) -> Result<Entry, String> {
+fn open_library(path: &Path) -> Result<(Entry, Option<String>), String> {
     use editor_runtime::game_code::{abi_token, lib_symbols};
     use libloading::{Library, Symbol};
     let missing = |what: &str| {
@@ -163,18 +178,19 @@ fn open(path: &Path) -> Result<Entry, String> {
         let build_id: Symbol<fn() -> Option<&'static str>> =
             library.get(lib_symbols::BUILD_ID).map_err(|_| missing("bevy_editor_game_build_id_v1"))?;
         let add: Symbol<fn(&mut App)> = library.get(lib_symbols::ADD).map_err(|_| missing("bevy_editor_game_add_v1"))?;
-        Ok(Entry { build_id: build_id().map(str::to_string), add: *add })
+        Ok((Entry { add: *add }, build_id().map(str::to_string)))
     }
 }
 
 #[cfg(not(feature = "hot_reload"))]
-fn open(_path: &Path) -> Result<Entry, String> {
+fn open_library(_path: &Path) -> Result<(Entry, Option<String>), String> {
     Err("this editor was built without hot reload".into())
 }
 
 /// Systems and sets of every schedule (the ones still in their graphs: new
 /// ones are, until their schedule runs).
-type ScheduleContents = HashMap<InternedScheduleLabel, (HashSet<SystemKey>, HashSet<SystemSetKey>)>;
+/// Per set: how many run conditions its graph holds.
+type ScheduleContents = HashMap<InternedScheduleLabel, (HashSet<SystemKey>, HashMap<SystemSetKey, usize>)>;
 
 fn schedule_contents(world: &World) -> ScheduleContents {
     let Some(schedules) = world.get_resource::<Schedules>() else { return default() };
@@ -183,7 +199,7 @@ fn schedule_contents(world: &World) -> ScheduleContents {
         .map(|(_, schedule)| {
             let graph = schedule.graph();
             let systems = graph.systems.iter().map(|(k, ..)| k).collect();
-            let sets = graph.system_sets.iter().map(|(k, ..)| k).collect();
+            let sets = graph.system_sets.iter().map(|(k, _, conditions)| (k, conditions.len())).collect();
             (schedule.label(), (systems, sets))
         })
         .collect()
@@ -216,6 +232,66 @@ pub fn mentions_crate(type_name: &str, krate: &str) -> bool {
         from = at + needle.len();
     }
     false
+}
+
+/// The editor's copy of Bevy's [`MainScheduleOrder`].
+///
+/// Bevy's `Main` schedule takes that resource out of the world while it runs
+/// a frame's schedules, which is when a library is loaded: without it
+/// `add_game_plugins` could not tell the per-frame schedules (whose new
+/// systems wait for Play) from the rest, and nobody would know the start-up
+/// schedules. [`load`] lends the world this copy for as long as it runs.
+#[derive(Resource, Default, Clone, Debug)]
+pub struct ScheduleOrder {
+    labels: Vec<InternedScheduleLabel>,
+    startup: Vec<InternedScheduleLabel>,
+    /// A library changed the copy (a schedule of its own in the frame's
+    /// order, or one that left with it): Bevy's resource gets it.
+    changed: bool,
+}
+
+/// In `Main`, before Bevy runs the frame's schedules: the copy follows
+/// Bevy's order, or Bevy's follows what a library's load or unload changed.
+pub fn sync_schedule_order(mut order: ResMut<MainScheduleOrder>, mut copy: ResMut<ScheduleOrder>) {
+    if copy.changed {
+        copy.changed = false;
+        order.labels.clone_from(&copy.labels);
+        order.startup_labels.clone_from(&copy.startup);
+    } else if order.labels != copy.labels || order.startup_labels != copy.startup {
+        copy.labels.clone_from(&order.labels);
+        copy.startup.clone_from(&order.startup_labels);
+    }
+}
+
+/// Put the copy where Bevy's resource is missing. Returns whether it did.
+fn lend_schedule_order(world: &mut World) -> bool {
+    if world.contains_resource::<MainScheduleOrder>() {
+        return false;
+    }
+    let Some(copy) = world.get_resource::<ScheduleOrder>() else { return false };
+    let order = MainScheduleOrder { labels: copy.labels.clone(), startup_labels: copy.startup.clone() };
+    world.insert_resource(order);
+    true
+}
+
+/// Take back what [`lend_schedule_order`] lent (Bevy puts its own back when
+/// the frame ends). What the loaded library added to it is the generation's.
+fn take_back_schedule_order(world: &mut World) {
+    let Some(lent) = world.remove_resource::<MainScheduleOrder>() else { return };
+    let Some(copy) = world.get_resource::<ScheduleOrder>() else { return };
+    let added: Vec<InternedScheduleLabel> =
+        lent.labels.iter().chain(&lent.startup_labels).filter(|l| !copy.labels.contains(l) && !copy.startup.contains(l)).copied().collect();
+    if added.is_empty() {
+        return;
+    }
+    // A library that failed to load is gone by now, with its schedules.
+    let mut loaded = world.resource_mut::<Loaded>();
+    let Some(generation) = loaded.current.as_mut() else { return };
+    generation.ordered = added;
+    let mut copy = world.resource_mut::<ScheduleOrder>();
+    copy.labels = lent.labels;
+    copy.startup = lent.startup_labels;
+    copy.changed = true;
 }
 
 /// The start-up schedules (not `StateTransition`).
@@ -292,21 +368,29 @@ fn run_schedule_guarded(world: &mut World, label: InternedScheduleLabel) -> Resu
 /// of it is left in the world (the library file stays loaded, unused).
 pub fn load(
     world: &mut World,
-    path: &Path,
+    entry: Entry,
     build_id: &str,
     crates: Vec<String>,
     library_time: SystemTime,
 ) -> Result<Counts, String> {
-    let entry = open(path)?;
-    if entry.build_id.as_deref() != Some(build_id) {
-        return Err(format!(
-            "{} is not the build the editor asked for (it reports {:?}, expected {build_id:?})",
-            path.display(),
-            entry.build_id
-        ));
-    }
     world.init_resource::<Loaded>();
     world.init_resource::<LiveGeneration>();
+    let lent = lend_schedule_order(world);
+    let result = load_with_order(world, entry, build_id, crates, library_time);
+    if lent {
+        take_back_schedule_order(world);
+    }
+    result
+}
+
+/// [`load`] in a world that has Bevy's `MainScheduleOrder`.
+fn load_with_order(
+    world: &mut World,
+    entry: Entry,
+    build_id: &str,
+    crates: Vec<String>,
+    library_time: SystemTime,
+) -> Result<Counts, String> {
     let number = {
         let mut loaded = world.resource_mut::<Loaded>();
         loaded.count += 1;
@@ -314,7 +398,6 @@ pub fn load(
     };
 
     // What is there before.
-    let schedules_before = schedule_contents(world);
     let resources_before = resource_ids(world);
     let entities_before = all_entities(world);
     let types_before = registered_types(world);
@@ -342,6 +425,7 @@ pub fn load(
     forget_types(world, &dead);
 
     empty_startup_schedules(world);
+    let schedules_before = schedule_contents(world);
     world.remove_resource::<GameResources>();
     world.insert_resource(LoadingGameLibrary);
     let built = build_plugins(world, entry.add);
@@ -357,42 +441,21 @@ pub fn load(
         new_schedules: Vec::new(),
         systems: HashMap::new(),
         sets: HashMap::new(),
+        conditions: HashMap::new(),
         resources: Vec::new(),
         entities: Vec::new(),
         types: Vec::new(),
         registries: Some(registries),
         messages: MessageRegistry::default(),
+        ordered: Vec::new(),
         counts: Counts::default(),
     };
-    {
-        let mut schedules = world.resource_mut::<Schedules>();
-        let labels: Vec<InternedScheduleLabel> = schedules.iter().map(|(_, s)| s.label()).collect();
-        for label in labels {
-            let Some(schedule) = schedules.get_mut(label) else { continue };
-            let Some((systems_before, sets_before)) = schedules_before.get(&label) else {
-                generation.counts.systems += schedule.graph().systems.len();
-                generation.new_schedules.push(label);
-                continue;
-            };
-            let graph = schedule.graph_mut();
-            let systems: Vec<SystemKey> = graph.systems.iter().map(|(k, ..)| k).filter(|k| !systems_before.contains(k)).collect();
-            let sets: Vec<SystemSetKey> = graph.system_sets.iter().map(|(k, ..)| k).filter(|k| !sets_before.contains(k)).collect();
-            for key in &systems {
-                if let Some(conditions) = graph.systems.get_conditions_mut(*key) {
-                    let live = live.clone();
-                    let alive = move || live.load(Ordering::Relaxed) == number;
-                    conditions.push(ConditionWithAccess::new(Box::new(IntoSystem::into_system(alive))));
-                }
-            }
-            generation.counts.systems += systems.len();
-            if !systems.is_empty() {
-                generation.systems.insert(label, systems);
-            }
-            if !sets.is_empty() {
-                generation.sets.insert(label, sets);
-            }
-        }
-    }
+    let claimed = claim_schedules(world, &schedules_before, number, &live);
+    generation.counts.systems = claimed.count;
+    generation.new_schedules = claimed.new_schedules;
+    generation.systems = claimed.systems;
+    generation.sets = claimed.sets;
+    generation.conditions = adopt_conditions(world, claimed.conditioned);
     live.store(number, Ordering::Relaxed);
 
     // The game's start-up, in the Game view's window where the editor covers
@@ -408,6 +471,13 @@ pub fn load(
                 break;
             }
         }
+    }
+    // The start-up schedules have run and are not kept: nothing of the
+    // library is left in them to take out later.
+    for label in startup_labels(world) {
+        generation.systems.remove(&label);
+        generation.sets.remove(&label);
+        generation.conditions.remove(&label);
     }
     empty_startup_schedules(world);
 
@@ -458,6 +528,145 @@ pub fn load(
     }
 }
 
+/// What a library's plugins added to the schedules.
+#[derive(Default)]
+struct Claimed {
+    /// Its systems, new schedules' included.
+    count: usize,
+    new_schedules: Vec<InternedScheduleLabel>,
+    systems: HashMap<InternedScheduleLabel, Vec<SystemKey>>,
+    sets: HashMap<InternedScheduleLabel, Vec<SystemSetKey>>,
+    /// Sets that were there before and got run conditions: (set, how many it had in the graph).
+    conditioned: HashMap<InternedScheduleLabel, Vec<(SystemSetKey, usize)>>,
+}
+
+/// Compare the schedules with `before`: what is new is the generation's.
+/// Its systems (in schedules that were there before) get a run condition on
+/// the live generation being `number`.
+fn claim_schedules(world: &mut World, before: &ScheduleContents, number: u32, live: &Arc<AtomicU32>) -> Claimed {
+    let mut claimed = Claimed::default();
+    let mut schedules = world.resource_mut::<Schedules>();
+    let labels: Vec<InternedScheduleLabel> = schedules.iter().map(|(_, s)| s.label()).collect();
+    for label in labels {
+        let Some(schedule) = schedules.get_mut(label) else { continue };
+        let Some((systems_before, sets_before)) = before.get(&label) else {
+            claimed.count += schedule.graph().systems.len();
+            claimed.new_schedules.push(label);
+            continue;
+        };
+        let graph = schedule.graph_mut();
+        let systems: Vec<SystemKey> = graph.systems.iter().map(|(k, ..)| k).filter(|k| !systems_before.contains(k)).collect();
+        let sets: Vec<SystemSetKey> = graph.system_sets.iter().map(|(k, ..)| k).filter(|k| !sets_before.contains_key(k)).collect();
+        let conditioned: Vec<(SystemSetKey, usize)> = graph
+            .system_sets
+            .iter()
+            .filter_map(|(k, _, conditions)| sets_before.get(&k).filter(|had| conditions.len() > **had).map(|had| (k, *had)))
+            .collect();
+        for key in &systems {
+            if let Some(conditions) = graph.systems.get_conditions_mut(*key) {
+                let live = live.clone();
+                let alive = move || live.load(Ordering::Relaxed) == number;
+                conditions.push(ConditionWithAccess::new(Box::new(IntoSystem::into_system(alive))));
+            }
+        }
+        claimed.count += systems.len();
+        if !systems.is_empty() {
+            claimed.systems.insert(label, systems);
+        }
+        if !sets.is_empty() {
+            claimed.sets.insert(label, sets);
+        }
+        if !conditioned.is_empty() {
+            claimed.conditioned.insert(label, conditioned);
+        }
+    }
+    claimed
+}
+
+fn condition_address(condition: &ConditionWithAccess) -> usize {
+    std::ptr::from_ref(&*condition.condition).cast::<()>() as usize
+}
+
+/// Run conditions a library put on sets that were in a schedule before it
+/// (`configure_sets(FixedPostUpdate, PhysicsSystems::StepSimulation.run_if(..))`).
+///
+/// Bevy keeps a built schedule's set conditions in the schedule itself and
+/// writes them back over the graph's when it builds again, which would drop
+/// what was just added. So they are taken out of the graph here and handed
+/// to a build pass that puts them in at the right moment ([`AddSetConditions`]).
+/// Returned: their addresses per set, by which [`unload`] finds them again.
+fn adopt_conditions(
+    world: &mut World,
+    conditioned: HashMap<InternedScheduleLabel, Vec<(SystemSetKey, usize)>>,
+) -> HashMap<InternedScheduleLabel, Vec<(SystemSetKey, Vec<usize>)>> {
+    let mut adopted = HashMap::new();
+    for (label, sets) in conditioned {
+        let mut addresses = Vec::new();
+        let _ = world.try_schedule_scope(label, |world, schedule| {
+            // The new conditions are initialized where they are; then nothing
+            // in the graph waits for them by position.
+            schedule.graph_mut().system_sets.initialize(world);
+            let mut taken = Vec::new();
+            for (key, had) in sets {
+                let Some(conditions) = schedule.graph_mut().system_sets.get_conditions_mut(key) else { continue };
+                if conditions.len() <= had {
+                    continue;
+                }
+                let new: Vec<ConditionWithAccess> = conditions.split_off(had);
+                addresses.push((key, new.iter().map(condition_address).collect::<Vec<_>>()));
+                taken.push((key, new));
+            }
+            schedule.add_build_pass(AddSetConditions(taken));
+            schedule.configure_sets(BuildAgain);
+            let _ = schedule.initialize(world);
+            schedule.remove_build_pass::<AddSetConditions>();
+        });
+        if !addresses.is_empty() {
+            adopted.insert(label, addresses);
+        }
+    }
+    adopted
+}
+
+/// A one-time schedule build pass that adds run conditions to system sets
+/// ([`adopt_conditions`]).
+struct AddSetConditions(Vec<(SystemSetKey, Vec<ConditionWithAccess>)>);
+
+impl std::fmt::Debug for AddSetConditions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AddSetConditions({} sets)", self.0.len())
+    }
+}
+
+impl ScheduleBuildPass for AddSetConditions {
+    type EdgeOptions = ();
+
+    fn add_dependency(&mut self, _from: NodeId, _to: NodeId, _options: Option<&Self::EdgeOptions>) {}
+
+    fn collapse_set(
+        &mut self,
+        _set: SystemSetKey,
+        _systems: &IndexSet<SystemKey, FixedHasher>,
+        _dependency_flattening: &DiGraph<NodeId>,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        std::iter::empty()
+    }
+
+    fn build(
+        &mut self,
+        _world: &mut World,
+        graph: &mut ScheduleGraph,
+        _dependencies: FlattenedDependencies<'_>,
+    ) -> Result<(), ScheduleBuildError> {
+        for (key, new) in self.0.drain(..) {
+            if let Some(conditions) = graph.system_sets.get_conditions_mut(key) {
+                conditions.extend(new);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The game's start-up objects among `new`: what has a place in the world or
 /// on screen, with everything under it (as `game_code::mark_game_spawned`).
 fn mark_game_spawned(world: &mut World, new: &[Entity]) {
@@ -502,9 +711,8 @@ fn forget_types(world: &mut World, dead: &HashSet<TypeId>) {
     *registry = kept;
 }
 
-/// Take the live generation out of the world (module docs). The scene's
-/// objects stay, without the game's components.
-/// Take the loaded library's generation out of the world. `next`: the build
+/// Take the loaded library's generation out of the world (module docs): the
+/// scene's objects stay, without the game's components. `next`: the build
 /// id of the library that is loaded right after, if one is.
 pub fn unload(world: &mut World, next: Option<&str>) {
     let Some(mut generation) = world.get_resource_mut::<Loaded>().and_then(|mut l| l.current.take()) else { return };
@@ -572,6 +780,17 @@ pub fn unload(world: &mut World, next: Option<&str>) {
         for label in generation.new_schedules.drain(..) {
             schedules.remove(label);
         }
+        // Out of the frame's order too (in a lent order as well: a load that failed).
+        let ordered = std::mem::take(&mut generation.ordered);
+        if !ordered.is_empty() {
+            drop(schedules);
+            if let Some(mut copy) = world.get_resource_mut::<ScheduleOrder>() {
+                copy.labels.retain(|l| !ordered.contains(l));
+                copy.startup.retain(|l| !ordered.contains(l));
+                copy.changed = true;
+            }
+            schedules = world.resource_mut::<Schedules>();
+        }
         for label in [PostUpdate.intern(), Last.intern()] {
             if let Some(schedule) = schedules.get_mut(label) {
                 schedule.remove_build_pass::<crate::game_screen::GameScreenPass>();
@@ -582,7 +801,14 @@ pub fn unload(world: &mut World, next: Option<&str>) {
     for (label, new) in generation.sets.drain() {
         sets.entry(label).or_default().extend(new);
     }
-    let (kept, garbage) = remove_systems(world, sets, std::mem::take(&mut generation.systems), &generation.crates, taken_over);
+    let (kept, garbage) = remove_systems(
+        world,
+        sets,
+        std::mem::take(&mut generation.systems),
+        std::mem::take(&mut generation.conditions),
+        &generation.crates,
+        taken_over,
+    );
     let mut loaded = world.resource_mut::<Loaded>();
     loaded.sets = kept;
     loaded.garbage.extend(garbage);
@@ -645,15 +871,22 @@ fn set_goes(set: &dyn SystemSet, crates: &[String], taken_over: bool) -> bool {
     if set.is_anonymous() {
         return true;
     }
+    // `SystemTypeSet:my_game::spin`: the function's path after the prefix.
     let name = format!("{set:?}");
-    set.system_type().is_some() && !taken_over && crates.iter().any(|c| mentions_crate(&name, c))
+    let function = name.split_once(':').map_or(name.as_str(), |(_, path)| path);
+    set.system_type().is_some() && !taken_over && crates.iter().any(|c| mentions_crate(function, c))
 }
 
 /// A one-time schedule build pass that drops the run conditions of system
 /// sets. A built schedule holds its sets' conditions itself; they are in
 /// the graph, where they can be reached, only while it is being built.
-#[derive(Debug)]
-struct DropSetConditions(Vec<SystemSetKey>);
+#[derive(Debug, Default)]
+struct DropSetConditions {
+    /// Sets that lose every condition.
+    all: Vec<SystemSetKey>,
+    /// Sets that lose the conditions at these addresses ([`adopt_conditions`]).
+    some: Vec<(SystemSetKey, Vec<usize>)>,
+}
 
 impl ScheduleBuildPass for DropSetConditions {
     type EdgeOptions = ();
@@ -675,9 +908,14 @@ impl ScheduleBuildPass for DropSetConditions {
         graph: &mut ScheduleGraph,
         _dependencies: FlattenedDependencies<'_>,
     ) -> Result<(), ScheduleBuildError> {
-        for key in self.0.drain(..) {
+        for key in self.all.drain(..) {
             if let Some(conditions) = graph.system_sets.get_conditions_mut(key) {
                 conditions.clear();
+            }
+        }
+        for (key, addresses) in self.some.drain(..) {
+            if let Some(conditions) = graph.system_sets.get_conditions_mut(key) {
+                conditions.retain(|c| !addresses.contains(&condition_address(c)));
             }
         }
         Ok(())
@@ -703,15 +941,17 @@ fn remove_systems(
     world: &mut World,
     mut sets: HashMap<InternedScheduleLabel, Vec<SystemSetKey>>,
     mut systems: HashMap<InternedScheduleLabel, Vec<SystemKey>>,
+    mut conditions: HashMap<InternedScheduleLabel, Vec<(SystemSetKey, Vec<usize>)>>,
     crates: &[String],
     taken_over: bool,
 ) -> SetsLeft {
     let mut kept: HashMap<InternedScheduleLabel, Vec<SystemSetKey>> = HashMap::new();
     let mut garbage = Vec::new();
-    let labels: HashSet<InternedScheduleLabel> = sets.keys().chain(systems.keys()).copied().collect();
+    let labels: HashSet<InternedScheduleLabel> = sets.keys().chain(systems.keys()).chain(conditions.keys()).copied().collect();
     for label in labels {
         let sets = sets.remove(&label).unwrap_or_default();
         let ours: HashSet<SystemKey> = systems.remove(&label).unwrap_or_default().into_iter().collect();
+        let engine_conditions = conditions.remove(&label).unwrap_or_default();
         let mut stay = Vec::new();
         let scoped = world.try_schedule_scope(label, |world, schedule| {
             if schedule.initialize(world).is_err() {
@@ -778,9 +1018,10 @@ fn remove_systems(
                     }
                 }
             }
-            // The sets that stay lose the old code's run conditions.
-            if !stay.is_empty() {
-                schedule.add_build_pass(DropSetConditions(stay.clone()));
+            // The sets that stay lose the old code's run conditions, and so
+            // do the engine's sets it put some on.
+            if !stay.is_empty() || !engine_conditions.is_empty() {
+                schedule.add_build_pass(DropSetConditions { all: stay.clone(), some: engine_conditions });
                 // (Configuring a set, even an empty one that is there
                 // already, makes the schedule build again: the pass runs.)
                 schedule.configure_sets(BuildAgain);
@@ -818,6 +1059,140 @@ pub fn collect_garbage(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+    struct Frame;
+
+    #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+    enum Sets {
+        Engine,
+        Game,
+    }
+
+    #[derive(Resource, Default)]
+    struct Ran(Vec<&'static str>);
+
+    #[derive(Resource, Default)]
+    struct Allowed(bool);
+
+    fn engine_system(mut ran: ResMut<Ran>) {
+        ran.0.push("engine");
+    }
+    fn game_first(mut ran: ResMut<Ran>) {
+        ran.0.push("first");
+    }
+    fn game_second(mut ran: ResMut<Ran>) {
+        ran.0.push("second");
+    }
+    fn allowed(allowed: Res<Allowed>) -> bool {
+        allowed.0
+    }
+
+    /// The systems that ran, by name (the engine's and the game's have no
+    /// order between them; the game's two are chained).
+    fn run(world: &mut World) -> Vec<&'static str> {
+        world.run_schedule(Frame);
+        let mut ran = std::mem::take(&mut world.resource_mut::<Ran>().0);
+        let place = |name: &str| ran.iter().position(|r| *r == name);
+        assert!(place("first") <= place("second"), "{ran:?}");
+        ran.sort();
+        ran
+    }
+
+    /// What a library's plugins would do, and `load`'s bookkeeping of it.
+    fn add_game(world: &mut World, number: u32, live: &Arc<AtomicU32>) -> Generation {
+        let before = schedule_contents(world);
+        world.schedule_scope(Frame, |_, schedule| {
+            schedule.add_systems((game_first, game_second).chain().in_set(Sets::Game));
+            schedule.configure_sets(Sets::Game.run_if(allowed));
+            // A condition on a set of the engine's.
+            schedule.configure_sets(Sets::Engine.run_if(allowed));
+        });
+        let claimed = claim_schedules(world, &before, number, live);
+        live.store(number, Ordering::Relaxed);
+        let conditions = adopt_conditions(world, claimed.conditioned);
+        Generation {
+            number,
+            build_id: "id".into(),
+            crates: vec!["editor".into()],
+            library_time: SystemTime::UNIX_EPOCH,
+            new_schedules: claimed.new_schedules,
+            systems: claimed.systems,
+            sets: claimed.sets,
+            conditions,
+            ordered: Vec::new(),
+            resources: Vec::new(),
+            entities: Vec::new(),
+            types: Vec::new(),
+            registries: None,
+            messages: MessageRegistry::default(),
+            counts: Counts { systems: claimed.count, ..default() },
+        }
+    }
+
+    fn remove_game(world: &mut World, mut generation: Generation, kept: SetsLeft, taken_over: bool) -> SetsLeft {
+        let mut sets = kept.0;
+        for (label, new) in generation.sets.drain() {
+            sets.entry(label).or_default().extend(new);
+        }
+        let (stay, mut garbage) = remove_systems(
+            world,
+            sets,
+            std::mem::take(&mut generation.systems),
+            std::mem::take(&mut generation.conditions),
+            &generation.crates,
+            taken_over,
+        );
+        garbage.extend(kept.1);
+        (stay, garbage)
+    }
+
+    #[test]
+    fn a_games_systems_and_conditions_come_and_go() {
+        let mut world = World::new();
+        world.init_resource::<Ran>();
+        world.init_resource::<Allowed>();
+        let mut schedule = Schedule::new(Frame);
+        schedule.add_systems(engine_system.in_set(Sets::Engine));
+        world.add_schedule(schedule);
+        assert_eq!(run(&mut world), ["engine"], "built once, as the editor's schedules are");
+        let live = Arc::new(AtomicU32::new(0));
+
+        // Loaded: the game's systems run in its order, under its conditions,
+        // and so does the engine's set it put a condition on.
+        let first = add_game(&mut world, 1, &live);
+        assert_eq!(first.counts.systems, 2);
+        assert!(first.conditions.contains_key(&Frame.intern()), "the condition on the engine's set is the game's");
+        assert_eq!(run(&mut world), Vec::<&str>::new(), "not allowed yet");
+        world.resource_mut::<Allowed>().0 = true;
+        assert_eq!(run(&mut world), ["engine", "first", "second"]);
+
+        // Unloaded, the next library has the same identity: only the
+        // engine's system is left, without the game's condition.
+        world.resource_mut::<Allowed>().0 = false;
+        let kept = remove_game(&mut world, first, default(), true);
+        assert_eq!(run(&mut world), ["engine"]);
+        assert!(!kept.0.is_empty(), "the game's sets stay, empty");
+
+        // The same code again (the sets Bevy could not take back): one copy
+        // of each system and of each condition.
+        let second = add_game(&mut world, 2, &live);
+        assert_eq!(run(&mut world), Vec::<&str>::new());
+        world.resource_mut::<Allowed>().0 = true;
+        assert_eq!(run(&mut world), ["engine", "first", "second"]);
+
+        // Unloaded for good: the sets of its systems go as garbage.
+        world.resource_mut::<Allowed>().0 = false;
+        let (stay, garbage) = remove_game(&mut world, second, kept, false);
+        assert_eq!(run(&mut world), ["engine"]);
+        assert!(!garbage.is_empty(), "the system-type sets of a retired identity");
+        world.insert_resource(Loaded { sets: stay, garbage, ..default() });
+        for _ in 0..50 {
+            collect_garbage(&mut world);
+        }
+        assert!(world.resource::<Loaded>().garbage.is_empty());
+        assert_eq!(run(&mut world), ["engine"]);
+    }
 
     #[test]
     fn types_of_the_games_crates() {

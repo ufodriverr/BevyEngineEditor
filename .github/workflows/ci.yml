@@ -1,0 +1,57 @@
+# Compiles the workspace and runs its library tests.
+#
+# Runs for pull requests and on demand (Actions ▸ CI ▸ Run workflow), not for every push: a cold build of
+# Bevy takes a while. The Windows job is on demand only; it checks that the editor builds there with hot
+# reload (Bevy as a shared library), which is developed on Linux.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: "Also build on Windows"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: the runners' disks are small and nothing here is debugged.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --workspace --jobs 4
+      - name: Test
+        run: cargo test --workspace --lib --jobs 4
+      - name: Without hot reload
+        run: cargo check --workspace --no-default-features --jobs 4
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --workspace --jobs 4
+      - name: Test
+        run: cargo test --workspace --lib --jobs 4

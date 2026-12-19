@@ -79,8 +79,12 @@ pub struct GameCode {
     /// The engine itself changed: only a restart loads game code again.
     pub needs_restart: bool,
     pub last_reload: Option<Reload>,
-    /// Not 0 after a Recompile from scratch: another identity for the same code.
-    salt: u32,
+    /// The next build is one under a new identity (Recompile from scratch,
+    /// or the library could not take the loaded one's place).
+    fresh: bool,
+    /// The crates that are not the game's which the loaded libraries were
+    /// built with (`build::Request::linked`).
+    linked: std::collections::HashSet<String>,
     waiting_noted: bool,
 }
 
@@ -118,7 +122,8 @@ impl GameCode {
             last_error: None,
             needs_restart: false,
             last_reload: None,
-            salt: 0,
+            fresh: false,
+            linked: Default::default(),
             waiting_noted: false,
         }
     }
@@ -198,7 +203,11 @@ pub fn startup(world: &mut World) {
     start_build(world);
     // An up-to-date build takes cargo a second: open with the game's code.
     let waiting_since = Instant::now();
-    while world.resource::<GameCode>().job.is_some() && waiting_since.elapsed() < STARTUP_WAIT {
+    // (Until the library is there: cargo goes on to link the game's player.)
+    while world.resource::<GameCode>().job.is_some()
+        && world.resource::<GameCode>().ready.is_none()
+        && waiting_since.elapsed() < STARTUP_WAIT
+    {
         std::thread::sleep(std::time::Duration::from_millis(15));
         poll_job(world);
     }
@@ -218,7 +227,7 @@ pub fn request(world: &mut World, clean: bool) -> Result<(), String> {
         return Err("the engine was rebuilt while the editor ran: restart the editor".into());
     }
     if clean {
-        world.resource_mut::<GameCode>().salt += 1;
+        world.resource_mut::<GameCode>().fresh = true;
     }
     if world.resource::<GameCode>().compiling() {
         // The sources may have changed since that build started.
@@ -254,15 +263,21 @@ fn start_build(world: &mut World) {
         .map(|g| (g.build_id.clone(), g.library_time));
     let retired = world.get_resource::<generation::Loaded>().map(|l| l.retired.clone()).unwrap_or_default();
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let unoptimized = match &world.resource::<crate::EditorState>().mode {
+        crate::EditorMode::Standalone { config, .. } => config.fast_code_builds,
+        _ => false,
+    };
     let mut code = world.resource_mut::<GameCode>();
     let request = build::Request {
         manifest: code.manifest.clone(),
         project_dir: code.project_dir.clone(),
         release: !cfg!(debug_assertions),
-        salt: code.salt,
+        fresh: std::mem::take(&mut code.fresh),
         loaded,
         retired,
+        linked: code.linked.clone(),
         hot_dir: code.hot_dir(),
+        unoptimized,
     };
     let (tx, rx) = channel();
     let spawned = std::thread::Builder::new().name("game-code-build".into()).spawn(move || {
@@ -287,7 +302,22 @@ fn start_build(world: &mut World) {
 fn poll_job(world: &mut World) {
     let events: Vec<Event> = {
         let Some(job) = &world.resource::<GameCode>().job else { return };
-        job.events.lock().map(|r| r.try_iter().collect()).unwrap_or_default()
+        let Ok(receiver) = job.events.lock() else { return };
+        let mut events = Vec::new();
+        loop {
+            match receiver.try_recv() {
+                Ok(event) => events.push(event),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // The build's thread ended without its last word.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if !events.iter().any(|e| matches!(e, Event::Finished(_))) {
+                        events.push(Event::Finished(Err(Failure::Other("the build stopped without an answer".into()))));
+                    }
+                    break;
+                }
+            }
+        }
+        events
     };
     let crate_dir = world.resource::<GameCode>().manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut finished = None;
@@ -390,7 +420,8 @@ pub fn update(world: &mut World) {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let code = world.resource::<GameCode>();
     let quiet = code.changed_at.is_some_and(|t| now - t >= QUIET_SECONDS);
-    if quiet && code.auto && !code.compiling() && !code.needs_restart {
+    // (`changed_at` is only set with Auto Recompile on, or by a request made during a build.)
+    if quiet && !code.compiling() && !code.needs_restart {
         start_build(world);
     }
 }
@@ -404,8 +435,10 @@ fn can_swap(world: &mut World) -> Result<(), &'static str> {
     if world.get_resource::<ButtonInput<MouseButton>>().is_some_and(|m| m.get_pressed().next().is_some()) {
         return Err("when the mouse is released");
     }
-    // Sources changed again meanwhile: the build of those is the one to load.
-    if world.resource::<GameCode>().changed_at.is_some() {
+    // Sources changed again meanwhile: the build of those is the one to load
+    // (it was started knowing what is loaded now).
+    let code = world.resource::<GameCode>();
+    if code.changed_at.is_some() || code.job.as_ref().is_some_and(|j| !j.delivered) {
         return Err("after the build of the latest changes");
     }
     if crate::prefab_mode::leave_before(world, "loading the game's code").is_err() {
@@ -418,7 +451,28 @@ fn can_swap(world: &mut World) -> Result<(), &'static str> {
 fn swap(world: &mut World) {
     let Some(built) = world.resource_mut::<GameCode>().ready.take() else { return };
     let started = Instant::now();
-    let first = world.get_resource::<generation::Loaded>().is_none_or(|l| l.count == 0);
+    let loaded = world.get_resource::<generation::Loaded>();
+    let first = loaded.is_none_or(|l| l.count == 0);
+    let previous = loaded.and_then(|l| l.current.as_ref()).map(|g| g.build_id.clone());
+    // (A build is started knowing which ids are retired, and nothing is
+    // swapped while one runs; this is the second lock on that door.)
+    if loaded.is_some_and(|l| l.retired.contains(&built.build_id)) {
+        warn!("Game code: the build's identity was unloaded meanwhile; building again");
+        start_build(world);
+        return;
+    }
+    // Into the process first: a library that can't be loaded leaves the
+    // code that is loaded where it is.
+    let entry = match generation::open(&built.library, &built.build_id) {
+        Ok(entry) => entry,
+        Err(e) => {
+            let keeps = if previous.is_some() { " (the code that is loaded keeps running)" } else { "" };
+            error!("Game code could not be loaded: {e}{keeps}");
+            set_status(world, format!("Game code could not be loaded: {e}"));
+            world.resource_mut::<GameCode>().last_error = Some(e);
+            return;
+        }
+    };
     crate::anim_preview::stop(world);
     crate::history::commit(world, "edit");
     // The scene's own objects (what the game's code builds at start-up is made anew).
@@ -432,7 +486,7 @@ fn swap(world: &mut World) {
         .iter()
         .map(|(name, _)| if *name == built.project.package { built.project.lib_name.clone() } else { name.replace('-', "_") })
         .collect();
-    let result = generation::load(world, &built.library, &built.build_id, crates, built.library_time);
+    let result = generation::load(world, entry, &built.build_id, crates, built.library_time);
     let load_done = started.elapsed();
     match scene {
         Ok(text) => {
@@ -472,11 +526,22 @@ fn swap(world: &mut World) {
             let mut code = world.resource_mut::<GameCode>();
             code.last_error = None;
             code.last_reload = Some(Reload { generation, build_seconds: built.seconds, swap_seconds, counts });
+            code.linked.extend(built.crates.iter().cloned());
+            let hot_dir = code.hot_dir();
+            build::remove_superseded_copies(&hot_dir, &built.library);
         }
         Err(e) => {
             error!("Game code could not be loaded: {e}");
             set_status(world, format!("Game code could not be loaded: {e}"));
             world.resource_mut::<GameCode>().last_error = Some(e);
+            // In place of a library with the same identity: its plugins may
+            // do something Bevy takes only once per type. Under new types
+            // they are built for the first time again.
+            if previous.as_deref() == Some(built.build_id.as_str()) {
+                warn!("Game code: building again under new types (a full build)");
+                world.resource_mut::<GameCode>().fresh = true;
+                start_build(world);
+            }
         }
     }
 }

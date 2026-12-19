@@ -24,8 +24,11 @@
 //! game that ships must not need those libraries: Build Game there builds
 //! the player on its own ([`standalone_player`], `cargo build -p <package>
 //! --bin <player>`, which resolves the player's features alone: a statically
-//! linked Bevy without the editor's extras). That is a build of Bevy of its
-//! own the first time (minutes), so it runs in the background when it takes
+//! linked Bevy without the editor's extras), in a target folder of its own
+//! (`<target>/standalone`): the two builds write a game's library under the
+//! same file names, and a long player build must not hold cargo's lock
+//! while the editor wants to reload code. That is a build of Bevy of its own
+//! the first time (minutes), so it runs in the background when it takes
 //! long and Build Game finishes when it is done.
 
 use std::io::{BufRead, BufReader, Read};
@@ -253,7 +256,10 @@ pub fn standalone_spec(world: &World) -> Result<Option<PlayerSpec>, String> {
     }
     let release = !cfg!(debug_assertions);
     if let Some(code) = world.get_resource::<crate::hot_reload::GameCode>() {
-        let project = code.project.as_ref().ok_or("the game's code is still compiling: build the game when it is loaded")?;
+        let project = code.project.as_ref().ok_or_else(|| match &code.last_error {
+            Some(e) => format!("the game's code does not build ({e}): fix that first"),
+            None => "the game's code is still compiling: build the game when it is loaded".to_string(),
+        })?;
         let bin = project.player_bin.clone().ok_or_else(|| {
             format!("{} has no player binary (a [[bin]] that calls player::run, see docs/GAME_CODE.md)", project.package)
         })?;
@@ -329,13 +335,31 @@ fn take_finished(world: &mut World) -> Option<Result<PathBuf, String>> {
     }
 }
 
+/// Where the standalone players are built: `standalone` in the workspace's
+/// target folder (asked from cargo, which knows the workspace's settings).
+fn standalone_target(spec: &PlayerSpec) -> Result<PathBuf, String> {
+    let mut cmd = Command::new(cargo_program());
+    cmd.current_dir(&spec.manifest_dir).args(["metadata", "--no-deps", "--format-version", "1"]).stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| format!("could not run cargo: {e}"))?;
+    let target = serde_json::from_slice::<Value>(&out.stdout).ok().and_then(|v| v["target_directory"].as_str().map(PathBuf::from));
+    target.map(|t| t.join("standalone")).ok_or_else(|| format!("cargo metadata failed: {}", failure_message(0, &String::from_utf8_lossy(&out.stderr))))
+}
+
 /// `cargo build -p <package> --bin <bin>` (blocking, on a worker thread):
-/// the player with only its own features. Returns a copy of the binary that
-/// the workspace's next build won't replace.
+/// the player with only its own features, in its own target folder.
 fn build_standalone(spec: &PlayerSpec) -> Result<PathBuf, String> {
+    let target = standalone_target(spec)?;
     let mut cmd = Command::new(cargo_program());
     cmd.current_dir(&spec.manifest_dir)
         .args(["build", "-p", &spec.package, "--bin", &spec.bin, "--message-format", "json"])
+        // Both: a workspace may send intermediate files elsewhere (`build-dir`).
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_BUILD_BUILD_DIR", &target)
         .env("CARGO_TERM_COLOR", "never")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -381,17 +405,10 @@ fn build_standalone(spec: &PlayerSpec) -> Result<PathBuf, String> {
     }
     let success = child.wait().is_ok_and(|s| s.success());
     let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
-    let built = match exe {
-        Some(exe) if success && exe.is_file() => exe,
-        _ => return Err(format!("building {} failed: {}", spec.bin, failure_message(errors, &stderr))),
-    };
-    // The workspace's builds write a player linked against the editor's
-    // shared libraries to the same path: keep this one aside.
-    let dir = built.parent().unwrap_or(Path::new(".")).join("standalone");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let copy = dir.join(built.file_name().unwrap_or_default());
-    std::fs::copy(&built, &copy).map_err(|e| format!("could not copy {} to {}: {e}", built.display(), copy.display()))?;
-    Ok(copy)
+    match exe {
+        Some(exe) if success && exe.is_file() => Ok(exe),
+        _ => Err(format!("building {} failed: {}", spec.bin, failure_message(errors, &stderr))),
+    }
 }
 
 /// Build Game could not wait for the player: go on with it when it is built.

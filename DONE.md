@@ -186,6 +186,50 @@ tests (`cargo test --workspace`) and the API smoke test
 - Scene files reload when changed on disk; session remembers the last scene,
   camera, window and Console / Game view options.
 
+## Game code reload
+
+- **A project's Rust game code reloads inside the running editor** (was: a
+  rebuild of the game's own editor binary and a restart). The editor links
+  Bevy as a shared library (`editor_app` feature `hot_reload`, default) and
+  loads the game's crate as a `cdylib` (`crate-type = ["rlib", "cdylib"]`,
+  `editor_runtime::export_game!(Plugin)`); the stock `bevy-editor --project`
+  opens every game. Saving a `.rs` file builds in the background and swaps
+  between two frames: the scene goes through scene text, the old code's
+  systems, resources, observers, types and start-up objects are taken out,
+  the new library's plugins are built and its start-up runs. A build id
+  hashed from what decides the game's types makes body-only edits
+  incremental and same-typed (about 2 s for Arena Test and 13 s for
+  Capture Kit on 4 cores under software rendering, swap 0.05 to 0.4 s) and
+  type edits a full build of the game's crates under new types (about 12 s
+  and 100 s there). Checked live on Linux
+  (Xvfb + lavapipe) through the API: first load, body edits, a new field
+  (default shown on the Player's `Fighter`, values set in the editor kept),
+  a compile error (reported, old code keeps running), reverting a type
+  change (a retired identity is not reused), Play after reloads (the bot's
+  game systems run), an edit while playing (loads on Stop), unsaved scene
+  changes and the selection kept throughout. Windows and macOS: untested.
+- The eight games under `games/` use it; their own editor binaries moved
+  behind the `own_editor` feature (the workspace linked nine 900 MB editors
+  before). `bevy-editor --new-game "My Game"` makes a game project.
+- Build Game in such an editor builds the player on its own (static, in
+  `target/standalone`); checked end to end for Arena Test and a new game
+  (the packaged game runs without the editor's libraries).
+- What the first review and the first big game (Capture Kit: 125 systems,
+  1,710 objects built at start-up) turned up, all fixed: Bevy takes
+  `MainScheduleOrder` out of the world while a frame runs, so a library
+  loaded then got no "only while playing" gate on its per-frame systems
+  and its `Startup` systems never ran (the loader lends the world a copy,
+  `generation::ScheduleOrder`); following "what the kept code names"
+  through every call made 95 in 100 functions of Capture Kit count as
+  data (now one step for functions, all the way for constants, by real
+  uses instead of bare identifiers); rustc's ThinLTO between codegen units
+  was 16 of 29 s of an incremental build, and debug info nine tenths of
+  the loaded library (both off for the builds the editor loads; 490 MB →
+  46 MB per copy, old copies are removed as they are replaced).
+- Project Settings ▸ Fast code builds: the game's crates unoptimized for
+  the editor (Capture Kit: 13 s → 7 s per edit, 100 s → 40 s in full).
+- The status bar says which files made a build a full one.
+
 ## Play mode
 - Play / Pause / Step / Stop; Stop restores the scene exactly and does not mark
   it modified.

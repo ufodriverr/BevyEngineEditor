@@ -360,7 +360,10 @@ impl Plugin for EditorPlugin {
             app.add_systems(game_screen::EditorUpdate, game_build::poll_recompile);
             // The game's code, built and loaded while the editor runs.
             app.add_systems(game_screen::EditorUpdate, (hot_reload::update, hot_reload::generation::collect_garbage, game_build::poll_player_build).chain())
-                .add_systems(First, hot_reload::generation::update_messages.before(bevy::ecs::message::MessageUpdateSystems));
+                .add_systems(First, hot_reload::generation::update_messages.before(bevy::ecs::message::MessageUpdateSystems))
+                // Bevy hides its schedule order while a frame runs; a loading library needs it.
+                .init_resource::<hot_reload::generation::ScheduleOrder>()
+                .add_systems(bevy::app::Main, hot_reload::generation::sync_schedule_order.before(bevy::app::Main::run_main));
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }

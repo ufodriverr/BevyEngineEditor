@@ -48,6 +48,9 @@ pub const WRAPPER_SOURCE: &str = include_str!("rustc_wrapper.rs");
 
 /// The folders (as `std::env::join_paths` writes them) whose crates are the game's.
 pub const GAME_DIRS_ENV: &str = "BEVY_EDITOR_GAME_DIRS";
+/// Read by the wrapper: the optimization level of the game's own crates,
+/// when it is not the profile's.
+pub const OPT_LEVEL_ENV: &str = "BEVY_EDITOR_GAME_OPT_LEVEL";
 
 /// A project's game code, as cargo describes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,8 +75,9 @@ pub struct Request {
     pub manifest: PathBuf,
     pub project_dir: PathBuf,
     pub release: bool,
-    /// Not 0: another identity for the same code (Recompile from scratch).
-    pub salt: u32,
+    /// Build under an identity the editor has not loaded yet, whatever
+    /// changed (Recompile from scratch).
+    pub fresh: bool,
     /// The library the editor has loaded: its build id and the time cargo
     /// wrote its file. A build that comes out as that very file is not loaded
     /// again ([`Event::UpToDate`]).
@@ -82,8 +86,15 @@ pub struct Request {
     /// them must not be loaded again (`generation`'s docs), so code that
     /// comes back to an earlier shape is given another id.
     pub retired: HashSet<String>,
+    /// The crates that are not the game's which the libraries loaded so far
+    /// were built with: one of them compiled again is the same types with
+    /// other code, as for the editor's own crates.
+    pub linked: HashSet<String>,
     /// Where the copy to load goes (`<project>/.editor/hot`).
     pub hot_dir: PathBuf,
+    /// The project's "Fast code builds": the game's own crates are compiled
+    /// unoptimized (quicker to build, slower to run).
+    pub unoptimized: bool,
 }
 
 /// A finished build.
@@ -95,6 +106,8 @@ pub struct Built {
     pub library: PathBuf,
     /// When cargo wrote the library's file.
     pub library_time: SystemTime,
+    /// The crates that are not the game's which it was built with.
+    pub crates: Vec<String>,
     /// How many of the game's crates were compiled.
     pub compiled: usize,
     /// Until the library was built.
@@ -105,8 +118,9 @@ pub struct Built {
 pub enum Failure {
     /// rustc's errors (already reported one by one).
     Compile { errors: usize },
-    /// Crates the editor itself is made of had to be rebuilt: the running
-    /// editor is no longer the build the library belongs to.
+    /// Crates the editor itself (or the game code it has loaded) is made of
+    /// had to be rebuilt: the running editor is no longer the build the
+    /// library belongs to.
     EngineChanged { crates: Vec<String> },
     /// cargo or the project's setup.
     Other(String),
@@ -119,7 +133,9 @@ impl Failure {
                 format!("{errors} compile error{} (see the Console)", if *errors == 1 { "" } else { "s" })
             }
             Failure::EngineChanged { crates } => format!(
-                "the engine itself was rebuilt ({}): restart the editor to use the new build",
+                "crates outside the game's own had to be rebuilt ({}), so this editor is no longer the build the \
+                 game's code belongs to: close it and start it from the engine's folder with `cargo run --bin \
+                 bevy-editor -- --project <folder>` (that builds the editor with the workspace's features first)",
                 summarize(crates)
             ),
             Failure::Other(msg) => msg.clone(),
@@ -176,9 +192,17 @@ fn candidate_manifests(project_dir: &Path) -> Vec<PathBuf> {
 
 /// Whether a manifest's `[lib]` lists `cdylib` among its crate types.
 pub fn declares_cdylib(manifest: &str) -> bool {
-    manifest.lines().map(|l| l.split('#').next().unwrap_or_default()).any(|l| {
-        let l = l.trim();
-        (l.starts_with("crate-type") || l.starts_with("crate_type")) && l.contains("\"cdylib\"")
+    // Without comments, so the array can be read across lines.
+    let text: String = manifest.lines().map(|l| l.split('#').next().unwrap_or_default()).collect::<Vec<_>>().join("\n");
+    ["crate-type", "crate_type"].iter().any(|key| {
+        text.match_indices(key).any(|(at, _)| {
+            let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let rest = &text[at + key.len()..];
+            // The key at the start of its line, then `= [ ... ]`.
+            text[line_start..at].trim().is_empty()
+                && rest.trim_start().starts_with('=')
+                && rest.find(']').is_some_and(|end| rest[..end].contains("\"cdylib\""))
+        })
     })
 }
 
@@ -317,6 +341,8 @@ struct CargoRun {
     game: Vec<(String, bool, Option<PathBuf>)>,
     /// Other crates cargo compiled.
     foreign: Vec<String>,
+    /// Every library crate in the build that is not the game's.
+    others: Vec<String>,
 }
 
 fn is_shared_library(path: &Path) -> bool {
@@ -348,8 +374,12 @@ fn read_message(v: &Value, project: &GameProject, run: &mut CargoRun, on: &mut i
                     }
                 }
                 // (A build script is compiled with its crate, which is named then.)
-                None if !fresh && !kinds.contains(&"custom-build") => {
-                    run.foreign.push(v["target"]["name"].as_str().unwrap_or("?").to_string())
+                None if !kinds.contains(&"custom-build") && !kinds.contains(&"bin") => {
+                    let name = v["target"]["name"].as_str().unwrap_or("?").to_string();
+                    if !fresh {
+                        run.foreign.push(name.clone());
+                    }
+                    run.others.push(name);
                 }
                 None => {}
             }
@@ -399,6 +429,7 @@ fn run_cargo(
         .env("RUSTC_WRAPPER", wrapper)
         .env(editor_runtime::game_code::BUILD_ID_ENV, build_id)
         .env(GAME_DIRS_ENV, dirs)
+        .env(OPT_LEVEL_ENV, if request.unoptimized { "0" } else { "" })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut run = CargoRun::default();
@@ -434,6 +465,43 @@ fn run_cargo(
 
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The id of a build with the game's crates unoptimized: cargo does not see
+/// that flag, so the two kinds are told apart like two versions of the code.
+fn variant(id: String, unoptimized: bool) -> String {
+    if unoptimized { format!("{id}o0") } else { id }
+}
+
+/// The status line of a full build: which files changed what the game's
+/// types are (`first`: nothing to compare with).
+fn full_build_status(changed: &[String], first: bool) -> String {
+    let short = |label: &String| label.rsplit('/').next().unwrap_or(label).to_string();
+    let names: Vec<String> = changed.iter().take(3).map(short).collect();
+    let more = changed.len().saturating_sub(names.len());
+    match (names.is_empty() || first, more) {
+        (true, _) => "Compiling game code (a full build)…".into(),
+        (false, 0) => format!("Compiling game code (a full build: its types changed in {})…", names.join(", ")),
+        (false, more) => format!("Compiling game code (a full build: its types changed in {} and {more} more)…", names.join(", ")),
+    }
+}
+
+/// [`signature::parts`](super::signature::parts) of the last build that was started.
+fn read_parts(path: &Path) -> Vec<(String, u64)> {
+    let Some(v) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return Vec::new();
+    };
+    v.as_object()
+        .map(|o| o.iter().filter_map(|(k, h)| Some((k.clone(), u64::from_str_radix(h.as_str()?, 16).ok()?))).collect())
+        .unwrap_or_default()
+}
+
+fn write_parts(path: &Path, parts: &[(String, u64)]) {
+    let map: serde_json::Map<String, Value> = parts.iter().map(|(k, h)| (k.clone(), Value::String(format!("{h:x}")))).collect();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, Value::Object(map).to_string());
 }
 
 /// A file's modification time, as a number to write down.
@@ -567,21 +635,48 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
     let record_file = Record::file(&request.hot_dir, request.release);
     let record = Record::read(&record_file);
     let sources = super::signature::collect(&project.packages, &project.workspace_root);
-    let identity = (request.salt..)
-        .map(|salt| super::signature::identity(&sources, request.release, salt))
-        .find(|id| !id.as_ref().is_ok_and(|id| request.retired.contains(id)))
+    // An id that was unloaded for good can't be loaded again, and the loaded
+    // one can't be when a fresh start was asked for or the game's plugins
+    // can't be built twice under one identity.
+    let no_reuse = request.fresh || !super::signature::reusable(&sources);
+    let taken = |id: &str| request.retired.contains(id) || (no_reuse && request.loaded.as_ref().is_some_and(|(loaded, _)| loaded == id));
+    let identity = (0..)
+        .map(|salt| super::signature::identity(&sources, request.release, salt).map(|id| variant(id, request.unoptimized)))
+        .find(|id| !id.as_ref().is_ok_and(|id| taken(id)))
         .unwrap_or_else(|| Err("no build id".into()));
     // A source file that does not parse: rustc says what is wrong with it
     // (under the id that is there, so nothing is cleaned for a typo).
     let parsed = identity.is_ok();
     let build_id = identity.unwrap_or_else(|_| if record.id.is_empty() { "unparsed".into() } else { record.id.clone() });
+    bevy::log::debug!(
+        "build id {build_id} (on disk: {:?}, loaded: {:?}, reuse allowed: {}, parsed: {parsed})",
+        record.id,
+        request.loaded.as_ref().map(|(id, _)| id),
+        !no_reuse
+    );
+
+    // Which files made the identity another one than the last build's.
+    let parts_file = request.hot_dir.join(if request.release { "parts-release.json" } else { "parts-debug.json" });
+    let full_build_of = super::signature::parts(&sources)
+        .map(|now| {
+            let before = read_parts(&parts_file);
+            write_parts(&parts_file, &now);
+            full_build_status(&super::signature::changed_parts(&before, &now), before.is_empty())
+        })
+        .unwrap_or_else(|_| full_build_status(&[], true));
 
     let editor: OnceCell<Option<HashSet<String>>> = OnceCell::new();
     let engine_compiled = |run: &CargoRun| -> Vec<String> {
         if run.foreign.is_empty() {
             return Vec::new();
         }
-        of_the_editor(&run.foreign, editor.get_or_init(|| editor_crates(&project)).as_ref())
+        let normal = |name: &str| name.replace('-', "_");
+        let (mut rebuilt, new): (Vec<String>, Vec<String>) =
+            run.foreign.iter().cloned().partition(|name| request.linked.iter().any(|l| normal(l) == normal(name)));
+        if !new.is_empty() {
+            rebuilt.extend(of_the_editor(&new, editor.get_or_init(|| editor_crates(&project)).as_ref()));
+        }
+        rebuilt
     };
     // One attempt under `build_id`. The library is handed over as soon as it
     // is built, while cargo goes on to link the game's player: everything it
@@ -596,7 +691,7 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
             let all: Vec<String> = project.packages.iter().map(|(name, _)| name.clone()).collect();
             clean_packages(&project, request.release, &all);
             record = Record { id: build_id.to_string(), artifacts: HashMap::new() };
-            on(Event::Status("Compiling game code (its types changed: a full build)…".into()));
+            on(Event::Status(full_build_of.clone()));
         } else {
             on(Event::Status("Compiling game code…".into()));
         }
@@ -618,6 +713,7 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
                     build_id: build_id.to_string(),
                     library,
                     library_time,
+                    crates: run.others.clone(),
                     compiled: run.game.iter().filter(|(_, fresh, _)| !fresh).count(),
                     seconds: started.elapsed().as_secs_f32(),
                 })));
@@ -629,7 +725,9 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
                 deliver(run, on, true)
             }
         });
-        if loadable && run.success && delivered.borrow().is_none() && engine_compiled(&run).is_empty() {
+        // (Also after a failed run: the game's player may not link against a
+        // library another build left under the same name.)
+        if loadable && delivered.borrow().is_none() && engine_compiled(&run).is_empty() {
             let outside = built_outside(&run, &record);
             if !outside.is_empty() {
                 // The same file names, without the identity: build them anew.
@@ -650,7 +748,9 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
         for source in &sources {
             (&source.label, &source.text).hash(&mut hasher);
         }
-        let build_id = format!("u{:016x}s{}", hasher.finish(), request.salt);
+        let text_hash = hasher.finish();
+        let build_id =
+            (0..).map(|salt| variant(format!("u{text_hash:016x}s{salt}"), request.unoptimized)).find(|id| !taken(id)).unwrap_or_default();
         (run, delivered) = attempt(&build_id, Record::read(&record_file), true, &mut on_event);
     }
     if let Some(Err(e)) = delivered {
@@ -710,6 +810,27 @@ pub fn remove_old_copies(hot_dir: &Path) {
     }
 }
 
+/// Remove this editor's earlier library copies in `hot_dir`, all but
+/// `current`. They stay loaded (their code may still be called, see
+/// `generation`): where the OS keeps a deleted file that is mapped, this
+/// only frees the name and, once the editor closes, the disk. Windows
+/// refuses to delete a loaded library; there the copies go at the next
+/// start ([`remove_old_copies`]).
+pub fn remove_superseded_copies(hot_dir: &Path, current: &Path) {
+    if !cfg!(unix) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(hot_dir) else { return };
+    let own = format!("-{}", std::process::id());
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ours = path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with(&own));
+        if ours && is_shared_library(&path) && path != current {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn process_alive(pid: u32) -> bool {
     Path::new("/proc").is_dir() && Path::new(&format!("/proc/{pid}")).exists()
@@ -727,12 +848,35 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn the_status_of_a_full_build() {
+        let files = |n: usize| -> Vec<String> { (0..n).map(|i| format!("game/src/f{i}.rs")).collect() };
+        assert_eq!(full_build_status(&files(1), false), "Compiling game code (a full build: its types changed in f0.rs)…");
+        assert_eq!(full_build_status(&files(5), false), "Compiling game code (a full build: its types changed in f0.rs, f1.rs, f2.rs and 2 more)…");
+        // The first build, a clean one, an identity that had to be left.
+        assert_eq!(full_build_status(&files(2), true), "Compiling game code (a full build)…");
+        assert_eq!(full_build_status(&[], false), "Compiling game code (a full build)…");
+
+        let file = std::env::temp_dir().join(format!("bevy_editor_parts_{}.json", std::process::id()));
+        let parts = vec![("game/src/lib.rs".to_string(), u64::MAX), ("Cargo.lock".to_string(), 7)];
+        write_parts(&file, &parts);
+        let mut read = read_parts(&file);
+        read.sort();
+        let mut expected = parts.clone();
+        expected.sort();
+        assert_eq!(read, expected);
+        let _ = std::fs::remove_file(&file);
+        assert!(read_parts(&file).is_empty());
+    }
+
+    #[test]
     fn manifests_that_declare_a_cdylib() {
         assert!(declares_cdylib("[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n"));
         assert!(declares_cdylib("[lib]\npath = \"src/lib.rs\"\ncrate-type=[\"cdylib\",\"rlib\"] # hot reload\n"));
         assert!(!declares_cdylib("[lib]\npath = \"src/lib.rs\"\n"));
         assert!(!declares_cdylib("[lib]\n# crate-type = [\"rlib\", \"cdylib\"]\n"));
         assert!(!declares_cdylib("[lib]\ncrate-type = [\"rlib\", \"dylib\"]\n"));
+        assert!(declares_cdylib("[lib]\ncrate-type = [\n    \"rlib\",\n    \"cdylib\", # the editor loads it\n]\n"));
+        assert!(!declares_cdylib("[lib]\ncrate-type = [\"rlib\"]\n[package.metadata]\nnote = [\"cdylib\"]\n"));
     }
 
     fn metadata() -> Value {
@@ -804,6 +948,7 @@ mod tests {
         assert!(run.foreign.is_empty(), "a build script comes with its crate");
         read_message(&artifact("/w/crates/editor/Cargo.toml", json!(["lib"]), false, json!([])), &project, &mut run, &mut on);
         assert_eq!(run.foreign, ["t"], "a crate that is not the game's was compiled");
+        assert_eq!(run.others, ["t", "t"], "every library crate that is not the game's (bevy, then editor)");
         assert_eq!((compiled, run.errors), (2, 1));
         assert_eq!(errors, ["error[E0308]: mismatched types"]);
     }
@@ -852,7 +997,7 @@ mod tests {
     fn failure_messages() {
         assert_eq!(Failure::Compile { errors: 1 }.message(), "1 compile error (see the Console)");
         let msg = Failure::EngineChanged { crates: vec!["a".into(), "b".into(), "c".into()] }.message();
-        assert!(msg.contains("a, b and 1 more") && msg.contains("restart"), "{msg}");
+        assert!(msg.contains("a, b and 1 more") && msg.contains("cargo run --bin bevy-editor"), "{msg}");
     }
 
     /// The wrapper's own functions (its file is a program, compiled apart).
@@ -863,6 +1008,11 @@ mod tests {
         #[test]
         fn the_identity_rustc_is_given() {
             assert_eq!(identity_args("d12ab"), ["-C".to_string(), "metadata=bevy-editor-game-d12ab".to_string()]);
+            let lean = ["-C", "lto=off", "-C", "debuginfo=0", "-C", "strip=debuginfo"];
+            assert_eq!(speed_args(None, false), lean);
+            assert_eq!(speed_args(Some("0"), false), [&lean[..], &["-C", "opt-level=0"]].concat());
+            assert_eq!(speed_args(Some("fast; rm"), false), lean);
+            assert_eq!(speed_args(Some(""), true), ["-C", "lto=off"]);
         }
     }
 
