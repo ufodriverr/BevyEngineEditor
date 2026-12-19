@@ -2,6 +2,10 @@
 
 A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can drive.
 
+> **Before you get your hopes up:** this is an engine slopped together in free time with AI. I will work on
+> it from time to time, so don't get high hopes =)
+> If you want a real engine that people work on, go to this one: **[jackdaw](https://github.com/jbuehler23/jackdaw)**.
+
 * **Rust game code that reloads while the editor runs** – a project's game is
   a normal Bevy crate (plugins, components, systems). Save a `.rs` file and
   press **⟳ Recompile** (Ctrl+R; or turn on Auto Recompile in Preferences):
@@ -647,7 +651,7 @@ Rhai layer in [docs/SCRIPTING.md](docs/SCRIPTING.md).
 
 ## Status and license
 
-This is a hobby project, shared as it is: it is developed on Windows against one pinned Bevy version, tested by
+This is a hobby project made in free time with AI (see the note at the top), shared as it is: it is developed on Windows against one pinned Bevy version, tested by
 its own test suite (`cargo test --workspace`) and by the games under `games/`, and makes no promise of support.
 In-editor code reload is tested on Windows 11 and on Linux, not on macOS (see
 [docs/GAME_CODE.md](docs/GAME_CODE.md#platforms); `python tools/reload_smoke_test.py` checks it on a running

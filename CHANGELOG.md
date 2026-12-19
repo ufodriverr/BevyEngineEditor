@@ -2,7 +2,9 @@
 
 What changed for people who use the editor. The full history of finished work is in [DONE.md](DONE.md).
 
-## Unreleased
+## 0.1.0 (2026-12-19)
+
+The first public release. Source only: build it with `cargo run --bin bevy-editor` ([README](README.md#quick-start)).
 
 ### Added
 - **A project's Rust game code reloads inside the running editor.** Save a `.rs` file and press ⟳ Recompile
