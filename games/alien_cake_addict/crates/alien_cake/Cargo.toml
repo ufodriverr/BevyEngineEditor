@@ -8,21 +8,33 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
+# cdylib: the editor loads the game's code from this library and loads it again
+# when the code changes (docs/GAME_CODE.md); rlib: the player links it in.
+crate-type = ["rlib", "cdylib"]
 
-# The editor with this game's code built in.
+# This project's own editor binary: only needed for an editor without hot reload,
+# which links the game's code in (docs/GAME_CODE.md, "Without hot reload"):
+# `cargo run -p <this package> --bin alien-cake-addict-editor --features own_editor`.
+# Otherwise the project opens in the stock editor, which loads the library above:
+# `cargo run --bin bevy-editor -- --project <the project's folder>`.
 [[bin]]
 name = "alien-cake-addict-editor"
 path = "src/bin/editor.rs"
+required-features = ["own_editor"]
 
 # The game on its own.
 [[bin]]
-name = "alien-cake-addict"
+name = "alien-cake-addict-player"
 path = "src/bin/player.rs"
+
+[features]
+own_editor = ["dep:editor_app"]
 
 [dependencies]
 bevy = { workspace = true, features = ["default"] }
 rand = "0.10.0"
 chacha20 = { version = "0.10.0", default-features = false, features = ["rng"] }
 editor_runtime = { workspace = true }
-editor_app = { path = "../../../../crates/editor_app" }
+# Only for this project's own editor binary (feature `own_editor`).
+editor_app = { path = "../../../../crates/editor_app", default-features = false, optional = true }
 player = { path = "../../../../crates/player" }

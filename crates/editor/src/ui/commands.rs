@@ -27,6 +27,8 @@ pub enum Cmd {
     /// Edit > Preferences…: the user's own settings (External Script Editor, Auto Recompile).
     Preferences,
     RecompileGame,
+    /// File > Recompile Game Code From Scratch: under a new identity (hot reload).
+    RecompileGameClean,
     /// Assets > Open Rust Project (Unity's Open C# Project).
     OpenRustProject,
     OpenProjectFolder,
@@ -116,6 +118,8 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::OpenProject, "Open Project…", &[], Editing),
     // Also while typing in the Code tab (it saves the open Rust file first).
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
+    // Under a new identity: every type of the game is made anew (hot reload).
+    c(Cmd::RecompileGameClean, "Recompile Game Code From Scratch", &[], Always),
     c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
     c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
     c(Cmd::Preferences, "Preferences…", &[], Editing),
@@ -205,10 +209,12 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::BuildGame
         | Cmd::ProjectSettings
         | Cmd::OpenProjectFolder
+
         | Cmd::OpenRustProject
         | Cmd::PlayStop => standalone(world),
         // Also the stock editor on a project with code (it builds the project's own editor).
         Cmd::RecompileGame => standalone(world) && crate::game_build::target(world).is_some(),
+        Cmd::RecompileGameClean => standalone(world) && world.contains_resource::<crate::hot_reload::GameCode>(),
         c if debugging(c) => crate::script_debugger::is_debugging(world),
         _ => true,
     }
@@ -279,13 +285,14 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
             let status = crate::external_editor::open_project(world);
             crate::state::set_status(world, status);
         }
-        Cmd::RecompileGame => {
+        Cmd::RecompileGame | Cmd::RecompileGameClean => {
             if let Err(e) = s.code.save_code_before_recompile() {
                 crate::state::set_status(world, format!("Recompile: {e}"));
                 return;
             }
-            s.queue(|w| {
-                if let Err(e) = crate::game_build::start_recompile(w) {
+            let clean = cmd == Cmd::RecompileGameClean;
+            s.queue(move |w| {
+                if let Err(e) = crate::game_build::recompile(w, clean) {
                     crate::state::set_status(w, format!("Recompile: {e}"));
                 }
             });

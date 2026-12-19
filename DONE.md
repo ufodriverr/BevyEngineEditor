@@ -186,6 +186,118 @@ tests (`cargo test --workspace`) and the API smoke test
 - Scene files reload when changed on disk; session remembers the last scene,
   camera, window and Console / Game view options.
 
+## Game code reload
+
+- **Merged with scripting in Rust (2026-12-19): a project that is its own
+  cargo package reloads in place too.** The pull request was written on an
+  older `master` and knew only games inside the engine's workspace; the
+  scripting branch had projects anywhere on disk, which restarted the
+  editor on every Recompile (the owner's first note: "Unity doesnt have
+  whole Editor close and reopen"). Now a project's own editor
+  (`engine::run_editor!`) no longer links the project's code: it loads the
+  project's library (`[lib] crate-type = ["rlib", "cdylib"]`,
+  `engine::export_game!(plugin);`, both written into older projects when
+  they open) through the same `hot_reload` module, sharing the engine
+  through `engine_bevy.dll` / `engine_dylib.dll`. The stock editor still
+  builds that editor and hands over once. One state for the UI
+  (`game_build::CodeState`, filled by `hot_reload::code_state`), so the
+  Recompile button, the status bar, `editor.game_code` and Play's refusal
+  are the same for both kinds; Auto Recompile is the Preference for both
+  (off by default). Scripts registered by attribute are told apart per
+  loaded library (`LoadingGameLibrary`), and registries outside the world
+  go back to what they were before a library added to them
+  (`register_game_registry`, used by the UI callbacks). Whether an editor
+  may load libraries is the `SharesEngine` resource (a cargo feature would
+  be switched on for every editor in the workspace). Dropped from the pull
+  request: its New Game Project and Open Project dialogs and the File menu's
+  Auto Recompile (the Project Hub and Preferences do those); kept: its API
+  methods and `--new-game`. Player binaries are `<game>-player` (a `.pdb`
+  name clash on Windows).
+  Checked on Windows 11, hidden editors, through the API:
+  `tools/reload_smoke_test.py` 8/8 on `games/arena_test` (body edit 6 s,
+  type edit 20 to 24 s at 2 cargo jobs), on `sample_project` (4 s, 20 s;
+  12 s at 8 jobs; swap 14 to 50 ms) and on a new project from the Third
+  Person template (5.5 s, 10.6 s at 8 jobs); a script saved →
+  `changed` → Recompile → the edited system runs in Play, objects and
+  values kept, a new field takes its default, a new script's component can
+  be added; an older project without the two lines gets them and loads;
+  Build Game makes a player that runs without the engine's DLLs on `PATH`;
+  `tools/api_smoke_test.py` 178/178; `cargo test --workspace --lib` 1038
+  passed.
+
+- **A project's Rust game code reloads inside the running editor** (was: a
+  rebuild of the game's own editor binary and a restart). The editor links
+  Bevy as a shared library (`editor_app` feature `hot_reload`, default) and
+  loads the game's crate as a `cdylib` (`crate-type = ["rlib", "cdylib"]`,
+  `editor_runtime::export_game!(Plugin)`); the stock `bevy-editor --project`
+  opens every game. Saving a `.rs` file builds in the background and swaps
+  between two frames: the scene goes through scene text, the old code's
+  systems, resources, observers, types and start-up objects are taken out,
+  the new library's plugins are built and its start-up runs. A build id
+  hashed from what decides the game's types makes body-only edits
+  incremental and same-typed (about 2 s for Arena Test and 13 s for
+  Capture Kit on 4 cores under software rendering, swap 0.05 to 0.4 s) and
+  type edits a full build of the game's crates under new types (about 12 s
+  and 100 s there). Checked live on Linux
+  (Xvfb + lavapipe) through the API: first load, body edits, a new field
+  (default shown on the Player's `Fighter`, values set in the editor kept),
+  a compile error (reported, old code keeps running), reverting a type
+  change (a retired identity is not reused), Play after reloads (the bot's
+  game systems run), an edit while playing (loads on Stop), unsaved scene
+  changes and the selection kept throughout. Windows and macOS: untested.
+- The eight games under `games/` use it; their own editor binaries moved
+  behind the `own_editor` feature (the workspace linked nine 900 MB editors
+  before). `bevy-editor --new-game "My Game"` makes a game project.
+- Build Game in such an editor builds the player on its own (static, in
+  `target/standalone`); checked end to end for Arena Test and a new game
+  (the packaged game runs without the editor's libraries).
+- What the first review and the first big game (Capture Kit: 125 systems,
+  1,710 objects built at start-up) turned up, all fixed: Bevy takes
+  `MainScheduleOrder` out of the world while a frame runs, so a library
+  loaded then got no "only while playing" gate on its per-frame systems
+  and its `Startup` systems never ran (the loader lends the world a copy,
+  `generation::ScheduleOrder`); following "what the kept code names"
+  through every call made 95 in 100 functions of Capture Kit count as
+  data (now one step for functions, all the way for constants, by real
+  uses instead of bare identifiers); rustc's ThinLTO between codegen units
+  was 16 of 29 s of an incremental build, and debug info nine tenths of
+  the loaded library (both off for the builds the editor loads; 490 MB →
+  46 MB per copy, old copies are removed as they are replaced).
+- Project Settings ▸ Fast code builds: the game's crates unoptimized for
+  the editor (Capture Kit: 13 s → 7 s per edit, 100 s → 40 s in full).
+- The status bar says which files made a build a full one.
+- `tools/reload_smoke_test.py` drives one running editor through a body
+  edit, a type edit, a compile error, an edit during Play and back; all
+  eight games under `games/` pass it (Linux, software rendering), Capture
+  Kit and the ported Bevy examples with their states, 2D cameras and UI
+  included. A game's plugins see the editor's Bevy plugins as added
+  (`generation::EnginePlugins`), so `init_state` no longer warns and a
+  guarded `add_plugins` does not add a second copy.
+- A second independent review of the reload, all of it fixed: a type edit
+  saved while its build runs could be compiled under the identity of the
+  old types (the sources are read again when the library is there; a
+  library of other code is refused and the build starts over, checked live);
+  layouts decided out of the hash's sight now count (a file named in
+  `include_bytes!`, a procedural-macro package, a float constant sizing a
+  type inside a function or under a `use … as` name, a type made by a
+  macro inside a function, the workspace's manifest and cargo config); the
+  stand-in plugins are only those the game's player has too; the first
+  state is entered before `PreStartup`, as Bevy does; a game's schedule in
+  the fixed time step's order leaves with it; Open Project from Prefab
+  Mode no longer just quits.
+- The whole workspace type-checks for a Windows target from Linux
+  (`cargo check --workspace --target x86_64-pc-windows-gnu`): the
+  Windows-only code compiles. Running it there is still to do.
+- File ▸ New Game Project… and File ▸ Open Project… (`editor.new_game`,
+  `editor.open_project`, `editor.projects`): the editor asks about unsaved
+  changes, then starts itself again on the chosen project (same window
+  arguments and port). Checked through the menu and the API: switching
+  between games, and a new game made from the menu with unsaved changes
+  in the open scene (its code was built and loaded in the new editor).
+- The MCP tool `editor_recompile` waits for the build and answers with the
+  outcome; saving and asking for a recompile at once no longer queues a
+  second build (`written_after`).
+
 ## Play mode
 - Play / Pause / Step / Stop; Stop restores the scene exactly and does not mark
   it modified.

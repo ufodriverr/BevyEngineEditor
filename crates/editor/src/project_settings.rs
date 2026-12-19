@@ -177,6 +177,7 @@ pub fn changed_fields(a: &ProjectConfig, b: &ProjectConfig) -> Vec<&'static str>
     diff("window_height", a.window_height != b.window_height);
     diff("transparent_window", a.transparent_window != b.transparent_window);
     diff("source_dirs", a.source_dirs != b.source_dirs);
+    diff("fast_code_builds", a.fast_code_builds != b.fast_code_builds);
     diff("vsync", a.vsync != b.vsync);
     diff("physics.gravity", a.physics.gravity != b.physics.gravity);
     diff("physics.layers", a.physics.layers != b.physics.layers);
@@ -207,6 +208,13 @@ pub fn notes(changed: &[&str], config: &ProjectConfig) -> Vec<String> {
     }
     if changed.contains(&"transparent_window") {
         out.push("transparent_window applies to the built game (bevy-player) only: the editor's window never is.".into());
+    }
+    if changed.contains(&"fast_code_builds") {
+        out.push(if config.fast_code_builds {
+            "The game's code is being built again, unoptimized (one full build; then edits reload in about half the time).".into()
+        } else {
+            "The game's code is being built again, optimized as the workspace's profile says (one full build).".into()
+        });
     }
     if changed.contains(&"startup_scene") {
         out.push(format!("The built game and the editor open {} on start.", config.startup_scene));
@@ -347,8 +355,12 @@ pub fn adopt(world: &mut World, config: ProjectConfig) {
         let extra = world.get_resource::<ExtraSourceRoots>().map(|e| e.0.clone()).unwrap_or_default();
         indexer.set_roots(index_roots(&dir, &extra, &config));
     }
+    let rebuild_code = old.fast_code_builds != config.fast_code_builds;
     if let EditorMode::Standalone { config: c, .. } = &mut world.resource_mut::<EditorState>().mode {
         *c = config;
+    }
+    if rebuild_code && world.contains_resource::<crate::hot_reload::GameCode>() {
+        let _ = crate::hot_reload::request(world, false);
     }
 }
 

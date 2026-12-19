@@ -4,16 +4,18 @@ Capture Kit (`../../../capture-kit-bevy`, MIT / Apache-2.0, the owner's own kit)
 runs inside BevyEngineEditor with its own Rust code. How it works in general:
 [docs/GAME_CODE.md](../../docs/GAME_CODE.md).
 
-Run it: `cargo run --bin capture-kit-editor` (the editor with the game built in)
-or `cargo run --bin capture-kit` (the game alone).
+Run it: `cargo run --bin bevy-editor -- --project games/capture_kit` (the editor
+loads the game's code and reloads it as you edit it)
+or `cargo run --bin capture-kit-player` (the game alone).
 
 ## What changed in the game
 
 1. `src/main.rs` became `src/lib.rs` with `CaptureKitPlugin`: the same plugins
    and resources `main()` added, without `DefaultPlugins` and avian's
    `PhysicsPlugins` (the editor and the player add those).
-2. Two small binaries: `src/bin/editor.rs` (with `game_crate!("capture-kit")`
-   for Recompile Game Code and Build Game) and `src/bin/player.rs`.
+2. `editor_runtime::export_game!(CaptureKitPlugin)` in `lib.rs` (what the editor
+   loads) and a small binary, `src/bin/player.rs` (the game on its own; `src/bin/editor.rs`
+   is only for an editor without hot reload).
 3. `Cargo.toml` files for the editor's workspace (same Bevy 0.19.1 and avian
    0.7.0, so no second Bevy build).
 4. `Clone` added to the derive of the 21 state types Stop listed (rosters,

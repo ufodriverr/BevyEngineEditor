@@ -923,15 +923,75 @@ paths exist apply).
   while playing (`AppExit`, a script's `quit()`) stops Play instead
   (`playmode::stop_on_game_exit`; the editor's own exits go through
   `exit_editor`). Attached mode only pauses virtual time.
-* **Recompile Game Code** (`editor/src/game_build.rs`): for an editor
-  binary with a game's code (`GameCrate`, `game_crate!`), cargo builds the
-  binary on a thread (`--message-format json`: progress, rustc diagnostics,
-  the executable); success writes the scene's unsaved changes
+* **Game code reload** (`editor/src/hot_reload/`, docs/GAME_CODE.md): the
+  editor is linked against Bevy as a shared library (`editor_app` feature
+  `hot_reload`) and loads a project's game crate as a `cdylib`. A project
+  that is its own package is loaded the same way by its own editor
+  (`engine::run_editor!` → `engine::editor::run_loading`), which shares the
+  engine through `engine_bevy.dll` / `engine_dylib.dll` instead; whether an
+  editor can load libraries is the `SharesEngine` resource, not a compile
+  flag (cargo unifies features across the workspace).
+  - `build.rs`: `cargo build --workspace --bin <the game's player>` on a
+    thread, through a rustc wrapper (`rustc_wrapper.rs`, compiled into the
+    target folder on first use) that gives the game's crates
+    `-C metadata=<build id>` and the flags that keep these builds short and
+    the library small (no ThinLTO between codegen units, no debug info;
+    unoptimized with the project's `fast_code_builds`). The library is handed over as soon as cargo
+    reports it, before the player links. A record next to the library copies
+    (`<project>/.editor/hot/built-<profile>.json`) says which id the files in
+    the target folder were built under; crates built outside the editor are
+    cleaned and rebuilt. A compiled crate that the editor itself is made of
+    means "restart".
+  - `signature.rs`: the build id is a hash of the sources with what only
+    decides behaviour taken out (plain function bodies, float constants,
+    comments); what the code the engine keeps pointers to names is put back
+    (functions one step, constants all the way). Same id: same types,
+    incremental build, the library takes the previous one's place. New id:
+    new types, full build of the game's crates.
+  - `generation.rs`: loading runs the library's `add(&mut App)` on a
+    temporary `App` holding the editor's world, and notes what it added by
+    comparing before and after (systems and sets per schedule, new
+    schedules, resources, reflected types, entities, registries, messages);
+    the start-up schedules are run for the game alone. The temporary app is
+    given what the editor's has and the world lacks at that moment: Bevy's
+    `MainScheduleOrder` (taken out of the world while a frame runs; the
+    editor keeps a copy, `ScheduleOrder`) and the names of the engine's
+    plugins (`EnginePlugins`, so `is_plugin_added` answers as in a built
+    game). Registries outside the world that scripts fill by attribute are
+    kept apart per library: a library's own `#[system]` registrations are
+    the ones that appeared while it was loaded (`LoadingGameLibrary`), and
+    registries declared with `register_game_registry` (the UI callbacks) are
+    put back to what they were before the library added to them. Unloading
+    takes all of it out again; the library itself is never
+    unloaded. Around both,
+    `mod.rs` writes the scene's objects down as scene text and gives them
+    their components back by type name.
+  - Bevy 0.19.1 details it works around: resources are entities that must
+    not be despawned; the type registry has no remove (it is rebuilt);
+    automatic type registration lists the types of every library loaded so
+    far; a system set removed from a schedule can't be added again (sets
+    that may return are emptied and kept); a built schedule holds its sets'
+    conditions where only a build pass can reach them.
+* **Recompile by restart** (`editor/src/game_build.rs`): an editor built
+  without hot reload links a game's code in (`GameCrate`, `game_crate!`,
+  `editor_app::game_editor!`). The stock editor on a project that is its own
+  package is also this case, once: it builds that project's editor and hands
+  over to it (`hand_over_to_project_editor`). `game_build` also owns the one
+  state the UI shows for both ways (`CodeState`; with a loaded library
+  `hot_reload::code_state` fills it). cargo builds the binary on a thread
+  (`--message-format json`: progress, rustc diagnostics, the executable);
+  success writes the scene's unsaved changes
   (`.editor/recompile_scene.json`) and the session, starts the new binary
   with the same arguments (`BEVY_EDITOR_RESTARTED`: it waits for the port)
   and quits; the new one reloads the changes as an undo step. On Windows the
   running binary is renamed aside so cargo can write it. Build Game builds
-  the game's player the same way, blocking.
+  the game's player the same way, blocking; in an editor with hot reload it
+  builds the player on its own (`standalone_player`: `cargo build -p`, a
+  statically linked Bevy), in the background when that takes long.
+  `editor.open_project` and `editor.new_game` restart the same way onto
+  another project (`project_ops::switch_project`,
+  `BEVY_EDITOR_SWITCHED_PROJECT`; `editor/src/new_game.rs` writes the new
+  game); File > Open Project and New Project open the Project Hub.
 * **Game view focus** (`EditorState::game_focus`, Unity's): Play, Resume and
   a click on the game give the game the keyboard and mouse; Escape (which
   the game still sees) or a click elsewhere takes them back. Without it

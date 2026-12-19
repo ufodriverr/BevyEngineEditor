@@ -11,16 +11,15 @@ project's `assets/` or from any extracted game data is used.
 
 ## Run it
 
-- In the editor: `cargo run --bin arena-test-editor` (the editor with the game's Rust code built in;
-  it opens this project and `scenes/arena.scn.ron`). Press **Play**. Click the Game view to give it
-  the mouse; Esc gives it back.
-- The game alone: `cargo run --bin arena-test`.
-- A build: in that editor, File > Build Settings > Build (it packages the `arena-test` binary with
+- In the editor: `cargo run --bin bevy-editor -- --project games/arena_test` (the editor builds and
+  loads the game's Rust code, and reloads it when a file here changes; it opens
+  `scenes/arena.scn.ron`). Press **Play**. Click the Game view to give it the mouse; Esc gives it back.
+- The game alone: `cargo run --bin arena-test-player`.
+- A build: in the editor, File > Build Settings > Build (it packages the `arena-test-player` binary with
   `project.ron` and `assets/`).
 
-Only `arena-test-editor` knows the game's components: the plain `bevy-editor` can't open
-`arena.scn.ron` (its scene loader stops at the first `arena_test::*` type it doesn't know; see
-GAPS.md).
+An editor that has not loaded the game's code (one built without hot reload) shows the game's
+components as "Missing" cards and saves them back unchanged.
 
 ## Controls
 

@@ -19,7 +19,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, world: &mut World, s: &mut EditorUiSta
                     menu_item(ui, world, s, cmd);
                 }
                 ui.separator();
-                for cmd in [Cmd::SetStartupScene, Cmd::RecompileGame, Cmd::BuildGame, Cmd::OpenProjectFolder] {
+                for cmd in [Cmd::SetStartupScene, Cmd::RecompileGame, Cmd::RecompileGameClean, Cmd::BuildGame, Cmd::OpenProjectFolder] {
                     menu_item(ui, world, s, cmd);
                 }
                 ui.separator();

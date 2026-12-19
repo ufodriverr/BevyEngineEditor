@@ -25,6 +25,7 @@
 //! use engine::prelude::*;
 //! mod spinner;
 //! pub fn plugin(_app: &mut App) {}
+//! engine::export_game!(plugin);
 //!
 //! // src/bin/editor.rs                      // src/bin/player.rs
 //! fn main() {                               fn main() {
@@ -110,6 +111,18 @@ pub mod editor {
             app.add_game_plugins((plugin, editor_runtime::scripts::register_scripts)).insert_resource(game);
         });
     }
+
+    /// Run the editor on the project in `manifest_dir` without its code
+    /// linked in: the editor builds the project's library, loads it, and
+    /// loads it again when the code changes, without restarting
+    /// (`editor::hot_reload`). What [`run_editor!`](crate::run_editor) does
+    /// when the engine is the dynamic libraries (the `dynamic` feature), which
+    /// the library then shares with this program.
+    pub fn run_loading(manifest_dir: &str) {
+        editor_app::run(Some(std::path::PathBuf::from(manifest_dir)), |app| {
+            app.insert_resource(editor_runtime::game_code::LoadsProjectCode).insert_resource(editor_runtime::game_code::SharesEngine);
+        });
+    }
 }
 
 /// The game on its own (`src/bin/player.rs`).
@@ -135,6 +148,23 @@ pub mod player {
 /// `engine::run_editor!(my_game::plugin)`: the whole `main` of a project's
 /// `src/bin/editor.rs`. The plugin is the project's `pub fn plugin(app: &mut App)`
 /// (or any Bevy plugin or tuple of plugins).
+///
+/// With the engine as dynamic libraries (the `dynamic` feature, a project's
+/// default) the editor does not link the project's code: it loads the
+/// project's library, which [`export_game!`](crate::export_game) in `lib.rs`
+/// makes loadable, and reloads it on Recompile. The plugin named here is then
+/// only what the statically linked build uses.
+#[cfg(feature = "dynamic")]
+#[macro_export]
+macro_rules! run_editor {
+    ($plugin:expr) => {
+        $crate::editor::run_loading(env!("CARGO_MANIFEST_DIR"))
+    };
+}
+
+/// See the other definition (this one links the project's code in: the engine
+/// is not a set of dynamic libraries the code could share with the editor).
+#[cfg(not(feature = "dynamic"))]
 #[macro_export]
 macro_rules! run_editor {
     ($plugin:expr) => {
@@ -142,6 +172,20 @@ macro_rules! run_editor {
             $crate::runtime::game_code::GameCrate::project(env!("CARGO_MANIFEST_DIR"), env!("CARGO_BIN_NAME")),
             $plugin,
         )
+    };
+}
+
+/// `engine::export_game!(plugin);` at the end of a project's `src/lib.rs`:
+/// what the game starts with (the project's `pub fn plugin(app: &mut App)`,
+/// or any Bevy plugins), followed by the functions its scripts registered by
+/// attribute. It makes the crate loadable as a library: the project's editor
+/// loads it, and loads it again when the code changes, without restarting.
+/// (`crate-type = ["rlib", "cdylib"]` under `[lib]` in `Cargo.toml` is the
+/// other half; the editor adds both to a project that lacks them.)
+#[macro_export]
+macro_rules! export_game {
+    ($($plugin:expr),+ $(,)?) => {
+        $crate::runtime::export_game!($($plugin,)+ $crate::runtime::scripts::register_scripts);
     };
 }
 

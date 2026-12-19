@@ -352,6 +352,7 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "game_focus": st.game_focus,
         // A project with its own Rust code: its binaries and Recompile Game Code.
         "game_code": crate::game_build::info(world),
+        "build": crate::game_build::player_build_info(world),
         // Where the 3D view is, in pixels of a window screenshot (for editor.ui_*).
         "scene_view_rect": st.viewport_rect.map(|r| {
             let p = st.pixels_per_point;
@@ -490,6 +491,9 @@ pub static IMPLS: &[(&str, MethodFn)] = &[
     ("editor.scripts", crate::script_files::m_scripts),
     ("editor.game_code", crate::remote_world::m_game_code),
     ("editor.preferences", crate::external_editor::m_preferences),
+    ("editor.projects", crate::remote_core::m_projects),
+    ("editor.open_project", crate::remote_core::m_open_project),
+    ("editor.new_game", crate::remote_core::m_new_game),
     ("editor.batch", crate::remote_world::m_batch),
     ("editor.find_symbol", crate::remote_code::m_find_symbol),
     ("editor.type_source", crate::type_source::m_type_source),

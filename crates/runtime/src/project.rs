@@ -29,6 +29,10 @@ pub struct ProjectConfig {
     /// More source folders the editor indexes with the project (absolute or
     /// relative to the project folder): an imported game's own code.
     pub source_dirs: Vec<String>,
+    /// In the editor, the game's own Rust code is compiled unoptimized:
+    /// builds after an edit take about half the time, the code runs slower
+    /// while playing in the editor. The built game is not affected.
+    pub fast_code_builds: bool,
     /// The built game's window waits for the display (no tearing).
     pub vsync: bool,
     pub physics: PhysicsSettings,
@@ -299,6 +303,7 @@ impl Default for ProjectConfig {
             window_height: 720,
             transparent_window: false,
             source_dirs: Vec::new(),
+            fast_code_builds: false,
             vsync: true,
             physics: PhysicsSettings::default(),
             time: TimeSettings::default(),

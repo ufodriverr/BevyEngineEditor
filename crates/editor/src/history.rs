@@ -136,6 +136,13 @@ pub fn snapshot(world: &mut World) -> Result<Snapshot, String> {
     Ok(snapshot)
 }
 
+/// The next snapshot serializes every object again: the types behind the
+/// scene's components were replaced (the game's code was loaded again), which
+/// no change tick shows.
+pub fn forget_cache(world: &mut World) {
+    world.resource_mut::<History>().cache.clear();
+}
+
 /// Forget history and mark the current scene as saved.
 pub fn reset(world: &mut World) {
     world.resource_mut::<History>().cache.clear();

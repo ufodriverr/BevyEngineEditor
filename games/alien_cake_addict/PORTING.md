@@ -7,8 +7,8 @@ Bevy states (`Playing` / `GameOver`), glTF scenes, a seeded RNG and entity
 ids kept in a resource. How it works in general:
 [docs/GAME_CODE.md](../../docs/GAME_CODE.md).
 
-Run it: `cargo run --bin alien-cake-addict-editor` (the editor with the game
-built in) or `cargo run --bin alien-cake-addict` (the game alone).
+Run it: `cargo run --bin bevy-editor -- --project games/alien_cake_addict` (the editor
+loads the game's code and reloads it as you edit it) or `cargo run --bin alien-cake-addict-player` (the game alone).
 
 ## What changed in the game
 
@@ -24,8 +24,8 @@ All in [crates/alien_cake/src/lib.rs](crates/alien_cake/src/lib.rs):
    `Clone`, so it copies the seed, stream and word position (the same
    numbers follow).
 
-The game logic (about 400 lines) is unchanged. Two small binaries:
-`src/bin/editor.rs` and `src/bin/player.rs`.
+The game logic (about 400 lines) is unchanged. `export_game!` in `lib.rs` is what the editor loads; `src/bin/player.rs` is the
+game on its own (`src/bin/editor.rs` is only for an editor without hot reload).
 
 ## Editor gaps the port found (all fixed in the editor, not in the game)
 

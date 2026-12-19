@@ -1,9 +1,15 @@
 //! The standalone Bevy Engine Editor as a library: `bevy-editor` calls
-//! [`run`] with no game code; a project with its own Rust code builds its own
-//! editor binary that passes its plugins (see `editor_runtime::game_code`).
+//! [`run`] with no game code and opens any project. A project's own Rust
+//! code is loaded from its library and reloaded when it changes
+//! (`editor::hot_reload`, the `hot_reload` feature, on by default); a game's
+//! own editor binary ([`game_editor!`]) is the same editor with its project
+//! as the default, and links the game in when hot reload is off.
 //!
 //! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background | --hidden]
 //! [--hub] [--hub-new] [--hub-screenshot <png>] [--no-hub] [--new-project <dir> [--template <id>] [--name <name>]]`
+//!
+//! `bevy-editor --new-game <name>` makes a new project with Rust game code in
+//! the engine's `games/` folder ([`new_game`]) and opens it.
 //!
 //! `--background`: open without taking focus and stay behind other windows
 //! (automated runs: the LLM drives it through `editor.*`, including the
@@ -37,9 +43,48 @@ pub fn run_stock() {
     run_with(None, true, |_| {});
 }
 
+pub use editor::new_game;
+
+#[doc(hidden)]
+pub use editor_runtime as __editor_runtime;
+
+/// The `main` of a game's own editor binary:
+///
+/// ```ignore
+/// fn main() {
+///     let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+///     editor_app::game_editor!(project, my_game::add_game, "my-game-player");
+/// }
+/// ```
+///
+/// `my_game::add_game` is what `editor_runtime::export_game!` made, `"my-game-player"`
+/// the game's player binary. With hot reload (the default) the editor loads
+/// the game's code from its library, as `bevy-editor --project <folder>`
+/// does, so the binary doesn't link the game. Without it the game is linked
+/// in, and Recompile Game Code builds this binary again and restarts into it.
+#[cfg(feature = "hot_reload")]
+#[macro_export]
+macro_rules! game_editor {
+    ($project:expr, $add_game:path, $player_bin:expr) => {
+        $crate::run(Some(::std::path::PathBuf::from($project)), |_| {})
+    };
+}
+
+/// See the other definition (this one links the game in: hot reload is off).
+#[cfg(not(feature = "hot_reload"))]
+#[macro_export]
+macro_rules! game_editor {
+    ($project:expr, $add_game:path, $player_bin:expr) => {
+        $crate::run(Some(::std::path::PathBuf::from($project)), |app| {
+            $add_game(app);
+            app.insert_resource($crate::__editor_runtime::game_crate!($player_bin));
+        })
+    };
+}
+
 /// Run the editor. `default_project` opens without `--project` (a game's own
-/// editor binary passes its project folder); `game` adds the project's Rust
-/// code, normally `app.add_game_plugins(MyGamePlugin)`.
+/// editor binary passes its project folder); `game` adds Rust code that is
+/// linked into this binary (see [`game_editor!`]).
 pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     run_with(default_project, false, game);
 }
@@ -69,7 +114,17 @@ fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mu
         return;
     }
 
-    let project_dir = value("--project").map(PathBuf::from).or(default_project).unwrap_or_else(default_project_dir);
+    let new_game = value("--new-game").map(|name| match new_game::create(&new_game::engine_root(), &name) {
+        Ok(dir) => {
+            println!("Created {}", dir.display());
+            dir
+        }
+        Err(e) => {
+            eprintln!("--new-game: {e}");
+            std::process::exit(2);
+        }
+    });
+    let project_dir = new_game.or_else(|| value("--project").map(PathBuf::from)).or(default_project).unwrap_or_else(default_project_dir);
     let project_dir = editor_runtime::project::absolute(&project_dir);
     // The stock editor on a project with Rust code: the project's own editor
     // (this one with the code built in) takes over when it has been built.
@@ -149,6 +204,9 @@ fn run_with(default_project: Option<PathBuf>, stock: bool, game: impl FnOnce(&mu
             unfocused_mode: UpdateMode::reactive(std::time::Duration::from_millis(50)),
         })
         .add_plugins(game_plugins::GamePlugins { assets_dir: assets.clone(), hot_reload_scripts: true });
+    // Linked against Bevy as a shared library: a game's library can share it (`editor::hot_reload`).
+    #[cfg(feature = "hot_reload")]
+    app.insert_resource(editor_runtime::game_code::SharesEngine);
     // The project's own Rust code (a game's editor binary).
     game(&mut app);
     app.add_plugins({

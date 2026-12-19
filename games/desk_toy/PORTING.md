@@ -8,8 +8,8 @@ its own Rust code: port #7. The Bevy logo with googly eyes can be dragged
 through everywhere but the logo) and back; a right click on the logo quits.
 How it works in general: [docs/GAME_CODE.md](../../docs/GAME_CODE.md).
 
-Run it: `cargo run --bin desk-toy-editor` (the editor with the game built
-in) or `cargo run --bin desk-toy` (the game alone).
+Run it: `cargo run --bin bevy-editor -- --project games/desk_toy` (the editor
+loads the game's code and reloads it as you edit it) or `cargo run --bin desk-toy-player` (the game alone).
 
 ## What changed in the game
 
@@ -43,7 +43,7 @@ with the warning `Game code changed the window's decorations, window_level`;
 the editor window keeps its decorations, level and hit test; Stop puts the
 logo back with no undo step.
 
-The player (`cargo run --bin desk-toy`) creates its window transparent with
+The player (`cargo run --bin desk-toy-player`) creates its window transparent with
 the project's title (read back through `--remote`).
 
 ## Still to do

@@ -157,6 +157,8 @@ pub enum Dialog {
 pub enum PendingAfterConfirm {
     NewScene,
     OpenScene(PathBuf),
+    /// Close this editor and start it on another project.
+    OpenProject(PathBuf),
     Exit,
     /// File > New Project… / Open Project…: the Project Hub replaces this editor.
     SwitchProject(crate::project_hub::HubPage),

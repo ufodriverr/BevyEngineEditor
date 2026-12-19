@@ -14,8 +14,8 @@ Scenes store component types as `package::file::Type`, so the copy's scenes are 
 `sample_project::` to `rust_sample::` together with the package name. It also writes
 `Open Rust Sample.bat` next to the editor.
 
-Files that left the repository's sample are removed from the copy through saferm (they go to
-~/.claude-trash). Build output, the editor's session and this computer's cargo files are not
+Files that left the repository's sample are removed from the copy through tools/discard.py
+(to a trash folder where the checked delete tool is; listed for you otherwise). Build output, the editor's session and this computer's cargo files are not
 copied. Python standard library only.
 """
 
@@ -23,7 +23,8 @@ import argparse
 import os
 import sys
 
-sys.path.insert(0, "C:/Users/ufodr/.claude/tools")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from discard import discard, report_left  # noqa: E402
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SOURCE = os.path.join(REPO, "sample_project")
@@ -86,15 +87,12 @@ def main():
 
     removed = 0
     if os.path.isdir(target):
-        import saferm
-
         for root, dirs, names in os.walk(target):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for name in names:
                 rel = os.path.relpath(os.path.join(root, name), target)
                 if rel not in files and name not in SKIP_FILES and name != ".gitignore":
-                    saferm.remove(os.path.abspath(os.path.join(root, name)))
-                    removed += 1
+                    removed += discard(os.path.abspath(os.path.join(root, name)))
 
     bat = os.path.join(dist, "Open Rust Sample.bat")
     with open(bat, "w", encoding="ascii", newline="\r\n") as f:
@@ -102,8 +100,9 @@ def main():
         f.write('start "" "%~dp0bevy-editor.exe" --project "%~dp0rust_sample"\n')
 
     print(f"rust sample: {target}")
-    print(f"  {written} files written, {removed} removed (moved to ~/.claude-trash); {len(files)} in the copy")
+    print(f"  {written} files written, {removed} removed; {len(files)} in the copy")
     print(f"  start it with: {bat}")
+    report_left()
 
 
 if __name__ == "__main__":

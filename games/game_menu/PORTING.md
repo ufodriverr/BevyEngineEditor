@@ -9,8 +9,8 @@ read through `Interaction`, state-scoped despawns (`DespawnOnExit`) and a
 Quit button that writes `AppExit`. How it works in general:
 [docs/GAME_CODE.md](../../docs/GAME_CODE.md).
 
-Run it: `cargo run --bin game-menu-editor` (the editor with the game built
-in) or `cargo run --bin game-menu` (the game alone).
+Run it: `cargo run --bin bevy-editor -- --project games/game_menu` (the editor
+loads the game's code and reloads it as you edit it) or `cargo run --bin game-menu-player` (the game alone).
 
 ## What changed in the game
 
@@ -23,8 +23,8 @@ All in [crates/game_menu/src/lib.rs](crates/game_menu/src/lib.rs):
    `.register_type_mutable_state::<..>()`, and the two `Setting<T>` types
    registered.
 
-The game logic (about 700 lines) is unchanged. Two small binaries:
-`src/bin/editor.rs` and `src/bin/player.rs`.
+The game logic (about 700 lines) is unchanged. `export_game!` in `lib.rs` is what the editor loads; `src/bin/player.rs` is the
+game on its own (`src/bin/editor.rs` is only for an editor without hot reload).
 
 ## Editor gaps the port found (all fixed in the editor, not in the game)
 

@@ -2,6 +2,17 @@
 
 A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can drive.
 
+* **Rust game code that reloads while the editor runs** – a project's game is
+  a normal Bevy crate (plugins, components, systems). Save a `.rs` file and
+  press **⟳ Recompile** (Ctrl+R; or turn on Auto Recompile in Preferences):
+  the running editor compiles it in the background and swaps it in, like
+  Unity reloads scripts: the window, scene, selection, undo history and
+  unsaved changes stay. Edits to function bodies take a few seconds, edits to
+  types a full build of the game's crate; a compile error changes nothing
+  and shows in the Console and the Code tab. Your reflected components show
+  in the Inspector and are saved with scenes, so one person (or an LLM) can
+  write the code while another places objects, tunes values and previews
+  animations ([docs/GAME_CODE.md](docs/GAME_CODE.md)).
 * **Scene editor** – dockable Scene / Hierarchy / Inspector / Assets / Console /
   Systems / Profiler / Code panels, a translate/rotate/scale gizmo,
   click and drag-rectangle selection, a picture-in-picture preview of the selected
@@ -93,8 +104,8 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
   scene exactly as it was before Play.
 * **Scripts in Rust, like Unity's C#** – game code is plain Rust with Bevy's
   API in the project's `src/` folder (Assets ▸ ➕ ▸ Rust Script makes one).
-  Save it in VS Code and the editor compiles it and reloads with it about 6 s
-  later: your components are in Add Component and the Inspector, your
+  Save it in VS Code, press Recompile, and about 4 s later the new code is
+  loaded into the running editor: your components are in Add Component and the Inspector, your
   `#[system(Update)]` functions run in Play, compile errors are in the Console
   with file and line. Only your crate compiles; the engine is in DLLs. The
   built game runs the same code. See [docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md)
@@ -493,14 +504,25 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 
 ## Quick start
 
-A ready-built release is in `dist/BevyEngineEditor/` (not in git): double-click
-`bevy-editor.exe`, see its `README.txt`. To build it yourself:
+You need the [Rust toolchain](https://rustup.rs) (the pinned Bevy 0.19.1 needs a recent stable) and, on Linux,
+[Bevy's system packages](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md). The first
+build compiles Bevy and takes a while; later ones are quick. `.cargo/config.toml` limits cargo to 2 parallel
+jobs: raise `jobs` there (or pass `--jobs <n>`) for a faster first build.
 
 ```sh
-cargo run -p editor_app --release                    # the Project Hub (pick or make a project)
-cargo run -p editor_app --release -- --project ../my_game
-cargo run -p player --release -- --project sample_project   # run the game without the editor
+cargo run --bin bevy-editor                                  # the Project Hub (pick or make a project)
+cargo run --bin bevy-editor -- --project sample_project      # the sample project (12 Rust scripts)
+cargo run --bin bevy-editor -- --project games/arena_test    # a game in the engine's workspace
+cargo run --bin bevy-player -- --project sample_project      # run a project without the editor
 ```
+
+A project with Rust code of its own (the sample project, anything the Hub's
+New Project makes) is compiled when it first opens: the editor builds that
+project's own editor, restarts into it once, and from then on a changed script
+is compiled and loaded in place when you press **⟳ Recompile** (Ctrl+R).
+[docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md) is the guide;
+[docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through a first game inside the
+engine's workspace (`--new-game "My Game"` makes one in `games/my_game`).
 
 **The Project Hub** (Unity Hub's start screen) shows when `bevy-editor` starts
 without `--project`: the recent projects (most recently opened first, with a
@@ -521,6 +543,18 @@ without the hub's window (the templates: docs/RUST_SCRIPTING.md, section 19).
 `--background` / `--hidden` without
 a hub flag still open `sample_project`, as automated runs always did, and so
 does `--no-hub` (what `bevy-editor-mcp launch` passes without a project).
+
+Always build through the whole workspace (`cargo run --bin …`, `cargo build --workspace`), never with `-p`: one
+crate alone resolves other Bevy features, which rebuilds Bevy and no longer fits the game's code. The default
+(dev) profile is already optimized and is the one to work in: it keeps the incremental builds that make code
+reloads fast. On Windows start the dev editor with `cargo run` (or `bevy-editor-mcp launch`): they put Bevy's
+shared library on the path, a double-click on `target/debug/bevy-editor.exe` does not
+([docs/GAME_CODE.md](docs/GAME_CODE.md#platforms)).
+
+A self-contained editor to copy to another machine is the build without the shared Bevy library:
+`cargo build --workspace --release --no-default-features`, then `bevy-editor` and `bevy-player` from
+`target/release/`. It needs no Rust for projects without Rust code; for a project with Rust code it needs the
+engine's source next to it and a Rust toolchain ([docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md#1-what-you-need)).
 
 Controls: right mouse + WASD to fly, Alt + left mouse to orbit, middle mouse to pan,
 wheel to zoom, F to frame, Q/W/E/R for tools, Ctrl+Z/Y undo/redo, Ctrl+S save,
@@ -610,3 +644,17 @@ scene format, and how undo and play mode work. Scripting in Rust is covered
 in [docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md) (games inside the
 engine's workspace: [docs/GAME_CODE.md](docs/GAME_CODE.md)); the optional
 Rhai layer in [docs/SCRIPTING.md](docs/SCRIPTING.md).
+
+## Status and license
+
+This is a hobby project, shared as it is: it is developed on Windows against one pinned Bevy version, tested by
+its own test suite (`cargo test --workspace`) and by the games under `games/`, and makes no promise of support.
+In-editor code reload is tested on Windows 11 and on Linux, not on macOS (see
+[docs/GAME_CODE.md](docs/GAME_CODE.md#platforms); `python tools/reload_smoke_test.py` checks it on a running
+editor). [CHANGELOG.md](CHANGELOG.md) has the latest changes,
+[CONTRIBUTING.md](CONTRIBUTING.md) how to work on it, [AGENTS.md](AGENTS.md) what a coding agent should know.
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your
+option. Third-party code and assets keep their own licenses: `vendor/bevy-inspector-egui` (see its
+`VENDORED.md`), the games ported from Bevy's examples and Capture Kit (each game's `CREDITS.md`), and the
+sample project's assets (`sample_project/CREDITS.md`).

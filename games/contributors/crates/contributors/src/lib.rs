@@ -388,3 +388,7 @@ fn name_to_hue(s: &str) -> f32 {
     s.hash(&mut hasher);
     hasher.finish() as f32 / u64::MAX as f32 * 360.
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`contributors::add_game`).
+editor_runtime::export_game!(ContributorsPlugin);

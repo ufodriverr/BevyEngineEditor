@@ -19,8 +19,12 @@ target-*/
 /games/*/build/
 /games/*/_shots/
 /games/*/screenshots/
+/games/*/.editor/
 /sample_project/*.png
 # FBX import output (editor model_import): rebuilt from each .fbx and its .import.ron
 **/assets/_imported/
 **/.cache/fbx/
 /TestingFeedbackHistory
+# Python caches
+__pycache__/
+*.pyc

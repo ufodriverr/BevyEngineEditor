@@ -1050,6 +1050,39 @@ pub static METHODS: &[MethodSpec] = &[
         mutates: true,
     },
     MethodSpec {
+        name: "editor.projects",
+        help: "The projects this editor knows without being told a folder: the engine's sample project and the games \
+               in its games/ folder. Returns {projects: [{name, path, open}], games_dir}.",
+        params_schema: schema!(),
+        mutates: false,
+    },
+    MethodSpec {
+        name: "editor.open_project",
+        help: "Open another project without going through the Project Hub: this editor closes and the stock \
+               editor starts on that project, on the same port; wait until editor.info answers and names it (a \
+               project with Rust code is handed on to its own editor, which is built first when it has to be). \
+               Unsaved changes in the current scene are lost. Not while playing. An error in a project's own \
+               editor that was started by hand (it has no stock editor to start).",
+        params_schema: schema!({
+            "path": string!("The project's folder (it holds project.ron), absolute or relative to where the editor was started, e.g. 'games/arena_test'."),
+        }, required: ["path"]),
+        mutates: true,
+    },
+    MethodSpec {
+        name: "editor.new_game",
+        help: "Make a new game project with Rust code in the engine's games/ folder (bevy-editor --new-game; \
+               for people working in the engine's own workspace, docs/GAME_CODE.md): project.ron, a crate with a \
+               sample component, system and plugin, a player binary, README and AGENTS.md. By default the editor \
+               then restarts on it (as editor.open_project), builds its code and loads it. Returns {path, \
+               restarting}. A project of its own anywhere else comes from a template: bevy-editor --new-project \
+               <dir> --template third_person (docs/RUST_SCRIPTING.md).",
+        params_schema: schema!({
+            "name": string!("The game's name: letters, digits, spaces, '-' and '_' ('Space Miner' becomes games/space_miner)."),
+            "open": boolean!("Open the new project in this editor (default true). false: only create it."),
+        }, required: ["name"]),
+        mutates: true,
+    },
+    MethodSpec {
         name: "editor.open_scene",
         help: "Open a scene file (.scn.ron). Unsaved changes in the current scene are lost.",
         params_schema: schema!({
@@ -1077,7 +1110,8 @@ pub static METHODS: &[MethodSpec] = &[
         help: "The project's settings (project.ron, Edit > Project Settings): name, startup_scene (opened by the \
                built game and by the editor on start), window_width / window_height (the game's window: the Game \
                view shows the game at this size), transparent_window and vsync (built game only), source_dirs \
-               (more code folders indexed with the project), and Unity's Project Settings sections: physics \
+               (more code folders indexed with the project), fast_code_builds (the game's Rust code unoptimized in \
+               the editor: quicker reloads), and Unity's Project Settings sections: physics \
                {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that \
                don't collide, queries_hit_triggers: queries hit triggers unless they say otherwise}, time {fixed_timestep: seconds per physics / FixedUpdate step, \
                time_scale: game speed while playing, target_frame_rate: regular frames a second while playing (0 = \
@@ -1115,6 +1149,7 @@ pub static METHODS: &[MethodSpec] = &[
             "window_height": integer!("The game's window height in pixels."),
             "transparent_window": boolean!("The built game's window is see-through where it clears to a transparent color."),
             "source_dirs": any!("Array of code folders (absolute or relative to the project folder)."),
+            "fast_code_builds": boolean!("Compile the game's own Rust code unoptimized in the editor: edits reload in about half the time, the code runs slower while playing in the editor. Not the built game. Changing it builds the game's code once in full."),
             "vsync": boolean!("The built game waits for the display between frames."),
             "physics": any!("{gravity: [x, y, z] in m/s² (default [0, -9.81, 0]), layers: [names] (collision layers, max 32, the first is the default), ignored_pairs: [[a, b]] (layer pairs that don't collide: Unity's Layer Collision Matrix), queries_hit_triggers: bool (Unity's Queries Hit Triggers, default true)}."),
             "time": any!("{fixed_timestep: seconds (default 1/64), time_scale: speed while playing (default 1)}."),
@@ -2063,15 +2098,27 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.recompile",
-        help: "Compile the project's Rust game code now (the toolbar's Recompile, Ctrl+R; docs/RUST_SCRIPTING.md). \
-               A changed file under src/ only makes editor.game_code's state 'changed': this builds it (with Auto \
-               Recompile on, the editor does it by itself). cargo builds in the background \
-               (editor.game_code state 'compiling', progress in the status bar, compile errors in editor.logs \
-               and editor.code_errors); when a new binary was built the editor restarts into it where it was \
-               (scene with its unsaved changes, camera, window) and the API answers again on the same port \
-               after a few seconds. On failure the state is 'failed' and last_error says why. Editing only; \
-               an error when the project has no Rust code (editor.create_script makes it).",
-        params_schema: schema!(),
+        help: "Compile the project's Rust game code now (the toolbar's Recompile, Ctrl+R; docs/RUST_SCRIPTING.md, \
+               docs/GAME_CODE.md). A changed file under src/ only makes editor.game_code's state 'changed': this \
+               builds it (with Auto Recompile on, the editor does it by itself). cargo builds in the background \
+               (state 'compiling', progress in the status bar, compile errors in editor.logs and \
+               editor.code_errors). What happens then depends on game_code.mode. \"hot_reload\" (a project's \
+               own editor, and the engine workspace's editor on a game under games/): the new code is loaded \
+               into the running editor; the window, scene, selection and undo history stay, and the scene's \
+               objects keep their components by type name (a new field takes its default). Poll \
+               editor.game_code until compiling is false, then read last_error (null: loaded, generation went \
+               up, last_reload has the build and swap times). An edit to function bodies only is an \
+               incremental build of a few seconds; one that changes types or signatures is a full build of \
+               the game's crates. While the game plays the build waits for Stop (pending). needs_restart: the \
+               engine itself was rebuilt, restart the editor. \"restart\" (an editor with the game linked in, \
+               and the stock editor on a project whose editor is not built yet): the editor restarts into the \
+               new binary where it was (scene with its unsaved changes, camera, window) and the API answers \
+               again on the same port after a few seconds. On failure the state is 'failed', last_error says \
+               why and the code that was loaded keeps running. An error when the project has no Rust code \
+               (editor.create_script makes it).",
+        params_schema: schema!({
+            "clean": boolean!("Hot reload only: build from scratch under a new identity, so every type of the game is made anew. For when the loaded code misbehaves in a way a fresh start would cure. Default false."),
+        }),
         mutates: false,
     },
     MethodSpec {
@@ -2108,17 +2155,20 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.game_code",
-        help: "The project's Rust game code: {state: no_code | up_to_date | changed | compiling | checking (the \
-               start-up check: Play is allowed) | compiled (built: the editor restarts when its window has \
-               the focus and Play has stopped; a --background / --hidden editor restarts at once) | failed, \
-               loaded (false in the stock editor before the first build: the game's components show as \
-               Missing), compiling, last_error, auto_recompile, kind, crate_dir, editor_bin, player_bin}; \
-               null for a project without code. A changed code file makes the state 'changed' and \
-               editor.recompile builds it; auto_recompile=true makes the editor compile by itself on every \
-               change (off by default: the user presses Recompile when the code is ready). Play is refused \
-               while the state is compiling or failed. After writing code: editor.recompile, then poll this: \
-               'compiling', then the editor restarts (the API is away for a few seconds), then 'up_to_date'; \
-               or 'failed' with the errors in editor.code_errors.",
+        help: "The project's Rust game code: {mode: hot_reload (new code is loaded into the running editor) | \
+               restart (the editor restarts into a new binary), state: no_code | up_to_date | changed | \
+               compiling | checking (restart mode's start-up check: Play is allowed) | compiled (built, not \
+               loaded yet: hot_reload waits for Play to stop, restart mode for its window to have the focus) | \
+               failed, loaded (false before the first build: the game's components show as Missing), compiling, \
+               last_error, auto_recompile, kind, crate_dir, player_bin; with hot_reload also generation (goes \
+               up with every load), pending (built, waiting for Play to stop), needs_restart (the engine itself \
+               changed), last_reload {build_seconds, swap_seconds, systems, resources, types, objects}}; null \
+               for a project without code. A changed code file makes the state 'changed' and editor.recompile \
+               builds it; auto_recompile=true makes the editor compile by itself on every change (off by \
+               default: the user presses Recompile when the code is ready). Play is refused while the state \
+               is compiling or failed. After writing code: editor.recompile, then poll this until compiling is \
+               false: 'up_to_date' with generation one higher (in restart mode the API is away for a few \
+               seconds first), or 'failed' with the errors in editor.code_errors.",
         params_schema: schema!({ "auto_recompile": boolean!("Compile by itself when a code file changes, for this session. Default false; omitted: unchanged.") }),
         mutates: false,
     },

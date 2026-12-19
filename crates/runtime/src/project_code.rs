@@ -295,6 +295,7 @@ pub fn script_type_path(package: &str, module: &str) -> String {
 
 /// The project's manifest.
 pub fn manifest_text(package: &str, bevy_version: &str, engine_path: &str) -> String {
+    let lib_section = LIB_SECTION;
     format!(
         r#"[package]
 name = "{package}"
@@ -305,6 +306,7 @@ publish = false
 # The project is its own cargo workspace (also when its folder sits inside another one).
 [workspace]
 
+{lib_section}
 [features]
 # The engine as dynamic libraries: a change to your code links only this crate.
 # Build Game turns it off: one executable with the engine inside.
@@ -331,6 +333,23 @@ overflow-checks = true
     )
 }
 
+/// The manifest's `[lib]` section: what lets the project's editor load the
+/// code as a library and load it again when it changes (`editor::hot_reload`).
+pub const LIB_SECTION: &str = "# rlib: the game's own player links your code in. cdylib: the editor loads it\n\
+                               # as a library and loads it again when you press Recompile (no restart).\n\
+                               [lib]\n\
+                               crate-type = [\"rlib\", \"cdylib\"]\n";
+
+/// The last lines of `src/lib.rs`: the library's entry points for the editor
+/// (`engine::export_game!`), naming the function the project starts with.
+pub fn export_text(plugin: &str) -> String {
+    format!(
+        "// The editor loads this crate as a library and loads it again when the code\n\
+         // changes (Recompile): this names what the game starts with.\n\
+         engine::export_game!({plugin});\n"
+    )
+}
+
 /// `src/lib.rs` of a new project.
 pub fn lib_text(project_name: &str) -> String {
     format!(
@@ -347,7 +366,9 @@ use engine::prelude::*;
 /// `#[system]` functions are added. Resources, states, system sets and plugins
 /// of other crates go here.
 pub fn plugin(_app: &mut App) {{}}
-"#
+
+{export}"#,
+        export = export_text("plugin")
     )
 }
 
@@ -555,9 +576,19 @@ pub fn sync_machine_files(project_dir: &Path, engine: &EngineDir) -> Result<Vec<
     let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let with_path = with_engine_path(&text, project_dir, engine);
     let with_bevy = engine.bevy_version().and_then(|v| with_bevy_version(with_path.as_deref().unwrap_or(&text), &v));
-    if let Some(fixed) = with_bevy.or(with_path) {
+    let fixed = with_bevy.or(with_path);
+    // A project made before the editor loaded code as a library.
+    let with_lib = with_library_section(fixed.as_deref().unwrap_or(&text));
+    if let Some(fixed) = with_lib.or(fixed) {
         write(&manifest, &fixed)?;
         changed.push(manifest);
+    }
+    let lib = project_dir.join("src/lib.rs");
+    if let Ok(lib_text) = std::fs::read_to_string(&lib)
+        && let Some(fixed) = with_export(&lib_text, &started_with(project_dir))
+    {
+        write(&lib, &fixed)?;
+        changed.push(lib);
     }
 
     let lock = project_dir.join("Cargo.lock");
@@ -588,6 +619,73 @@ pub fn sync_machine_files(project_dir: &Path, engine: &EngineDir) -> Result<Vec<
         changed.push(ignore);
     }
     Ok(changed)
+}
+
+/// The manifest with [`LIB_SECTION`], or `None` when it has a `[lib]`
+/// section already (its own choice of crate types is left alone: the editor
+/// says what is missing when it can't load the library).
+pub fn with_library_section(manifest: &str) -> Option<String> {
+    if manifest.lines().any(|l| l.trim() == "[lib]") {
+        return None;
+    }
+    // Before the first section after [package] / [workspace] (and the
+    // comment lines right above it, which are that section's), else at the end.
+    let (mut offset, mut comments_from, mut at) = (0, None, manifest.len());
+    for line in manifest.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with('[') && t != "[package]" && t != "[workspace]" {
+            at = comments_from.unwrap_or(offset);
+            break;
+        }
+        comments_from = if t.starts_with('#') { comments_from.or(Some(offset)) } else { None };
+        offset += line.len();
+    }
+    let mut out = String::with_capacity(manifest.len() + LIB_SECTION.len() + 2);
+    out.push_str(&manifest[..at]);
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+    }
+    out.push_str(LIB_SECTION);
+    if at < manifest.len() {
+        out.push('\n');
+    }
+    out.push_str(&manifest[at..]);
+    Some(out)
+}
+
+/// The function a project starts with, as its `src/bin/editor.rs` names it
+/// (`engine::run_editor!(my_game::plugin)` gives `plugin`); `plugin` when
+/// that file does not say.
+pub fn started_with(project_dir: &Path) -> String {
+    let named = std::fs::read_to_string(project_dir.join("src/bin/editor.rs")).ok().and_then(|text| {
+        let rest = &text[text.find("run_editor!(")? + "run_editor!(".len()..];
+        let path = rest[..rest.find(')')?].trim();
+        // Without the crate's own name in front.
+        let inner = path.split_once("::").map(|(_, inner)| inner).unwrap_or(path).trim();
+        let is_path = !inner.is_empty() && inner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
+        is_path.then(|| inner.to_string())
+    });
+    named.unwrap_or_else(|| "plugin".into())
+}
+
+/// `lib.rs` with [`export_text`] at its end, or `None` when it exports the
+/// game already, or has no top-level function named `plugin` to export.
+pub fn with_export(lib: &str, plugin: &str) -> Option<String> {
+    if lib.contains("export_game!") {
+        return None;
+    }
+    let name = plugin.rsplit("::").next().unwrap_or(plugin);
+    let declared = plugin.contains("::") || lib.lines().any(|l| l.trim_start().starts_with(&format!("pub fn {name}(")));
+    if !declared {
+        return None;
+    }
+    let mut out = lib.to_string();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(&export_text(plugin));
+    Some(out)
 }
 
 /// Where a project notes which engine `Cargo.lock` its own was taken from
@@ -1183,6 +1281,54 @@ mod tests {
         let template = with_module(&lib_text("Game"), "spinner").unwrap();
         assert!(template.contains("use engine::prelude::*;\n\nmod spinner;\n\n/// Runs once"), "{template}");
         assert!(template.contains("of other crates go here.\npub fn plugin(_app: &mut App) {}"), "{template}");
+    }
+
+    #[test]
+    fn a_new_project_is_a_library_the_editor_can_load() {
+        let manifest = manifest_text("my_game", "=0.19.1", "../engine/crates/engine");
+        assert!(manifest.contains("[workspace]\n\n# rlib:"), "{manifest}");
+        assert!(manifest.contains("[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n\n[features]"), "{manifest}");
+        assert_eq!(with_library_section(&manifest), None, "it has the section");
+        let lib = lib_text("My Game");
+        assert!(lib.ends_with("pub fn plugin(_app: &mut App) {}\n\n// The editor loads this crate as a library and loads it again when the code\n// changes (Recompile): this names what the game starts with.\nengine::export_game!(plugin);\n"), "{lib}");
+        assert_eq!(with_export(&lib, "plugin"), None, "it exports the game");
+    }
+
+    #[test]
+    fn an_older_project_gets_what_loading_needs() {
+        // The manifest of a project made before: the section goes above [features] and its comment.
+        let old = "[package]\nname = \"g\"\n\n# Its own workspace.\n[workspace]\n\n# Features.\n[features]\ndefault = []\n";
+        let new = with_library_section(old).unwrap();
+        assert_eq!(
+            new,
+            format!("[package]\nname = \"g\"\n\n# Its own workspace.\n[workspace]\n\n{LIB_SECTION}\n# Features.\n[features]\ndefault = []\n")
+        );
+        assert_eq!(with_library_section(&new), None);
+        // Nothing after [package]: at the end.
+        assert_eq!(with_library_section("[package]\nname = \"g\"\n").unwrap(), format!("[package]\nname = \"g\"\n\n{LIB_SECTION}"));
+        // Its own [lib] is left alone.
+        assert_eq!(with_library_section("[package]\nname = \"g\"\n\n[lib]\npath = \"src/lib.rs\"\n"), None);
+
+        let lib = "use engine::prelude::*;\n\nmod door;\n\npub fn plugin(_app: &mut App) {}";
+        let exported = with_export(lib, "plugin").unwrap();
+        assert!(exported.starts_with(lib) && exported.ends_with("\n\n// The editor loads this crate as a library and loads it again when the code\n// changes (Recompile): this names what the game starts with.\nengine::export_game!(plugin);\n"), "{exported}");
+        assert_eq!(with_export(&exported, "plugin"), None);
+        // No such function in lib.rs: nothing to name.
+        assert_eq!(with_export("mod door;\n", "plugin"), None);
+        // A function in a module is named as it is.
+        assert!(with_export("mod start;\n", "start::plugin").unwrap().ends_with("engine::export_game!(start::plugin);\n"));
+    }
+
+    #[test]
+    fn what_a_project_starts_with() {
+        let dir = scratch("started_with");
+        assert_eq!(started_with(&dir), "plugin", "no editor.rs");
+        write(&dir.join("src/bin/editor.rs"), &editor_bin_text("my_game")).unwrap();
+        assert_eq!(started_with(&dir), "plugin");
+        write(&dir.join("src/bin/editor.rs"), "fn main() {\n    engine::run_editor!( my_game::start::game_plugin );\n}\n").unwrap();
+        assert_eq!(started_with(&dir), "start::game_plugin");
+        write(&dir.join("src/bin/editor.rs"), "fn main() {\n    engine::run_editor!((my_game::A, my_game::B));\n}\n").unwrap();
+        assert_eq!(started_with(&dir), "plugin", "not one path: the project's own business");
     }
 
     #[test]

@@ -996,8 +996,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("search", bool(objs) and objs[0]["title"] == "SmokeCube" and objs[0]["entity"]["name"] == "SmokeCube", f"finds the object first {objs[:1]}")
         r = call("search", {"query": "gold", "kinds": ["asset"]})
         ok("search", any(x["path"] == "materials/gold.material.ron" for x in r["results"]) and all(x["kind"] == "asset" for x in r["results"]), f"asset by name {r['results'][:2]}")
-        r = call("search", {"query": "a: scripts/"})
-        ok("search", r["count"] > 0 and all(x["path"].startswith("scripts/") for x in r["results"]), "path query with a prefix")
+        r = call("search", {"query": "a: materials/"})
+        ok("search", r["count"] > 0 and all(x["path"].startswith("materials/") for x in r["results"]), "path query with a prefix")
         ok("search", call("search", {"query": "zzqqxx"})["count"] == 0, "no match")
         ok("search", "required" in call_err("search", {}), "missing query error")
     step("search", search)
@@ -1522,6 +1522,20 @@ def run_checks(args, project_dir, assets_dir, original_scene):
            f"external editor {prefs['external_editor']}, auto recompile {prefs['auto_recompile']} (read only: nothing is changed)")
     step("game_code", game_code)
 
+    def projects():
+        r = call("projects")
+        ok("projects", isinstance(r["projects"], list) and r["games_dir"].replace("\\", "/").rstrip("/").endswith("/games"),
+           f"lists the known projects and the games folder: {str(r)[:120]}")
+        ok("projects", sum(1 for p in r["projects"] if p["open"]) <= 1, "at most one of them is the open project")
+        # Opening another project restarts the editor: only the refusals are checked here.
+        msg = call_err("open_project", {"path": os.path.join(project_dir, "no_such_project")})
+        ok("open_project", "project.ron" in msg, f"refuses a folder without project.ron: {msg[:80]}")
+        msg = call_err("open_project", {"path": project_dir})
+        ok("open_project", "is open" in msg, f"refuses the project that is open: {msg[:80]}")
+        msg = call_err("new_game", {"name": "no/slashes"})
+        ok("new_game", "letters" in msg, f"refuses a name that is no crate name: {msg[:80]}")
+    step("projects", projects)
+
     def script_debug():
         rel = "scripts/_smoke_debug.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_debug.rhai")
@@ -1863,17 +1877,17 @@ def run_checks(args, project_dir, assets_dir, original_scene):
     step("profiler", profiler)
 
     def code_navigation():
-        # The index is built in the background; scripts are always in the project.
+        # The index is built in the background; the sample's Rust scripts (src/) are always in the project.
         hits = []
         def found():
-            hits[:] = call("find_symbol", {"query": "update", "limit": 20})
-            return any(h["file"].endswith(".rhai") for h in hits)
+            hits[:] = call("find_symbol", {"query": "spin", "limit": 20})
+            return any(h["file"].replace("\\", "/").endswith("src/spinner.rs") for h in hits)
         ok("find_symbol", wait_for(found, 15), f"script fn found ({len(hits)} hits)")
-        rhai = next((h for h in hits if h["file"].endswith(".rhai") and os.path.isfile(h["file"])), None)
-        if rhai:
-            src = call("read_source", {"path": rhai["file"], "line": rhai["line"], "context": 2})
+        script = next((h for h in hits if h["file"].replace("\\", "/").endswith("src/spinner.rs") and os.path.isfile(h["file"])), None)
+        if script:
+            src = call("read_source", {"path": script["file"], "line": script["line"], "context": 2})
             ok("read_source", ">" in src["text"] and src["total_lines"] > 0, "marked line in text")
-            ok("read_source", src["start_line"] <= rhai["line"] <= src["end_line"], "window around line")
+            ok("read_source", src["start_line"] <= script["line"] <= src["end_line"], "window around line")
         ok("read_source", "not found" in call_err("read_source", {"path": "definitely_missing_file.rs"}), "missing file error")
         # A type outside the index: Bevy's in Cargo's registry, the editor's own in its workspace.
         ts = call("type_source", {"type": "Transform"})
@@ -1884,24 +1898,24 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         ok("type_source", "no source" in call_err("type_source", {"type": "zzz_crate::Nope"}), "unknown type error")
         ok("find_symbol", isinstance(call("find_symbol", {"query": "zzzz_no_such_symbol"}), list), "empty result is a list")
         uses = call("type_uses", {"type": "MaterialSpec"})
-        pulse = [u for u in uses["uses"] if u["rel"].endswith("material_pulse.rhai")]
+        pulse = [u for u in uses["uses"] if u["rel"].endswith("src/material_pulse.rs")]
         ok("type_uses", uses["type"] == "MaterialSpec" and uses["count"] == len(uses["uses"]), f"{uses['count']} uses")
-        ok("type_uses", any(u["access"] == "writes" for u in pulse), f"material_pulse.rhai writes it: {pulse}")
+        ok("type_uses", any(u["access"] == "writes" for u in pulse), f"material_pulse.rs writes it: {pulse}")
         ok("type_uses", call("type_uses", {"type": "ZzzNoSuchType"})["count"] == 0, "unknown type has no uses")
-        refs = call("find_references", {"name": "celebrate"})
-        demo = [r for r in refs["references"] if r["rel"].endswith("gameplay_demo.rhai")]
-        ok("find_references", any(r["declaration"] for r in demo) and any(not r["declaration"] for r in demo), f"declaration and a call: {demo}")
-        ok("find_references", all("celebrate" in r["text"] for r in refs["references"]) and refs["count"] == len(refs["references"]), "every row shows the name")
+        refs = call("find_references", {"name": "Spinner"})
+        demo = [r for r in refs["references"] if r["rel"].endswith("src/spinner.rs")]
+        ok("find_references", any(r["declaration"] for r in demo) and any(not r["declaration"] for r in demo), f"declaration and a use: {demo}")
+        ok("find_references", all("Spinner" in r["text"] for r in refs["references"]) and refs["count"] == len(refs["references"]), "every row shows the name")
         ok("find_references", call("find_references", {"name": "Script::zzz_no_such_name"})["count"] == 0, "a path uses its last segment; no match")
         ok("find_references", "not a name" in call_err("find_references", {"name": "2bad"}), "bad name error")
-        call("find_references", {"name": "celebrate", "show": True})
-        shown = lambda: any(w["text"] == "References to celebrate" for w in call("ui_find", {"text": "References to"})["widgets"])
+        call("find_references", {"name": "Spinner", "show": True})
+        shown = lambda: any(w["text"] == "References to Spinner" for w in call("ui_find", {"text": "References to"})["widgets"])
         ok("find_references", wait_for(shown, 5), "show lists them in the Code tab")
         cmap = call("code_map")
         ok("code_map", cmap["system_count"] == sum(len(g["systems"]) for g in cmap["groups"]) or cmap["group_count"] > len(cmap["groups"]), f"{cmap['group_count']} groups, {cmap['system_count']} systems")
         ok("code_map", call("code_map", {"filter": "zzzz_no_such_thing"})["groups"] == [], "filter with no match")
-        pulse = [sc for sc in cmap["scripts"] if sc["rel"].endswith("material_pulse.rhai")]
-        ok("code_map", pulse and "MaterialSpec" in pulse[0]["writes"] and any(m["to"] == "Ball" for m in pulse[0]["sends"]), f"material_pulse.rhai: {pulse[:1]}")
+        # (Rhai scripts are listed with what they read, write and send; the sample's scripts are Rust.)
+        ok("code_map", isinstance(cmap["scripts"], list) and all("rel" in sc and "writes" in sc for sc in cmap["scripts"]), f"{len(cmap['scripts'])} Rhai scripts listed")
     step("find_symbol", code_navigation)
 
     # --- Session 3: import, model Inspector, rigs, Animator window ------------

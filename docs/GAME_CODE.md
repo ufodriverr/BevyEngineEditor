@@ -2,17 +2,22 @@
 
 **New projects use the package layout of [RUST_SCRIPTING.md](RUST_SCRIPTING.md):**
 the project folder is a cargo package (`Cargo.toml`, `src/lib.rs`, one file
-per script), Assets ▸ ➕ ▸ Rust Script makes it, and the editor compiles and
-reloads it by itself when a file is saved. Start there. The `games/*` layout
-below is for games inside the engine's own workspace. The sections about
-what the editor does with a game's code (Play only, Start, Stop, the Game
-view, finding objects) apply to both.
+per script) that Assets ▸ ➕ ▸ Rust Script makes, anywhere on disk. Start
+there. The `games/*` layout below is for games inside the engine's own
+workspace. Both kinds reload the same way, and everything on this page from
+"Changing the code while the editor runs" on applies to both; what differs
+for a project package (how it is built, the one restart when it opens) is in
+[RUST_SCRIPTING.md, section 8](RUST_SCRIPTING.md#8-compiling-and-reloading).
 
 A Bevy game written in Rust can live in an editor project and keep its code as
-it is, like Unity compiles a project's C# scripts into the editor. The project
-builds its own editor binary (the editor with the game's plugins built in) and
-its own player binary. `games/capture_kit` is a complete example: the
-open-source Capture Kit game, ported with three small changes (see its
+it is. The editor compiles the project's code and loads it while it runs, like
+Unity does with a project's C# scripts: **save a `.rs` file, press Recompile,
+and the running editor takes the new code in without closing** (the window,
+the scene, the selection, the undo history and every open panel stay as they
+are).
+
+`games/capture_kit` is a complete example: the open-source Capture Kit game,
+ported with three small changes (see its
 [PORTING.md](../games/capture_kit/PORTING.md)). `games/arena_test` goes the other way: its
 level, fighters, camera and HUD are an editor scene of the engine's components
 (`CharacterController3d`, `ThirdPersonCamera`, `Collider3d`, `HudBar`…) plus the game's own
@@ -27,18 +32,29 @@ games/my_game/
   assets/                  what the game loads (the editor's Assets tab)
     scenes/main.scn.ron    scenes made in the editor (can be empty)
   crates/my_game/
-    Cargo.toml
-    src/lib.rs             pub struct MyGamePlugin (what main() used to add)
-    src/bin/editor.rs      editor_app::run(project, |app| {
-                               app.add_game_plugins(MyGamePlugin)
-                                  .insert_resource(editor_runtime::game_crate!("my-game"));
-                           })
-    src/bin/player.rs      player::run(project, |app| { app.add_game_plugins(MyGamePlugin); })
+    Cargo.toml             [lib] crate-type = ["rlib", "cdylib"]
+    src/lib.rs             pub struct MyGamePlugin;   (what main() used to add)
+                           editor_runtime::export_game!(MyGamePlugin);
+    src/bin/player.rs      fn main() { player::run(project, my_game::add_game); }
 ```
 
-The workspace builds `games/*/crates/*` together with the editor, so the game
-shares the editor's compiled Bevy (no second Bevy build). Run the editor with
-`cargo run --bin my-game-editor`, the game with `cargo run --bin my-game`.
+- `crate-type = ["rlib", "cdylib"]`: the editor loads the game from the shared
+  library (`cdylib`), the game's own player links it in (`rlib`).
+- `export_game!(MyGamePlugin)` (a plugin, a tuple of plugins or a constructor
+  call like `MyPlugin::new()`) is the library's entry point for the editor
+  and gives the crate `pub fn add_game(app: &mut App)` for the player.
+- The workspace builds `games/*/crates/*` together with the editor, so the game
+  shares the editor's compiled Bevy (no second Bevy build).
+
+Open the project with the stock editor, run the game on its own with its player:
+
+```
+cargo run --bin bevy-editor -- --project games/my_game
+cargo run --bin my-game-player
+```
+
+The editor finds the game's crate by itself: the project folder's own
+`Cargo.toml` or the first `crates/*/Cargo.toml` whose `[lib]` lists `cdylib`.
 
 Bevy's state types over a game's state type count as the game's own:
 `State<S>` / `NextState<S>` come back on Stop, and so do the state-scoped
@@ -46,42 +62,243 @@ markers (`DespawnOnExit(MyState::Splash)`…) on objects built at start-up.
 The Play backups are hidden from every query, including Bevy's systems that
 look at `Disabled` entities on purpose.
 
-## Recompile Game Code and Build Game
+## Changing the code while the editor runs
 
-`game_crate!("my-game")` tells the editor where its code is (this crate,
-this binary, the game's player binary, this build's profile). Then:
+Edit the game's Rust code anywhere: in the editor's Code tab, in your IDE, or
+let an LLM do it. When a `.rs` file, a `Cargo.toml` or the `Cargo.lock` of the
+project changes, the toolbar's **⟳ Recompile** button lights up and the status
+bar says the code changed (`editor.game_code` state `changed`). **Recompile
+(the button, File > Recompile Game Code, Ctrl+R, `editor.recompile`)** saves
+the file open in the Code tab, builds the game's library in the background
+(you keep working; the status bar counts the seconds) and then swaps it in
+between two frames.
 
-- **File > Recompile Game Code (Ctrl+R, `editor.recompile`)**, like Unity's
-  script reload. A game in the engine's workspace compiles only when you ask:
-  the editor doesn't watch its files (for a project package it does: a
-  changed script lights the toolbar's Recompile button, see
-  [RUST_SCRIPTING.md](RUST_SCRIPTING.md#8-compiling-and-reloading)).
-  Edit the game's Rust code (in the Code tab, where the project's `.rs`
-  files are editable, or anywhere else), press Ctrl+R (it saves the open
-  file first and works while you type; not during Play). cargo builds in
-  the background (`cargo build --workspace --bin <this binary>`, with
-  `--release` when this editor is a release build: the whole workspace keeps
-  Bevy's feature set, so only the changed crates compile; the status bar
-  shows a spinner and counts the seconds). Then the editor restarts into the
-  new binary where you were: same window, camera and scene, the scene's
-  unsaved changes kept as one undo step, the remote API on the same port.
-  The restart waits until the editor's window has the focus (the status bar
-  says "⟳ Reloading when you return"; `--background` / `--hidden` runs
-  restart at once). A Rust game can't be swapped inside a running program,
-  so this takes a few seconds more than the build (13 s for a change in
-  Capture Kit). A compile error leaves the editor as it was: the status bar
-  says how many, the Console has rustc's messages with file and line
-  (double-click opens the line in the External Script Editor), the Code tab
-  marks the line ("Doesn't compile, line 36: mismatched types", Go to line),
-  `editor.code_errors` lists it (kind "rust") and `editor.game_code`
-  `last_error` has the summary. Play is refused while the code is
-  compiling, failed, or compiled and waiting for the restart.
-- **Build Game** packages the game's own player binary (built first; the
-  call waits for it) with project.ron and assets/.
+With **Edit > Preferences > Auto Recompile** on (`editor.preferences
+{"auto_recompile": true}`; off by default, and yours, not the project's) a
+saved file starts the build by itself.
+
+What the swap does, in about a tenth of a second:
+
+1. the scene's objects are written down as scene text;
+2. the old code is taken out: its systems, resources, observers, reflected
+   types and the world it built at start-up;
+3. the new library is loaded, its plugins are built and its start-up systems
+   run;
+4. the scene's objects get their components back from the text, by type name.
+   A new field takes its default, a removed field is dropped, a component whose
+   type is gone becomes a "Missing" card (nothing is lost: it returns when the
+   type does).
+
+Unsaved changes of the scene stay unsaved changes, the selection stays
+selected, undo and redo keep working.
+
+- **While the game plays** a finished build waits for Stop ("Game code
+  compiled: it loads when Play stops"; `editor.info` game_code.pending).
+- **A compile error changes nothing**: the code that was loaded keeps running.
+  The status bar says how many errors, the Console has rustc's messages with
+  file and line, the Code tab marks the line ("Doesn't compile, line 36:
+  mismatched types", Go to line), `editor.code_errors` lists them (kind
+  "rust") and `editor.info` game_code.last_error has the summary.
+- **Play is refused** while the code is compiling or failed to compile
+  (`editor.play` says why).
+
+### Fast and full builds
+
+How long the build takes depends on what the edit changed:
+
+| The edit | Build | Arena Test (3,500 lines) | Capture Kit (12,000 lines) |
+|---|---|---|---|
+| Bodies of systems, observers, helper functions and methods, a plugin's `build`, an `f32`/`f64` constant, comments | incremental | about 2 s | about 13 s (7 s with Fast code builds) |
+| Anything that changes what the game's data *is*: a struct, enum or field, a derive or `#[reflect]` / `#[require]` / `#[component]` attribute, a function's signature, a new function, another kind of constant, a `Cargo.toml` | all of the game's crates | about 12 s | about 100 s (40 s) |
+
+(Measured on Linux, on 4 cores that also rendered the editor in software;
+the swap itself takes 0.05 to 0.4 s. On Windows 11, 2026-12-19, at the 2
+cargo jobs `.cargo/config.toml` sets: Arena Test about 6 s for a body edit
+and 20 to 24 s for a type edit, the sample project's 12 scripts about 4 s and
+20 to 23 s (12 s at 8 jobs), the swap 15 to 60 ms. The time is
+rustc's, so it grows with the size
+of the crate that was edited. A game split into several crates rebuilds only the
+edited one and those that depend on it.) The status bar says which kind it
+is, and for a full build which files made it one: "Compiling game code (a
+full build: its types changed in rules.rs)…".
+
+**Edit ▸ Project Settings ▸ Fast code builds** (`fast_code_builds` in
+`project.ron`) compiles the game's own crates unoptimized while they are
+built for the editor: about half the build time, slower game code while
+playing in the editor (the engine and the game's dependencies stay
+optimized; the built game is not affected). Worth it for a big game.
+
+The editor builds the game's crates for loading with a few flags of its own
+(through a `RUSTC_WRAPPER`, cargo's settings stay as they are): no ThinLTO
+between the crate's codegen units and no debug info, which makes the builds
+shorter and the loaded library a tenth of the size. A panic in the game's
+code still says its file and line; start the editor with
+`BEVY_EDITOR_GAME_DEBUGINFO=1` to keep full debug info (line numbers inside
+backtraces, a debugger).
+
+The reason: Bevy keeps a component's layout, drop function, hooks and required
+components for as long as the program runs. So every build of the game's code
+gets an identity (a hash of the parts of the source that decide its types, see
+`crates/editor/src/hot_reload/signature.rs`). The same identity means the same
+types: the new library takes the old one's place and rustc's incremental cache
+is used. A different identity means types that share nothing with the old
+ones, which is what makes a changed struct safe to load into the running
+editor, and costs a full build of the game's crates. Every `.rs` file under a
+game crate's folder counts (`src/`, `build.rs`, files pulled in with
+`#[path]` or `include!`).
+
+Some function bodies and constants count as "data":
+
+- what the engine keeps a pointer to: bodies in trait impls other than
+  `Plugin` (`Default`, `Drop`, `Clone`…) and component hooks (functions that
+  take a `HookContext` or a `DeferredWorld`);
+- what those name: a helper function or an `f32`/`f64` constant used by a
+  struct, an attribute, a trait impl or a hook (`const SIZE: f32` in
+  `[f32; SIZE as usize]`, `fn fresh() -> Stats` called by `Default`).
+  Constants are followed all the way, functions one step: the helpers of
+  such a helper are ordinary code again. (After an edit to one of those
+  deeper helpers, what the engine itself calls through the old library, a
+  required component's constructor or a `Drop`, behaves as before until the
+  next full build; File > Recompile Game Code From Scratch makes one.)
+- `const fn`s, functions that declare items of their own and functions that
+  call `configure_sets` (their text counts, what they name does not: the
+  systems a plugin's `build` adds stay fast to edit).
+
+A game whose plugins call `register_component_hooks`,
+`register_required_components` or `register_disabling_component` gets a new
+identity with every build (Bevy refuses those calls for a component that
+already exists), so each of its edits is a full build.
+
+**File > Recompile Game Code From Scratch** (`editor.recompile` with
+`{"clean": true}`) builds under a new identity whatever changed: every type of the game is made anew (for the rare case that the
+loaded code misbehaves in a way a fresh start would cure).
+
+### What a reload can't do
+
+- **The engine's own crates.** When the editor's crates or a dependency the
+  editor itself is made of were rebuilt (you edited the engine, or `cargo
+  update` moved Bevy), the library no longer fits the running editor: it is
+  not loaded and the editor asks for a restart (`game_code.needs_restart`).
+  The same goes for a crate outside the project folder that the game depends
+  on by path and that an earlier library already brought in. A new
+  dependency of the game alone (`rand`, `serde_json`…) is compiled into the
+  game's library and loads like the rest.
+- **Rendering set up by the game's plugins** in Bevy's render app (a custom
+  render pass, a custom material's pipeline) is not loaded into the running
+  editor, with a warning. It works in the built game and in an editor
+  without hot reload (below).
+- **Old libraries stay in memory** until the editor closes (Bevy holds
+  pointers into them that nobody can list). A long session grows by the
+  library's size with each reload (tens of megabytes). Their files in
+  `<project>/.editor/hot` are removed as they are replaced (on Windows,
+  which locks a loaded library, when the editor starts next).
+- Hooks and required components a plugin registers on the *engine's*
+  component types, and orderings between system sets, stay until the editor
+  restarts even when the new code no longer asks for them.
+- `static` variables of the game start fresh with every reload (each library
+  has its own).
+- `app.is_plugin_added::<P>()` answers for Bevy's default plugins as it does
+  in the built game (the editor has them; adding one again is the same
+  "plugin was already added" error). For any other plugin the editor
+  happens to have (egui, the frame-time diagnostics, physics) the answer
+  while loading into the running editor is "no", and a game that adds its
+  own gets a second copy next to the editor's.
+- A change to a type saved while the build is running is noticed when the
+  build ends ("Game code changed while it was being built"): that library
+  is not loaded and the build starts again.
+- **`cargo build` in a terminal** compiles the game's crates without their
+  identity, into the same files. The editor notices and builds them again
+  (one full build). To check that the code compiles without that, use
+  `cargo check`, or let the editor build and read `editor.code_errors`.
+
+### Platforms
+
+Hot reload links the editor against Bevy as a shared library
+(`bevy/dynamic_linking`) so that the editor and the game's library share one
+copy of the engine (a project package's editor shares the engine's two DLLs
+instead, see [RUST_SCRIPTING.md](RUST_SCRIPTING.md#10-how-fast-it-is-and-why)). It was
+developed on Linux and is tested there and on Windows 11 (2026-12-19: the
+smoke test below passes on `games/arena_test`, on the sample project and on a
+project made from a template). macOS is expected to work but is untested: if
+the editor does not start or the game's library does not load there, use an
+editor without hot reload (below) and please report it.
+
+To check it on your machine, start the editor on a game and run the smoke
+test, which makes each kind of edit to one of the game's source files, checks
+what the editor did and puts the file back:
+
+```
+cargo run --bin bevy-editor -- --project games/arena_test
+python tools/reload_smoke_test.py
+```
+
+`cargo run` and the editor's MCP launcher (`bevy-editor-mcp launch`) set the
+library path for the editor. On Linux and macOS the built `bevy-editor` also
+starts directly; on Windows a double-click on `target/debug/bevy-editor.exe`
+needs the folder with `bevy_dylib-*.dll` (the build folder's `debug/deps`,
+here `target-physics/debug/deps`) and the Rust toolchain's library folder
+(`rustc --print target-libdir`) on `PATH`. The packaged build
+(`--no-default-features`) and a project package's own editor need neither.
+
+## Build Game
+
+**Build Game** packages the game's own player binary with `project.ron` and
+`assets/` (a project without Rust code ships the stock `bevy-player`).
+
+The player that ships must not need the editor's shared libraries, so the
+editor builds it on its own (`cargo build -p my_game --bin my-game-player`: a
+statically linked Bevy with only the player's features) in a build folder of
+its own, `target/standalone`, so that it and the editor's builds do not undo
+each other. The first time that
+is a build of Bevy and takes several minutes: the editor goes on working,
+the status bar shows it, and Build Game finishes by itself when the player is
+ready (`editor.info` build). Later builds only compile what changed.
+
+## Without hot reload
+
+An editor can also link a game's code in, as before: Recompile Game Code then
+rebuilds that editor and restarts it into the new binary (same window, scene
+and unsaved changes; a few seconds more than the build). Use it for a game
+whose plugins set up rendering, or on a platform where the shared-library
+build gives trouble.
+
+Each game crate declares its own editor binary behind a feature, so that the
+workspace's normal build does not link one editor per game:
+
+```toml
+[features]
+own_editor = ["dep:editor_app"]
+
+[[bin]]
+name = "my-game-editor"
+path = "src/bin/editor.rs"
+required-features = ["own_editor"]
+
+[dependencies]
+editor_app = { path = "../../../../crates/editor_app", default-features = false, optional = true }
+```
+
+```rust
+// src/bin/editor.rs
+fn main() {
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    editor_app::game_editor!(project, my_game::add_game, "my-game-player");
+}
+```
+
+```
+cargo run -p my_game --bin my-game-editor --features own_editor
+```
+
+Building one package alone resolves Bevy's features for it alone: this is a
+separate, statically linked build of Bevy (the first build takes as long as
+the engine's). `game_editor!` links the game in when the editor is built
+without hot reload, and loads the library like the stock editor otherwise.
 
 ## What the editor does with the game's code
 
-`app.add_game_plugins(MyGamePlugin)` adds the plugins and then:
+The game's plugins are added through `add_game_plugins` (by the library the
+editor loads and by the player's `add_game`), which then:
 
 - **Fields that name files show as object fields** when the game marks them
   (`#[reflect(@editor_runtime::AssetField::Image)]` on a `String` field), and

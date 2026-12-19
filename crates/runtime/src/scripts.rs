@@ -46,6 +46,25 @@ pub struct ScriptRegistration {
 
 inventory::collect!(ScriptRegistration);
 
+fn address(registration: &ScriptRegistration) -> usize {
+    std::ptr::from_ref(registration) as usize
+}
+
+/// Which copy of this crate's list of registrations the caller has: the
+/// address of something that exists once per copy of the crate.
+#[inline(never)]
+pub fn registry_mark() -> usize {
+    static MARK: u8 = 0;
+    std::ptr::from_ref(&MARK) as usize
+}
+
+/// Every function registered by attribute that is in the process now, by
+/// address. Taken before and after a game library is brought in, the
+/// difference is that library's own.
+pub fn registrations() -> Vec<usize> {
+    inventory::iter::<ScriptRegistration>.into_iter().map(address).collect()
+}
+
 /// The functions registered by attribute, for the editor's lists.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct RegisteredScripts(pub Vec<RegisteredScript>);
@@ -62,8 +81,21 @@ pub struct RegisteredScript {
 /// Add every function registered by attribute to the app (a plugin function:
 /// `app.add_game_plugins((my_game::plugin, register_scripts))`). In the order
 /// of their module and name, so two runs build the same schedules.
+///
+/// While the editor loads a game library into its running app
+/// ([`LoadingGameLibrary`](crate::game_code::LoadingGameLibrary)) only that
+/// library's functions are added: the registrations of every library loaded
+/// before it are still in the process, and their code is the old one.
 pub fn register_scripts(app: &mut App) {
-    let mut all: Vec<&ScriptRegistration> = inventory::iter::<ScriptRegistration>.into_iter().collect();
+    let only: Option<std::collections::HashSet<usize>> = app
+        .world()
+        .get_resource::<crate::game_code::LoadingGameLibrary>()
+        .filter(|loading| loading.registry == registry_mark())
+        .map(|loading| loading.scripts.iter().copied().collect());
+    let mut all: Vec<&ScriptRegistration> = inventory::iter::<ScriptRegistration>
+        .into_iter()
+        .filter(|r| only.as_ref().is_none_or(|only| only.contains(&address(r))))
+        .collect();
     all.sort_by_key(|r| (r.module, r.name, r.line));
     let mut list = app.world_mut().remove_resource::<RegisteredScripts>().unwrap_or_default();
     for r in all {

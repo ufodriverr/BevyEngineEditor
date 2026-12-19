@@ -3,13 +3,17 @@
 Game code is real Rust with Bevy's API, as Unity's game code is C#. You write
 plain Bevy code in your own code editor (VS Code with rust-analyzer gives
 autocomplete), save, press Recompile in the editor's toolbar, and a few
-seconds later the editor runs it: components in Add Component and the
-Inspector, systems in Play, compile errors in the Console. The built game runs the same code. Rhai scripts still work as an
+seconds later the running editor has the new code, without closing: the
+window, the scene, the selection and the undo history stay, as when Unity
+reloads scripts. Components show in Add Component and the Inspector, systems
+run in Play, compile errors go to the Console. The built game runs the same code. Rhai scripts still work as an
 optional extra ([SCRIPTING.md](SCRIPTING.md)).
 
 Code: `crates/runtime/src/project_code.rs` (the project's files),
-`crates/editor/src/game_build.rs` (compiling and reloading),
-`crates/engine` (what scripts import), `crates/engine_macros` (the attributes).
+`crates/editor/src/hot_reload` (compiling the project's library and loading
+it into the running editor), `crates/editor/src/game_build.rs` (the
+project's own editor, built once), `crates/engine` (what scripts import),
+`crates/engine_macros` (the attributes).
 
 ## 1. What you need
 
@@ -27,7 +31,9 @@ What a script is:
 - one `.rs` file in the project's `src/` folder, a module of the project's crate;
 - it holds components (`#[derive(Component, Reflect)]`, Unity's MonoBehaviour
   fields) and systems (`#[system(Update)]`, Unity's `Update()`);
-- `src/lib.rs` has one `mod` line per script, so cargo compiles it;
+- `src/lib.rs` has one `mod` line per script, so cargo compiles it, and
+  ends with `engine::export_game!(plugin);`, which lets the editor load the
+  crate as a library;
 - all scripts together are one cargo package, compiled as one crate;
 - `use engine::prelude::*;` at the top gives Bevy's prelude and the engine.
 
@@ -58,12 +64,16 @@ What a script is:
    built. Every compile after that shows in the button's place (a spinner
    and **Compiling 0:03**) and at the right end of the status bar, and the
    editor stays usable. The Console gets one line, not one per second.
+   That first build makes the project's own editor (a small program that
+   shares the engine's libraries with your code), and the editor restarts
+   into it once. From then on nothing restarts.
    The first build against an engine folder compiles the engine's own crates
    once: 13 min 22 s measured (2 cargo jobs). Every build after that, for
    every project, reuses them.
-4. When the build is done the editor restarts by itself, where you were
-   (same scene, camera, window, unsaved changes). The status bar shows
-   **✔**. On a new empty project (engine already compiled), the component was
+4. When a build is done the new code is loaded into the running editor
+   (the status bar: "Game code reloaded (built in 3.2 s, swapped in 80
+   ms)…", then **✔**). Nothing closes: the scene with its unsaved changes,
+   the selection, the undo history and every panel stay as they are. On a new empty project (engine already compiled), the component was
    in Add Component 16.7 s after Create.
 5. Make a cube: GameObject ▸ 3D Object ▸ Cube. Drag `spinner.rs` from the
    Scripts folder onto it (or Inspector ▸ Add Component ▸ Game ▸ Spinner).
@@ -72,10 +82,9 @@ What a script is:
 6. Press ▶ Play. The cube turns. Press ⏹ Stop: the scene comes back as it was.
 7. Double-click `spinner.rs`: it opens in VS Code. Change `rotate_y` to
    `rotate_x` and save. Back in the editor the Recompile button is yellow:
-   press it. It shows **Compiling 0:03**, then the editor restarts in about
-   a second with the new code (a few seconds from the press for a small
-   project). If you went back to VS Code meanwhile, the status bar shows
-   **⟳ Reloading when you return** and the restart waits for you.
+   press it. It shows **Compiling 0:03**, then the cube turns the new way
+   the next time you press Play: the code was swapped inside the running
+   editor, a few seconds from the press for a small project.
 
 ## 3. The project folder
 
@@ -83,17 +92,17 @@ What a script is:
 my_game/
   project.ron              yours: Project Settings
   assets/                  yours: scenes, models, Rhai scripts …
-  Cargo.toml               yours: the package (the editor keeps two lines in it, see section 11)
+  Cargo.toml               yours: the package (the editor keeps a few lines in it, see section 11)
   Cargo.lock               the engine's lock, copied in (see section 11)
-  src/lib.rs               yours: `pub fn plugin(app)` and one `mod` line per script
+  src/lib.rs               yours: `pub fn plugin(app)`, one `mod` line per script, `engine::export_game!(plugin);`
   src/spinner.rs           yours: a script
   src/bin/editor.rs        yours (3 lines): the editor with your code built in
   src/bin/player.rs        yours (3 lines): the game on its own
   .vscode/settings.json    written once: VS Code ignores target/, .editor/, build/
   .gitignore               the editor adds /target/, /.editor/, /build/, /.cargo/config.toml
   .cargo/config.toml       this computer: written by the editor before every build
-  .editor/                 this computer: build record, deleted files, reload data
-  target/release/          this computer: editor.exe (0.5 MB) and the engine's DLLs
+  .editor/                 this computer: build record, deleted files, the loaded copies of your library (hot/)
+  target/release/          this computer: editor.exe (0.5 MB), the engine's DLLs, your library
   build/                   Build Game's output
 ```
 
@@ -276,7 +285,7 @@ too: they also wait for Play.
 | What | In the editor | In the built game |
 |---|---|---|
 | Per-frame systems (`First` … `Last`, `FixedUpdate`, attribute or `plugin`) | only while playing (not while editing, not while paused) | always |
-| `PreStartup` / `Startup` / `PostStartup` | once when the editor opens (so again after every reload, which is a restart), not at Play | once at start |
+| `PreStartup` / `Startup` / `PostStartup` | when the code is loaded into the editor (so when the project opens and again after every reload), not at Play | once at start |
 | A state's first `OnEnter` (`init_state`) | at start-up, while editing; later changes only while playing | at start |
 | Observers (`#[observer]`) | always, also while editing: check `game_is_running` when that matters. The physics contact events only fire while playing. | always |
 | `#[scene_gizmos]` | every frame, also while editing; drawn on the Scene view's camera only | not drawn |
@@ -293,12 +302,38 @@ objects and its resources; Stop puts all of it back. The details are in
 **You say when.** Saving a file under `src/` (or `Cargo.toml`, or a
 `build.rs`) only marks the code as changed (the editor notices in 0.3 s):
 the toolbar's **⟳ Recompile** button turns yellow. Press it (or **Ctrl+R**,
-or File ▸ Recompile Game Code) when the code is ready: cargo runs in the
-background and the editor restarts into the new build. So a half-written
-script is never compiled behind your back while you make the next one. Two
-builds don't wait for you: a project's first one (without it its components
-are Missing) and the check when the editor opens (it compiles what changed
-while the editor was closed).
+or File ▸ Recompile Game Code) when the code is ready: cargo builds your
+crate in the background and the editor loads the result. So a half-written
+script is never compiled behind your back while you make the next one.
+
+**Nothing restarts.** Your crate is built as a library (`.dll` / `.so`),
+and the running editor swaps the old one for the new one between two
+frames, like Unity reloads scripts:
+
+1. the scene's objects are written down as scene text;
+2. the old code is taken out: its systems, resources, observers and types;
+3. the new library is loaded and its `plugin` and `#[system]` functions are
+   added;
+4. the scene's objects get their components back by type name. A new field
+   takes its default, a removed field is dropped, a component whose type is
+   gone shows as Missing (and comes back when the type does).
+
+The window, the open scene with its unsaved changes, the selection, the undo
+history, the Console and every panel stay as they are. The swap itself takes
+a few hundredths of a second; the rest is cargo.
+
+**Two kinds of builds.** An edit that leaves your types alone (the body of a
+system or of any function, a number in it, a comment) is an incremental
+build: 3 to 5 s for the sample project's 12 scripts. An edit that changes
+what your data *is* (a field, a new component or script, a derive, a
+function's signature, a new function, `Cargo.toml`) builds the whole crate
+again, under new types: 20 to 23 s for the sample at the 2 cargo jobs the
+engine's `.cargo/config.toml` sets (your project's copies it), 10 to 12 s at 8. The status bar says which
+kind it is and which files made it a full one ("a full build: its types
+changed in spinner.rs"). Why, and what counts as which:
+[GAME_CODE.md, "Fast and full builds"](GAME_CODE.md#fast-and-full-builds).
+**File ▸ Recompile Game Code From Scratch** forces a full build (for the
+rare case that the loaded code misbehaves in a way a fresh start would cure).
 
 The button and the status bar's right end show where the code stands; the
 same state is `editor.game_code`'s `state`:
@@ -306,49 +341,46 @@ same state is `editor.game_code`'s `state`:
 | `state` | Status bar | Meaning |
 |---|---|---|
 | `up_to_date` | ✔ | The editor runs the code on disk. |
-| `checking` | ✔ | The check when the editor opens (about 1 s when nothing changed). Play is allowed. |
-| `changed` | Code changed (yellow; the Recompile button is yellow too) | The code changed and no build runs: it waits for Recompile. Play runs the code from before. (With Auto Recompile: Play is running, it compiles when Play stops.) |
-| `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. The Recompile button's place shows "Compiling 0:03"; a project's first build covers the whole window ("Building your project"). |
-| `compiled` | ⟳ Reloading when you return | A new build waits for the editor's window to have the focus (and for Play to stop). Play is refused. |
-| `failed` | ⛔ N compile errors (click: Console) | The build failed. The editor still runs the code from before. Play is refused. The Recompile button is red: fix the errors, press it again. |
+| `changed` | Code changed (yellow; the Recompile button is yellow too) | The code changed and no build runs: it waits for Recompile. Play runs the code from before. |
+| `compiling` | spinner, Compiling… N s (red with the error count once rustc reports one) | cargo builds. Play is refused. The Recompile button's place shows "Compiling 0:03"; the editor stays usable. |
+| `compiled` | Game code compiled: it loads when Play stops | A new build waits: for Play to stop, or for a mouse drag to end. |
+| `failed` | ⛔ N compile errors (click: Console) | The build failed. Nothing was loaded: the editor still runs the code from before. Play is refused. The Recompile button is red: fix the errors, press it again. |
 | `no_code` | nothing | The project has no `Cargo.toml` (and the toolbar has no Recompile button). |
-
-A file saved while cargo runs is not in that build: the button is yellow
-again when it ends ("A script changed while this was compiling: press
-Recompile again for the newest code").
-
-**Why a restart.** A Bevy plugin can't be taken out of a running app: its
-systems sit in the schedules and its component types in the world, and their
-code would be gone. Unity reloads its script domain for the same reason; here
-the whole editor restarts, which takes about a second. What survives: the
-open scene with its unsaved changes (they come back as one undo step,
-"Unsaved changes from before recompiling"), the window, the camera, the
-panel layout and the API port. What does not: the undo history before the
-reload, and the Console's old lines (a new process).
-
-**Reload on focus.** The restart waits until the editor's window has the
-focus: you pressed Recompile there, so usually it restarts the moment the
-build is done; if you went back to VS Code meanwhile, the editor never
-takes the keyboard from it, and restarts when you come back. Runs with
-`--background` or `--hidden` restart at once.
 
 **Compile errors.** rustc's errors and warnings go to the Console with the
 absolute file, line and column. Double-click such a line to open that place
 in your External Script Editor (right-click: Show in Code Tab). The Code tab
 marks the line, `editor.code_errors` lists it (kind `rust`), and Play is
-refused with the reason until the code compiles. A compile error shows 2 to
-3 s after Recompile. Fix, save and press Recompile again.
+refused with the reason until the code compiles. Fix, save and press
+Recompile again.
 
 **Ctrl+R** works also while typing in the Code tab (it saves the open file
 first).
 
 **Auto Recompile** (Edit ▸ Preferences, off by default) is the other way,
-Unity's: every save compiles by itself and the editor reloads when you come
-back to it. Then a file saved during Play compiles when Play stops ("The
-game code changed: it compiles when Play stops").
+Unity's: every save builds by itself, and the result is loaded as soon as
+it is there.
 
-**While playing.** A file saved during Play does not stop the game, and the
-Recompile button waits for Stop (a restart would end the game).
+**While playing.** Recompile during Play builds in the background and the
+game goes on with the code it has; the new code is loaded when Play stops
+("Game code compiled: it loads when Play stops").
+
+**The one restart.** A project's own editor is a small program that shares
+the engine's libraries with your code. The stock `bevy-editor` builds it
+the first time the project is opened (the window is covered with **Building
+your project**), and again after the engine itself was updated, and then
+hands the project over to it: the window closes and opens once. That
+program holds none of your code, so a change to a script never rebuilds it.
+When the engine's own source changes while the editor is open, the status
+bar says so ("The engine itself changed since this editor was built"):
+close the editor and open the project again.
+
+**What a reload can't do.** `static` variables of your code start fresh with
+every reload; a game plugin that sets up rendering in Bevy's render app (a
+custom render pass) is not loaded into the running editor; the libraries
+that were replaced stay in memory until the editor closes (a megabyte or
+two each for a project of scripts). The full list:
+[GAME_CODE.md, "What a reload can't do"](GAME_CODE.md#what-a-reload-cant-do).
 
 ## 9. In the editor
 
@@ -401,34 +433,32 @@ Recompile button waits for Stop (a restart would end the game).
 
 ## 10. How fast it is, and why
 
-Measured on the owner's computer, 2026-11-10:
+Measured on the owner's computer (Windows 11, 8 cores):
 
-| | Before (game code in the static editor) | Now (a small script crate) |
-|---|---|---|
-| One changed file, rebuild | 44.6 s (about 35 s compiling, about 10 s relinking) | cargo 3 to 4.6 s |
-| Save to new code running in the editor | 44.6 s plus the restart | 5.5 to 6.4 s (0.3 s noticing, 3 to 4.6 s cargo, 1.3 s restart) |
-| A compile error shown | | 2 to 3 s |
-| Check when the editor opens, nothing changed | | about 1 s |
-| Editor executable | 185 MB | 0.5 MB (plus the engine's two DLLs) |
-| First build for an engine folder (once, shared by every project) | | 13 min 22 s at 2 cargo jobs |
-| New empty project: Create ▸ Rust Script to the component in Add Component | | 16.7 s |
-| Stock `bevy-editor.exe` on a built project to the API answering | | 1.9 s |
+| | Game code linked into the editor (before 2026-11) | A script crate, editor restart (2026-11-10) | A script library, reloaded in place (2026-12-19) |
+|---|---|---|---|
+| One changed function body: cargo | 44.6 s (about 35 s compiling, about 10 s relinking) | 3 to 4.6 s | 3.3 to 5 s |
+| Recompile to new code in the editor | 44.6 s plus the restart | 5.5 to 6.4 s (cargo, then a 1.3 s restart) | 3.8 to 5.5 s (cargo, then a swap of 0.04 s) |
+| A changed type, a new script | the same | the same as a body | 20 to 23 s at 2 cargo jobs, 10 to 12 s at 8 (the whole crate, under new types) |
+| What survives | scene, camera, window | scene, camera, window; not the undo history or the Console | everything: nothing closes |
+| Editor executable | 185 MB | 0.5 MB (plus the engine's two DLLs) | the same, and your library (1.7 MB for the sample's 12 scripts) |
+| First build for an engine folder (once, shared by every project) | | 13 min 22 s at 2 cargo jobs | not measured again |
+| New project from the Third Person template, engine already built: Create to the code loaded | | 28 s | 33 s (20 s for the project's editor, 13 s for the library) |
 
 Three reasons:
 
 1. **Only your crate compiles, quickly.** The editor builds with
    `--release`, so Bevy and the engine are the optimized build. Your own
    crate is the exception (`[profile.release.package.<name>]` in
-   `Cargo.toml`): optimization level 1, incremental compilation, debug info,
-   overflow checks. Bevy and the engine are never compiled again for a
-   script change.
-2. **The engine is in DLLs, so the link is small.** The project's
-   `editor.exe` holds only your code. Bevy is `engine_bevy.dll` (41,185
-   exported symbols) and the rest of the engine is `engine_dylib.dll`
-   (16,708). Two DLLs because Windows allows 65,535 exports per DLL: one
-   would have been at 90% of that.
-3. **The editor restarts in about a second**, so a restart is a fine way to
-   load new code.
+   `Cargo.toml`): optimization level 1, incremental compilation, overflow
+   checks. Bevy and the engine are never compiled again for a script change.
+2. **The engine is in DLLs, so the link is small.** Your library and the
+   project's `editor.exe` hold only their own code. Bevy is
+   `engine_bevy.dll` (41,185 exported symbols) and the rest of the engine is
+   `engine_dylib.dll` (18,648). Two DLLs because Windows allows 65,535
+   exports per DLL: one would have been at 91% of that.
+3. **The new code is swapped into the running editor**, so nothing has to
+   start again and nothing has to be put back.
 
 ## 11. Your own dependencies and `Cargo.toml`
 
@@ -519,7 +549,7 @@ and the game's executable is 155 MB (the whole engine is inside).
 --no-game-code` opens the project in the stock editor without starting or
 building its code. Your components show as Missing (kept and saved back
 unchanged), Auto Recompile is off for this session and the status bar shows
-Code changed. Ctrl+R builds and restarts into the project's editor. Use it
+Code changed. Ctrl+R builds the project's editor and restarts into it. Use it
 when the project's own editor does not start (for example a panic in your
 `plugin` function or a `Startup` system).
 
@@ -577,9 +607,17 @@ another cargo that uses the same build folder: another project's build, a
 build in a terminal, or rust-analyzer's check. It continues when that one
 ends.
 
-**The editor does not reload.** The status bar shows ⟳ Reloading when you
-return: click on the editor's window. During Play it reloads when Play
-stops.
+**The new code is not loaded.** The status bar says what it waits for:
+"it loads when Play stops" (press Stop), or "when the mouse is released" (a
+drag in progress finishes first). After a compile error nothing is loaded
+and the code from before keeps running: the Console has the errors.
+
+**"The game's library was built against another build of the engine".** The
+library that cargo wrote does not belong to this editor (a build of the
+project in a terminal with other features, or a stale file after the engine
+was updated). File ▸ Recompile Game Code From Scratch builds it again; if
+that says the same, close the editor and open the project with
+`bevy-editor.exe`.
 
 **Two projects with the same package name** (a copied project folder). The
 shared build folder keeps one project per package name: building the other
@@ -589,8 +627,8 @@ components, see section 12).
 
 **After an update of the editor** (a new `bevy-editor.exe` with a new
 `engine` folder) the first start of a project takes longer: the stock editor
-opens it (your components show as Missing meanwhile), compiles your code
-against the new engine and restarts into the project's editor. Each build
+opens it (your components show as Missing meanwhile), builds the project's
+editor against the new engine and restarts into it. Each such build
 records which state of the engine's source it was built against
 (`.editor/game_code.json`); `bevy-editor.exe` starts a project's own editor
 only when that still matches and its libraries are still there (a Rust
@@ -612,21 +650,23 @@ the engine's and Rust's library folders on the path) or with
 ## 15. For an LLM
 
 1. Run the editor with `--hidden --port <n>` (or `--background`): nothing
-   shows on screen, and a new build restarts at once instead of waiting for
-   the window's focus. The restarted editor keeps the same arguments and
-   port.
+   shows on screen. The stock editor hands a project with code to the
+   project's own editor (built first when it has to be), which keeps the
+   same arguments and port: wait until `editor.game_code` says `mode:
+   "hot_reload"` and `loaded: true`.
 2. `editor.create_script {name: "DoorOpener"}` returns `{file, module,
    component, package_created, files, game_code}`. A project without code
    gets its package first.
 3. Write the script's code into `file` with your own file tools (the state
    becomes `changed`), then call `editor.recompile`. (With `auto_recompile`
    on, every save starts a build by itself.)
-4. Poll `editor.game_code` (or `editor.info`'s `game_code`) about once a
-   second: `compiling` → `compiled`, then the editor restarts.
-   For a second or two the API does not answer (the old process ends, the
-   new one opens the same port): retry until it answers. The new editor
-   reports `checking` for about a second, then `up_to_date` with
-   `loaded: true`.
+4. Poll `editor.game_code` (or `editor.info`'s `game_code`) until
+   `compiling` is false: the state is `up_to_date` and `generation` is one
+   higher (the new code is loaded; `last_reload` has the build and swap
+   times). The editor does not restart and the API answers throughout. The
+   MCP tool `editor_recompile` does the call and the waiting in one step
+   and answers `loaded`, `failed` (with rustc's errors) or `pending` (the
+   game is playing: it loads at Stop).
 5. On `failed`: `editor.code_errors` lists the errors (kind `rust`, file,
    line, column, message); `last_error` has the summary. Fix the file,
    `editor.recompile` again; go back to step 4.
@@ -634,22 +674,21 @@ the engine's and Rust's library folders on the path) or with
    `editor.add_component {entity, component: "DoorOpener"}`, or drag the
    file with `editor.ui_drag` (rows from `editor.scripts {show: true}`).
 7. `editor.play`, check, `editor.stop`. `editor.play` is refused while the
-   state is `compiling`, `compiled` or `failed`.
+   state is `compiling` or `failed`. A recompile asked for during Play is
+   built at once and loaded when Play stops (`pending`).
 
 `editor.scripts` lists the files, whether `lib.rs` declares each, and the
 components each defines. `editor.preferences {auto_recompile}` changes the
 saved preference; `editor.game_code {auto_recompile}` only this session.
 
-## 16. What about hot reload without a restart?
+## 16. Is this hot reload?
 
-Not built. Bevy 0.19.1 has a `hotpatching` feature (Dioxus subsecond, run
-under `dx serve --hot-patch`). It was researched, not tried. It can only
-patch the bodies of existing systems and observers while the game runs. New
-systems, changed parameters, changed struct fields and new `#[system]`
-functions always need the normal recompile and restart, so it could only be
-an extra fast path on top of the restart, never replace it. The matching
-`dx` 0.7.10 also has several blockers for this project layout (the
-"Hot-patching experiment" item in [TODO.md](../TODO.md) lists them).
+Yes, of the whole crate: every Recompile loads a new build of your library
+into the running editor (section 8). It is not function patching: Bevy
+0.19.1's `hotpatching` feature (Dioxus subsecond, under `dx serve
+--hot-patch`) patches the bodies of systems that exist while the game runs,
+and nothing else. It was researched and not built in; what a reload here
+covers (new systems, changed parameters, changed structs) it could not.
 
 ## 17. Rhai
 
@@ -775,7 +814,7 @@ The start screen's New Project form offers templates
   actions (Move, Look, Jump, Sprint and more) in Project Settings ▸ Input.
   No code until you make the first script.
 - **Third Person (Rust)**: a small game to read and change. The first open
-  compiles its three scripts, then the editor reloads with them.
+  builds the project's editor and its three scripts, then opens with them.
 
 What the third-person project has:
 

@@ -26,5 +26,5 @@ crate-type = ["dylib"]
 engine_bevy = { path = "../engine_bevy" }
 # Everything else comes with these two (the runtime, physics, gameplay, UI,
 # scripting, shaders, egui, avian3d).
-editor_app = { path = "../editor_app" }
+editor_app = { path = "../editor_app", default-features = false, features = ["game_reload"] }
 player = { path = "../player" }

@@ -13,7 +13,11 @@ dynamic = ["dep:engine_dylib"]
 [dependencies]
 bevy = { workspace = true, features = ["default"] }
 avian3d = { workspace = true }
-editor_app = { path = "../editor_app" }
+# Without its own choice of features: the workspace's editor turns on what it
+# needs (Bevy as a shared library). `game_reload`: a project's own editor loads
+# the project's code as a library and reloads it (also compiled for the
+# shipped player, so that both builds share every compiled crate).
+editor_app = { path = "../editor_app", default-features = false, features = ["game_reload"] }
 player = { path = "../player" }
 editor_runtime = { workspace = true }
 editor_gameplay = { workspace = true }

@@ -15,3 +15,7 @@ mod player;
 /// `#[system]` functions are added. Resources, states, system sets and plugins
 /// of other crates go here.
 pub fn plugin(_app: &mut App) {}
+
+// The editor loads this crate as a library and loads it again when the code
+// changes (Recompile): this names what the game starts with.
+engine::export_game!(plugin);

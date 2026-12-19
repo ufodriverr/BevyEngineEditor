@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "bevy-editor": {
-      "command": "C:/Users/ufodr/Desktop/Projects/Rust_Bevy/BevyEngineEditor/target/release/bevy-editor-mcp.exe",
+      "command": "target/debug/bevy-editor-mcp",
       "args": []
     }
   }

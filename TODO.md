@@ -19,9 +19,11 @@ project; their first edit, a forced jump on collecting a coin, worked):
 - "Editor has to reload every time it recompiles?" and, after the answer,
   "its just that Unity doesnt have whole Editor close and reopen". The
   visible close and reopen is what they notice. Since then compiling is
-  theirs to start (the Recompile button, DONE.md); the restart itself is
-  as it was. Ideas, none started: keep the restart but hide it (the new
-  window up before the old one goes), and the hot-patching experiment
+  theirs to start (the Recompile button, DONE.md), and since 2026-12-19
+  Recompile loads the new code into the running editor: no close and
+  reopen (DONE.md, Game code reload; one restart is left, when a project
+  first opens). Older ideas, not needed for this any more: keep the restart
+  but hide it (the new window up before the old one goes), and the hot-patching experiment
   (step 9 of session 10) for changed function bodies.
 - "What are those 2 scripts in bin folder?": hidden from the Scripts
   folder (DONE.md).
@@ -49,6 +51,33 @@ their drive `E:` for them to delete by hand: the empty folder
 `E:\BEE_drive_check_before` (saferm refuses a folder next to the drive
 root; the test project `after_fix` that was in it is gone, not by me) and
 `E:\.claude-trash` with the test projects of these rounds (2.7 GB).
+
+**Open after the merge of the reload pull request (2026-12-19; what was
+done and checked is in DONE.md, Game code reload):**
+- `dist/BevyEngineEditor` is still the build of 2026-11-11 (restart on
+  Recompile). The next one is `cargo build --workspace --release
+  --no-default-features`, then `tools/dist_refresh.py`, `dist_warmup.py`,
+  and the manual-recompile check on `E:` again (`t_manual_recompile.py`
+  expects a restart: it has to wait for `generation` to go up instead).
+- A project's first open compiles its crate twice: once when the stock
+  editor builds the project's editor (which no longer links the crate, but
+  cargo builds the package's library with its binary), once under the
+  reload's build identity. About 12 s extra for the sample. A build of the
+  `editor` bin that does not need the library would remove the first.
+- Build Game and the reload's builds write the project's library to the
+  same file names, so each makes the other compile the crate again (it
+  works, it costs one crate build each way).
+- The Code Map tab is empty for scripts registered by attribute
+  (`#[system]`): it reads `add_systems` calls. It was so before the merge.
+- `target/debug/bevy-editor.exe` started by a double-click on Windows does
+  not find `bevy_dylib-*.dll` (docs/GAME_CODE.md, Platforms). `cargo run`
+  and `bevy-editor-mcp launch` do. A small launcher, or copying the DLL
+  next to the exe after the build, would fix it.
+- Not checked on this tree: macOS; Linux (the pull request's own checks ran
+  there before the merge; the CI workflow runs `cargo test` on Linux at the
+  next push).
+- The status bar's text for changed code still ends "the editor reloads
+  with it"; with a loaded library nothing visibly reloads. Wording only.
 
 **Still open from these two rounds:**
 - `tools/api_smoke_test.py` was not run again after its change (it makes
@@ -113,7 +142,7 @@ finished/commited/compiled"). Not started. The owner's brief, in their words:
 > Remember, u showing the WORLD ur amazing Editor for this amazing Engine.
 > Maybe make some nice scene and walk around in it using 3rd person
 > controller and so on u know. U can take 1 of models we already have in
-> C:\Users\ufodr\Desktop\Projects\AI_Made_Things\GameIdeas\concepts\ConceptsTurningReal\09-goblin-chain-gang
+> …\AI_Made_Things\GameIdeas\concepts\ConceptsTurningReal\09-goblin-chain-gang
 > like Boss to demonstrate animation and other stuff. if needed start a loop.
 
 What that asks for, as a checklist:
@@ -136,7 +165,7 @@ What that asks for, as a checklist:
 
 **Plan (2026-11-11; started when session 10's work was pushed).**
 
-What the first video was (`C:\Users\ufodr\Desktop\Projects\Claude_Prompt_Projects\Films\0005_BevyEngineEditor_Promo`:
+What the first video was (`…\Claude_Prompt_Projects\Films\0005_BevyEngineEditor_Promo`:
 `00_beats.md`, `05_clips`, `06_edit`, `scripts`): 16 sections of 8 to 16 s
 on a 120 BPM grid, footage from `editor.record` driven through the API with
 a drawn cursor, lower-third captions, one ElevenLabs music track, no voice.
@@ -176,7 +205,7 @@ the world. Sections are 15 to 30 s, the whole video 3 to 4 minutes.
 | 18 | End card | | |
 
 Assets:
-- The Boss: `C:\Users\ufodr\Desktop\Projects\AI_Made_Things\GameIdeas\concepts\ConceptsTurningReal\09-goblin-chain-gang\3dModels\characters\char_boss\export\char_boss.fbx`
+- The Boss: `…\AI_Made_Things\GameIdeas\concepts\ConceptsTurningReal\09-goblin-chain-gang\3dModels\characters\char_boss\export\char_boss.fbx`
   (88 bones; takes idle, walk, run, carry_goblin, pan_swing, throw,
   whip_crack; texture inside; `clips.json` has loops and events; 1 unit
   tall, game size 1.4 m). The same folder tree has a grunt, two wolves,
@@ -204,7 +233,7 @@ the edit, when the owner has answered the two questions. Progress goes in
 this list.
 
 Where things are: the film's folder is
-`C:\Users\ufodr\Desktop\Projects\Claude_Prompt_Projects\Films\0006_BevyEngineEditor_Promo2`
+`…\Claude_Prompt_Projects\Films\0006_BevyEngineEditor_Promo2`
 (`project/` = the showcase project "Goblin Valley", made with
 `--new-project`; `assets_src/` = Blender scripts, raw textures, previews;
 `scripts/`; `05_clips/`). The first video's `scripts/director.py` in 0005
@@ -1199,6 +1228,57 @@ Found while playing and profiling the games (2026-11-07):
   for game cameras.
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
+
+Found while preparing the release (2026-12-19; what a person and an LLM
+making a whole game together would miss first, by how much it blocks):
+
+*Game code reload (new, `crates/editor/src/hot_reload`)*
+- Check it on Windows (the owner's platform) and macOS: the shared-library
+  build of Bevy (PE's 65,535 export limit is the known risk), loading a
+  second copy of a library next to the first, DLL search paths when the
+  editor is not started through cargo. `python tools/reload_smoke_test.py`
+  against a running editor is the check; the code type-checks for Windows. The CI workflow has an on-demand
+  Windows build for the first part. Until then the fallback is the editor
+  without hot reload (docs/GAME_CODE.md).
+- An end-to-end test of a reload in CI (headless editor, edit a file of a
+  test game, wait for `generation`), next to the unit tests.
+- A game's plugins that set up rendering in the render app are not loaded
+  (`games/loading_screen` warns): build the render sub-app's part too.
+- `cargo build --workspace` in a terminal overwrites the game's library
+  files (one full rebuild in the editor afterwards). Giving the editor's
+  build its own artifact names would end that.
+- Bodies in trait impls (`Default`, `Clone`…) force a full build; most of
+  them could keep the identity if the engine's pointers to them were
+  refreshed on load. Helpers two calls below such a body are not followed
+  (`signature.rs`): after an edit to one, the engine's own calls into the
+  old library keep the old behaviour until a full build.
+- The build after a one-line edit is rustc's incremental build of the
+  whole edited crate: 2 s for 3,500 lines, 13 s for 12,000 (7 s
+  unoptimized). Faster would need the Cranelift backend (nightly), or
+  patching single functions instead of loading a new library.
+- Old libraries stay in memory until the editor closes.
+
+*Making a whole game*
+- Saving a game: nothing beyond PlayerPrefs. A save file of chosen
+  components / resources (slots, versions) for Rust and scripts.
+- Scenes: no additive loading and no objects that survive a scene change
+  (scripts have `global_set` data only).
+- 2D: no tilemaps; physics is 3D (avian3d) only.
+- Shipping: Build Game packages for the OS the editor runs on, without an
+  application icon or version information; no web or mobile targets.
+- Text: no localization tables.
+- Multiplayer: nothing in the engine (a game can bring its own crate).
+
+*Working on a project*
+- File ▸ Open Project lists the engine's own projects (`sample_project`,
+  `games/*`) and takes a typed folder: no folder picker, no list of recent
+  projects, and a project without Rust code can't be created from the menu
+  (`--project <new folder>` makes one).
+- No "Create ▸ Rust Component" in the Assets tab (write the file, add the
+  `mod`, show it in Add Component after the reload).
+- Rust-code projects live inside the engine's workspace (`games/`); a
+  project in a folder of its own needs a workspace template that depends on
+  the engine by path or git.
 
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`

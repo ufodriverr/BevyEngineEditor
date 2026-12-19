@@ -7,6 +7,11 @@ publish = false
 # The project is its own cargo workspace (also when its folder sits inside another one).
 [workspace]
 
+# rlib: the game's own player links your code in. cdylib: the editor loads it
+# as a library and loads it again when you press Recompile (no restart).
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [features]
 # The engine as dynamic libraries: a change to your code links only this crate.
 # Build Game turns it off: one executable with the engine inside.

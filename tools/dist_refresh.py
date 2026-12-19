@@ -4,7 +4,9 @@
     python tools/dist_refresh.py                 # dist/BevyEngineEditor
     python tools/dist_refresh.py --dist <folder>
 
-Run `cargo build --workspace --release` first. Steps:
+Run `cargo build --workspace --release --no-default-features` first (the
+self-contained editor: the default features link Bevy as a shared library
+for the dev build's code reload, which a packaged editor must not need). Steps:
 
 1. the four executables from target/release;
 2. `engine/`: the engine's source (tools/engine_snapshot.py);
@@ -13,7 +15,7 @@ Run `cargo build --workspace --release` first. Steps:
 5. `RUST_SCRIPTING.md`: the scripting guide.
 
 It never touches a project the owner made in that folder (it writes only the names above). Files that left a template
-are removed from the copy through saferm (they go to ~/.claude-trash). After a refresh, open
+are removed from the copy through tools/discard.py (to a trash folder where the checked delete tool is; listed for you otherwise). After a refresh, open
 `<dist>/rust_sample` once with the packaged editor so the engine's changed crates are compiled
 before the owner's first build (TODO.md, "A dist refresh"). Python standard library only.
 """
@@ -25,7 +27,8 @@ import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, "C:/Users/ufodr/.claude/tools")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from discard import discard, report_left  # noqa: E402
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 EXECUTABLES = ["bevy-editor.exe", "bevy-player.exe", "bevy-editor-mcp.exe", "attach-demo.exe"]
@@ -59,12 +62,9 @@ def sync_templates(dist):
     copied = sum(copy_if_changed(os.path.join(src_root, rel), os.path.join(dst_root, rel)) for rel in sorted(wanted))
     removed = 0
     if os.path.isdir(dst_root):
-        import saferm
-
         for rel in wanted_files(dst_root):
             if rel not in wanted:
-                saferm.remove(os.path.abspath(os.path.join(dst_root, rel)))
-                removed += 1
+                removed += discard(os.path.abspath(os.path.join(dst_root, rel)))
     return copied, removed
 
 
@@ -79,7 +79,7 @@ def main():
     release = os.path.join(REPO, "target", "release")
     missing = [exe for exe in EXECUTABLES if not os.path.isfile(os.path.join(release, exe))]
     if missing:
-        sys.exit(f"not built: {', '.join(missing)} (run cargo build --workspace --release)")
+        sys.exit(f"not built: {', '.join(missing)} (run cargo build --workspace --release --no-default-features)")
     for exe in EXECUTABLES:
         changed = copy_if_changed(os.path.join(release, exe), os.path.join(dist, exe))
         print(f"{exe}: {'copied' if changed else 'unchanged'}")
@@ -89,9 +89,10 @@ def main():
         subprocess.run([sys.executable, os.path.join(tools, script), "--dist", dist], check=True)
 
     copied, removed = sync_templates(dist)
-    print(f"templates: {copied} files copied, {removed} removed (moved to ~/.claude-trash)")
+    print(f"templates: {copied} files copied, {removed} removed")
     guide = copy_if_changed(os.path.join(REPO, "docs", "RUST_SCRIPTING.md"), os.path.join(dist, "RUST_SCRIPTING.md"))
     print(f"RUST_SCRIPTING.md: {'copied' if guide else 'unchanged'}")
+    report_left()
 
 
 if __name__ == "__main__":

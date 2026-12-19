@@ -13,7 +13,7 @@ half-done engine edits of the working tree and never wait for its builds.
 
 What it copies: Cargo.toml, Cargo.lock, .cargo/config.toml, crates/, vendor/
 (no games/, no build output). Files that left the repository are removed from
-the copy through saferm (they go to ~/.claude-trash).
+the copy through tools/discard.py (to a trash folder where the checked delete tool is; listed for you otherwise).
 
 --seed-cache copies the repository's release build folder (the `build-dir` of
 .cargo/config.toml, about 17 GB) into the snapshot when the snapshot has none:
@@ -30,7 +30,8 @@ import os
 import shutil
 import sys
 
-sys.path.insert(0, "C:/Users/ufodr/.claude/tools")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from discard import discard, report_left  # noqa: E402
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 FILES = ["Cargo.toml", "Cargo.lock", os.path.join(".cargo", "config.toml")]
@@ -80,12 +81,9 @@ def sync_folder(name, engine):
     copied = sum(copy_if_changed(os.path.join(src_root, rel), os.path.join(dst_root, rel)) for rel in sorted(wanted))
     removed = 0
     if os.path.isdir(dst_root):
-        import saferm
-
         for rel in wanted_files(dst_root):
             if rel not in wanted:
-                saferm.remove(os.path.abspath(os.path.join(dst_root, rel)))
-                removed += 1
+                removed += discard(os.path.abspath(os.path.join(dst_root, rel)))
     return copied, removed
 
 
@@ -124,12 +122,13 @@ def main():
         copied += c
         removed += r
     print(f"engine snapshot: {engine}")
-    print(f"  {copied} files copied, {removed} removed (moved to ~/.claude-trash)")
+    print(f"  {copied} files copied, {removed} removed")
     if not os.path.isfile(os.path.join(engine, "crates", "engine", "Cargo.toml")):
         sys.exit("  crates/engine/Cargo.toml is missing: the editor would not accept this folder as an engine")
     if args.seed_cache:
         seed_cache(engine)
     print("  projects opened with this editor now build against it; the first build compiles the engine's own crates")
+    report_left()
 
 
 if __name__ == "__main__":

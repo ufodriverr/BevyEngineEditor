@@ -227,7 +227,8 @@ fn copy_into(sources: &[PathBuf], dest_dir: &Path) -> Copied {
 fn clean_folder(folder: &str) -> Result<PathBuf, String> {
     let trimmed = folder.trim().trim_matches(|c: char| c == '/' || c == '\\');
     let path = PathBuf::from(trimmed.replace('\\', "/"));
-    if path.components().all(|c| matches!(c, Component::Normal(_))) {
+    // (A drive letter is a prefix only on Windows; no folder inside assets/ has a colon anywhere.)
+    if !trimmed.contains(':') && path.components().all(|c| matches!(c, Component::Normal(_))) {
         Ok(path)
     } else {
         Err(format!("'{folder}' is not a folder inside assets/"))

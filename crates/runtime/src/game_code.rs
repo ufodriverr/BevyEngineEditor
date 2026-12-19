@@ -1,8 +1,12 @@
 //! A game's own Rust code inside the editor, like Unity's compiled scripts.
 //!
-//! A project with Rust code builds its own editor binary that adds the game's
-//! plugins with [`GameAppExt::add_game_plugins`] (and its own player binary).
-//! The game's code stays as written; the editor only:
+//! A project's Rust code is a library crate that names its plugins once with
+//! [`export_game!`](crate::export_game). The editor builds that crate as a
+//! shared library, loads it, and loads it again when the code changes, without
+//! restarting (`editor::hot_reload`, docs/GAME_CODE.md); the game's player
+//! binary links the same crate statically. (An editor built without hot
+//! reload links the game in too, with [`GameAppExt::add_game_plugins`] in the
+//! game's own editor binary.) The game's code stays as written; the editor only:
 //!
 //! - runs the per-frame systems those plugins add (First … Last, the fixed
 //!   schedules) **only while playing**, keeping the game's own ordering and
@@ -150,7 +154,7 @@ impl GameCrate {
     }
 }
 
-/// `editor_runtime::game_crate!("my-game")` in the editor binary of a game
+/// `editor_runtime::game_crate!("my-game-player")` in the editor binary of a game
 /// inside the engine's workspace: this crate, this binary, the game's player
 /// binary and this build's profile.
 #[macro_export]
@@ -163,6 +167,191 @@ macro_rules! game_crate {
             kind: $crate::game_code::GameCrateKind::EngineWorkspace { release: !cfg!(debug_assertions) },
         }
     };
+}
+
+/// The functions a game's shared library exports ([`export_game!`](crate::export_game)).
+pub mod lib_symbols {
+    /// `extern "C" fn() -> u64`: [`abi_token`](super::abi_token) as the library sees it.
+    pub const ABI: &[u8] = b"bevy_editor_game_abi_v1\0";
+    /// `fn() -> Option<&'static str>`: the build the library came from.
+    pub const BUILD_ID: &[u8] = b"bevy_editor_game_build_id_v1\0";
+    /// `fn(&mut App)`: add the game's plugins ([`GameAppExt::add_game_plugins`]).
+    pub const ADD: &[u8] = b"bevy_editor_game_add_v1\0";
+}
+
+/// The environment variable the editor sets for the builds it starts: a
+/// library reports its value ([`lib_symbols::BUILD_ID`]), so the editor knows
+/// the file it loads is the build it asked for.
+pub const BUILD_ID_ENV: &str = "BEVY_EDITOR_GAME_BUILD";
+
+/// Which build of the engine this code was compiled against: the editor and
+/// a game's library must agree before the editor hands the library its `App`
+/// (two builds of Bevy in one process share no types). The ids of a few
+/// engine types, which differ between builds with other versions or features.
+#[inline(never)]
+pub fn abi_token() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    TypeId::of::<App>().hash(&mut h);
+    TypeId::of::<World>().hash(&mut h);
+    TypeId::of::<Schedules>().hash(&mut h);
+    TypeId::of::<GameResources>().hash(&mut h);
+    TypeId::of::<SceneComponentRegistry>().hash(&mut h);
+    (size_of::<App>(), size_of::<World>(), size_of::<GameResources>()).hash(&mut h);
+    h.finish()
+}
+
+/// The engine's registries a game's plugins add entries to (scene
+/// components, data asset types, Create menu items, shape editors, volume
+/// pickers), as they were before a game library was loaded: unloading the
+/// library puts them back, which drops the game's entries.
+pub struct RegistryBackup(Vec<PutBack>);
+
+/// Puts one registry back as it was.
+type PutBack = Box<dyn FnOnce(&mut World) + Send + Sync>;
+
+/// How to put `R` back as it is now (removed again, when it isn't there).
+fn keep<R: Resource + Clone>(world: &World) -> PutBack {
+    match world.get_resource::<R>().cloned() {
+        Some(value) => Box::new(move |w| {
+            w.insert_resource(value);
+        }),
+        None => Box::new(|w| {
+            w.remove_resource::<R>();
+        }),
+    }
+}
+
+/// Registries of other engine crates that a game's plugins add entries to
+/// ([`GameRegistryAppExt::register_game_registry`]): part of every
+/// [`RegistryBackup`], like this crate's own.
+#[derive(Resource, Default)]
+pub struct GameRegistries(Vec<fn(&World) -> PutBack>);
+
+pub trait GameRegistryAppExt {
+    /// `R` is a registry that game code adds entries to (by name, by type):
+    /// when the editor takes a game library out of the running app
+    /// (`editor::hot_reload`), `R` goes back to what it was before that
+    /// library was loaded. Without this the old library's entries would
+    /// stay, pointing at code that was replaced.
+    fn register_game_registry<R: Resource + Clone>(&mut self) -> &mut Self;
+}
+
+impl GameRegistryAppExt for App {
+    fn register_game_registry<R: Resource + Clone>(&mut self) -> &mut Self {
+        self.world_mut().get_resource_or_init::<GameRegistries>().0.push(keep::<R>);
+        self
+    }
+}
+
+impl RegistryBackup {
+    pub fn take(world: &World) -> Self {
+        let mut out = vec![
+            keep::<SceneComponentRegistry>(world),
+            keep::<crate::data_asset::DataAssetTypes>(world),
+            keep::<crate::create_menu::CreateMenuItems>(world),
+            keep::<crate::shape_edit::ShapeEditors>(world),
+            keep::<crate::scene_pick::VolumePickers>(world),
+        ];
+        if let Some(others) = world.get_resource::<GameRegistries>() {
+            out.extend(others.0.iter().map(|keep| keep(world)));
+        }
+        Self(out)
+    }
+
+    pub fn restore(self, world: &mut World) {
+        for put_back in self.0 {
+            put_back(world);
+        }
+    }
+}
+
+/// Present while the editor builds a loaded game library's plugins into the
+/// running app (`editor::hot_reload`). The scene is open by then, so
+/// [`GameAppExt::add_game_plugins`] leaves marking the game's start-up
+/// objects ([`GameSpawned`]) to the editor, which knows what is new.
+#[derive(Resource, Default)]
+pub struct LoadingGameLibrary {
+    /// The functions this library registered by attribute (`#[system]`…),
+    /// by the addresses [`crate::scripts::registrations`] gives: the ones
+    /// that came into the process with it. `register_scripts` adds these
+    /// and not the ones of libraries loaded before.
+    pub scripts: Vec<usize>,
+    /// [`crate::scripts::registry_mark`] as the editor sees it. A library
+    /// that shares the engine with the editor (the engine's dynamic
+    /// libraries) sees the same one, and with it one list of registrations
+    /// for every library; one that has its own copy of this crate (Bevy
+    /// alone is shared) has a list of its own, with nothing to leave out.
+    pub registry: usize,
+}
+
+/// This program shares the engine with the game libraries it loads: Bevy is
+/// a shared library (`editor_app`'s `hot_reload` feature), or the whole
+/// engine is the dynamic libraries of `crates/engine_dylib` (a project's own
+/// editor). Only then may the editor load a project's code as a library
+/// (`editor::hot_reload`): a library with an engine of its own inside would
+/// share no schedule label and no global with this program.
+///
+/// Inserted by the program, not decided by a cargo feature: cargo gives a
+/// crate every feature some crate of the same build asks for, so "the
+/// loading code is compiled in" says nothing about how this program is linked.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct SharesEngine;
+
+/// In a project's own editor (`engine::run_editor!` with the engine as
+/// dynamic libraries): the project's code is not linked into this program;
+/// the editor builds the project's library, loads it and loads it again when
+/// the code changes (`editor::hot_reload`).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct LoadsProjectCode;
+
+/// `editor_runtime::export_game!(MyGamePlugin);` in a game's `lib.rs` names
+/// the plugins that are the game (several, or a tuple, work too):
+///
+/// ```ignore
+/// pub struct MyGamePlugin;
+/// impl Plugin for MyGamePlugin { /* ... */ }
+/// editor_runtime::export_game!(MyGamePlugin);
+/// ```
+///
+/// It makes `my_game::add_game(app)`, which the game's player binary calls,
+/// and the three functions the editor looks up when it loads the crate as a
+/// shared library (`crate-type = ["rlib", "cdylib"]` in the crate's
+/// `Cargo.toml`). See docs/GAME_CODE.md.
+#[macro_export]
+macro_rules! export_game {
+    ($($plugin:expr),+ $(,)?) => {
+        /// Add this game's plugins the editor's way
+        /// (`editor_runtime::GameAppExt::add_game_plugins`): the player and
+        /// the editor both start the game with this.
+        pub fn add_game(app: &mut $crate::game_code::__export::App) {
+            use $crate::game_code::GameAppExt as _;
+            app.add_game_plugins(($($plugin,)+));
+        }
+
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn bevy_editor_game_abi_v1() -> u64 {
+            $crate::game_code::abi_token()
+        }
+
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn bevy_editor_game_build_id_v1() -> Option<&'static str> {
+            option_env!("BEVY_EDITOR_GAME_BUILD")
+        }
+
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn bevy_editor_game_add_v1(app: &mut $crate::game_code::__export::App) {
+            add_game(app);
+        }
+    };
+}
+
+#[doc(hidden)]
+pub mod __export {
+    pub use bevy::app::App;
 }
 
 /// True while the game runs (also when there is no editor state at all).
@@ -685,7 +874,11 @@ impl GameAppExt for App {
                 (reset_private_fields, restart_game_systems, crate::script_guard::play_started),
             );
         }
-        self.add_systems(PostStartup, mark_game_spawned);
+        // (A library loaded into the running editor: the scene is open, and
+        // the editor marks what is new itself.)
+        if !self.world().contains_resource::<LoadingGameLibrary>() {
+            self.add_systems(PostStartup, mark_game_spawned);
+        }
         if gated > 0 {
             info!("game code: {gated} per-frame systems run only while playing; {} resources, {} components", game.resources.len(), game.components.len());
         }

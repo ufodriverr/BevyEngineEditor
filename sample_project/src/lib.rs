@@ -25,3 +25,7 @@ mod ui_demo;
 /// of other crates go here. The sample needs none: every script registers
 /// itself by attribute, and their ordering (`after` / `before`) fits there too.
 pub fn plugin(_app: &mut App) {}
+
+// The editor loads this crate as a library and loads it again when the code
+// changes (Recompile): this names what the game starts with.
+engine::export_game!(plugin);

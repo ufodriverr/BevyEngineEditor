@@ -125,6 +125,9 @@ impl Plugin for GameUiPlugin {
             // The runtime's RectTransform doesn't know Bevy UI; a UI object
             // is a Bevy UI node.
             .register_required_components::<RectTransform, Node>();
+        // Game code fills it by name (`#[ui_callback]`): a reloaded game
+        // library must not find the functions of the one it replaces.
+        editor_runtime::game_code::GameRegistryAppExt::register_game_registry::<UiCallbacks>(app);
         graphic::build(app);
         controls::build(app);
         input::build(app);

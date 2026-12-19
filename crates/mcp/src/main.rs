@@ -41,6 +41,13 @@ EXAMPLES:
   echo '{\"entity\":\"Box\",\"position\":[2,1,0]}' | bevy-editor-mcp call set_transform -
 ";
 
+/// A result on stdout. A reader that stopped reading (`| head`) is not an
+/// error worth a panic message.
+fn print_out(text: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stdout().lock(), "{text}");
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut url = std::env::var("BEVY_EDITOR_URL").ok().filter(|u| !u.trim().is_empty());
@@ -77,7 +84,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("tools") => {
-            println!("{}", tools::pretty(&Value::Array(tools::tool_list())));
+            print_out(&tools::pretty(&Value::Array(tools::tool_list())));
             ExitCode::SUCCESS
         }
         Some("docs") => {
@@ -114,6 +121,16 @@ fn main() -> ExitCode {
                         .map_err(|e| e.to_string()),
                 );
             }
+            // `"wait": true` (the MCP tool's default): until the build is over.
+            if method == "editor.recompile" && params.as_ref().is_some_and(|p| p["wait"] == true) {
+                let mut params = params.unwrap_or_default();
+                let timeout = params["timeout"].as_f64().unwrap_or(600.0).clamp(1.0, 3600.0);
+                if let Some(map) = params.as_object_mut() {
+                    map.remove("wait");
+                    map.remove("timeout");
+                }
+                return report(editor.recompile_and_wait(Some(params), Duration::from_secs_f64(timeout)).map_err(|e| e.to_string()));
+            }
             report(editor.call(&method, params).map_err(|e| e.to_string()))
         }
         Some(other) => {
@@ -126,7 +143,7 @@ fn main() -> ExitCode {
 fn report(r: Result<Value, String>) -> ExitCode {
     match r {
         Ok(v) => {
-            println!("{}", tools::pretty(&v));
+            print_out(&tools::pretty(&v));
             ExitCode::SUCCESS
         }
         Err(e) => {

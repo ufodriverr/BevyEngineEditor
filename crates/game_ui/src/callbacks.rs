@@ -72,7 +72,7 @@ impl UiCallArgs {
 pub type UiCallbackId = SystemId<In<UiCallArgs>>;
 
 /// The `#[ui_callback]` functions, by name (filled at start-up).
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct UiCallbacks {
     by_name: HashMap<String, UiCallbackId>,
 }

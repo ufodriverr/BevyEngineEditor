@@ -31,6 +31,8 @@ pub enum AfterLeave {
     /// Then open this scene (it asks about the scene's own unsaved changes).
     OpenScene(PathBuf),
     NewScene,
+    /// Then open this project (it asks about the scene's unsaved changes).
+    OpenProject(PathBuf),
     Exit,
     /// File > New Project… / Open Project… (the Project Hub replaces this editor).
     SwitchProject(crate::project_hub::HubPage),
@@ -87,6 +89,11 @@ fn run_after(world: &mut World, then: AfterLeave) {
         AfterLeave::Depth(_) => {}
         AfterLeave::OpenScene(p) => super::request_open_scene(world, p),
         AfterLeave::NewScene => super::request_new_scene(world),
+        AfterLeave::OpenProject(dir) => {
+            if let Err(e) = super::request_open_project(world, dir) {
+                crate::state::set_status(world, format!("Open Project: {e}"));
+            }
+        }
         AfterLeave::Exit => super::request_exit(world),
         AfterLeave::SwitchProject(page) => super::request_switch_project(world, page),
     }

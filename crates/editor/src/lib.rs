@@ -22,6 +22,8 @@ pub mod data_asset_ops;
 pub mod external_editor;
 pub mod helpers;
 pub mod game_build;
+pub mod hot_reload;
+pub mod new_game;
 pub mod game_screen;
 pub mod game_state;
 pub mod history;
@@ -233,8 +235,9 @@ impl Plugin for EditorPlugin {
             // Bevy's HTTP server only logs (or silently fails) when the port is taken,
             // and requests would then reach whatever else listens there.
             let mut port_in_use = !remote::port_available(port);
-            if port_in_use && std::env::var_os(game_build::RESTARTED_ENV).is_some() {
-                // Restarted by Recompile Game Code: the old editor is still closing.
+            let takes_over = [game_build::RESTARTED_ENV, game_build::SWITCHED_ENV].iter().any(|v| std::env::var_os(v).is_some());
+            if port_in_use && takes_over {
+                // Restarted by Recompile Game Code or Open Project: the old editor is still closing.
                 for _ in 0..50 {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     if remote::port_available(port) {
@@ -351,8 +354,10 @@ impl Plugin for EditorPlugin {
             // FBX models are imported first: the scene points at their GLBs.
             app.add_systems(
                 PostStartup,
+                // A project's game code is loaded before its scene opens (hot_reload.rs).
                 (
                     model_import::prepare_all,
+                    hot_reload::startup,
                     load_startup_scene,
                     session::restore_session,
                     // The Project Hub's recent projects (not in automated runs).
@@ -366,6 +371,12 @@ impl Plugin for EditorPlugin {
             app.add_systems(game_screen::EditorUpdate, (game_build::poll_recompile, game_build::reload_on_focus));
             // Code that changed while playing compiles when Play stops.
             app.add_systems(OnEnter(editor_runtime::SimulationState::Editing), game_build::play_stopped);
+            // The game's code, built and loaded while the editor runs.
+            app.add_systems(game_screen::EditorUpdate, (hot_reload::update, hot_reload::generation::collect_garbage, game_build::poll_player_build).chain())
+                .add_systems(First, hot_reload::generation::update_messages.before(bevy::ecs::message::MessageUpdateSystems))
+                // Bevy hides its schedule order while a frame runs; a loading library needs it.
+                .init_resource::<hot_reload::generation::ScheduleOrder>()
+                .add_systems(bevy::app::Main, hot_reload::generation::sync_schedule_order.before(bevy::app::Main::run_main));
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }
@@ -472,6 +483,8 @@ impl Plugin for EditorPlugin {
         // Inside the profiler's PreUpdate / Update phases.
         game_screen::install(app);
         ui::widgets::register(app);
+        // What a game's plugins may ask about when they are loaded later.
+        hot_reload::generation::remember_engine_plugins(app);
     }
 }
 

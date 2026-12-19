@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 description = "Unity-like editor for Bevy 0.19: standalone scene editor, or attach to any Bevy game for live inspection. Controllable by LLMs through the Bevy Remote Protocol."
 
+[features]
+# Load a project's game code from a shared library and swap it while the editor
+# runs (hot_reload.rs). The app that turns it on must link Bevy dynamically
+# (`bevy/dynamic_linking`), as `editor_app` does.
+hot_reload = ["dep:libloading", "bevy/reflect_auto_register"]
+
 [dependencies]
 # `trace`: per-system spans for the Profiler's system table (system_profiler.rs).
 bevy = { workspace = true, features = ["2d", "3d", "ui", "bevy_remote", "trace"] }
@@ -34,6 +40,14 @@ ron = { workspace = true }
 editor_runtime = { workspace = true }
 editor_shaders = { workspace = true }
 editor_api_spec = { workspace = true }
+# The game's shared library (hot_reload.rs). The version Bevy's dependencies
+# already build (Cargo.lock).
+libloading = { version = "0.8", optional = true }
+# Reading the game's Rust sources for what decides its types (hot_reload/
+# signature.rs). The versions Bevy's macros already build (Cargo.lock).
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
 
 # Where an OS file drop landed (asset_import.rs): the window's HWND (Bevy's
 # RawHandleWrapper) and GetCursorPos / ScreenToClient. The versions already in

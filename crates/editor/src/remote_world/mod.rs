@@ -182,9 +182,9 @@ fn component_id_for(world: &World, name: &str) -> Result<bevy::ecs::component::C
 // Build / batch
 // ---------------------------------------------------------------------------
 
-pub fn m_recompile(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
+pub fn m_recompile(world: &mut World, params: Option<Value>) -> Result<Value, String> {
     require_project(world)?;
-    crate::game_build::start_recompile(world)?;
+    crate::game_build::recompile(world, p_bool(&params, "clean").unwrap_or(false))?;
     Ok(json!({ "started": true, "game_code": crate::game_build::info(world) }))
 }
 
@@ -206,7 +206,16 @@ pub fn m_build(world: &mut World, params: Option<Value>) -> Result<Value, String
     require_project(world)?;
     let run = p_bool(&params, "run").unwrap_or(false);
     let dir = crate::project_ops::default_build_dir(world);
-    let built = crate::project_ops::build_game(world, &dir)?;
+    let built = match crate::project_ops::build_game(world, &dir) {
+        Ok(built) => built,
+        Err(e) => {
+            // Waiting for the player's own build: it goes on (and runs the game) by itself.
+            if run {
+                crate::game_build::run_when_built(world);
+            }
+            return Err(e);
+        }
+    };
     let exe = built.exe.clone();
     let mut report = built.plan.summary_json();
     report["file"] = json!(built.report.display().to_string());
