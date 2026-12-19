@@ -10,8 +10,8 @@ heights; every three seconds the next one is highlighted and its name and
 commit count shown. How it works in general:
 [docs/GAME_CODE.md](../../docs/GAME_CODE.md).
 
-Run it: `cargo run --bin contributors-editor` (the editor with the game
-built in) or `cargo run --bin contributors` (the game alone).
+Run it: `cargo run --bin bevy-editor -- --project games/contributors` (the editor
+loads the game's code and reloads it as you edit it) or `cargo run --bin contributors` (the game alone).
 
 ## What changed in the game
 
