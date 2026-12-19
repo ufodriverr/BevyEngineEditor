@@ -6,6 +6,28 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 > it from time to time, so don't get high hopes =)
 > If you want a real engine that people work on, go to this one: **[jackdaw](https://github.com/jbuehler23/jackdaw)**.
 
+## Why this might be useful
+
+* **An AI can work in it.** The editor has a JSON-RPC API and an MCP server, so Claude or another agent can
+  build scenes, write and recompile Rust scripts, press Play, take screenshots and read the logs, in the same
+  editor you have open ([docs/LLM_CONTROL.md](docs/LLM_CONTROL.md)).
+* **Make, edit and preview shaders**, your own or the ones an AI wrote: a WGSL file per object, reloaded when
+  it is saved, with a live preview ([docs/SHADERS.md](docs/SHADERS.md)).
+* **Make, edit and preview scenes**, your own or the ones an AI made: what the AI builds through the API you
+  can move and tune in the Inspector, and it can pick up what you arranged by hand.
+* **You can check and undo what the AI did.** Its scene changes are undo steps like yours, it can show you a
+  screenshot of the result, and Play restores the scene on Stop.
+* **Rust game code without restarting the editor.** Save, press Recompile, and a few seconds later the new
+  code runs in the open editor ([docs/RUST_SCRIPTING.md](docs/RUST_SCRIPTING.md)).
+* **Everything is a plain file.** Scenes, prefabs and materials are readable text (RON) that diffs in git and
+  that an LLM can read and write; your game stays a normal Bevy crate and builds into its own executable.
+* **Familiar if you come from Unity.** Hierarchy, Inspector, prefabs with overrides, Animator, Play mode, and
+  a Unity → Rust table in the scripting guide.
+* **A look inside an existing Bevy game.** Attach the editor to any Bevy 0.19 game to see its live entities,
+  components, resources and every system in run order ([docs/ATTACH_YOUR_GAMES.md](docs/ATTACH_YOUR_GAMES.md)).
+
+## What is in it
+
 * **Rust game code that reloads while the editor runs** – a project's game is
   a normal Bevy crate (plugins, components, systems). Save a `.rs` file and
   press **⟳ Recompile** (Ctrl+R; or turn on Auto Recompile in Preferences):
