@@ -917,7 +917,9 @@ paths exist apply).
   - `build.rs`: `cargo build --workspace --bin <the game's player>` on a
     thread, through a rustc wrapper (`rustc_wrapper.rs`, compiled into the
     target folder on first use) that gives the game's crates
-    `-C metadata=<build id>`. The library is handed over as soon as cargo
+    `-C metadata=<build id>` and the flags that keep these builds short and
+    the library small (no ThinLTO between codegen units, no debug info;
+    unoptimized with the project's `fast_code_builds`). The library is handed over as soon as cargo
     reports it, before the player links. A record next to the library copies
     (`<project>/.editor/hot/built-<profile>.json`) says which id the files in
     the target folder were built under; crates built outside the editor are
@@ -925,14 +927,21 @@ paths exist apply).
     means "restart".
   - `signature.rs`: the build id is a hash of the sources with what only
     decides behaviour taken out (plain function bodies, float constants,
-    comments). Same id: same types, incremental build, the library takes the
-    previous one's place. New id: new types, full build of the game's crates.
+    comments); what the code the engine keeps pointers to names is put back
+    (functions one step, constants all the way). Same id: same types,
+    incremental build, the library takes the previous one's place. New id:
+    new types, full build of the game's crates.
   - `generation.rs`: loading runs the library's `add(&mut App)` on a
     temporary `App` holding the editor's world, and notes what it added by
     comparing before and after (systems and sets per schedule, new
     schedules, resources, reflected types, entities, registries, messages);
-    the start-up schedules are run for the game alone. Unloading takes all
-    of it out again; the library itself is never unloaded. Around both,
+    the start-up schedules are run for the game alone. The temporary app is
+    given what the editor's has and the world lacks at that moment: Bevy's
+    `MainScheduleOrder` (taken out of the world while a frame runs; the
+    editor keeps a copy, `ScheduleOrder`) and the names of the engine's
+    plugins (`EnginePlugins`, so `is_plugin_added` answers as in a built
+    game). Unloading takes all of it out again; the library itself is never
+    unloaded. Around both,
     `mod.rs` writes the scene's objects down as scene text and gives them
     their components back by type name.
   - Bevy 0.19.1 details it works around: resources are entities that must
@@ -953,6 +962,10 @@ paths exist apply).
   the game's player the same way, blocking; in an editor with hot reload it
   builds the player on its own (`standalone_player`: `cargo build -p`, a
   statically linked Bevy), in the background when that takes long.
+  File > Open Project and New Game Project restart the same way onto
+  another project (`project_ops::switch_project`,
+  `BEVY_EDITOR_SWITCHED_PROJECT`; `editor/src/new_game.rs` writes the new
+  game).
 * **Game view focus** (`EditorState::game_focus`, Unity's): Play, Resume and
   a click on the game give the game the keyboard and mouse; Escape (which
   the game still sees) or a click elsewhere takes them back. Without it
