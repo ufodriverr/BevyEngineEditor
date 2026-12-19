@@ -10,6 +10,15 @@ path = "src/lib.rs"
 name = "bevy-editor"
 path = "src/main.rs"
 
+[features]
+default = ["hot_reload"]
+# Reload a project's Rust game code inside the running editor (no restart):
+# Bevy is linked as a shared library so the game's library and the editor share
+# one copy of it (docs/GAME_CODE.md). Turn it off for a self-contained editor
+# binary (`--no-default-features`, what the release in dist/ uses); Recompile
+# Game Code then restarts the editor, as before.
+hot_reload = ["bevy/dynamic_linking", "editor/hot_reload"]
+
 [dependencies]
 bevy = { workspace = true, features = ["default", "bevy_remote", "file_watcher", "jpeg", "reflect_documentation"] }
 editor = { workspace = true }

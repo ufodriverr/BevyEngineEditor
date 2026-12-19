@@ -8,16 +8,27 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
+# cdylib: the editor loads the game's code from this library and loads it again
+# when the code changes (docs/GAME_CODE.md); rlib: the player links it in.
+crate-type = ["rlib", "cdylib"]
 
-# The editor with this game's code built in (like Unity compiling its scripts).
+# This project's own editor binary: only needed for an editor without hot reload,
+# which links the game's code in (docs/GAME_CODE.md, "Without hot reload"):
+# `cargo run -p <this package> --bin capture-kit-editor --features own_editor`.
+# Otherwise the project opens in the stock editor, which loads the library above:
+# `cargo run --bin bevy-editor -- --project <the project's folder>`.
 [[bin]]
 name = "capture-kit-editor"
 path = "src/bin/editor.rs"
+required-features = ["own_editor"]
 
 # The game on its own.
 [[bin]]
 name = "capture-kit"
 path = "src/bin/player.rs"
+
+[features]
+own_editor = ["dep:editor_app"]
 
 [dependencies]
 bevy = { workspace = true, features = ["default"] }
@@ -29,7 +40,8 @@ rand_core = "0.10"
 rand_chacha = "0.10.0"
 anyhow = "1"
 editor_runtime = { workspace = true }
-editor_app = { path = "../../../../crates/editor_app" }
+# Only for this project's own editor binary (feature `own_editor`).
+editor_app = { path = "../../../../crates/editor_app", default-features = false, optional = true }
 player = { path = "../../../../crates/player" }
 
 [lints.rust]

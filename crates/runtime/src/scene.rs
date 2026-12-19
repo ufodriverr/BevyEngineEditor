@@ -424,8 +424,23 @@ pub fn load_scene_file(world: &mut World, path: &Path) -> Result<Vec<Entity>, St
 /// that were deleted are spawned again (with new ids). Returns the map from
 /// snapshot entity ids to live entities.
 pub fn restore_snapshot(world: &mut World, text: &str) -> Result<EntityHashMap<Entity>, String> {
-    let scene = parse_scene(world, text)?;
     let current = collect_scene_entities(world);
+    restore_onto(world, text, current)
+}
+
+/// [`restore_snapshot`] for the text of a scene file ([`file_text`]): what a
+/// game's code built at start-up ([`crate::game_code::GameSpawned`]) is not
+/// in such a text and stays as it is. The editor uses it when the game's
+/// code was loaded again: the new code built its world anew, the scene's
+/// own objects get their components back from the text.
+pub fn restore_file_snapshot(world: &mut World, text: &str) -> Result<EntityHashMap<Entity>, String> {
+    let current = collect_file_entities(world);
+    restore_onto(world, text, current)
+}
+
+/// Make the scene objects `current` equal to the snapshot `text` (see [`restore_snapshot`]).
+fn restore_onto(world: &mut World, text: &str, current: Vec<Entity>) -> Result<EntityHashMap<Entity>, String> {
+    let scene = parse_scene(world, text)?;
     let in_snapshot: EntityHashSet = scene.entities.iter().map(|de| de.entity).collect();
     let survivors: Vec<Entity> = current.iter().copied().filter(|e| in_snapshot.contains(e)).collect();
 

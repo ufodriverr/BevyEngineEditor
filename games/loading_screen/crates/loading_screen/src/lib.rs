@@ -317,3 +317,7 @@ mod pipelines_ready {
         }
     }
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`loading_screen::add_game`).
+editor_runtime::export_game!(LoadingScreenPlugin);

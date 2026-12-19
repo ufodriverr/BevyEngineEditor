@@ -2061,13 +2061,23 @@ pub static METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "editor.recompile",
-        help: "Rebuild the project's Rust game code (Recompile Game Code, Ctrl+R) in a project with its own editor \
-               binary (docs/GAME_CODE.md; editor.info game_code is null otherwise). cargo builds in the \
-               background (editor.info game_code.compiling, progress in the status bar, compile errors in \
-               editor.logs); on success the editor restarts into the new binary where it was (scene with its \
-               unsaved changes, camera, window) and the API answers again on the same port after a few \
-               seconds. On failure game_code.last_error says why. Editing only.",
-        params_schema: schema!(),
+        help: "Compile the project's Rust game code and load it into the running editor (Recompile Game Code, \
+               Ctrl+R; docs/GAME_CODE.md; editor.info game_code is null for a project without Rust code). The \
+               editor also does this by itself when a .rs file or Cargo.toml of the project changes \
+               (game_code.auto_recompile), so after editing the code it is enough to wait. cargo builds in the \
+               background: poll editor.info game_code until compiling is false, then read last_error (null: the \
+               new code is loaded, generation went up, last_reload has the build and swap times; otherwise \
+               editor.code_errors lists rustc's errors with file and line, and the code that was loaded keeps \
+               running). The window, scene, selection and undo history stay; the scene's objects keep their \
+               components by type name (a new field takes its default). An edit to function bodies only is an \
+               incremental build of a few seconds; one that changes types or signatures is a full build of the \
+               game's crates. While the game plays the build waits for Stop (game_code.pending). \
+               game_code.needs_restart: the engine itself was rebuilt, restart the editor. game_code.mode \
+               \"restart\": an editor with the game linked in, which restarts into the new binary instead (the \
+               API answers again on the same port).",
+        params_schema: schema!({
+            "clean": boolean!("Build from scratch under a new identity: every type of the game is made anew. For when the loaded code misbehaves in a way a fresh start would cure. Default false."),
+        }),
         mutates: false,
     },
     // --- Batching ---------------------------------------------------------------

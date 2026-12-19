@@ -21,6 +21,7 @@ pub mod crash_log;
 pub mod data_asset_ops;
 pub mod helpers;
 pub mod game_build;
+pub mod hot_reload;
 pub mod game_screen;
 pub mod game_state;
 pub mod history;
@@ -345,11 +346,21 @@ impl Plugin for EditorPlugin {
             // FBX models are imported first: the scene points at their GLBs.
             app.add_systems(
                 PostStartup,
-                (model_import::prepare_all, load_startup_scene, session::restore_session, game_build::restore_after_recompile)
+                // A project's game code is loaded before its scene opens (hot_reload.rs).
+                (
+                    model_import::prepare_all,
+                    hot_reload::startup,
+                    load_startup_scene,
+                    session::restore_session,
+                    game_build::restore_after_recompile,
+                )
                     .chain()
                     .after(editor_runtime::game_code::mark_game_spawned),
             );
             app.add_systems(game_screen::EditorUpdate, game_build::poll_recompile);
+            // The game's code, built and loaded while the editor runs.
+            app.add_systems(game_screen::EditorUpdate, (hot_reload::update, hot_reload::generation::collect_garbage, game_build::poll_player_build).chain())
+                .add_systems(First, hot_reload::generation::update_messages.before(bevy::ecs::message::MessageUpdateSystems));
         } else {
             app.add_systems(PostStartup, session::restore_session);
         }

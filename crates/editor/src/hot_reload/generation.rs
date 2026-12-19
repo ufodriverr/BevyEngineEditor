@@ -1,0 +1,833 @@
+//! A built game library in the running editor's world: loading one
+//! ([`load`]) and taking it out again ([`unload`]).
+//!
+//! **Loading.** The library's `add(&mut App)` runs the game's plugins. A
+//! plugin needs an `App`, and the running one belongs to the window's event
+//! loop, so a temporary `App` is given the editor's world for the call (what
+//! Bevy itself does to call `Plugin::finish`). Around it, everything the
+//! plugins could add to is noted, and the difference afterwards is the
+//! generation: its systems and sets per schedule, its new schedules
+//! (`OnEnter(MyState::Menu)`…), resources, reflected types, entities
+//! (observers, and the world its start-up systems build), its entries in the
+//! engine's registries and its messages. The start-up schedules, which ran
+//! long ago, are emptied and run again for the game alone.
+//!
+//! **Unloading** takes all of that out again, its systems out of the
+//! engine's schedules included (each also carries a run condition on the
+//! live generation, for the one that can't be taken out). The library itself
+//! stays in the process for good: the world still holds its functions and
+//! data in places nobody can list (component drop functions, hooks, interned
+//! labels, `&'static str`s).
+//!
+//! **Identities.** A library whose build id differs from every earlier
+//! one's shares no type with them (`build.rs`): its components are new
+//! component ids, and the old types' registrations are kept out of the type
+//! registry. One with the *same* id as an earlier library has the very same
+//! types (`signature.rs`): it takes over the component ids, with the layout,
+//! drop functions and hooks the first one registered, which is exactly why
+//! a change to any of those is a new id. Only the library loaded right
+//! after it can take a library's identity over; an id that was left behind
+//! is retired for this run of the editor ([`Loaded::retired`]).
+//!
+//! **System sets.** Bevy 0.19.1 can't take a system set out of a schedule
+//! and add the same set again later (its key stays behind in a private
+//! map, `SystemSets::ids`, and the schedule panics on it). So a set that
+//! may come back is emptied and kept: the game's named sets and, when the
+//! next library has the same identity, the sets of its systems. Their
+//! run conditions are dropped ([`DropSetConditions`]); their ordering
+//! among sets stays, which the same identity implies is what the new code
+//! asks for again (a function that calls `configure_sets` is part of the
+//! identity). The sets that can't come back (a tuple of systems, the sets
+//! of a retired identity's systems) are taken out over the next frames
+//! ([`collect_garbage`]): Bevy rebuilds the schedule for each.
+//!
+//! Not covered: what the game's plugins set up in the render app (custom
+//! render passes) is not loaded, with a warning; hooks or required
+//! components a plugin registers on the *engine's* component types stay.
+
+use std::any::TypeId;
+use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+use bevy::app::{MainScheduleOrder, PluginsState};
+use bevy::ecs::change_detection::Tick;
+use bevy::ecs::component::ComponentId;
+use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::message::MessageRegistry;
+use bevy::ecs::schedule::graph::DiGraph;
+use bevy::ecs::schedule::{
+    ConditionWithAccess, FlattenedDependencies, InternedScheduleLabel, NodeId, ScheduleBuildError, ScheduleBuildPass,
+    ScheduleCleanupPolicy, ScheduleGraph, ScheduleLabel, SystemKey, SystemSetKey,
+};
+use bevy::platform::hash::FixedHasher;
+use indexmap::IndexSet;
+use bevy::prelude::*;
+use bevy::reflect::TypeRegistry;
+use bevy::state::state::StateTransition;
+use editor_runtime::EditorOnly;
+use editor_runtime::game_code::{GameResources, GameSpawned, LoadingGameLibrary, RegistryBackup};
+
+/// The generation whose systems may run (0: none). Every system of a loaded
+/// library carries a run condition on it.
+#[derive(Resource, Clone, Default)]
+pub struct LiveGeneration(pub Arc<AtomicU32>);
+
+/// What one loaded library added to the world.
+pub struct Generation {
+    pub number: u32,
+    pub build_id: String,
+    /// The game's crates (`my_game`): their types are the generation's.
+    crates: Vec<String>,
+    /// When cargo wrote the library's file (a build that is this file
+    /// again is not loaded again).
+    pub library_time: SystemTime,
+    new_schedules: Vec<InternedScheduleLabel>,
+    systems: HashMap<InternedScheduleLabel, Vec<SystemKey>>,
+    sets: HashMap<InternedScheduleLabel, Vec<SystemSetKey>>,
+    resources: Vec<ComponentId>,
+    entities: Vec<Entity>,
+    types: Vec<TypeId>,
+    registries: Option<RegistryBackup>,
+    /// The messages its plugins registered (updated by [`update_messages`]).
+    messages: MessageRegistry,
+    pub counts: Counts,
+}
+
+/// For the Console line and `editor.info`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub systems: usize,
+    pub resources: usize,
+    pub types: usize,
+    pub objects: usize,
+}
+
+/// The loaded generation and what earlier ones left behind.
+#[derive(Resource, Default)]
+pub struct Loaded {
+    pub current: Option<Generation>,
+    /// Loaded so far (the next generation's number is one more).
+    pub count: u32,
+    /// Component ids from here on were registered since the first library
+    /// was loaded: the game's are among them.
+    first_component: Option<usize>,
+    /// Reflected types of unloaded generations, per build id: Bevy's
+    /// automatic type registration lists them again with every library that
+    /// loads, and only the ones of the same identity are its own.
+    dead_types: HashMap<String, HashSet<TypeId>>,
+    /// System sets the game's code brought into the engine's schedules and
+    /// that stay there, empty between two libraries ([`remove_systems`]).
+    sets: HashMap<InternedScheduleLabel, Vec<SystemSetKey>>,
+    /// Empty system sets of unloaded libraries that can go ([`collect_garbage`]).
+    garbage: Vec<(InternedScheduleLabel, SystemSetKey)>,
+    /// The build ids of unloaded libraries that the next one did not take
+    /// over: none of them may be loaded again (`build::Request::retired`).
+    pub retired: HashSet<String>,
+}
+
+/// The library's exported functions.
+struct Entry {
+    build_id: Option<String>,
+    add: fn(&mut App),
+}
+
+#[cfg(feature = "hot_reload")]
+fn open(path: &Path) -> Result<Entry, String> {
+    use editor_runtime::game_code::{abi_token, lib_symbols};
+    use libloading::{Library, Symbol};
+    let missing = |what: &str| {
+        format!("{} has no `{what}`: the game's lib.rs needs `editor_runtime::export_game!(YourPlugin);`", path.display())
+    };
+    // SAFETY: loading a library runs its initializers; this one was built by
+    // the cargo run that just finished, from the project's own code.
+    let library = unsafe { Library::new(path) }.map_err(|e| format!("could not load {}: {e}", path.display()))?;
+    // Never unloaded (module docs).
+    let library: &'static Library = Box::leak(Box::new(library));
+    // SAFETY: `export_game!` declares these with exactly these signatures.
+    // The token function is `extern "C"` and takes nothing, so it is safe to
+    // call whatever the library was built against; the others are only
+    // called when it agrees with the editor's own.
+    unsafe {
+        let abi: Symbol<extern "C" fn() -> u64> = library.get(lib_symbols::ABI).map_err(|_| missing("bevy_editor_game_abi_v1"))?;
+        if abi() != abi_token() {
+            return Err(
+                "the game's library was built against another build of the engine than this editor (cargo chose other \
+                 features or another target folder): start the editor from the same workspace, e.g. `cargo run --bin bevy-editor`"
+                    .into(),
+            );
+        }
+        let build_id: Symbol<fn() -> Option<&'static str>> =
+            library.get(lib_symbols::BUILD_ID).map_err(|_| missing("bevy_editor_game_build_id_v1"))?;
+        let add: Symbol<fn(&mut App)> = library.get(lib_symbols::ADD).map_err(|_| missing("bevy_editor_game_add_v1"))?;
+        Ok(Entry { build_id: build_id().map(str::to_string), add: *add })
+    }
+}
+
+#[cfg(not(feature = "hot_reload"))]
+fn open(_path: &Path) -> Result<Entry, String> {
+    Err("this editor was built without hot reload".into())
+}
+
+/// Systems and sets of every schedule (the ones still in their graphs: new
+/// ones are, until their schedule runs).
+type ScheduleContents = HashMap<InternedScheduleLabel, (HashSet<SystemKey>, HashSet<SystemSetKey>)>;
+
+fn schedule_contents(world: &World) -> ScheduleContents {
+    let Some(schedules) = world.get_resource::<Schedules>() else { return default() };
+    schedules
+        .iter()
+        .map(|(_, schedule)| {
+            let graph = schedule.graph();
+            let systems = graph.systems.iter().map(|(k, ..)| k).collect();
+            let sets = graph.system_sets.iter().map(|(k, ..)| k).collect();
+            (schedule.label(), (systems, sets))
+        })
+        .collect()
+}
+
+fn resource_ids(world: &mut World) -> HashSet<ComponentId> {
+    world.iter_resources().map(|(info, _)| info.id()).collect()
+}
+
+fn all_entities(world: &World) -> EntityHashSet {
+    world.archetypes().iter().flat_map(|a| a.entities().iter().map(|e| e.id())).collect()
+}
+
+fn registered_types(world: &World) -> HashSet<TypeId> {
+    world.resource::<AppTypeRegistry>().read().iter().map(|r| r.type_id()).collect()
+}
+
+/// Whether a type's name names a type of `krate` (`my_game::Hp`, also
+/// inside `State<my_game::Level>`), and not `other_my_game::…` or a module
+/// of that name in another crate.
+pub fn mentions_crate(type_name: &str, krate: &str) -> bool {
+    let needle = format!("{krate}::");
+    let mut from = 0;
+    while let Some(at) = type_name[from..].find(&needle) {
+        let at = from + at;
+        let before = type_name[..at].chars().next_back();
+        if !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':') {
+            return true;
+        }
+        from = at + needle.len();
+    }
+    false
+}
+
+/// The start-up schedules (not `StateTransition`).
+fn startup_labels(world: &World) -> Vec<InternedScheduleLabel> {
+    let transitions = StateTransition.intern();
+    world
+        .get_resource::<MainScheduleOrder>()
+        .map(|order| order.startup_labels.iter().copied().filter(|l| *l != transitions).collect())
+        .unwrap_or_default()
+}
+
+/// The start-up schedules ran when the editor opened; a library loaded now
+/// adds its own to them, and they run for it alone.
+fn empty_startup_schedules(world: &mut World) {
+    let labels = startup_labels(world);
+    let mut schedules = world.resource_mut::<Schedules>();
+    for label in labels {
+        schedules.insert(Schedule::new(label));
+    }
+}
+
+fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic without a message".into())
+}
+
+/// Run the game's plugins on the editor's world (module docs). Returns
+/// whether they set anything up in the render app.
+fn build_plugins(world: &mut World, add: fn(&mut App)) -> Result<bool, String> {
+    let mut app = App::empty();
+    // Where a plugin's render setup lands instead of in the real render app.
+    app.insert_sub_app(bevy::render::RenderApp, bevy::app::SubApp::new());
+    let render_before = render_setup(&mut app);
+    std::mem::swap(app.world_mut(), world);
+    let built = catch_unwind(AssertUnwindSafe(|| {
+        add(&mut app);
+        // Plugins that wait for something (`Plugin::ready`).
+        let waiting_since = Instant::now();
+        while app.plugins_state() == PluginsState::Adding && waiting_since.elapsed() < Duration::from_secs(5) {
+            bevy::tasks::tick_global_task_pools_on_main_thread();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.finish();
+        app.cleanup();
+    }));
+    std::mem::swap(app.world_mut(), world);
+    let render = render_setup(&mut app) != render_before;
+    built.map(|()| render).map_err(|p| format!("the game's plugins panicked while they were built: {}", panic_text(p)))
+}
+
+/// (resources, systems) of the stand-in render app.
+fn render_setup(app: &mut App) -> (usize, usize) {
+    let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) else { return (0, 0) };
+    let world = render.world_mut();
+    let systems = world.get_resource::<Schedules>().map(|s| s.iter().map(|(_, s)| s.graph().systems.len()).sum()).unwrap_or(0);
+    (world.iter_resources().count(), systems)
+}
+
+/// Run a schedule the way `World::run_schedule` does, but keep the schedule
+/// when a system of the game panics (the engine's systems are in it too).
+fn run_schedule_guarded(world: &mut World, label: InternedScheduleLabel) -> Result<(), String> {
+    let Some(mut schedule) = world.get_resource_mut::<Schedules>().and_then(|mut s| s.remove(label)) else {
+        return Ok(());
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| schedule.run(world)));
+    world.resource_mut::<Schedules>().insert(schedule);
+    result.map_err(|p| format!("the game's start-up code panicked in {label:?}: {}", panic_text(p)))
+}
+
+/// Load the library at `path` as the live generation. On an error nothing
+/// of it is left in the world (the library file stays loaded, unused).
+pub fn load(
+    world: &mut World,
+    path: &Path,
+    build_id: &str,
+    crates: Vec<String>,
+    library_time: SystemTime,
+) -> Result<Counts, String> {
+    let entry = open(path)?;
+    if entry.build_id.as_deref() != Some(build_id) {
+        return Err(format!(
+            "{} is not the build the editor asked for (it reports {:?}, expected {build_id:?})",
+            path.display(),
+            entry.build_id
+        ));
+    }
+    world.init_resource::<Loaded>();
+    world.init_resource::<LiveGeneration>();
+    let number = {
+        let mut loaded = world.resource_mut::<Loaded>();
+        loaded.count += 1;
+        loaded.count
+    };
+
+    // What is there before.
+    let schedules_before = schedule_contents(world);
+    let resources_before = resource_ids(world);
+    let entities_before = all_entities(world);
+    let types_before = registered_types(world);
+    let components_now = world.components().len();
+    world.resource_mut::<Loaded>().first_component.get_or_insert(components_now);
+    let registries = RegistryBackup::take(world);
+    // The game's messages go into a registry of their own, which leaves with it.
+    let engine_messages = world.remove_resource::<MessageRegistry>();
+    let should_update = engine_messages.as_ref().map(|r| r.should_update);
+    let mut game_messages = MessageRegistry::default();
+    game_messages.should_update = should_update.unwrap_or_default();
+    world.insert_resource(game_messages);
+
+    // The types the library's own code derives `Reflect` for register
+    // themselves; older libraries' types come along again and go right back.
+    #[cfg(feature = "hot_reload")]
+    world.resource::<AppTypeRegistry>().write().register_derived_types();
+    let dead: HashSet<TypeId> = world
+        .resource::<Loaded>()
+        .dead_types
+        .iter()
+        .filter(|(id, _)| id.as_str() != build_id)
+        .flat_map(|(_, types)| types.iter().copied())
+        .collect();
+    forget_types(world, &dead);
+
+    empty_startup_schedules(world);
+    world.remove_resource::<GameResources>();
+    world.insert_resource(LoadingGameLibrary);
+    let built = build_plugins(world, entry.add);
+    world.remove_resource::<LoadingGameLibrary>();
+
+    // What is new is the generation's. Its systems run only while it is live.
+    let live = world.resource::<LiveGeneration>().0.clone();
+    let mut generation = Generation {
+        number,
+        build_id: build_id.to_string(),
+        crates,
+        library_time,
+        new_schedules: Vec::new(),
+        systems: HashMap::new(),
+        sets: HashMap::new(),
+        resources: Vec::new(),
+        entities: Vec::new(),
+        types: Vec::new(),
+        registries: Some(registries),
+        messages: MessageRegistry::default(),
+        counts: Counts::default(),
+    };
+    {
+        let mut schedules = world.resource_mut::<Schedules>();
+        let labels: Vec<InternedScheduleLabel> = schedules.iter().map(|(_, s)| s.label()).collect();
+        for label in labels {
+            let Some(schedule) = schedules.get_mut(label) else { continue };
+            let Some((systems_before, sets_before)) = schedules_before.get(&label) else {
+                generation.counts.systems += schedule.graph().systems.len();
+                generation.new_schedules.push(label);
+                continue;
+            };
+            let graph = schedule.graph_mut();
+            let systems: Vec<SystemKey> = graph.systems.iter().map(|(k, ..)| k).filter(|k| !systems_before.contains(k)).collect();
+            let sets: Vec<SystemSetKey> = graph.system_sets.iter().map(|(k, ..)| k).filter(|k| !sets_before.contains(k)).collect();
+            for key in &systems {
+                if let Some(conditions) = graph.systems.get_conditions_mut(*key) {
+                    let live = live.clone();
+                    let alive = move || live.load(Ordering::Relaxed) == number;
+                    conditions.push(ConditionWithAccess::new(Box::new(IntoSystem::into_system(alive))));
+                }
+            }
+            generation.counts.systems += systems.len();
+            if !systems.is_empty() {
+                generation.systems.insert(label, systems);
+            }
+            if !sets.is_empty() {
+                generation.sets.insert(label, sets);
+            }
+        }
+    }
+    live.store(number, Ordering::Relaxed);
+
+    // The game's start-up, in the Game view's window where the editor covers
+    // the schedule (game_screen).
+    let mut result = built;
+    if result.is_ok() {
+        crate::game_screen::cover_game_schedules(world);
+        let mut labels = startup_labels(world);
+        labels.push(StateTransition.intern());
+        for label in labels {
+            if let Err(e) = run_schedule_guarded(world, label) {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    empty_startup_schedules(world);
+
+    // Everything else that is new.
+    let types_now = registered_types(world);
+    generation.types = types_now.difference(&types_before).copied().collect();
+    // A resource lives on an entity of its own, which stays when the resource
+    // is removed (and must not be despawned): those are not the game's objects.
+    let new_entities: Vec<Entity> = all_entities(world)
+        .difference(&entities_before)
+        .copied()
+        .filter(|e| world.get::<bevy::ecs::resource::IsResource>(*e).is_none())
+        .collect();
+    mark_game_spawned(world, &new_entities);
+    generation.counts.objects = new_entities.iter().filter(|e| world.get::<GameSpawned>(**e).is_some()).count();
+    generation.entities = new_entities;
+    generation.resources = resource_ids(world).difference(&resources_before).copied().collect();
+    generation.counts.resources = generation.resources.len();
+    generation.counts.types = generation.types.len();
+    if let Some(mut game_messages) = world.remove_resource::<MessageRegistry>() {
+        if let Some(mut engine) = engine_messages {
+            engine.should_update = game_messages.should_update;
+            world.insert_resource(engine);
+        }
+        game_messages.should_update = default();
+        generation.messages = game_messages;
+    } else if let Some(engine) = engine_messages {
+        world.insert_resource(engine);
+    }
+
+    let counts = generation.counts;
+    world.resource_mut::<Loaded>().current = Some(generation);
+    match result {
+        Ok(render) => {
+            if render {
+                warn!(
+                    "The game's plugins set up rendering in the render app (a custom render pass or material): that part is \
+                     not loaded into the running editor. It works in the built game, and in an editor that links the game \
+                     in (docs/GAME_CODE.md, \"Without hot reload\")."
+                );
+            }
+            Ok(counts)
+        }
+        Err(e) => {
+            unload(world, None);
+            Err(e)
+        }
+    }
+}
+
+/// The game's start-up objects among `new`: what has a place in the world or
+/// on screen, with everything under it (as `game_code::mark_game_spawned`).
+fn mark_game_spawned(world: &mut World, new: &[Entity]) {
+    let mut marked = EntityHashSet::default();
+    for &root in new {
+        let Ok(entity) = world.get_entity(root) else { continue };
+        if !(entity.contains::<Transform>() || entity.contains::<Node>()) || entity.contains::<EditorOnly>() {
+            continue;
+        }
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if !marked.insert(e) {
+                continue;
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+    }
+    for e in marked {
+        if let Ok(mut entity) = world.get_entity_mut(e) {
+            entity.insert(GameSpawned);
+        }
+    }
+}
+
+/// Drop `dead` from the type registry (it has no "remove": the registry is
+/// made again from the registrations that stay).
+fn forget_types(world: &mut World, dead: &HashSet<TypeId>) {
+    if dead.is_empty() {
+        return;
+    }
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let mut registry = registry.write();
+    if !registry.iter().any(|r| dead.contains(&r.type_id())) {
+        return;
+    }
+    let mut kept = TypeRegistry::empty();
+    for registration in registry.iter().filter(|r| !dead.contains(&r.type_id())) {
+        kept.add_registration(registration.clone());
+    }
+    *registry = kept;
+}
+
+/// Take the live generation out of the world (module docs). The scene's
+/// objects stay, without the game's components.
+/// Take the loaded library's generation out of the world. `next`: the build
+/// id of the library that is loaded right after, if one is.
+pub fn unload(world: &mut World, next: Option<&str>) {
+    let Some(mut generation) = world.get_resource_mut::<Loaded>().and_then(|mut l| l.current.take()) else { return };
+    let taken_over = next == Some(generation.build_id.as_str());
+    if !taken_over {
+        world.resource_mut::<Loaded>().retired.insert(generation.build_id.clone());
+    }
+    // Its systems stop now.
+    if let Some(live) = world.get_resource::<LiveGeneration>() {
+        live.0.store(0, Ordering::Relaxed);
+    }
+    let is_game_name = |name: &str| generation.crates.iter().any(|c| mentions_crate(name, c));
+    let first_component = world.resource::<Loaded>().first_component.unwrap_or(usize::MAX);
+
+    // Its objects: what it spawned when it loaded, and the rest of its start-up world.
+    let mut objects = std::mem::take(&mut generation.entities);
+    objects.extend(world.query_filtered::<Entity, With<GameSpawned>>().iter(world));
+    for e in objects {
+        if let Ok(entity) = world.get_entity_mut(e)
+            && !entity.contains::<bevy::ecs::resource::IsResource>()
+        {
+            entity.despawn();
+        }
+    }
+
+    // Its resources: the ones its plugins added, and any of its types added since.
+    let mut resources: HashSet<ComponentId> = generation.resources.iter().copied().collect();
+    let late: Vec<ComponentId> = world
+        .iter_resources()
+        .filter(|(info, _)| info.id().index() >= first_component && is_game_name(&info.name().to_string()))
+        .map(|(info, _)| info.id())
+        .collect();
+    resources.extend(late);
+    for id in resources {
+        world.remove_resource_by_id(id);
+    }
+
+    // Its components on the scene's objects.
+    let components: Vec<ComponentId> = world
+        .components()
+        .iter_registered()
+        .filter(|info| info.id().index() >= first_component && is_game_name(&info.name().to_string()))
+        .map(|info| info.id())
+        .collect();
+    if !components.is_empty() {
+        let holders: Vec<Entity> = world
+            .archetypes()
+            .iter()
+            .filter(|a| components.iter().any(|c| a.contains(*c)))
+            .flat_map(|a| a.entities().iter().map(|e| e.id()))
+            .collect();
+        for e in holders {
+            let Ok(mut entity) = world.get_entity_mut(e) else { continue };
+            for c in &components {
+                if entity.contains_id(*c) {
+                    entity.remove_by_id(*c);
+                }
+            }
+        }
+    }
+
+    // Its schedules go whole; out of the engine's schedules go its systems.
+    {
+        let mut schedules = world.resource_mut::<Schedules>();
+        for label in generation.new_schedules.drain(..) {
+            schedules.remove(label);
+        }
+        for label in [PostUpdate.intern(), Last.intern()] {
+            if let Some(schedule) = schedules.get_mut(label) {
+                schedule.remove_build_pass::<crate::game_screen::GameScreenPass>();
+            }
+        }
+    }
+    let mut sets = std::mem::take(&mut world.resource_mut::<Loaded>().sets);
+    for (label, new) in generation.sets.drain() {
+        sets.entry(label).or_default().extend(new);
+    }
+    let (kept, garbage) = remove_systems(world, sets, std::mem::take(&mut generation.systems), &generation.crates, taken_over);
+    let mut loaded = world.resource_mut::<Loaded>();
+    loaded.sets = kept;
+    loaded.garbage.extend(garbage);
+
+    // Its reflected types (and the engine's generic types over them).
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let dead: HashSet<TypeId> = {
+        let registry = registry.read();
+        generation
+            .types
+            .iter()
+            .copied()
+            .filter(|t| registry.get(*t).is_some_and(|r| is_game_name(r.type_info().type_path())))
+            .collect()
+    };
+    forget_types(world, &dead);
+    world.resource_mut::<Loaded>().dead_types.entry(generation.build_id.clone()).or_default().extend(dead);
+
+    // Its entries in the engine's registries, and what the editor keeps about it.
+    if let Some(registries) = generation.registries.take() {
+        registries.restore(world);
+    }
+    world.remove_resource::<GameResources>();
+    // (`generation.messages` is dropped here: its message types are gone.)
+}
+
+/// The interned system set behind a key of `schedule`'s graph.
+fn interned_set(schedule: &Schedule, key: SystemSetKey) -> Option<bevy::ecs::schedule::InternedSystemSet> {
+    let sets = &schedule.graph().system_sets;
+    let set: &dyn SystemSet = sets.get(key)?;
+    // SAFETY: the graph keeps its sets interned (`Interned(&'static dyn SystemSet)`)
+    // and `get` hands out that very reference, which lives for the program.
+    // Bevy (pinned to 0.19.1) offers no way from a key to the interned value.
+    let interned = bevy::ecs::intern::Interned(unsafe { &*std::ptr::from_ref(set) });
+    // Interned values compare by address: only the graph's own passes.
+    (sets.get_key(interned) == Some(key)).then_some(interned)
+}
+
+/// `First`, before Bevy's own update: the live generation's messages age
+/// like the engine's (a message is readable for two updates).
+pub fn update_messages(world: &mut World, mut last_change_tick: Local<Tick>) {
+    use bevy::ecs::message::ShouldUpdateMessages;
+    // What Bevy's `message_update_condition` decides for its own registry.
+    let runs = world.get_resource::<MessageRegistry>().is_some_and(|r| !matches!(r.should_update, ShouldUpdateMessages::Waiting));
+    if runs && world.get_resource::<Loaded>().is_some_and(|l| l.current.is_some()) {
+        world.resource_scope(|world, mut loaded: Mut<Loaded>| {
+            if let Some(generation) = loaded.current.as_mut() {
+                generation.messages.run_updates(world, *last_change_tick);
+            }
+        });
+    }
+    *last_change_tick = world.change_tick();
+}
+
+/// Whether a system set the game brought into a schedule can be removed
+/// from it for good (module docs, "System sets"): an anonymous set (a tuple
+/// of systems: never the same twice), or the set of one of the game's
+/// systems when its identity is not coming back.
+fn set_goes(set: &dyn SystemSet, crates: &[String], taken_over: bool) -> bool {
+    if set.is_anonymous() {
+        return true;
+    }
+    let name = format!("{set:?}");
+    set.system_type().is_some() && !taken_over && crates.iter().any(|c| mentions_crate(&name, c))
+}
+
+/// A one-time schedule build pass that drops the run conditions of system
+/// sets. A built schedule holds its sets' conditions itself; they are in
+/// the graph, where they can be reached, only while it is being built.
+#[derive(Debug)]
+struct DropSetConditions(Vec<SystemSetKey>);
+
+impl ScheduleBuildPass for DropSetConditions {
+    type EdgeOptions = ();
+
+    fn add_dependency(&mut self, _from: NodeId, _to: NodeId, _options: Option<&Self::EdgeOptions>) {}
+
+    fn collapse_set(
+        &mut self,
+        _set: SystemSetKey,
+        _systems: &IndexSet<SystemKey, FixedHasher>,
+        _dependency_flattening: &DiGraph<NodeId>,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        std::iter::empty()
+    }
+
+    fn build(
+        &mut self,
+        _world: &mut World,
+        graph: &mut ScheduleGraph,
+        _dependencies: FlattenedDependencies<'_>,
+    ) -> Result<(), ScheduleBuildError> {
+        for key in self.0.drain(..) {
+            if let Some(conditions) = graph.system_sets.get_conditions_mut(key) {
+                conditions.clear();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An empty system set whose only use is to make a schedule build again.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct BuildAgain;
+
+/// The sets that stay and the empty sets that can go, per schedule.
+type SetsLeft = (HashMap<InternedScheduleLabel, Vec<SystemSetKey>>, Vec<(InternedScheduleLabel, SystemSetKey)>);
+
+/// Take a generation's systems out of the engine's schedules.
+///
+/// Bevy removes systems by the set they are in and rebuilds the schedule
+/// for every call (a few milliseconds), so the sets are taken largest
+/// first: the tuple of an `add_systems` call or a named set covers many
+/// systems at once. Sets that can go ([`set_goes`]) and are empty by then
+/// are returned as garbage, the others (emptied, without their conditions)
+/// as the sets that stay.
+fn remove_systems(
+    world: &mut World,
+    mut sets: HashMap<InternedScheduleLabel, Vec<SystemSetKey>>,
+    mut systems: HashMap<InternedScheduleLabel, Vec<SystemKey>>,
+    crates: &[String],
+    taken_over: bool,
+) -> SetsLeft {
+    let mut kept: HashMap<InternedScheduleLabel, Vec<SystemSetKey>> = HashMap::new();
+    let mut garbage = Vec::new();
+    let labels: HashSet<InternedScheduleLabel> = sets.keys().chain(systems.keys()).copied().collect();
+    for label in labels {
+        let sets = sets.remove(&label).unwrap_or_default();
+        let ours: HashSet<SystemKey> = systems.remove(&label).unwrap_or_default().into_iter().collect();
+        let mut stay = Vec::new();
+        let scoped = world.try_schedule_scope(label, |world, schedule| {
+            if schedule.initialize(world).is_err() {
+                // A schedule that does not build can't be read: its sets stay as they are.
+                stay.extend(sets.iter().copied());
+                return;
+            }
+            // Each set with the generation's systems in it.
+            let mut members: Vec<(SystemSetKey, bevy::ecs::schedule::InternedSystemSet, bool, Vec<SystemKey>)> = sets
+                .iter()
+                .filter_map(|&key| {
+                    let set = interned_set(schedule, key)?;
+                    let inside = schedule
+                        .graph()
+                        .systems_in_set(set)
+                        .map(|all| all.iter().copied().filter(|k| ours.contains(k)).collect())
+                        .unwrap_or_default();
+                    Some((key, set, set_goes(&*set, crates, taken_over), inside))
+                })
+                .collect();
+            let mut left = ours.clone();
+            loop {
+                let best = members
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (.., inside))| (i, inside.iter().filter(|k| left.contains(k)).count()))
+                    .max_by_key(|(_, count)| *count);
+                let Some((i, _)) = best.filter(|(_, count)| *count > 0) else { break };
+                let (key, set, goes, inside) = members.swap_remove(i);
+                // Without new edges between its neighbours: the old game's
+                // ordering must not outlive it.
+                let policy = if goes {
+                    ScheduleCleanupPolicy::RemoveSetAndSystemsAllowBreakages
+                } else {
+                    ScheduleCleanupPolicy::RemoveSystemsOnlyAllowBreakages
+                };
+                let _ = schedule.remove_systems_in_set(set, world, policy);
+                for k in inside {
+                    left.remove(&k);
+                }
+                if !goes {
+                    stay.push(key);
+                }
+            }
+            for (key, _, goes, _) in members {
+                if goes {
+                    garbage.push((label, key));
+                } else {
+                    stay.push(key);
+                }
+            }
+            // What is left of its systems: one whose own set the engine had
+            // already (the same function added by both) is removed when it is
+            // the only one in it now; otherwise it stays, never running.
+            if !left.is_empty() && schedule.initialize(world).is_ok() {
+                let own_sets: Vec<_> = schedule
+                    .systems()
+                    .map(|all| all.filter(|(k, _)| left.contains(k)).filter_map(|(_, s)| s.default_system_sets().into_iter().next()).collect())
+                    .unwrap_or_default();
+                for set in own_sets {
+                    let _ = schedule.initialize(world);
+                    if schedule.graph().systems_in_set(set).is_ok_and(|in_set| in_set.len() == 1) {
+                        let _ = schedule.remove_systems_in_set(set, world, ScheduleCleanupPolicy::RemoveSystemsOnlyAllowBreakages);
+                    }
+                }
+            }
+            // The sets that stay lose the old code's run conditions.
+            if !stay.is_empty() {
+                schedule.add_build_pass(DropSetConditions(stay.clone()));
+                // (Configuring a set, even an empty one that is there
+                // already, makes the schedule build again: the pass runs.)
+                schedule.configure_sets(BuildAgain);
+                let _ = schedule.initialize(world);
+                schedule.remove_build_pass::<DropSetConditions>();
+            }
+        });
+        if scoped.is_err() {
+            continue;
+        }
+        if !stay.is_empty() {
+            kept.insert(label, stay);
+        }
+    }
+    (kept, garbage)
+}
+
+/// EditorUpdate: take the empty system sets unloaded libraries left out of
+/// the schedules, a few milliseconds per frame.
+pub fn collect_garbage(world: &mut World) {
+    const BUDGET: Duration = Duration::from_millis(3);
+    if world.get_resource::<Loaded>().is_none_or(|l| l.garbage.is_empty()) {
+        return;
+    }
+    let started = Instant::now();
+    while started.elapsed() < BUDGET {
+        let Some((label, key)) = world.resource_mut::<Loaded>().garbage.pop() else { break };
+        let _ = world.try_schedule_scope(label, |world, schedule| {
+            let Some(set) = interned_set(schedule, key) else { return };
+            let _ = schedule.remove_systems_in_set(set, world, ScheduleCleanupPolicy::RemoveSetAndSystemsAllowBreakages);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_of_the_games_crates() {
+        assert!(mentions_crate("my_game::Hp", "my_game"));
+        assert!(mentions_crate("bevy_state::state::resources::State<my_game::Level>", "my_game"));
+        assert!(mentions_crate("(my_game::A, f32)", "my_game"));
+        assert!(mentions_crate("alloc::vec::Vec<&my_game::A>", "my_game"));
+        assert!(!mentions_crate("other_my_game::Hp", "my_game"));
+        assert!(!mentions_crate("engine::my_game::Hp", "my_game"), "a module of another crate");
+        assert!(!mentions_crate("my_gamer::Hp", "my_game"));
+        assert!(mentions_crate("other_my_game::W<my_game::Hp>", "my_game"));
+    }
+}

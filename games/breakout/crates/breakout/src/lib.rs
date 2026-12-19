@@ -435,3 +435,7 @@ fn ball_collision(ball: BoundingCircle, bounding_box: Aabb2d) -> Option<Collisio
 
     Some(side)
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`breakout::add_game`).
+editor_runtime::export_game!(BreakoutPlugin);

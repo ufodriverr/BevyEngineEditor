@@ -426,7 +426,26 @@ pub fn build_game(world: &mut World, out_dir: &Path) -> Result<BuiltGame, String
             set_status(world, format!("Building {bin}…"));
             crate::game_build::build_player(game, &bin)?
         }
-        None => editor_exe.parent().map(|d| d.join(exe_name)).ok_or("cannot locate the editor folder")?,
+        None => match crate::game_build::standalone_spec(world)? {
+            // An editor with hot reload: the player is built on its own, without the editor's shared libraries.
+            Some(spec) => {
+                use crate::game_build::PlayerState;
+                match crate::game_build::standalone_player(world, &spec, std::time::Duration::from_secs(20)) {
+                    PlayerState::Ready(exe) => exe,
+                    PlayerState::Failed(e) => return Err(e),
+                    PlayerState::Building => {
+                        crate::game_build::continue_when_built(world, out_dir);
+                        return Err(format!(
+                            "{} is being built for shipping (on its own, without the editor's shared libraries): the first time \
+                             that is a build of Bevy and takes several minutes. Build Game finishes by itself when it is done \
+                             (the status bar says so; editor.info build).",
+                            spec.bin
+                        ));
+                    }
+                }
+            }
+            None => editor_exe.parent().map(|d| d.join(exe_name)).ok_or("cannot locate the editor folder")?,
+        },
     };
     if !player.exists() {
         return Err(format!(

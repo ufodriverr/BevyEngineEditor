@@ -172,6 +172,13 @@ pub fn forget_script_errors(world: &mut World) {
     }
 }
 
+/// The game's code compiled: rustc's errors are gone, whichever file fixed them.
+pub fn forget_rust_errors(world: &mut World) {
+    if let Some(mut errs) = world.get_resource_mut::<CodeErrors>() {
+        errs.by_file.retain(|_, e| e.kind != ErrorKind::Rust);
+    }
+}
+
 /// Every frame: read new log entries for errors (an in-memory queue, empty
 /// most frames), and when the source index saw files change, drop errors
 /// whose file was saved (or deleted) since they came.
