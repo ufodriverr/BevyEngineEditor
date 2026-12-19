@@ -101,9 +101,10 @@ Console.
 
 ## Scene files a program doesn't fully know (Unity's "Missing (Mono Script)")
 
-A scene made in a game's editor (`arena-test-editor`) holds that game's
-components. Opened in an editor without the game's code (the stock
-`bevy-editor`), each such component is kept as its RON text in
+A scene of a game with Rust code holds that game's components. Opened in
+an editor that has not loaded the game's code (while it still compiles, when
+it does not compile, or in an editor built without hot reload), each such
+component is kept as its RON text in
 `editor_runtime::scene_format::MissingComponents`:
 
 - the Inspector shows a warning card per component ("⚠ ArenaRules
