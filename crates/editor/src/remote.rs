@@ -352,6 +352,7 @@ fn m_info(world: &mut World, _params: Option<Value>) -> Result<Value, String> {
         "game_focus": st.game_focus,
         // A project with its own Rust code: its binaries and Recompile Game Code.
         "game_code": crate::game_build::info(world),
+        "build": crate::game_build::player_build_info(world),
         // Where the 3D view is, in pixels of a window screenshot (for editor.ui_*).
         "scene_view_rect": st.viewport_rect.map(|r| {
             let p = st.pixels_per_point;

@@ -433,3 +433,7 @@ fn display_score(mut commands: Commands, game: Res<Game>) {
         )],
     ));
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`alien_cake::add_game`).
+editor_runtime::export_game!(AlienCakeAddictPlugin);

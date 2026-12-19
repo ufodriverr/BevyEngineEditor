@@ -753,3 +753,7 @@ mod menu {
         }
     }
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`game_menu::add_game`).
+editor_runtime::export_game!(GameMenuPlugin);

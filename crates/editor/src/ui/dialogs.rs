@@ -172,7 +172,11 @@ pub(super) fn dialogs(ctx: &egui::Context, world: &mut World, s: &mut EditorUiSt
                                 ),
                                 Err(e) => format!("✖ built, but could not start: {e}"),
                             },
-                            Err(e) => format!("✖ {e}"),
+                            Err(e) => {
+                                // Waiting for the player's own build: the game runs when it is done.
+                                crate::game_build::run_when_built(world);
+                                format!("✖ {e}")
+                            }
                         };
                     }
                     if ui.button("Open Folder").clicked() {

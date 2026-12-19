@@ -53,6 +53,11 @@ pub fn start(project_dir: &Path) -> Option<FileWatch> {
     let handler = move |result: DebounceEventResult| {
         let Ok(events) = result else { return };
         for event in events {
+            // Linux reports files being opened and read too: a compiler
+            // reading the sources is not a change.
+            if event.kind.is_access() {
+                continue;
+            }
             for path in &event.paths {
                 if !ignored(path, &root) {
                     let _ = tx.send(path.clone());
@@ -102,6 +107,9 @@ pub fn dispatch(world: &mut World) {
     // Changed FBX files reimport now, also while playing (Bevy's watcher
     // then reloads the GLB, as for any model).
     crate::model_import::files_changed(world, &changed);
+    // The game's Rust sources: built in the background, also while playing
+    // (the new code is loaded when Play stops).
+    crate::hot_reload::files_changed(world, &changed);
     // While the game plays, Stop re-reads everything (refresh.rs).
     let playing = world.get_resource::<State<SimulationState>>().is_some_and(|s| *s.get() != SimulationState::Editing);
     if playing {

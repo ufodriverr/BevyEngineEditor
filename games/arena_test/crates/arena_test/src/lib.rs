@@ -111,3 +111,7 @@ impl Plugin for ArenaTestPlugin {
             );
     }
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`arena_test::add_game`).
+editor_runtime::export_game!(ArenaTestPlugin);

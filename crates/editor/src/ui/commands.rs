@@ -192,7 +192,11 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::ProjectSettings
         | Cmd::OpenProjectFolder
         | Cmd::PlayStop => standalone(world),
-        Cmd::RecompileGame => standalone(world) && world.contains_resource::<editor_runtime::game_code::GameCrate>(),
+        Cmd::RecompileGame => {
+            standalone(world)
+                && (world.contains_resource::<crate::hot_reload::GameCode>()
+                    || world.contains_resource::<editor_runtime::game_code::GameCrate>())
+        }
         c if debugging(c) => crate::script_debugger::is_debugging(world),
         _ => true,
     }
@@ -256,7 +260,7 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
                 return;
             }
             s.queue(|w| {
-                if let Err(e) = crate::game_build::start_recompile(w) {
+                if let Err(e) = crate::game_build::recompile(w, false) {
                     crate::state::set_status(w, format!("Recompile: {e}"));
                 }
             });

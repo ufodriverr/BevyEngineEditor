@@ -105,3 +105,7 @@ impl Plugin for CaptureKitPlugin {
             .add_plugins((base_tools::BaseToolsPlugin, status::StatusPlugin));
     }
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`ck_game::add_game`).
+editor_runtime::export_game!(CaptureKitPlugin::new());

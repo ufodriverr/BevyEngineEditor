@@ -137,12 +137,13 @@ impl Editor {
         if self.endpoint.port != DEFAULT_PORT {
             cmd.arg("--port").arg(self.endpoint.port.to_string());
         }
+        add_library_dirs(&mut cmd);
         // Never inherit our stdout: it carries the MCP protocol.
         cmd.stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log_err));
         detach(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| {
             format!(
-                "could not start the editor ({}): {e}. Build it with `cargo build -p editor_app` (it must sit next to \
+                "could not start the editor ({}): {e}. Build it with `cargo build --workspace` (it must sit next to \
                  bevy-editor-mcp or be on PATH).",
                 exe.display()
             )
@@ -195,6 +196,29 @@ fn editor_exe() -> PathBuf {
         }
     }
     PathBuf::from("bevy-editor")
+}
+
+/// An editor built for game-code reload links Bevy and the Rust standard
+/// library as shared libraries: put this build's folders for them (recorded by
+/// build.rs) on the library path, as `cargo run` does.
+fn add_library_dirs(cmd: &mut Command) {
+    let var = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(env!("BEVY_EDITOR_LIBRARY_DIRS")).filter(|d| d.is_dir()).collect();
+    if dirs.is_empty() {
+        return;
+    }
+    if let Some(current) = std::env::var_os(var) {
+        dirs.extend(std::env::split_paths(&current));
+    }
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        cmd.env(var, joined);
+    }
 }
 
 #[cfg(windows)]

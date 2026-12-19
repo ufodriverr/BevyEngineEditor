@@ -383,3 +383,7 @@ fn move_pupils(time: Res<Time>, mut q_pupils: Query<(&mut Pupil, &mut Transform)
         transform.translation = translation.extend(z);
     }
 }
+
+// The game: what the editor loads (and reloads when this code changes) and the
+// player runs (`desk_toy::add_game`).
+editor_runtime::export_game!(DeskToyPlugin);

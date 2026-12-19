@@ -1,8 +1,12 @@
 //! A game's own Rust code inside the editor, like Unity's compiled scripts.
 //!
-//! A project with Rust code builds its own editor binary that adds the game's
-//! plugins with [`GameAppExt::add_game_plugins`] (and its own player binary).
-//! The game's code stays as written; the editor only:
+//! A project's Rust code is a library crate that names its plugins once with
+//! [`export_game!`](crate::export_game). The editor builds that crate as a
+//! shared library, loads it, and loads it again when the code changes, without
+//! restarting (`editor::hot_reload`, docs/GAME_CODE.md); the game's player
+//! binary links the same crate statically. (An editor built without hot
+//! reload links the game in too, with [`GameAppExt::add_game_plugins`] in the
+//! game's own editor binary.) The game's code stays as written; the editor only:
 //!
 //! - runs the per-frame systems those plugins add (First … Last, the fixed
 //!   schedules) **only while playing**, keeping the game's own ordering and
@@ -82,6 +86,128 @@ macro_rules! game_crate {
             release: !cfg!(debug_assertions),
         }
     };
+}
+
+/// The functions a game's shared library exports ([`export_game!`](crate::export_game)).
+pub mod lib_symbols {
+    /// `extern "C" fn() -> u64`: [`abi_token`](super::abi_token) as the library sees it.
+    pub const ABI: &[u8] = b"bevy_editor_game_abi_v1\0";
+    /// `fn() -> Option<&'static str>`: the build the library came from.
+    pub const BUILD_ID: &[u8] = b"bevy_editor_game_build_id_v1\0";
+    /// `fn(&mut App)`: add the game's plugins ([`GameAppExt::add_game_plugins`]).
+    pub const ADD: &[u8] = b"bevy_editor_game_add_v1\0";
+}
+
+/// The environment variable the editor sets for the builds it starts: a
+/// library reports its value ([`lib_symbols::BUILD_ID`]), so the editor knows
+/// the file it loads is the build it asked for.
+pub const BUILD_ID_ENV: &str = "BEVY_EDITOR_GAME_BUILD";
+
+/// Which build of the engine this code was compiled against: the editor and
+/// a game's library must agree before the editor hands the library its `App`
+/// (two builds of Bevy in one process share no types). The ids of a few
+/// engine types, which differ between builds with other versions or features.
+#[inline(never)]
+pub fn abi_token() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    TypeId::of::<App>().hash(&mut h);
+    TypeId::of::<World>().hash(&mut h);
+    TypeId::of::<Schedules>().hash(&mut h);
+    TypeId::of::<GameResources>().hash(&mut h);
+    TypeId::of::<SceneComponentRegistry>().hash(&mut h);
+    (size_of::<App>(), size_of::<World>(), size_of::<GameResources>()).hash(&mut h);
+    h.finish()
+}
+
+/// The engine's registries a game's plugins add entries to (scene
+/// components, data asset types, Create menu items, shape editors, volume
+/// pickers), as they were before a game library was loaded: unloading the
+/// library puts them back, which drops the game's entries.
+pub struct RegistryBackup(Vec<Box<dyn FnOnce(&mut World) + Send + Sync>>);
+
+impl RegistryBackup {
+    pub fn take(world: &World) -> Self {
+        fn keep<R: Resource + Clone>(world: &World, out: &mut Vec<Box<dyn FnOnce(&mut World) + Send + Sync>>) {
+            match world.get_resource::<R>().cloned() {
+                Some(value) => out.push(Box::new(move |w| {
+                    w.insert_resource(value);
+                })),
+                None => out.push(Box::new(|w| {
+                    w.remove_resource::<R>();
+                })),
+            }
+        }
+        let mut out = Vec::new();
+        keep::<SceneComponentRegistry>(world, &mut out);
+        keep::<crate::data_asset::DataAssetTypes>(world, &mut out);
+        keep::<crate::create_menu::CreateMenuItems>(world, &mut out);
+        keep::<crate::shape_edit::ShapeEditors>(world, &mut out);
+        keep::<crate::scene_pick::VolumePickers>(world, &mut out);
+        Self(out)
+    }
+
+    pub fn restore(self, world: &mut World) {
+        for put_back in self.0 {
+            put_back(world);
+        }
+    }
+}
+
+/// Present while the editor builds a loaded game library's plugins into the
+/// running app (`editor::hot_reload`). The scene is open by then, so
+/// [`GameAppExt::add_game_plugins`] leaves marking the game's start-up
+/// objects ([`GameSpawned`]) to the editor, which knows what is new.
+#[derive(Resource, Default)]
+pub struct LoadingGameLibrary;
+
+/// `editor_runtime::export_game!(MyGamePlugin);` in a game's `lib.rs` names
+/// the plugins that are the game (several, or a tuple, work too):
+///
+/// ```ignore
+/// pub struct MyGamePlugin;
+/// impl Plugin for MyGamePlugin { /* ... */ }
+/// editor_runtime::export_game!(MyGamePlugin);
+/// ```
+///
+/// It makes `my_game::add_game(app)`, which the game's player binary calls,
+/// and the three functions the editor looks up when it loads the crate as a
+/// shared library (`crate-type = ["rlib", "cdylib"]` in the crate's
+/// `Cargo.toml`). See docs/GAME_CODE.md.
+#[macro_export]
+macro_rules! export_game {
+    ($($plugin:expr),+ $(,)?) => {
+        /// Add this game's plugins the editor's way
+        /// (`editor_runtime::GameAppExt::add_game_plugins`): the player and
+        /// the editor both start the game with this.
+        pub fn add_game(app: &mut $crate::game_code::__export::App) {
+            use $crate::game_code::GameAppExt as _;
+            app.add_game_plugins(($($plugin,)+));
+        }
+
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn bevy_editor_game_abi_v1() -> u64 {
+            $crate::game_code::abi_token()
+        }
+
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn bevy_editor_game_build_id_v1() -> Option<&'static str> {
+            option_env!("BEVY_EDITOR_GAME_BUILD")
+        }
+
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn bevy_editor_game_add_v1(app: &mut $crate::game_code::__export::App) {
+            add_game(app);
+        }
+    };
+}
+
+#[doc(hidden)]
+pub mod __export {
+    pub use bevy::app::App;
 }
 
 /// True while the game runs (also when there is no editor state at all).
@@ -415,7 +541,11 @@ impl GameAppExt for App {
                 self.add_systems(Update, systems);
             }
         }
-        self.add_systems(PostStartup, mark_game_spawned);
+        // (A library loaded into the running editor: the scene is open, and
+        // the editor marks what is new itself.)
+        if !self.world().contains_resource::<LoadingGameLibrary>() {
+            self.add_systems(PostStartup, mark_game_spawned);
+        }
         if gated > 0 {
             info!("game code: {gated} per-frame systems run only while playing; {} resources, {} components", game.resources.len(), game.components.len());
         }

@@ -18,6 +18,15 @@
 //! **Build Game** for a project with Rust code packages the game's own player
 //! binary ([`GameCrate::player_bin`]), built the same way but blocking, like
 //! Unity's build ([`build_player`]).
+//!
+//! An editor with hot reload (`hot_reload`) is linked against Bevy as a
+//! shared library, and so is every player its workspace build makes. The
+//! game that ships must not need those libraries: Build Game there builds
+//! the player on its own ([`standalone_player`], `cargo build -p <package>
+//! --bin <player>`, which resolves the player's features alone: a statically
+//! linked Bevy without the editor's extras). That is a build of Bevy of its
+//! own the first time (minutes), so it runs in the background when it takes
+//! long and Build Game finishes when it is done.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -64,9 +73,14 @@ pub struct Recompile {
 
 /// `editor.info` game_code: null without game code.
 pub fn info(world: &World) -> Value {
+    if world.contains_resource::<crate::hot_reload::GameCode>() {
+        return crate::hot_reload::info(world);
+    }
     let Some(game) = world.get_resource::<GameCrate>() else { return Value::Null };
     let job = world.resource::<Recompile>();
     json!({
+        // The game is linked into this editor: Recompile restarts it.
+        "mode": "restart",
         "editor_bin": game.editor_bin,
         "player_bin": game.player_bin,
         "release": game.release,
@@ -76,7 +90,17 @@ pub fn info(world: &World) -> Value {
     })
 }
 
-/// Start Recompile Game Code.
+/// Recompile Game Code (Ctrl+R, `editor.recompile`): the project's code is
+/// built and loaded again in the running editor (`hot_reload`), or, in an
+/// editor that links the game in, built into a new editor that takes over.
+pub fn recompile(world: &mut World, clean: bool) -> Result<(), String> {
+    if world.contains_resource::<crate::hot_reload::GameCode>() {
+        return crate::hot_reload::request(world, clean);
+    }
+    start_recompile(world)
+}
+
+/// Start Recompile Game Code for a game linked into this editor.
 pub fn start_recompile(world: &mut World) -> Result<(), String> {
     let game = world.get_resource::<GameCrate>().cloned().ok_or(
         "this editor has no game code: open the project with its own editor binary (see docs/GAME_CODE.md)",
@@ -183,6 +207,270 @@ pub fn build_player(game: &GameCrate, bin: &str) -> Result<PathBuf, String> {
         (Some((_, stderr)), _) => Err(format!("building {bin} failed: {}", failure_message(errors, &stderr))),
         _ => Err(format!("building {bin}: cargo stopped without an answer")),
     }
+}
+
+/// The player a project ships, for an editor with hot reload: the package
+/// and binary to build on their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerSpec {
+    /// Where cargo runs.
+    pub manifest_dir: PathBuf,
+    pub package: String,
+    pub bin: String,
+    pub release: bool,
+}
+
+/// The standalone player's build, and what waits for it.
+#[derive(Resource, Default)]
+pub struct PlayerBuild {
+    job: Option<(PlayerSpec, Mutex<Receiver<Result<PathBuf, String>>>)>,
+    /// Finished, not yet packaged.
+    done: Option<(PlayerSpec, Result<PathBuf, String>)>,
+    /// Build Game goes on with this (output folder, run the game after) when the player is built.
+    then: Option<(PathBuf, bool)>,
+    /// How the last Build Game that had to wait ended.
+    pub last: Option<Result<String, String>>,
+}
+
+impl PlayerBuild {
+    pub fn building(&self) -> bool {
+        self.job.is_some()
+    }
+}
+
+pub enum PlayerState {
+    Ready(PathBuf),
+    /// Still compiling after the wait.
+    Building,
+    Failed(String),
+}
+
+/// What this editor's Build Game must build on its own (`None`: an editor
+/// without hot reload, whose players are self-contained already).
+pub fn standalone_spec(world: &World) -> Result<Option<PlayerSpec>, String> {
+    if !crate::hot_reload::ENABLED {
+        return Ok(None);
+    }
+    let release = !cfg!(debug_assertions);
+    if let Some(code) = world.get_resource::<crate::hot_reload::GameCode>() {
+        let project = code.project.as_ref().ok_or("the game's code is still compiling: build the game when it is loaded")?;
+        let bin = project.player_bin.clone().ok_or_else(|| {
+            format!("{} has no player binary (a [[bin]] that calls player::run, see docs/GAME_CODE.md)", project.package)
+        })?;
+        return Ok(Some(PlayerSpec { manifest_dir: project.manifest_dir.clone(), package: project.package.clone(), bin, release }));
+    }
+    // A project without Rust code ships the stock player, from the engine's own workspace.
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !engine.join("Cargo.toml").is_file() {
+        return Err("this editor's players need its shared libraries, and the engine's source folder it was built from is gone: \
+                    build the game with an editor built without hot reload (docs/GAME_CODE.md)"
+            .into());
+    }
+    Ok(Some(PlayerSpec { manifest_dir: engine.to_path_buf(), package: "player".into(), bin: "bevy-player".into(), release }))
+}
+
+/// The self-contained player for `spec`: built now if need be, waiting up
+/// to `wait` for cargo (an up-to-date player takes it a second or two).
+pub fn standalone_player(world: &mut World, spec: &PlayerSpec, wait: std::time::Duration) -> PlayerState {
+    world.init_resource::<PlayerBuild>();
+    if let Some((done_spec, result)) = world.resource_mut::<PlayerBuild>().done.take()
+        && done_spec == *spec
+    {
+        return match result {
+            Ok(exe) if exe.is_file() => PlayerState::Ready(exe),
+            Ok(exe) => PlayerState::Failed(format!("{} is gone", exe.display())),
+            Err(e) => PlayerState::Failed(e),
+        };
+    }
+    if world.resource::<PlayerBuild>().job.as_ref().is_some_and(|(running, _)| running != spec) {
+        return PlayerState::Failed("another player is being built: try again when it is done".into());
+    }
+    if world.resource::<PlayerBuild>().job.is_none() {
+        let (tx, rx) = channel();
+        let job_spec = spec.clone();
+        let spawned = std::thread::Builder::new().name("player-build".into()).spawn(move || {
+            let _ = tx.send(build_standalone(&job_spec));
+        });
+        if let Err(e) = spawned {
+            return PlayerState::Failed(format!("could not start the build: {e}"));
+        }
+        world.resource_mut::<PlayerBuild>().job = Some((spec.clone(), Mutex::new(rx)));
+    }
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        if let Some(result) = take_finished(world) {
+            return match result {
+                Ok(exe) => PlayerState::Ready(exe),
+                Err(e) => PlayerState::Failed(e),
+            };
+        }
+        if std::time::Instant::now() >= deadline {
+            return PlayerState::Building;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The running build's result, once it has one.
+fn take_finished(world: &mut World) -> Option<Result<PathBuf, String>> {
+    let mut build = world.resource_mut::<PlayerBuild>();
+    let (_, rx) = build.job.as_ref()?;
+    let received = rx.lock().ok().map(|rx| rx.try_recv());
+    match received {
+        Some(Ok(result)) => {
+            build.job = None;
+            Some(result)
+        }
+        Some(Err(std::sync::mpsc::TryRecvError::Empty)) => None,
+        _ => {
+            build.job = None;
+            Some(Err("the player's build stopped without an answer".into()))
+        }
+    }
+}
+
+/// `cargo build -p <package> --bin <bin>` (blocking, on a worker thread):
+/// the player with only its own features. Returns a copy of the binary that
+/// the workspace's next build won't replace.
+fn build_standalone(spec: &PlayerSpec) -> Result<PathBuf, String> {
+    let mut cmd = Command::new(cargo_program());
+    cmd.current_dir(&spec.manifest_dir)
+        .args(["build", "-p", &spec.package, "--bin", &spec.bin, "--message-format", "json"])
+        .env("CARGO_TERM_COLOR", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if spec.release {
+        cmd.arg("--release");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window for cargo.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("could not run cargo: {e}"))?;
+    let stderr = child.stderr.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = s.read_to_string(&mut text);
+            text
+        })
+    });
+    let (mut exe, mut errors) = (None, 0);
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            match v["reason"].as_str() {
+                Some("compiler-artifact") if v["target"]["name"].as_str() == Some(spec.bin.as_str()) => {
+                    if let Some(path) = v["executable"].as_str() {
+                        exe = Some(PathBuf::from(path));
+                    }
+                }
+                Some("compiler-message") if v["message"]["level"].as_str() == Some("error") => {
+                    let text = v["message"]["message"].as_str().unwrap_or_default();
+                    if !text.starts_with("aborting due to") {
+                        errors += 1;
+                        let rendered = v["message"]["rendered"].as_str().unwrap_or_default().trim_end();
+                        error!(target: "rustc", "{}", absolute_paths(&spec.manifest_dir, rendered));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let success = child.wait().is_ok_and(|s| s.success());
+    let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    let built = match exe {
+        Some(exe) if success && exe.is_file() => exe,
+        _ => return Err(format!("building {} failed: {}", spec.bin, failure_message(errors, &stderr))),
+    };
+    // The workspace's builds write a player linked against the editor's
+    // shared libraries to the same path: keep this one aside.
+    let dir = built.parent().unwrap_or(Path::new(".")).join("standalone");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let copy = dir.join(built.file_name().unwrap_or_default());
+    std::fs::copy(&built, &copy).map_err(|e| format!("could not copy {} to {}: {e}", built.display(), copy.display()))?;
+    Ok(copy)
+}
+
+/// Build Game could not wait for the player: go on with it when it is built.
+pub fn continue_when_built(world: &mut World, out_dir: &Path) {
+    world.init_resource::<PlayerBuild>();
+    let mut build = world.resource_mut::<PlayerBuild>();
+    let run = build.then.as_ref().is_some_and(|(_, run)| *run);
+    build.then = Some((out_dir.to_path_buf(), run));
+    build.last = None;
+}
+
+/// Run the game when the Build Game that is waiting for its player is done.
+pub fn run_when_built(world: &mut World) {
+    if let Some(mut build) = world.get_resource_mut::<PlayerBuild>()
+        && let Some((_, run)) = &mut build.then
+    {
+        *run = true;
+    }
+}
+
+/// `editor.info` build: the standalone player's build and how the Build Game waiting for it ended.
+pub fn player_build_info(world: &World) -> Value {
+    let Some(build) = world.get_resource::<PlayerBuild>() else { return Value::Null };
+    json!({
+        "player_building": build.building(),
+        "waiting": build.then.as_ref().map(|(dir, run)| json!({ "dir": dir.display().to_string(), "run": run })),
+        "last_result": build.last.as_ref().and_then(|r| r.as_ref().ok()),
+        "last_error": build.last.as_ref().and_then(|r| r.as_ref().err()),
+    })
+}
+
+/// EditorUpdate: when the standalone player is built, the Build Game that
+/// was waiting for it goes on.
+pub fn poll_player_build(world: &mut World) {
+    if world.get_resource::<PlayerBuild>().is_none_or(|b| b.job.is_none() || b.then.is_none()) {
+        return;
+    }
+    let Some(result) = take_finished(world) else {
+        let seconds = world.resource::<Time<Real>>().elapsed_secs_f64();
+        if seconds.fract() < 0.02 {
+            // Not through `set_status`: no Console line per second.
+            let now = seconds;
+            world.resource_mut::<EditorState>().status = Some(("Building the game's player (the first time takes several minutes)…".into(), now));
+        }
+        return;
+    };
+    let mut build = world.resource_mut::<PlayerBuild>();
+    let Some((out_dir, run)) = build.then.take() else { return };
+    let outcome = match result {
+        Err(e) => Err(e),
+        Ok(exe) => {
+            // The spec is the one Build Game will ask for again.
+            let spec = standalone_spec(world).ok().flatten();
+            match spec {
+                Some(spec) => {
+                    world.resource_mut::<PlayerBuild>().done = Some((spec, Ok(exe)));
+                    crate::project_ops::build_game(world, &out_dir).and_then(|built| {
+                        let summary = format!("Built {} ({})", crate::project_ops::shown_in_project(world, &built.exe), built.plan.summary());
+                        if run {
+                            std::process::Command::new(&built.exe)
+                                .current_dir(&out_dir)
+                                .spawn()
+                                .map_err(|e| format!("built {}, but could not start it: {e}", built.exe.display()))?;
+                        }
+                        Ok(summary)
+                    })
+                }
+                None => Err("the project changed while its player was being built".into()),
+            }
+        }
+    };
+    match &outcome {
+        Ok(summary) => set_status(world, summary.clone()),
+        Err(e) => {
+            error!("Build Game: {e}");
+            set_status(world, format!("Build Game failed: {e}"));
+        }
+    }
+    world.resource_mut::<PlayerBuild>().last = Some(outcome);
 }
 
 /// PostStartup (after the session): the restart after a recompile reopens
@@ -327,7 +615,7 @@ fn run_cargo(game: &GameCrate, bin: &str, mut on: impl FnMut(Event)) {
 
 /// rustc names files relative to the workspace root; the Console and the
 /// Code tab (`code_errors::parse_rust`) get them absolute.
-fn absolute_paths(crate_dir: &Path, rendered: &str) -> String {
+pub(crate) fn absolute_paths(crate_dir: &Path, rendered: &str) -> String {
     let fix = |line: &str| -> Option<String> {
         let at = line.find("--> ")?;
         let mut parts = line[at + 4..].rsplitn(3, ':');

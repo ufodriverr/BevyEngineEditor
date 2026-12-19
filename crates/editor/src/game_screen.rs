@@ -230,23 +230,38 @@ pub fn install(app: &mut App) {
 /// The game's plugins are built by now (`Plugin::finish` runs after every
 /// `add_game_plugins`).
 fn cover_other_schedules(app: &mut App) {
-    let Some(game) = app.world().get_resource::<editor_runtime::game_code::GameResources>().map(|g| g.systems.clone()) else {
+    cover_game_schedules(app.world_mut());
+}
+
+/// [`cover_other_schedules`] for the game's systems as `GameResources` lists
+/// them now. Also called when a game library is loaded into the running
+/// editor (`hot_reload`): the enter and leave systems are added to a
+/// schedule once, the pass is replaced with the new systems.
+pub fn cover_game_schedules(world: &mut World) {
+    let Some(game) = world.get_resource::<editor_runtime::game_code::GameResources>().map(|g| g.systems.clone()) else {
         return;
     };
     let startup = [PreStartup.intern(), Startup.intern(), PostStartup.intern()];
     let frame = [PostUpdate.intern(), Last.intern()];
+    let mut schedules = world.resource_mut::<Schedules>();
     for (label, keys) in game {
         let (enter, leave) = if startup.contains(&label) {
-            app.add_systems(label, (enter_startup_region, leave_startup_region));
             (system_type(enter_startup_region), system_type(leave_startup_region))
         } else if frame.contains(&label) {
-            app.add_systems(label, (enter_game_region, leave_game_region));
             (system_type(enter_game_region), system_type(leave_game_region))
         } else {
             continue;
         };
+        let present = schedules.get(label).is_some_and(|s| s.graph().systems.iter().any(|(_, system, _)| system.system_type() == enter));
+        if !present && !schedules.get(label).is_some_and(|s| s.systems().is_ok_and(|mut all| all.any(|(_, system)| system.system_type() == enter))) {
+            if startup.contains(&label) {
+                schedules.add_systems(label, (enter_startup_region, leave_startup_region));
+            } else {
+                schedules.add_systems(label, (enter_game_region, leave_game_region));
+            }
+        }
         let pass = GameScreenPass { schedule: format!("{label:?}"), game: keys.into_iter().collect(), enter, leave };
-        if let Some(schedule) = app.world_mut().resource_mut::<Schedules>().get_mut(label) {
+        if let Some(schedule) = schedules.get_mut(label) {
             schedule.add_build_pass(pass);
         }
     }
