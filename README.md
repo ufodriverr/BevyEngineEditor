@@ -2,6 +2,16 @@
 
 A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can drive.
 
+* **Rust game code that reloads while the editor runs** – a project's game is
+  a normal Bevy crate (plugins, components, systems). Save a `.rs` file and
+  the running editor compiles it in the background and swaps it in, like
+  Unity reloads scripts: the window, scene, selection, undo history and
+  unsaved changes stay. Edits to function bodies take a few seconds, edits to
+  types a full build of the game's crate; a compile error changes nothing
+  and shows in the Console and the Code tab. Your reflected components show
+  in the Inspector and are saved with scenes, so one person (or an LLM) can
+  write the code while another places objects, tunes values and previews
+  animations ([docs/GAME_CODE.md](docs/GAME_CODE.md)).
 * **Scene editor** – dockable Scene / Hierarchy / Inspector / Assets / Console /
   Systems / Profiler / Code panels, a translate/rotate/scale gizmo,
   click and drag-rectangle selection, a picture-in-picture preview of the selected
@@ -484,14 +494,27 @@ A Unity-like editor for **Bevy 0.19** that you, and an LLM such as Claude, can d
 
 ## Quick start
 
-A ready-built release is in `dist/BevyEngineEditor/` (not in git): double-click
-`bevy-editor.exe`, see its `README.txt`. To build it yourself:
+You need the [Rust toolchain](https://rustup.rs) (the pinned Bevy 0.19.1 needs a recent stable) and, on Linux,
+[Bevy's system packages](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md). The first
+build compiles Bevy and takes a while; later ones are quick.
 
 ```sh
-cargo run -p editor_app --release                    # opens sample_project/
-cargo run -p editor_app --release -- --project ../my_game
-cargo run -p player --release -- --project sample_project   # run the game without the editor
+cargo run --bin bevy-editor                                  # opens sample_project/
+cargo run --bin bevy-editor -- --project games/arena_test    # a game with Rust code (it reloads as you edit it)
+cargo run --bin bevy-editor -- --new-game "My Game"          # a new game in games/my_game, opened
+cargo run --bin bevy-player -- --project sample_project      # run a project without the editor
 ```
+
+[docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through a first game with Rust code.
+
+Always build through the whole workspace (`cargo run --bin …`, `cargo build --workspace`), never with `-p`: one
+crate alone resolves other Bevy features, which rebuilds Bevy and no longer fits the game's code. The default
+(dev) profile is already optimized and is the one to work in: it keeps the incremental builds that make code
+reloads fast.
+
+A self-contained editor to copy to another machine (no Rust needed there, for projects without Rust code) is
+the build without hot reload: `cargo build --workspace --release --no-default-features`, then `bevy-editor`
+and `bevy-player` from `target/release/`.
 
 Controls: right mouse + WASD to fly, Alt + left mouse to orbit, middle mouse to pan,
 wheel to zoom, F to frame, Q/W/E/R for tools, Ctrl+Z/Y undo/redo, Ctrl+S save,
@@ -557,3 +580,16 @@ game's code, `bevy-editor --source ../some-game` indexes it in the Code tab.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crate structure, the
 scene format, and how undo and play mode work. Scripting is covered in
 [docs/SCRIPTING.md](docs/SCRIPTING.md).
+
+## Status and license
+
+This is a hobby project, shared as it is: it is developed on Windows against one pinned Bevy version, tested by
+its own test suite (`cargo test --workspace`) and by the games under `games/`, and makes no promise of support.
+In-editor code reload was developed on Linux and is untested on Windows and macOS (see
+[docs/GAME_CODE.md](docs/GAME_CODE.md#platforms)). [CHANGELOG.md](CHANGELOG.md) has the latest changes,
+[CONTRIBUTING.md](CONTRIBUTING.md) how to work on it, [AGENTS.md](AGENTS.md) what a coding agent should know.
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your
+option. Third-party code and assets keep their own licenses: `vendor/bevy-inspector-egui` (see its
+`VENDORED.md`), the games ported from Bevy's examples and Capture Kit (each game's `CREDITS.md`), and the
+sample project's assets (`sample_project/CREDITS.md`).

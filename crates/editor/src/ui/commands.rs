@@ -21,6 +21,7 @@ pub enum Cmd {
     BuildGame,
     ProjectSettings,
     RecompileGame,
+    AutoRecompile,
     OpenProjectFolder,
     ClearPlayerPrefs,
     Exit,
@@ -106,6 +107,8 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
     // Also while typing in the Code tab (it saves the open Rust file first).
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
+    // Build the game's code when its files change (hot reload; on by default).
+    c(Cmd::AutoRecompile, "Auto Recompile Game Code", &[], Always),
     c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
     c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
     c(Cmd::ClearPlayerPrefs, "Clear All PlayerPrefs", &[], Editing),
@@ -197,6 +200,7 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
                 && (world.contains_resource::<crate::hot_reload::GameCode>()
                     || world.contains_resource::<editor_runtime::game_code::GameCrate>())
         }
+        Cmd::AutoRecompile => standalone(world) && world.contains_resource::<crate::hot_reload::GameCode>(),
         c if debugging(c) => crate::script_debugger::is_debugging(world),
         _ => true,
     }
@@ -232,6 +236,9 @@ pub fn label(world: &World, cmd: Cmd) -> String {
     match cmd {
         Cmd::Undo => h.undo_label().map(|l| format!("Undo {l}")).unwrap_or_else(|| "Undo".into()),
         Cmd::Redo => h.redo_label().map(|l| format!("Redo {l}")).unwrap_or_else(|| "Redo".into()),
+        Cmd::AutoRecompile if world.get_resource::<crate::hot_reload::GameCode>().is_some_and(|c| c.auto) => {
+            format!("✔ {}", get(cmd).title)
+        }
         _ => get(cmd).title.to_string(),
     }
 }
@@ -254,6 +261,16 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
         Cmd::SetStartupScene => s.queue(crate::project_ops::set_startup_scene),
         Cmd::BuildGame => s.dialog = Dialog::Build { status: String::new() },
         Cmd::ProjectSettings => super::project_settings_tab::open(s, world, None),
+        Cmd::AutoRecompile => s.queue(|w| {
+            let Some(mut code) = w.get_resource_mut::<crate::hot_reload::GameCode>() else { return };
+            code.auto = !code.auto;
+            let text = if code.auto {
+                "Auto Recompile on: the game's code is built when its files change"
+            } else {
+                "Auto Recompile off: the game's code is built on Recompile Game Code (Ctrl+R)"
+            };
+            crate::state::set_status(w, text);
+        }),
         Cmd::RecompileGame => {
             if let Err(e) = s.code.save_code_before_recompile() {
                 crate::state::set_status(world, format!("Recompile: {e}"));

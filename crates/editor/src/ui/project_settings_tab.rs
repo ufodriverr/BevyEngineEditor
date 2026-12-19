@@ -427,6 +427,13 @@ fn category_ui(ui: &mut egui::Ui, st: &mut ProjectSettingsTab, c: &mut ProjectCo
             ));
             ui.end_row();
 
+            ui.label("Fast code builds");
+            done |= finished(&ui.checkbox(&mut c.fast_code_builds, "").on_hover_text(
+                "Compile the game's own Rust code unoptimized in the editor: edits reload in about half the time, the code runs \
+                 slower while playing here. The built game is not affected. Changing this builds the game's code once in full.",
+            ));
+            ui.end_row();
+
             ui.label("VSync");
             done |= finished(
                 &ui.checkbox(&mut c.vsync, "")

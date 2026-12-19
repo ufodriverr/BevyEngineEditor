@@ -7,6 +7,9 @@
 //!
 //! Usage: `bevy-editor [--project <dir>] [--source <dir>]... [--port <n>] [--no-remote] [--background]`
 //!
+//! `bevy-editor --new-game <name>` makes a new project with Rust game code in
+//! the engine's `games/` folder ([`new_game`]) and opens it.
+//!
 //! `--background`: open without taking focus and stay behind other windows
 //! (automated runs: the LLM drives it through `editor.*`, including the
 //! synthetic `editor.ui_*` input).
@@ -20,6 +23,8 @@ use bevy::prelude::*;
 use bevy::window::{WindowLevel, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
 use editor::EditorPlugin;
+
+pub mod new_game;
 
 #[doc(hidden)]
 pub use editor_runtime as __editor_runtime;
@@ -65,7 +70,17 @@ pub fn run(default_project: Option<PathBuf>, game: impl FnOnce(&mut App)) {
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
 
-    let project_dir = value("--project").map(PathBuf::from).or(default_project).unwrap_or_else(default_project_dir);
+    let new_game = value("--new-game").map(|name| match new_game::create(&new_game::engine_root(), &name) {
+        Ok(dir) => {
+            println!("Created {}", dir.display());
+            dir
+        }
+        Err(e) => {
+            eprintln!("--new-game: {e}");
+            std::process::exit(2);
+        }
+    });
+    let project_dir = new_game.or_else(|| value("--project").map(PathBuf::from)).or(default_project).unwrap_or_else(default_project_dir);
     let project_dir = editor_runtime::project::absolute(&project_dir);
     if !project_dir.join(editor_runtime::project::PROJECT_FILE).exists() {
         let name = project_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "New Project".into());

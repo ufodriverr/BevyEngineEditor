@@ -364,6 +364,56 @@ Found while playing and profiling the games (2026-11-07):
 - Script lint: add rules as authors hit new Rhai traps (keep the scanner
   small; every rule needs a test and must stay quiet on the games' scripts).
 
+Found while preparing the release (2026-12-19; what a person and an LLM
+making a whole game together would miss first, by how much it blocks):
+
+*Game code reload (new, `crates/editor/src/hot_reload`)*
+- Check it on Windows (the owner's platform) and macOS: the shared-library
+  build of Bevy (PE's 65,535 export limit is the known risk), loading a
+  second copy of a library next to the first, DLL search paths when the
+  editor is not started through cargo. The CI workflow has an on-demand
+  Windows build for the first part. Until then the fallback is the editor
+  without hot reload (docs/GAME_CODE.md).
+- An end-to-end test of a reload in CI (headless editor, edit a file of a
+  test game, wait for `generation`), next to the unit tests.
+- A game's plugins that set up rendering in the render app are not loaded
+  (`games/loading_screen` warns): build the render sub-app's part too.
+- `cargo build --workspace` in a terminal overwrites the game's library
+  files (one full rebuild in the editor afterwards). Giving the editor's
+  build its own artifact names would end that.
+- Bodies in trait impls (`Default`, `Clone`…) force a full build; most of
+  them could keep the identity if the engine's pointers to them were
+  refreshed on load. Helpers two calls below such a body are not followed
+  (`signature.rs`): after an edit to one, the engine's own calls into the
+  old library keep the old behaviour until a full build.
+- The build after a one-line edit is rustc's incremental build of the
+  whole edited crate: 2 s for 3,500 lines, 13 s for 12,000 (7 s
+  unoptimized). Faster would need the Cranelift backend (nightly), or
+  patching single functions instead of loading a new library.
+- Recompile from scratch (`editor.recompile` `clean`) has no menu item.
+- Old libraries stay in memory until the editor closes.
+
+*Making a whole game*
+- Saving a game: nothing beyond PlayerPrefs. A save file of chosen
+  components / resources (slots, versions) for Rust and scripts.
+- Scenes: no additive loading and no objects that survive a scene change
+  (scripts have `global_set` data only).
+- 2D: no tilemaps; physics is 3D (avian3d) only.
+- Shipping: Build Game packages for the OS the editor runs on, without an
+  application icon or version information; no web or mobile targets.
+- Text: no localization tables.
+- Multiplayer: nothing in the engine (a game can bring its own crate).
+
+*Working on a project*
+- No project launcher: a project is opened with `--project`; File has
+  "Open Project Folder" (the file manager) but no Open / New Project. New
+  games with Rust code come from `bevy-editor --new-game` (the command line).
+- No "Create ▸ Rust Component" in the Assets tab (write the file, add the
+  `mod`, show it in Add Component after the reload).
+- Rust-code projects live inside the engine's workspace (`games/`); a
+  project in a folder of its own needs a workspace template that depends on
+  the engine by path or git.
+
 ## Rules for working here
 - Build and test with `cargo build --workspace` / `cargo test --workspace`
   (2 jobs, 2 test threads); never `-p` (it rebuilds Bevy with other features).

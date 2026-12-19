@@ -11,4 +11,7 @@ linker = "rust-lld.exe"
 # Always build the whole workspace: building one crate alone resolves a different
 # Bevy feature set and triggers a full Bevy rebuild.
 b = "build --workspace"
+# `cargo editor --project games/my_game`: the editor, built with the whole
+# workspace's features (what a project's game code is compiled against).
+editor = "run --bin bevy-editor --"
 ck = "check --workspace"

@@ -28,13 +28,40 @@
 //!   `FromWorld`, `PartialEq`…: a component's drop and clone functions, its
 //!   required components' constructors and the type registry call them);
 //! - component hooks (a function with a `HookContext` or `DeferredWorld`
-//!   parameter) and any function named in an attribute
-//!   (`#[require(Hp = full_hp())]`, `#[component(on_add = on_add_hp)]`);
+//!   parameter);
 //! - `const fn`s (they can size an array) and functions that declare items
 //!   of their own (a type inside a function is still a type);
 //! - functions that call `configure_sets` or `ignore_ambiguity`: what they
 //!   say about system sets stays in the engine's schedules for as long as
-//!   the identity is loaded (`generation`'s docs).
+//!   the identity is loaded (`generation`'s docs);
+//! - **what that code names**: a function or a float constant used by what
+//!   is left after the removal (in an attribute like
+//!   `#[require(Hp = full_hp())]`, in a `Default` impl, in a hook, in
+//!   another constant, in a type). Constants are followed all the way
+//!   (`[u8; CELLS]` with `CELLS = (W * W) as usize` and `W: f32`), because
+//!   they can decide a layout. Functions are followed one step: a helper
+//!   that a `Default` impl calls counts, a helper of that helper does not
+//!   (measured on a 12,000 line game, one step makes 4 in 100 functions
+//!   slow to edit, all the way 95 in 100). An edit to such a deeper helper
+//!   is safe to load, but the engine's own calls into the old library
+//!   (a required component's constructor, a drop) keep the old behaviour
+//!   until the next full build.
+//!   Names are compared as plain identifiers, so a function that shares
+//!   its name with one used there counts too (more full builds, never a
+//!   wrong reuse). What is set-up *text* (the `configure_sets` functions)
+//!   names nothing: the systems a plugin's `build` adds stay free.
+//!
+//! What it reads: every `.rs` file under each of the game's packages
+//! (wherever the manifest points its targets), the manifests, `build.rs`
+//! and the lock file. Not covered: code pulled in from outside the
+//! package's folder (`#[path = "../x.rs"]`, `include!` of generated files);
+//! a game that does that should be rebuilt with Recompile ▸ clean.
+//!
+//! Some games can't be loaded twice under one identity at all: a plugin
+//! that registers component hooks or required components by hand
+//! (`register_component_hooks`, `register_required_components`) panics the
+//! second time, because the first registration is still there. For those
+//! every build is a new identity ([`reusable`]).
 //!
 //! A file that does not parse has no identity ([`identity`] says why);
 //! rustc reports the error when the build is tried.
@@ -56,8 +83,8 @@ pub struct Source {
     pub rust: bool,
 }
 
-/// The game's sources: for every package its manifest, `build.rs` and the
-/// `.rs` files under `src/`, and the workspace's lock file.
+/// The game's sources: for every package its manifest and the `.rs` files
+/// under its folder (`build.rs` counts whole), and the workspace's lock file.
 pub fn collect(packages: &[(String, PathBuf)], workspace_root: &Path) -> Vec<Source> {
     let mut out = Vec::new();
     let mut add = |label: String, path: &Path, rust: bool| {
@@ -68,13 +95,14 @@ pub fn collect(packages: &[(String, PathBuf)], workspace_root: &Path) -> Vec<Sou
     for (name, manifest) in packages {
         let Some(dir) = manifest.parent() else { continue };
         add(format!("{name}/Cargo.toml"), manifest, false);
-        add(format!("{name}/build.rs"), &dir.join("build.rs"), false);
         let mut files = Vec::new();
-        rust_files(&dir.join("src"), &mut files);
+        rust_files(dir, &mut files);
         files.sort();
         for file in files {
             let rel = file.strip_prefix(dir).unwrap_or(&file).to_string_lossy().replace('\\', "/");
-            add(format!("{name}/{rel}"), &file, true);
+            // A build script decides what is compiled: any change to it counts.
+            let rust = rel != "build.rs";
+            add(format!("{name}/{rel}"), &file, rust);
         }
     }
     add("Cargo.lock".into(), &workspace_root.join("Cargo.lock"), false);
@@ -85,7 +113,13 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
         if path.is_dir() {
+            // Not cargo's output, not hidden folders, not another package.
+            if name == "target" || name.starts_with('.') || path.join("Cargo.toml").is_file() {
+                continue;
+            }
             rust_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
@@ -95,78 +129,211 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The identity of the game's code in `sources` (module docs): letters and
 /// digits, usable in a file name and as rustc's `-C metadata`. `salt` makes
-/// another identity of the same code (Recompile "from scratch").
+/// another identity of the same code.
 pub fn identity(sources: &[Source], release: bool, salt: u32) -> Result<String, String> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    parts(sources)?.hash(&mut hasher);
+    let profile = if release { 'r' } else { 'd' };
+    let salt = if salt == 0 { String::new() } else { format!("s{salt}") };
+    Ok(format!("{profile}{:016x}{salt}", hasher.finish()))
+}
+
+/// What the identity is made of, per source: its label and a hash of what
+/// counts in it (to say which file made an identity new).
+pub fn parts(sources: &[Source]) -> Result<Vec<(String, u64)>, String> {
+    let hash = |text: &str| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish()
+    };
     let mut files = Vec::new();
     for source in sources.iter().filter(|s| s.rust) {
         let file = syn::parse_file(&source.text).map_err(|e| {
             let at = e.span().start();
             format!("{}:{}:{}: {e}", source.label, at.line, at.column + 1)
         })?;
-        files.push((source.label.as_str(), file));
+        files.push(file);
     }
-    // Functions an attribute names, anywhere in the game's code.
-    let mut named = AttributeNames::default();
-    for (_, file) in &files {
-        named.visit_file(file);
+    let mut out: Vec<(String, u64)> = sources.iter().filter(|s| !s.rust).map(|s| (s.label.clone(), hash(&s.text))).collect();
+    let labels = sources.iter().filter(|s| s.rust).map(|s| s.label.clone());
+    out.extend(labels.zip(reduce_all(&files)).map(|(label, text)| (label, hash(&text))));
+    Ok(out)
+}
+
+/// The labels whose part differs between two [`parts`] (changed, new or gone).
+pub fn changed_parts(before: &[(String, u64)], now: &[(String, u64)]) -> Vec<String> {
+    let differs = |a: &[(String, u64)], b: &[(String, u64)]| -> Vec<String> {
+        a.iter().filter(|(label, hash)| b.iter().find(|(l, _)| l == label).is_none_or(|(_, h)| h != hash)).map(|(l, _)| l.clone()).collect()
+    };
+    let mut out = differs(now, before);
+    for label in differs(before, now) {
+        if !out.contains(&label) {
+            out.push(label);
+        }
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for source in sources.iter().filter(|s| !s.rust) {
-        (source.label.as_str(), source.text.as_str()).hash(&mut hasher);
-    }
-    for (label, mut file) in files {
-        reduce_items(&mut file.items, &named.0);
-        (label, without_docs(file.into_token_stream()).to_string()).hash(&mut hasher);
-    }
-    let profile = if release { 'r' } else { 'd' };
-    let salt = if salt == 0 { String::new() } else { format!("s{salt}") };
-    Ok(format!("{profile}{:016x}{salt}", hasher.finish()))
+    out
+}
+
+/// Whether a library of this code can be loaded in place of one with the
+/// same identity (module docs): not when it registers hooks or required
+/// components by hand, which Bevy takes once per component type.
+pub fn reusable(sources: &[Source]) -> bool {
+    const ONCE: [&str; 3] = ["register_component_hooks", "register_required_components", "register_disabling_component"];
+    !sources.iter().filter(|s| s.rust).any(|s| ONCE.iter().any(|name| s.text.contains(name)))
 }
 
 /// What a Rust source file's identity is taken over, as text (for tests and
 /// for seeing why two versions differ).
 pub fn reduced(text: &str) -> Result<String, String> {
-    let mut file = syn::parse_file(text).map_err(|e| e.to_string())?;
-    let mut named = AttributeNames::default();
-    named.visit_file(&file);
-    reduce_items(&mut file.items, &named.0);
-    Ok(without_docs(file.into_token_stream()).to_string())
+    let file = syn::parse_file(text).map_err(|e| e.to_string())?;
+    Ok(reduce_all(&[file]).remove(0))
 }
 
-/// Every identifier in the file's attributes (but `#[doc]` and `#[derive]`).
+/// The files' texts with what does not decide the types taken out (module
+/// docs): first everything that may go, then what the rest names is put
+/// back until nothing changes.
+fn reduce_all(files: &[syn::File]) -> Vec<String> {
+    let kept = pinned_names(files, HELPER_DEPTH);
+    reduce(files, &kept, View::Identity, &mut Removed::default())
+        .into_iter()
+        .map(|file| without_docs(file.into_token_stream()).to_string())
+        .collect()
+}
+
+/// How many calls deep a function counts below the code the engine keeps
+/// pointers to (module docs).
+const HELPER_DEPTH: usize = 1;
+
+fn reduce(files: &[syn::File], kept: &Kept, view: View, removed: &mut Removed) -> Vec<syn::File> {
+    files
+        .iter()
+        .map(|file| {
+            let mut file = file.clone();
+            reduce_items(&mut file.items, kept, view, removed);
+            file
+        })
+        .collect()
+}
+
+/// Names of what would be removed and is not: `fns` are functions, `consts`
+/// float constants.
 #[derive(Default)]
-struct AttributeNames(HashSet<String>);
+struct Kept {
+    fns: HashSet<String>,
+    consts: HashSet<String>,
+}
 
-impl<'ast> Visit<'ast> for AttributeNames {
-    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
-        if attr.path().is_ident("doc") || attr.path().is_ident("derive") {
-            return;
+/// Names of what a reduction took out.
+#[derive(Default)]
+struct Removed {
+    fns: HashSet<String>,
+    consts: HashSet<String>,
+}
+
+/// The functions and float constants that the code the engine keeps
+/// pointers to names: functions down to `depth` calls deep, constants all
+/// the way (they can size a type).
+fn pinned_names(files: &[syn::File], depth: usize) -> Kept {
+    let mut kept = Kept::default();
+    let mut round = 0;
+    loop {
+        let mut removed = Removed::default();
+        let mut uses = Uses::default();
+        for file in reduce(files, &kept, View::Pointers, &mut removed) {
+            uses.visit_file(&file);
         }
-        collect_idents(attr.meta.to_token_stream(), &mut self.0);
+        let consts: Vec<String> = removed.consts.into_iter().filter(|name| uses.0.contains(name)).collect();
+        let fns: Vec<String> =
+            if round < depth { removed.fns.into_iter().filter(|name| uses.0.contains(name)).collect() } else { Vec::new() };
+        if consts.is_empty() && fns.is_empty() {
+            return kept;
+        }
+        kept.consts.extend(consts);
+        kept.fns.extend(fns);
+        round += 1;
     }
 }
 
-fn collect_idents(tokens: TokenStream, out: &mut HashSet<String>) {
-    for token in tokens {
-        match token {
-            TokenTree::Ident(i) => {
-                out.insert(i.to_string());
+/// What a reduced text is for.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    /// The text the identity is hashed over.
+    Identity,
+    /// Only the code the engine keeps pointers to, for finding what that
+    /// code names: without the bodies that count for what they *say*
+    /// (system-set configuration, items of their own, `const fn`s), which
+    /// don't make the functions they mention count.
+    Pointers,
+}
+
+/// What happens to a function's body.
+#[derive(PartialEq)]
+enum Body {
+    /// It only says what the game does.
+    Plain,
+    /// Its text counts, the functions it names don't.
+    Text,
+    /// The engine keeps a pointer to it (or to something that calls it).
+    Pinned,
+}
+
+/// The names a file's code uses: the segments of every path (in
+/// expressions, patterns and types), method names, and every identifier of
+/// an attribute or of a macro's input (words in their strings too:
+/// `#[serde(default = "full_hp")]`). Not the names items and fields are
+/// declared with.
+#[derive(Default)]
+struct Uses(HashSet<String>);
+
+impl Uses {
+    fn tokens(&mut self, tokens: TokenStream) {
+        for token in tokens {
+            match token {
+                TokenTree::Ident(ident) => {
+                    self.0.insert(ident.to_string());
+                }
+                TokenTree::Group(group) => self.tokens(group.stream()),
+                TokenTree::Literal(literal) => {
+                    let text = literal.to_string();
+                    if text.starts_with('"') {
+                        let words = text.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+                        self.0.extend(words.filter(|w| !w.is_empty()).map(str::to_string));
+                    }
+                }
+                TokenTree::Punct(_) => {}
             }
-            TokenTree::Group(g) => collect_idents(g.stream(), out),
-            _ => {}
         }
     }
 }
 
-/// Take out of `items` what does not decide the types (module docs).
-fn reduce_items(items: &mut [syn::Item], named: &HashSet<String>) {
+impl<'ast> Visit<'ast> for Uses {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        self.0.extend(path.segments.iter().map(|s| s.ident.to_string()));
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.0.insert(call.method.to_string());
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.tokens(mac.tokens.clone());
+    }
+
+    fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
+        if !attribute.path().is_ident("doc") {
+            self.tokens(attribute.meta.to_token_stream());
+        }
+    }
+}
+
+/// Take out of `items` what `view` does not show. `removed` gets the
+/// names of what was taken out.
+fn reduce_items(items: &mut [syn::Item], kept: &Kept, view: View, removed: &mut Removed) {
     for item in items {
         match item {
-            syn::Item::Fn(f) => {
-                if is_plain(&f.sig, &f.block, named) {
-                    f.block.stmts.clear();
-                }
-            }
+            syn::Item::Fn(f) => reduce_fn(&f.sig, &mut f.block, kept, view, removed),
             syn::Item::Impl(i) => {
                 let behaviour_only = match &i.trait_ {
                     None => true,
@@ -176,21 +343,20 @@ fn reduce_items(items: &mut [syn::Item], named: &HashSet<String>) {
                     continue;
                 }
                 for item in &mut i.items {
-                    if let syn::ImplItem::Fn(m) = item
-                        && is_plain(&m.sig, &m.block, named)
-                    {
-                        m.block.stmts.clear();
+                    if let syn::ImplItem::Fn(m) = item {
+                        reduce_fn(&m.sig, &mut m.block, kept, view, removed);
                     }
                 }
             }
             syn::Item::Const(c) => {
-                if is_float(&c.ty) {
+                if is_float(&c.ty) && !kept.consts.contains(&c.ident.to_string()) {
                     *c.expr = syn::Expr::Verbatim(TokenStream::new());
+                    removed.consts.insert(c.ident.to_string());
                 }
             }
             syn::Item::Mod(m) => {
                 if let Some((_, items)) = &mut m.content {
-                    reduce_items(items, named);
+                    reduce_items(items, kept, view, removed);
                 }
             }
             _ => {}
@@ -198,22 +364,30 @@ fn reduce_items(items: &mut [syn::Item], named: &HashSet<String>) {
     }
 }
 
-/// A function whose body only says what the game does.
-fn is_plain(sig: &syn::Signature, block: &syn::Block, named: &HashSet<String>) -> bool {
-    if sig.constness.is_some() || named.contains(&sig.ident.to_string()) {
-        return false;
+fn reduce_fn(sig: &syn::Signature, block: &mut syn::Block, kept: &Kept, view: View, removed: &mut Removed) {
+    let body = body_kind(sig, block, kept);
+    if body == Body::Plain || (body == Body::Text && view == View::Pointers) {
+        block.stmts.clear();
+        removed.fns.insert(sig.ident.to_string());
+    }
+}
+
+fn body_kind(sig: &syn::Signature, block: &syn::Block, kept: &Kept) -> Body {
+    // A `const fn` can size a type, and so can what it names.
+    if sig.constness.is_some() || kept.fns.contains(&sig.ident.to_string()) {
+        return Body::Pinned;
     }
     let text = sig.to_token_stream().to_string();
     if text.contains("HookContext") || text.contains("DeferredWorld") {
-        return false;
+        return Body::Pinned;
     }
     let body = block.to_token_stream().to_string();
     if body.contains("configure_sets") || body.contains("ignore_ambiguity") {
-        return false;
+        return Body::Text;
     }
     let mut items = DeclaresItems(false);
     items.visit_block(block);
-    !items.0
+    if items.0 { Body::Text } else { Body::Plain }
 }
 
 /// Whether a block declares items of its own (`use` aside).
@@ -361,14 +535,88 @@ mod tests {
         let local_a = with("fn f() { struct Local(u8); let _ = Local(1); }");
         let local_b = with("fn f() { struct Local(u16); let _ = Local(1); }");
         assert_ne!(id(&local_a), id(&local_b));
-        // What a function says about system sets.
-        let sets_a = with("fn setup(app: &mut App) { app.configure_sets(Update, A.before(B)); }");
-        let sets_b = with("fn setup(app: &mut App) { app.configure_sets(Update, B.before(A)); }");
+        // What a function says about system sets...
+        let sets_a = with("fn setup(app: &mut App) { app.configure_sets(Update, A.before(B)).add_systems(Update, walk); }");
+        let sets_b = with("fn setup(app: &mut App) { app.configure_sets(Update, B.before(A)).add_systems(Update, walk); }");
         assert_ne!(id(&sets_a), id(&sets_b));
+        // ...which does not make the systems it adds count.
+        assert_eq!(id(&sets_a), id(&sets_a.replace("t.translation.x += SPEED", "t.translation.z -= SPEED")));
+        assert_eq!(id(&sets_a), id(&sets_a.replace("SPEED: f32 = 4.0", "SPEED: f32 = 6.0")));
         // ...but a plain function next to them is still free to change.
         let plain_a = with("impl Default for Game { fn default() -> Self { Game } }\nfn g() -> u8 { 1 }");
         let plain_b = with("impl Default for Game { fn default() -> Self { Game } }\nfn g() -> u8 { 2 }");
         assert_eq!(id(&plain_a), id(&plain_b));
+    }
+
+    #[test]
+    fn what_the_code_that_counts_names_counts_too() {
+        let with = |extra: &str| format!("{GAME}\n{extra}");
+        // A float constant that sizes a type.
+        let sized_a = with("const W: f32 = 4.0;\nconst CELLS: usize = (W * W) as usize;\nstruct Grid([u8; CELLS]);");
+        let sized_b = with("const W: f32 = 8.0;\nconst CELLS: usize = (W * W) as usize;\nstruct Grid([u8; CELLS]);");
+        assert_ne!(id(&sized_a), id(&sized_b));
+        // The same through a const fn.
+        let fn_sized = |w: &str| with(&format!("const W: f32 = {w};\nconst fn cells() -> usize {{ (W * W) as usize }}\nstruct Grid([u8; cells()]);"));
+        assert_ne!(id(&fn_sized("4.0")), id(&fn_sized("8.0")));
+        // A helper a Default impl calls counts; that helper's own helper is
+        // one step too far (module docs).
+        let chain = |first: &str, second: &str| {
+            with(&format!(
+                "impl Default for Game {{ fn default() -> Self {{ let _ = first(); Game }} }}\nfn first() -> f32 {{ {first} + second() }}\nfn second() -> f32 {{ {second} }}"
+            ))
+        };
+        assert_ne!(id(&chain("1.0", "1.0")), id(&chain("2.0", "1.0")));
+        assert_eq!(id(&chain("1.0", "1.0")), id(&chain("1.0", "2.0")));
+        // A name in a string of an attribute.
+        let named = |n: &str| with(&format!("#[derive(Deserialize)]\nstruct Save {{ #[serde(default = \"start_hp\")] hp: f32 }}\nfn start_hp() -> f32 {{ {n} }}"));
+        assert_ne!(id(&named("1.0")), id(&named("2.0")));
+        // A function that only shares its name with a field (`Hp::now`) or
+        // with a word of a doc comment is free.
+        let field = |n: &str| with(&format!("/// Says now.\npub struct Clock;\nfn now() -> f32 {{ {n} }}\nfn says() -> f32 {{ {n} }}"));
+        assert_eq!(id(&field("1.0")), id(&field("2.0")));
+        // A float constant a Default impl reads.
+        let read = |n: &str| with(&format!("const START: f32 = {n};\nimpl Default for Game {{ fn default() -> Self {{ let _ = START; Game }} }}"));
+        assert_ne!(id(&read("1.0")), id(&read("2.0")));
+        // The game's own SPEED is only read by a system: still free.
+        assert_eq!(id(&read("1.0")), id(&read("1.0").replace("SPEED: f32 = 4.0", "SPEED: f32 = 5.0")));
+    }
+
+    #[test]
+    fn games_that_cannot_be_loaded_twice_under_one_identity() {
+        let rust = |text: &str| [Source { label: "g/src/lib.rs".into(), text: text.into(), rust: true }];
+        assert!(reusable(&rust(GAME)));
+        assert!(!reusable(&rust("fn build(app: &mut App) { app.register_required_components::<A, B>(); }")));
+        assert!(!reusable(&rust("fn build(world: &mut World) { world.register_component_hooks::<A>().on_add(f); }")));
+    }
+
+    #[test]
+    fn the_sources_of_a_package() {
+        let dir = std::env::temp_dir().join(format!("bevy_editor_signature_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (file, text) in [
+            ("Cargo.toml", "[package]"),
+            ("build.rs", "fn main() {}"),
+            ("src/lib.rs", "mod a;"),
+            ("src/a.rs", ""),
+            ("code/other.rs", ""),
+            ("target/debug/gen.rs", ""),
+            (".hidden/x.rs", ""),
+            ("nested/Cargo.toml", "[package]"),
+            ("nested/src/lib.rs", ""),
+            ("notes.txt", ""),
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::fs::write(dir.join("Cargo.lock"), "lock").unwrap();
+        let sources = collect(&[("g".into(), dir.join("Cargo.toml"))], &dir);
+        let labels: Vec<(&str, bool)> = sources.iter().map(|s| (s.label.as_str(), s.rust)).collect();
+        assert_eq!(
+            labels,
+            [("g/Cargo.toml", false), ("g/build.rs", false), ("g/code/other.rs", true), ("g/src/a.rs", true), ("g/src/lib.rs", true), ("Cargo.lock", false)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -391,6 +639,22 @@ mod tests {
     }
 
     #[test]
+    fn which_file_made_the_identity_new() {
+        let sources = |lib: &str, other: &str| {
+            [
+                Source { label: "g/Cargo.toml".into(), text: "[package]".into(), rust: false },
+                Source { label: "g/src/lib.rs".into(), text: lib.into(), rust: true },
+                Source { label: "g/src/other.rs".into(), text: other.into(), rust: true },
+            ]
+        };
+        let before = parts(&sources(GAME, "fn f() -> u8 { 1 }")).unwrap();
+        assert!(changed_parts(&before, &parts(&sources(GAME, "fn f() -> u8 { 2 }")).unwrap()).is_empty());
+        let field = parts(&sources(&GAME.replace("pub now: f32,", "pub now: f64,"), "fn f() -> u8 { 1 }")).unwrap();
+        assert_eq!(changed_parts(&before, &field), ["g/src/lib.rs"]);
+        assert_eq!(changed_parts(&before, &before[..2]), ["g/src/other.rs"]);
+    }
+
+    #[test]
     fn a_file_that_does_not_parse_has_no_identity() {
         let err = identity(&[Source { label: "g/src/lib.rs".into(), text: "fn broken( {".into(), rust: true }], false, 0).unwrap_err();
         assert!(err.starts_with("g/src/lib.rs:1:"), "{err}");
@@ -403,5 +667,30 @@ mod tests {
         assert!(!text.contains("100.0") && !text.contains("4.0"), "{text}");
         assert!(text.contains("SLOTS : usize = 4"), "{text}");
         assert!(!text.contains("Hit points"), "{text}");
+    }
+
+    /// `BEVY_EDITOR_TEST_GAME=<a game's crates folder>`: what of it is pinned.
+    #[test]
+    #[ignore]
+    fn what_is_pinned_in_a_game() {
+        let Ok(dir) = std::env::var("BEVY_EDITOR_TEST_GAME") else { return };
+        let mut paths = Vec::new();
+        for package in std::fs::read_dir(&dir).unwrap().flatten() {
+            rust_files(&package.path(), &mut paths);
+        }
+        paths.sort();
+        let files: Vec<syn::File> = paths.iter().map(|p| syn::parse_file(&std::fs::read_to_string(p).unwrap()).unwrap()).collect();
+        let mut all = Removed::default();
+        reduce(&files, &Kept::default(), View::Identity, &mut all);
+        println!("{} files, removable: {} functions, {} constants", files.len(), all.fns.len(), all.consts.len());
+        for depth in [0, 1, 2, usize::MAX] {
+            let kept = pinned_names(&files, depth);
+            println!("depth {depth}: {} functions and {} constants pinned", kept.fns.len(), kept.consts.len());
+            if depth == 1 {
+                let mut names: Vec<&String> = kept.fns.iter().chain(&kept.consts).collect();
+                names.sort();
+                println!("{names:?}");
+            }
+        }
     }
 }

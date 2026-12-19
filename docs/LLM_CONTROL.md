@@ -19,7 +19,7 @@ Shell  ──bevy-editor-mcp call / curl ─────────────
 ## 1. Start the editor
 
 ```sh
-cargo run -p editor_app --release -- --project path/to/my_game   # or: bevy-editor --project <dir>
+cargo run --bin bevy-editor -- --project path/to/my_game   # or: bevy-editor --project <dir>
 ```
 
 Flags: `--project <dir>` (created if missing; default: the bundled `sample_project`), `--port <n>` (default 15702),
@@ -40,14 +40,14 @@ worlds use `scene_tree` with `max_entities` (the result has `count`, `total` and
 
 From MCP, the `editor_launch` tool starts the editor (the `bevy-editor` executable next to `bevy-editor-mcp`, else from
 `PATH`) if it is not answering, and waits up to 60 s for it. Its stdout/stderr go to
-`%TEMP%/bevy-editor-mcp-launch.log`.
+`%TEMP%/bevy-editor-mcp-launch.log` (the system's temporary folder).
 
 ## 2. Register the MCP server with Claude Code
 
 Build it:
 
 ```sh
-cargo build -p editor_mcp            # -> target/debug/bevy-editor-mcp(.exe)
+cargo build --workspace              # -> target/debug/bevy-editor-mcp(.exe), next to bevy-editor
 ```
 
 The workspace root has a `.mcp.json` that Claude Code picks up when started in this folder:
@@ -56,12 +56,16 @@ The workspace root has a `.mcp.json` that Claude Code picks up when started in t
 {
   "mcpServers": {
     "bevy-editor": {
-      "command": "C:/Users/ufodr/Desktop/Projects/Rust_Bevy/BevyEngineEditor/target/debug/bevy-editor-mcp.exe",
+      "command": "target/debug/bevy-editor-mcp",
       "args": []
     }
   }
 }
 ```
+
+The path is relative to the folder Claude Code is started in (this one). If your MCP client does not find the
+program that way (some need the full name on Windows), write the absolute path with `.exe` instead, in a
+`.mcp.json` of your own or with `claude mcp add`.
 
 Options: `"args": ["--url", "http://127.0.0.1:15800"]` or the `BEVY_EDITOR_URL` environment variable for a different
 port. Run `/mcp` in Claude Code to see the server and its tools.
@@ -291,7 +295,7 @@ bevy-editor-mcp call drop_to_ground '{"entities": ["Crate 1", "Crate 2"], "align
 | `editor.open_scene` | yes | Open a scene file (.scn.ron). Unsaved changes in the current scene are lost. |
 | `editor.save_scene` |  | Save the scene. Without path it saves to the current file; with path it saves as a new file (relative to assets/, .scn.ron added) and makes that the current file. Not allowed during Play mode. Returns {path}. |
 | `editor.list_scenes` |  | List the .scn.ron scene files in the project's assets/ folder (paths relative to assets/). |
-| `editor.project_settings` |  | The project's settings (project.ron, Edit > Project Settings): name, startup_scene (opened by the built game and by the editor on start), window_width / window_height (the game's window: the Game view shows the game at this size), transparent_window and vsync (built game only), source_dirs (more code folders indexed with the project), and Unity's Project Settings sections: physics {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that don't collide, queries_hit_triggers: queries hit triggers unless they say otherwise}, time {fixed_timestep: seconds per physics / FixedUpdate step, time_scale: game speed while playing, target_frame_rate: regular frames a second while playing (0 = no limit), maximum_delta: the longest a frame counts as, seconds}, audio {volume: 0..1}, quality {shadow_resolution, shadow_distance, shadow_cascades, soft_shadows} (Unity's Quality page), input {actions: [{name, kind: Button\|Axis\|Vector2, bindings: [{"Key": "Space"}, {"MouseButton": "Left"}, {"GamepadButton": "South"}, {"GamepadAxis": "LeftStickX"}, {"Axis1d": {negative, positive}}, {"Composite2d": {up, down, left, right}}, {"GamepadStick": "Left"}, "MouseDelta", "MouseScroll", {"MouseWheel": "Down"} (one way of the wheel as a button: Up, Down, Left, Right)], interactions (optional; Unity's Interactions on the action, in order): [{"Press": {press_point, behavior: PressOnly\|ReleaseOnly\|PressAndRelease}}, {"Hold": {duration, press_point}}, {"Tap": {duration, press_point}}, {"SlowTap": {duration, press_point}}, {"MultiTap": {tap_count, tap_time, tap_delay, press_point, hold_last_tap}}] (seconds; a missing parameter takes Unity's default), binding_interactions (optional; on one binding instead of the action's): [{binding: index, interactions: [...]}]}], dead_zone} (Unity's input actions: scripts read them with action_pressed / action_vector / action_performed, game code with Res<InputActions>; keys are Bevy KeyCode names), build {strip_unused_assets: builds ship only what the Scenes In Build use (default true), always_include: folders under assets/ that always ship whole (default [resources])}. Also returns the file path and the scenes to pick from. |
+| `editor.project_settings` |  | The project's settings (project.ron, Edit > Project Settings): name, startup_scene (opened by the built game and by the editor on start), window_width / window_height (the game's window: the Game view shows the game at this size), transparent_window and vsync (built game only), source_dirs (more code folders indexed with the project), fast_code_builds (the game's Rust code unoptimized in the editor: quicker reloads), and Unity's Project Settings sections: physics {gravity: [x, y, z] m/s², layers: collision layer names, ignored_pairs: [[a, b]] layer pairs that don't collide, queries_hit_triggers: queries hit triggers unless they say otherwise}, time {fixed_timestep: seconds per physics / FixedUpdate step, time_scale: game speed while playing, target_frame_rate: regular frames a second while playing (0 = no limit), maximum_delta: the longest a frame counts as, seconds}, audio {volume: 0..1}, quality {shadow_resolution, shadow_distance, shadow_cascades, soft_shadows} (Unity's Quality page), input {actions: [{name, kind: Button\|Axis\|Vector2, bindings: [{"Key": "Space"}, {"MouseButton": "Left"}, {"GamepadButton": "South"}, {"GamepadAxis": "LeftStickX"}, {"Axis1d": {negative, positive}}, {"Composite2d": {up, down, left, right}}, {"GamepadStick": "Left"}, "MouseDelta", "MouseScroll", {"MouseWheel": "Down"} (one way of the wheel as a button: Up, Down, Left, Right)], interactions (optional; Unity's Interactions on the action, in order): [{"Press": {press_point, behavior: PressOnly\|ReleaseOnly\|PressAndRelease}}, {"Hold": {duration, press_point}}, {"Tap": {duration, press_point}}, {"SlowTap": {duration, press_point}}, {"MultiTap": {tap_count, tap_time, tap_delay, press_point, hold_last_tap}}] (seconds; a missing parameter takes Unity's default), binding_interactions (optional; on one binding instead of the action's): [{binding: index, interactions: [...]}]}], dead_zone} (Unity's input actions: scripts read them with action_pressed / action_vector / action_performed, game code with Res<InputActions>; keys are Bevy KeyCode names), build {strip_unused_assets: builds ship only what the Scenes In Build use (default true), always_include: folders under assets/ that always ship whole (default [resources])}. Also returns the file path and the scenes to pick from. |
 | `editor.set_project_settings` |  | Change project settings (only the ones passed) and save project.ron; the editor uses them at once (the Game view's size, the window title, the code index, gravity, the fixed timestep, the time scale while playing, the volume). A section changes only what it names, e.g. {"time": {"time_scale": 0.5}}. Checked first: the startup scene must exist in assets/, the size be 16..16384, source folders exist, gravity within ±1000, fixed_timestep 0.001..0.5, time_scale 0..100, target_frame_rate 0..1000, maximum_delta 0.01..10, volume 0..1. Returns {changed, settings, notes}. |
 | `editor.input_actions` |  | The project's input actions (Project Settings > Input; Unity's Input System) with their bindings and what each reads now: {actions: [{name, kind, bindings, interactions, binding_interactions, pressed, value: [x, y], phase: Waiting\|Started\|Performed, performed_by (the interaction that performed this frame, or null), history: {started, performed, canceled, last_performed_by} (counts so far: check a Tap, Hold or Multi Tap without catching its frame), directions: [the directions of a Vector2 or Axis held now: Up, Down, Left, Right]}], dead_zone, overrides (the player's rebound controls while playing: [{path: {action, index, part}, binding}]), rebinding (the binding a script's start_rebind waits a press for, or null), devices (what the keyboard, mouse and each gamepad report this frame, as Window > Input Debugger shows: {keyboard: [keys held], mouse: {buttons, cursor, motion, scroll}, gamepads: [{name, left_stick, right_stick, dpad, left_trigger, right_trigger, buttons}]}), playing, game_focus}. Values move while playing with the Game view focus: press keys with editor.ui_key (hold_frames) and read them here to check a game's controls without a screenshot. |
 | `editor.list_assets` |  | List files and folders in the project's assets/ folder (or a subfolder) with their kind (model, texture, scene, material, audio, script, shader, ...). Paths are relative to assets/, ready for spawn kind=model or set_material texture. |
@@ -440,6 +444,24 @@ Or all edits in one request and one undo step:
   {"method": "editor.focus", "params": {"entity": "RedCube"}}
 ]}
 ```
+
+### Working on a game's Rust code
+
+A project with Rust code (GAME_CODE.md) is compiled and reloaded by the running editor; there is nothing to
+restart.
+
+1. Edit the game's `.rs` files with your own tools and save. (Or call `editor_recompile {}`.)
+2. Poll `editor_info {}` and read `game_code`: wait until `compiling` is false.
+   - `last_error` is null and `generation` went up: the new code is loaded. `last_reload` has
+     `build_seconds`, `swap_seconds` and what was loaded (`systems`, `resources`, `types`, `objects`).
+   - `last_error` is set: `editor_code_errors {}` lists rustc's errors (`path`, `line`, `message`, `details`).
+     The code that was loaded before keeps running. Fix and save again.
+   - `pending` is true: the game is playing; the build loads at `editor_stop {}`.
+   - `needs_restart` is true: the engine's own crates changed; the editor has to be closed and started again.
+3. New reflected components are now in `editor_component_types {}`; add them with `editor_add_component`.
+
+Don't run `cargo build` yourself while the editor is open (it costs the editor a full rebuild); `cargo check` is
+fine. Function-body edits reload in seconds, type changes take a full build of the game's crate.
 
 ## 7. Adding or changing a method
 
