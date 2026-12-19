@@ -470,6 +470,8 @@ impl Plugin for EditorPlugin {
         // Inside the profiler's PreUpdate / Update phases.
         game_screen::install(app);
         ui::widgets::register(app);
+        // What a game's plugins may ask about when they are loaded later.
+        hot_reload::generation::remember_engine_plugins(app);
     }
 }
 

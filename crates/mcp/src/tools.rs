@@ -22,6 +22,11 @@ const LAUNCH_HELP: &str = "Start the Bevy editor if it is not running, wait unti
 60 s) and return editor.info. If it is already running this just returns editor.info. Call this when other tools \
 report that the editor is not reachable.";
 
+const RECOMPILE_WAIT_HELP: &str = " This tool waits for the build and the reload unless wait=false, and answers \
+    {result: 'loaded' | 'failed' | 'pending' (playing: loads at editor_stop) | 'needs_restart' | 'compiling' (timeout), \
+    errors: rustc's errors [{path, line, column, message, details}], generation, last_reload: {build_seconds, \
+    swap_seconds, systems, resources, types, objects}}.";
+
 const LAUNCH_SCHEMA: &str = r#"{"type":"object","properties":{
 "project":{"type":"string","description":"Project directory to open (created if missing). Default: the editor's bundled sample project."}
 }}"#;
@@ -39,6 +44,17 @@ pub fn tool_list() -> Vec<Value> {
                     "description": "Return the PNG inline as an image (default true). false = only the file path."
                 });
                 description.push_str(" The image is returned inline unless inline=false.");
+            }
+            if m.name == "editor.recompile" {
+                schema["properties"]["wait"] = json!({
+                    "type": "boolean",
+                    "description": "Wait for the build and the reload (default true) and answer with how it went. false = answer at once."
+                });
+                schema["properties"]["timeout"] = json!({
+                    "type": "number",
+                    "description": "Seconds to wait at most (default 600)."
+                });
+                description.push_str(RECOMPILE_WAIT_HELP);
             }
             json!({ "name": tool_name(m.name), "description": description, "inputSchema": schema })
         })
@@ -86,6 +102,17 @@ fn run(editor: &Editor, name: &str, args: Option<Map<String, Value>>) -> Result<
             let report = editor.launch(project, Duration::from_secs(60))?;
             Ok(vec![text(pretty(&report))])
         }
+        "editor_recompile" => {
+            let wait = args.remove("wait").and_then(|v| v.as_bool()).unwrap_or(true);
+            let timeout = args.remove("timeout").and_then(|v| v.as_f64()).unwrap_or(600.0).clamp(1.0, 3600.0);
+            let params = Some(Value::Object(args));
+            let result = if wait {
+                editor.recompile_and_wait(params, Duration::from_secs_f64(timeout))
+            } else {
+                editor.call("editor.recompile", params)
+            };
+            Ok(vec![text(pretty(&result.map_err(|e| e.to_string())?))])
+        }
         "editor_screenshot" => {
             let inline = args.remove("inline").and_then(|v| v.as_bool()).unwrap_or(true);
             let (result, path, bytes) = editor.screenshot(Some(Value::Object(args))).map_err(|e| e.to_string())?;
@@ -118,6 +145,28 @@ pub fn pretty(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_a_recompile_went() {
+        use crate::editor::recompile_report;
+        let code = |last_error: Value, pending: bool, needs_restart: bool| {
+            json!({ "generation": 4, "last_error": last_error, "pending": pending, "needs_restart": needs_restart, "last_reload": { "build_seconds": 2.0 } })
+        };
+        let loaded = recompile_report(&code(Value::Null, false, false), None);
+        assert_eq!((loaded["result"].as_str(), loaded["generation"].as_i64()), (Some("loaded"), Some(4)));
+        assert_eq!(loaded["last_reload"]["build_seconds"], 2.0);
+        assert_eq!(recompile_report(&code(Value::Null, true, false), None)["result"], "pending");
+        assert_eq!(recompile_report(&code(json!("x"), false, true), None)["result"], "needs_restart");
+        // rustc's errors, not the scripts'.
+        let errors = json!({ "errors": [{ "kind": "rust", "line": 3 }, { "kind": "script", "line": 9 }] });
+        let failed = recompile_report(&code(json!("1 compile error"), false, false), Some(&errors));
+        assert_eq!(failed["result"], "failed");
+        assert_eq!(failed["errors"], json!([{ "kind": "rust", "line": 3 }]));
+        // The tool has the two extra parameters.
+        let tool = tool_list().into_iter().find(|t| t["name"] == "editor_recompile").unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["wait"]["type"], "boolean");
+        assert!(tool["description"].as_str().unwrap().contains("waits for the build"));
+    }
 
     #[test]
     fn tools_are_well_formed() {

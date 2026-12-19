@@ -229,6 +229,16 @@ tests (`cargo test --workspace`) and the API smoke test
 - Project Settings ▸ Fast code builds: the game's crates unoptimized for
   the editor (Capture Kit: 13 s → 7 s per edit, 100 s → 40 s in full).
 - The status bar says which files made a build a full one.
+- `tools/reload_smoke_test.py` drives one running editor through a body
+  edit, a type edit, a compile error, an edit during Play and back; all
+  eight games under `games/` pass it (Linux, software rendering), Capture
+  Kit and the ported Bevy examples with their states, 2D cameras and UI
+  included. A game's plugins see the editor's Bevy plugins as added
+  (`generation::EnginePlugins`), so `init_state` no longer warns and a
+  guarded `add_plugins` does not add a second copy.
+- The MCP tool `editor_recompile` waits for the build and answers with the
+  outcome; saving and asking for a recompile at once no longer queues a
+  second build (`written_after`).
 
 ## Play mode
 - Play / Pause / Step / Stop; Stop restores the scene exactly and does not mark

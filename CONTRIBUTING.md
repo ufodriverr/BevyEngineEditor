@@ -15,6 +15,10 @@ be slow.
 - `cargo test --workspace` passes (`--lib` is the quick part).
 - With the editor running: `python tools/api_smoke_test.py --url http://127.0.0.1:15702` for changes to the
   remote API.
+- With the editor running on a game with Rust code (`cargo run --bin bevy-editor -- --project
+  games/arena_test`): `python tools/reload_smoke_test.py` for changes to the code reload
+  (`crates/editor/src/hot_reload`). It edits a source file of the game, checks each kind of reload and puts
+  the file back.
 - Changed an `editor.*` method's help or parameters? Regenerate the table in `docs/LLM_CONTROL.md` with
   `bevy-editor-mcp docs`.
 - Docs follow the code: the matching file in `docs/`, a line in `CHANGELOG.md` for what users will notice.

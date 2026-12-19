@@ -245,7 +245,7 @@ A game project of the Bevy Engine Editor. The engine's own notes are in `AGENTS.
 
 - The game's Rust code is `crates/{krate}/src/`. With the editor open on this project
   (`cargo run --bin bevy-editor -- --project games/{krate}`), saving a file is enough: the editor builds and
-  reloads it. Poll `editor.info` game_code until `compiling` is false; `editor.code_errors` has rustc's errors.
+  reloads it. The MCP tool `editor_recompile` waits for that and answers `loaded`, or `failed` with rustc's errors.
 - Give the person things to edit: components with `#[derive(Component, Reflect)]` and `#[reflect(Component)]`
   show in the Inspector and are saved in scenes (`assets/scenes/`). Prefer objects in the scene with such
   components over spawning the world in code.

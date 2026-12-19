@@ -37,7 +37,7 @@ fn main() {
 }
 
 /// What makes rustc compile a crate as part of build `build`.
-fn identity_args(build: &str) -> [String; 2] {
+pub fn identity_args(build: &str) -> [String; 2] {
     ["-C".to_string(), format!("metadata=bevy-editor-game-{build}")]
 }
 
@@ -55,7 +55,7 @@ fn identity_args(build: &str) -> [String; 2] {
 ///   functions; line numbers inside a backtrace are what goes.
 /// - `opt_level` (the project's "Fast code builds"): the game's own code
 ///   unoptimized, which halves the build time again.
-fn speed_args(opt_level: Option<&str>, debuginfo: bool) -> Vec<String> {
+pub fn speed_args(opt_level: Option<&str>, debuginfo: bool) -> Vec<String> {
     let mut args = vec!["-C".to_string(), "lto=off".to_string()];
     if !debuginfo {
         args.extend(["-C", "debuginfo=0", "-C", "strip=debuginfo"].map(String::from));
@@ -75,6 +75,22 @@ fn game_build(args: &[String]) -> Option<String> {
     }
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").ok()?;
     let dirs = std::env::var_os("BEVY_EDITOR_GAME_DIRS")?;
-    let inside = std::env::split_paths(&dirs).any(|d| !d.as_os_str().is_empty() && Path::new(&manifest_dir).starts_with(&d));
+    let inside = std::env::split_paths(&dirs).any(|d| !d.as_os_str().is_empty() && is_inside(&manifest_dir, &d.to_string_lossy(), cfg!(windows)));
     inside.then_some(build)
+}
+
+/// Whether `path` is `dir` or inside it. Windows spells one folder in
+/// several ways (the drive letter's case, `/` or `\`, a `\\?\` prefix) and
+/// cargo's spelling need not be the editor's: there (`windows`) the two are
+/// compared without those differences.
+pub fn is_inside(path: &str, dir: &str, windows: bool) -> bool {
+    if Path::new(path).starts_with(dir) {
+        return true;
+    }
+    if !windows {
+        return false;
+    }
+    let plain = |p: &str| p.replace('/', "\\").to_lowercase().trim_start_matches(r"\\?\").trim_end_matches('\\').to_string();
+    let (path, dir) = (plain(path), plain(dir));
+    !dir.is_empty() && (path == dir || path.strip_prefix(&dir).is_some_and(|rest| rest.starts_with('\\')))
 }

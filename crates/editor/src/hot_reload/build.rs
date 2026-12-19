@@ -46,6 +46,13 @@ use serde_json::Value;
 /// The wrapper program's source ([`ensure_wrapper`]).
 pub const WRAPPER_SOURCE: &str = include_str!("rustc_wrapper.rs");
 
+/// The wrapper's own functions (its file is a program, compiled apart): for
+/// the same answers here as there, and for the tests.
+#[allow(dead_code, unused_imports)]
+mod wrapper {
+    include!("rustc_wrapper.rs");
+}
+
 /// The folders (as `std::env::join_paths` writes them) whose crates are the game's.
 pub const GAME_DIRS_ENV: &str = "BEVY_EDITOR_GAME_DIRS";
 /// Read by the wrapper: the optimization level of the game's own crates,
@@ -266,7 +273,9 @@ pub fn project_from_metadata(v: &Value, manifest: &Path, project_dir: &Path) -> 
     let game_packages = packages
         .iter()
         .filter_map(|p| Some((p["name"].as_str()?.to_string(), manifest_of(p)?)))
-        .filter(|(_, m)| editor_runtime::project::absolute(m).starts_with(&project_dir))
+        .filter(|(_, m)| {
+            wrapper::is_inside(&editor_runtime::project::absolute(m).to_string_lossy(), &project_dir.to_string_lossy(), cfg!(windows))
+        })
         .collect();
     Ok(GameProject {
         manifest_dir: manifest.parent().unwrap_or(Path::new(".")).to_path_buf(),
@@ -1000,10 +1009,22 @@ mod tests {
         assert!(msg.contains("a, b and 1 more") && msg.contains("cargo run --bin bevy-editor"), "{msg}");
     }
 
-    /// The wrapper's own functions (its file is a program, compiled apart).
-    #[allow(dead_code)]
     mod wrapper {
-        include!("rustc_wrapper.rs");
+        use super::super::wrapper::*;
+
+        #[test]
+        fn a_crate_folder_inside_the_project() {
+            assert!(is_inside("/home/me/games/g/crates/g", "/home/me/games/g", false));
+            assert!(!is_inside("/home/me/games/g2", "/home/me/games/g", false));
+            // Windows: one folder, several spellings.
+            let cargo = r"C:\Users\me\engine\games\g\crates\g";
+            for dir in [r"C:\Users\me\engine\games\g", r"c:\users\me\engine\games\g\", "C:/Users/me/engine/games/g", r"\\?\C:\Users\me\engine\games\g"] {
+                assert!(is_inside(cargo, dir, true), "{dir}");
+            }
+            assert!(!is_inside(cargo, r"c:\users\me\engine\games\g2", true));
+            assert!(!is_inside(r"C:\Users\me\engine\games\g2\crates\g", r"c:\users\me\engine\games\g", true));
+            assert!(!is_inside(cargo, r"c:\users\me\engine\games\g", false));
+        }
 
         #[test]
         fn the_identity_rustc_is_given() {

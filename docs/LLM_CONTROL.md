@@ -450,15 +450,20 @@ Or all edits in one request and one undo step:
 A project with Rust code (GAME_CODE.md) is compiled and reloaded by the running editor; there is nothing to
 restart.
 
-1. Edit the game's `.rs` files with your own tools and save. (Or call `editor_recompile {}`.)
-2. Poll `editor_info {}` and read `game_code`: wait until `compiling` is false.
-   - `last_error` is null and `generation` went up: the new code is loaded. `last_reload` has
-     `build_seconds`, `swap_seconds` and what was loaded (`systems`, `resources`, `types`, `objects`).
-   - `last_error` is set: `editor_code_errors {}` lists rustc's errors (`path`, `line`, `message`, `details`).
-     The code that was loaded before keeps running. Fix and save again.
-   - `pending` is true: the game is playing; the build loads at `editor_stop {}`.
-   - `needs_restart` is true: the engine's own crates changed; the editor has to be closed and started again.
+1. Edit the game's `.rs` files with your own tools and save.
+2. Call `editor_recompile {}`. The tool builds, waits for the reload and answers with how it went:
+   - `result: "loaded"`: the editor runs the new code. `last_reload` has `build_seconds`, `swap_seconds` and
+     what was loaded (`systems`, `resources`, `types`, `objects`).
+   - `result: "failed"`: `errors` lists rustc's errors (`path`, `line`, `column`, `message`, `details`). The
+     code that was loaded before keeps running. Fix and call again.
+   - `result: "pending"`: the game is playing; the build loads at `editor_stop {}`.
+   - `result: "needs_restart"`: the engine's own crates changed; the editor has to be closed and started again.
 3. New reflected components are now in `editor_component_types {}`; add them with `editor_add_component`.
+
+(The editor also builds by itself a moment after a file is saved. Without the tool's wait, `wait: false` or
+the raw `editor.recompile` method, poll `editor_info {}` until `game_code.compiling` is false and read
+`game_code.last_error`, `generation` and `pending`; `editor_code_errors {}` has the errors. From a shell:
+`bevy-editor-mcp call recompile '{"wait": true}'`.)
 
 Don't run `cargo build` yourself while the editor is open (it costs the editor a full rebuild); `cargo check` is
 fine. Function-body edits reload in seconds, type changes take a full build of the game's crate.

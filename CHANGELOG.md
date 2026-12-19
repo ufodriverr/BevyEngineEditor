@@ -16,8 +16,12 @@ What changed for people who use the editor. The full history of finished work is
 - `bevy-editor --new-game "My Game"` creates a game project with Rust code in `games/` and opens it
   ([docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through it).
 - File ▸ Auto Recompile Game Code (on by default) turns building on save off and on.
+- The MCP tool `editor_recompile` waits for the build and the reload and answers with the result (`loaded`,
+  or `failed` with rustc's errors); from a shell, `bevy-editor-mcp call recompile '{"wait": true}'`.
 - `editor.recompile` takes `clean` (build under a new identity); `editor.info` has `game_code.mode`,
   `generation`, `pending`, `needs_restart`, `last_reload` and a `build` section for Build Game's player.
+- `tools/reload_smoke_test.py`: with the editor open on a game, checks every kind of code reload through the
+  API (also the way to check hot reload on Windows or macOS).
 - `cargo editor --project <folder>` (an alias for `cargo run --bin bevy-editor --`).
 - LICENSE files, CONTRIBUTING.md, AGENTS.md, this changelog and a CI workflow.
 
