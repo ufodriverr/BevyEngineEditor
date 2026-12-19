@@ -74,8 +74,9 @@ done and checked is in DONE.md, Game code reload):**
   and `bevy-editor-mcp launch` do. A small launcher, or copying the DLL
   next to the exe after the build, would fix it.
 - Not checked on this tree: macOS; Linux (the pull request's own checks ran
-  there before the merge; the CI workflow runs `cargo test` on Linux at the
-  next push).
+  there before the merge). The CI workflow builds and tests on Linux for
+  pull requests and on demand (Actions ▸ CI ▸ Run workflow), not on a push:
+  it has not run on the merged tree.
 - The status bar's text for changed code still ends "the editor reloads
   with it"; with a loaded library nothing visibly reloads. Wording only.
 
