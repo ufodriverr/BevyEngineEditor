@@ -1155,6 +1155,11 @@ pub fn switch_project(world: &mut World, dir: &Path) -> Result<PathBuf, String> 
     if dir == editor_runtime::project::absolute(&current) {
         return Err(format!("{} is the project that is open", dir.display()));
     }
+    if world.contains_resource::<editor_runtime::game_code::GameCrate>() {
+        return Err("this editor has one game's code linked in and can't show another project: start the stock editor on it \
+                    (cargo run --bin bevy-editor -- --project <folder>)"
+            .into());
+    }
     let exe = std::env::current_exe().map_err(|e| format!("this program's own path is unknown: {e}"))?;
     crate::session::save_now(world);
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();

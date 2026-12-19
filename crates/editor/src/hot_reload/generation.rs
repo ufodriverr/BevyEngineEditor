@@ -99,6 +99,8 @@ pub struct Generation {
     messages: MessageRegistry,
     /// Schedules it put into the frame's order ([`ScheduleOrder`]).
     ordered: Vec<InternedScheduleLabel>,
+    /// Schedules it put into the fixed time step's order.
+    fixed_ordered: Vec<InternedScheduleLabel>,
     pub counts: Counts,
 }
 
@@ -325,12 +327,16 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
 ///
 /// A library's plugins are built on a stand-in `App` around the editor's
 /// world ([`build_plugins`]), which has no plugins of its own: a game that
-/// asks `app.is_plugin_added::<EguiPlugin>()` before adding one would add
-/// the editor's plugins a second time. Bevy has no list of an app's
-/// plugins, so the common ones are asked for by type when the editor starts
+/// asks `app.is_plugin_added::<StatesPlugin>()` gets "no" (`init_state`
+/// warns about just that), and one that adds a plugin when it is missing
+/// would add the engine's a second time. Bevy has no list of an app's
+/// plugins, so the ones the game's player has too (Bevy's default plugins)
+/// are asked for by type when the editor starts
 /// ([`remember_engine_plugins`]) and the stand-in gets a plugin of the same
-/// name for each: the question is answered as in a built game, and adding
+/// name for each: the question is answered as in the built game, and adding
 /// one of them again fails with Bevy's own "plugin was already added".
+/// Plugins only the editor has (egui, the frame-time diagnostics) are left
+/// out: a game may add its own, as it does in its player.
 #[derive(Resource, Default, Clone)]
 pub struct EnginePlugins(Vec<&'static str>);
 
@@ -348,10 +354,6 @@ pub fn remember_engine_plugins(app: &mut App) {
         bevy::transform::TransformPlugin,
         bevy::diagnostic::DiagnosticsPlugin,
         bevy::diagnostic::FrameCountPlugin,
-        bevy::diagnostic::FrameTimeDiagnosticsPlugin,
-        bevy::diagnostic::EntityCountDiagnosticsPlugin,
-        bevy::diagnostic::LogDiagnosticsPlugin,
-        bevy::diagnostic::SystemInformationDiagnosticsPlugin,
         bevy::input::InputPlugin,
         bevy::window::WindowPlugin,
         bevy::asset::AssetPlugin,
@@ -369,8 +371,6 @@ pub fn remember_engine_plugins(app: &mut App) {
         bevy::gizmos::GizmoPlugin,
         bevy::picking::PickingPlugin,
         bevy::picking::InteractionPlugin,
-        bevy::picking::mesh_picking::MeshPickingPlugin,
-        bevy_egui::EguiPlugin,
     ];
     let names = known.into_iter().filter(|(added, _)| *added).map(|(_, name)| name).collect();
     app.insert_resource(EnginePlugins(names));
@@ -496,6 +496,8 @@ fn load_with_order(
 
     empty_startup_schedules(world);
     let schedules_before = schedule_contents(world);
+    let fixed_order = |world: &World| world.get_resource::<bevy::app::FixedMainScheduleOrder>().map(|o| o.labels.clone()).unwrap_or_default();
+    let fixed_before = fixed_order(world);
     world.remove_resource::<GameResources>();
     world.insert_resource(LoadingGameLibrary);
     let built = build_plugins(world, entry.add);
@@ -518,8 +520,10 @@ fn load_with_order(
         registries: Some(registries),
         messages: MessageRegistry::default(),
         ordered: Vec::new(),
+        fixed_ordered: Vec::new(),
         counts: Counts::default(),
     };
+    generation.fixed_ordered = fixed_order(world).into_iter().filter(|l| !fixed_before.contains(l)).collect();
     let claimed = claim_schedules(world, &schedules_before, number, &live);
     generation.counts.systems = claimed.count;
     generation.new_schedules = claimed.new_schedules;
@@ -533,8 +537,9 @@ fn load_with_order(
     let mut result = built;
     if result.is_ok() {
         crate::game_screen::cover_game_schedules(world);
-        let mut labels = startup_labels(world);
-        labels.push(StateTransition.intern());
+        // As Bevy starts an app: the first state is entered before `PreStartup`.
+        let mut labels = vec![StateTransition.intern()];
+        labels.extend(startup_labels(world));
         for label in labels {
             if let Err(e) = run_schedule_guarded(world, label) {
                 result = Err(e);
@@ -849,6 +854,14 @@ pub fn unload(world: &mut World, next: Option<&str>) {
         let mut schedules = world.resource_mut::<Schedules>();
         for label in generation.new_schedules.drain(..) {
             schedules.remove(label);
+        }
+        let fixed = std::mem::take(&mut generation.fixed_ordered);
+        if !fixed.is_empty() {
+            drop(schedules);
+            if let Some(mut order) = world.get_resource_mut::<bevy::app::FixedMainScheduleOrder>() {
+                order.labels.retain(|l| !fixed.contains(l));
+            }
+            schedules = world.resource_mut::<Schedules>();
         }
         // Out of the frame's order too (in a lent order as well: a load that failed).
         let ordered = std::mem::take(&mut generation.ordered);
@@ -1191,6 +1204,7 @@ mod tests {
             sets: claimed.sets,
             conditions,
             ordered: Vec::new(),
+            fixed_ordered: Vec::new(),
             resources: Vec::new(),
             entities: Vec::new(),
             types: Vec::new(),

@@ -129,6 +129,9 @@ pub enum Failure {
     /// had to be rebuilt: the running editor is no longer the build the
     /// library belongs to.
     EngineChanged { crates: Vec<String> },
+    /// The game's sources changed while they were being compiled in a way
+    /// that decides its types: what was built is neither version.
+    Stale,
     /// cargo or the project's setup.
     Other(String),
 }
@@ -145,6 +148,7 @@ impl Failure {
                  bevy-editor -- --project <folder>` (that builds the editor with the workspace's features first)",
                 summarize(crates)
             ),
+            Failure::Stale => "the code changed while it was being built".into(),
             Failure::Other(msg) => msg.clone(),
         }
     }
@@ -476,6 +480,19 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// What decides the types of the code in `sources`, as one value to compare:
+/// its identity, or its whole text where this editor can't read it.
+fn shape_of(sources: &[super::signature::Source], release: bool) -> String {
+    super::signature::identity(sources, release, 0).unwrap_or_else(|_| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for source in sources {
+            (&source.label, &source.text).hash(&mut hasher);
+        }
+        format!("u{:016x}", hasher.finish())
+    })
+}
+
 /// The id of a build with the game's crates unoptimized: cargo does not see
 /// that flag, so the two kinds are told apart like two versions of the code.
 fn variant(id: String, unoptimized: bool) -> String {
@@ -657,6 +674,12 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
     // (under the id that is there, so nothing is cleaned for a typo).
     let parsed = identity.is_ok();
     let build_id = identity.unwrap_or_else(|_| if record.id.is_empty() { "unparsed".into() } else { record.id.clone() });
+    // rustc reads the files after this: a save in between (a new field, say)
+    // would be compiled under an identity that stands for the old types. So
+    // the sources are read again when the library is there, and a library
+    // of code whose shape is not the one hashed here is not handed over.
+    let shape = shape_of(&sources, request.release);
+    let stale = std::cell::Cell::new(false);
     bevy::log::debug!(
         "build id {build_id} (on disk: {:?}, loaded: {:?}, reuse allowed: {}, parsed: {parsed})",
         record.id,
@@ -710,6 +733,10 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
                 return;
             }
             let Some((built, library_time)) = run.library.as_deref().and_then(|p| Some((p, modified(p)?))) else { return };
+            if shape_of(&super::signature::collect(&project.packages, &project.workspace_root), request.release) != shape {
+                stale.set(true);
+                return;
+            }
             Record::of(build_id, run).write(&record_file);
             if request.loaded.as_ref().is_some_and(|(id, time)| id == build_id && *time == library_time) {
                 on(Event::UpToDate);
@@ -736,7 +763,7 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
         });
         // (Also after a failed run: the game's player may not link against a
         // library another build left under the same name.)
-        if loadable && delivered.borrow().is_none() && engine_compiled(&run).is_empty() {
+        if loadable && delivered.borrow().is_none() && !stale.get() && engine_compiled(&run).is_empty() {
             let outside = built_outside(&run, &record);
             if !outside.is_empty() {
                 // The same file names, without the identity: build them anew.
@@ -761,6 +788,9 @@ fn build(request: &Request, on: &mut impl FnMut(Event)) -> Result<(), Failure> {
         let build_id =
             (0..).map(|salt| variant(format!("u{text_hash:016x}s{salt}"), request.unoptimized)).find(|id| !taken(id)).unwrap_or_default();
         (run, delivered) = attempt(&build_id, Record::read(&record_file), true, &mut on_event);
+    }
+    if stale.get() {
+        return Err(Failure::Stale);
     }
     if let Some(Err(e)) = delivered {
         return Err(Failure::Other(e));

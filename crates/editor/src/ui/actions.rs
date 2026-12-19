@@ -97,7 +97,7 @@ pub fn request_open_project(world: &mut World, dir: PathBuf) -> Result<(), Strin
     if !dir.join(editor_runtime::project::PROJECT_FILE).is_file() {
         return Err(format!("{} has no {}: not a project folder.", dir.display(), editor_runtime::project::PROJECT_FILE));
     }
-    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::Exit) {
+    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::OpenProject(dir.clone())) {
         return Ok(());
     }
     if world.resource::<History>().is_dirty() {
