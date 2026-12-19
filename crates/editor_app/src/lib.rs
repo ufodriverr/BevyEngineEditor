@@ -24,7 +24,7 @@ use bevy::window::{WindowLevel, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
 use editor::EditorPlugin;
 
-pub mod new_game;
+pub use editor::new_game;
 
 #[doc(hidden)]
 pub use editor_runtime as __editor_runtime;

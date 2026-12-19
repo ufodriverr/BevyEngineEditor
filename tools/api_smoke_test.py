@@ -1317,6 +1317,8 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         target = os.path.join(assets_dir, "scenes", "_smoke", "switch_target.scn.ron")
         rel = "scripts/_smoke_switch.rhai"
         path = os.path.join(assets_dir, "scripts", "_smoke_switch.rhai")
+        # (A fresh checkout has no scratch folder yet.)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", newline="\n") as f:
             f.write('(\n  resources: {},\n  entities: {\n    1: (\n      components: {\n'
                     '        "bevy_ecs::name::Name": "SwitchedIn",\n'
@@ -1433,6 +1435,20 @@ def run_checks(args, project_dir, assets_dir, original_scene):
         msg = call_err("recompile")
         ok("recompile", "no game code" in msg, f"explains why: {msg[:80]}")
     step("recompile", recompile)
+
+    def projects():
+        r = call("projects")
+        ok("projects", isinstance(r["projects"], list) and r["games_dir"].replace("\\", "/").rstrip("/").endswith("/games"),
+           f"lists the known projects and the games folder: {str(r)[:120]}")
+        ok("projects", sum(1 for p in r["projects"] if p["open"]) <= 1, "at most one of them is the open project")
+        # Opening another project restarts the editor: only the refusals are checked here.
+        msg = call_err("open_project", {"path": os.path.join(project_dir, "no_such_project")})
+        ok("open_project", "project.ron" in msg, f"refuses a folder without project.ron: {msg[:80]}")
+        msg = call_err("open_project", {"path": project_dir})
+        ok("open_project", "is open" in msg, f"refuses the project that is open: {msg[:80]}")
+        msg = call_err("new_game", {"name": "no/slashes"})
+        ok("new_game", "letters" in msg, f"refuses a name that is no crate name: {msg[:80]}")
+    step("projects", projects)
 
     def script_debug():
         rel = "scripts/_smoke_debug.rhai"

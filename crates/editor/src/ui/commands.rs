@@ -21,7 +21,10 @@ pub enum Cmd {
     BuildGame,
     ProjectSettings,
     RecompileGame,
+    RecompileGameClean,
     AutoRecompile,
+    NewGameProject,
+    OpenProject,
     OpenProjectFolder,
     ClearPlayerPrefs,
     Exit,
@@ -107,11 +110,15 @@ pub const COMMANDS: &[Command] = &[
     c(Cmd::SetStartupScene, "Set as Startup Scene", &[], Editing),
     // Also while typing in the Code tab (it saves the open Rust file first).
     c(Cmd::RecompileGame, "Recompile Game Code", &[k(CTRL, Key::R)], Always),
+    // Under a new identity: every type of the game is made anew (hot reload).
+    c(Cmd::RecompileGameClean, "Recompile Game Code From Scratch", &[], Always),
     // Build the game's code when its files change (hot reload; on by default).
     c(Cmd::AutoRecompile, "Auto Recompile Game Code", &[], Always),
     c(Cmd::BuildGame, "Build Settings…", &[k(CTRL_SHIFT, Key::B)], Editing),
     c(Cmd::ProjectSettings, "Project Settings…", &[], Editing),
     c(Cmd::ClearPlayerPrefs, "Clear All PlayerPrefs", &[], Editing),
+    c(Cmd::NewGameProject, "New Game Project…", &[], Editing),
+    c(Cmd::OpenProject, "Open Project…", &[], Editing),
     c(Cmd::OpenProjectFolder, "Open Project Folder", &[], Editing),
     c(Cmd::Exit, "Exit", &[], Editing),
     c(Cmd::Undo, "Undo", &[k(CTRL, Key::Z)], Editing),
@@ -193,6 +200,8 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
         | Cmd::SetStartupScene
         | Cmd::BuildGame
         | Cmd::ProjectSettings
+        | Cmd::NewGameProject
+        | Cmd::OpenProject
         | Cmd::OpenProjectFolder
         | Cmd::PlayStop => standalone(world),
         Cmd::RecompileGame => {
@@ -200,7 +209,7 @@ pub fn available(world: &World, cmd: Cmd) -> bool {
                 && (world.contains_resource::<crate::hot_reload::GameCode>()
                     || world.contains_resource::<editor_runtime::game_code::GameCrate>())
         }
-        Cmd::AutoRecompile => standalone(world) && world.contains_resource::<crate::hot_reload::GameCode>(),
+        Cmd::AutoRecompile | Cmd::RecompileGameClean => standalone(world) && world.contains_resource::<crate::hot_reload::GameCode>(),
         c if debugging(c) => crate::script_debugger::is_debugging(world),
         _ => true,
     }
@@ -271,13 +280,14 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
             };
             crate::state::set_status(w, text);
         }),
-        Cmd::RecompileGame => {
+        Cmd::RecompileGame | Cmd::RecompileGameClean => {
             if let Err(e) = s.code.save_code_before_recompile() {
                 crate::state::set_status(world, format!("Recompile: {e}"));
                 return;
             }
-            s.queue(|w| {
-                if let Err(e) = crate::game_build::recompile(w, false) {
+            let clean = cmd == Cmd::RecompileGameClean;
+            s.queue(move |w| {
+                if let Err(e) = crate::game_build::recompile(w, clean) {
                     crate::state::set_status(w, format!("Recompile: {e}"));
                 }
             });
@@ -295,6 +305,8 @@ pub fn run(world: &mut World, s: &mut EditorUiState, cmd: Cmd) {
             };
             crate::state::set_status(world, status);
         }
+        Cmd::NewGameProject => s.dialog = Dialog::NewGame { name: String::new(), error: String::new() },
+        Cmd::OpenProject => s.dialog = Dialog::OpenProject { path: String::new(), error: String::new() },
         Cmd::OpenProjectFolder => {
             if let Some(dir) = world.resource::<EditorState>().mode.project_dir().cloned() {
                 crate::project_ops::open_in_file_manager(&dir);

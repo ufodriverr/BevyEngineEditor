@@ -139,7 +139,7 @@ Some function bodies and constants count as "data":
   such a helper are ordinary code again. (After an edit to one of those
   deeper helpers, what the engine itself calls through the old library, a
   required component's constructor or a `Drop`, behaves as before until the
-  next full build; `editor.recompile` with `{"clean": true}` makes one.)
+  next full build; File > Recompile Game Code From Scratch makes one.)
 - `const fn`s, functions that declare items of their own and functions that
   call `configure_sets` (their text counts, what they name does not: the
   systems a plugin's `build` adds stay fast to edit).
@@ -149,8 +149,8 @@ A game whose plugins call `register_component_hooks`,
 identity with every build (Bevy refuses those calls for a component that
 already exists), so each of its edits is a full build.
 
-`editor.recompile` with `{"clean": true}` builds under a new identity whatever
-changed: every type of the game is made anew (for the rare case that the
+**File > Recompile Game Code From Scratch** (`editor.recompile` with
+`{"clean": true}`) builds under a new identity whatever changed: every type of the game is made anew (for the rare case that the
 loaded code misbehaves in a way a fresh start would cure).
 
 ### What a reload can't do

@@ -88,6 +88,25 @@ pub fn request_open_scene(world: &mut World, path: PathBuf) {
     }
 }
 
+/// File > Open Project (and a new game made from the menu): ask about
+/// unsaved changes, then restart on `dir`. `Err`: why it can't.
+pub fn request_open_project(world: &mut World, dir: PathBuf) -> Result<(), String> {
+    if crate::playmode::sim_state(world) != editor_runtime::SimulationState::Editing {
+        return Err("Stop Play mode first.".into());
+    }
+    if !dir.join(editor_runtime::project::PROJECT_FILE).is_file() {
+        return Err(format!("{} has no {}: not a project folder.", dir.display(), editor_runtime::project::PROJECT_FILE));
+    }
+    if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::Exit) {
+        return Ok(());
+    }
+    if world.resource::<History>().is_dirty() {
+        world.resource_mut::<EditorUiState>().dialog = Dialog::ConfirmDiscard { then: PendingAfterConfirm::OpenProject(dir) };
+        return Ok(());
+    }
+    crate::project_ops::switch_project(world, &dir).map(|_| ())
+}
+
 pub fn request_exit(world: &mut World) {
     if super::prefab_stage::leave_first(world, super::prefab_stage::AfterLeave::Exit) {
         return;

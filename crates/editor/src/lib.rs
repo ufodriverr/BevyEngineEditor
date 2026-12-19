@@ -22,6 +22,7 @@ pub mod data_asset_ops;
 pub mod helpers;
 pub mod game_build;
 pub mod hot_reload;
+pub mod new_game;
 pub mod game_screen;
 pub mod game_state;
 pub mod history;
@@ -231,8 +232,9 @@ impl Plugin for EditorPlugin {
             // Bevy's HTTP server only logs (or silently fails) when the port is taken,
             // and requests would then reach whatever else listens there.
             let mut port_in_use = !remote::port_available(port);
-            if port_in_use && std::env::var_os(game_build::RESTARTED_ENV).is_some() {
-                // Restarted by Recompile Game Code: the old editor is still closing.
+            let takes_over = [game_build::RESTARTED_ENV, game_build::SWITCHED_ENV].iter().any(|v| std::env::var_os(v).is_some());
+            if port_in_use && takes_over {
+                // Restarted by Recompile Game Code or Open Project: the old editor is still closing.
                 for _ in 0..50 {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     if remote::port_available(port) {

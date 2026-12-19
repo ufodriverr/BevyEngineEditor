@@ -142,6 +142,10 @@ pub enum Dialog {
     /// listing what uses them: one confirmation for a multi-selection.
     DeleteAsset { rels: Vec<String>, used_by: Vec<String>, named_in: Vec<String> },
     Build { status: String },
+    /// File > New Game Project: the name typed so far, and why the last try failed.
+    NewGame { name: String, error: String },
+    /// File > Open Project: the known projects, or a folder typed in.
+    OpenProject { path: String, error: String },
     Help,
     About,
 }
@@ -150,6 +154,8 @@ pub enum Dialog {
 pub enum PendingAfterConfirm {
     NewScene,
     OpenScene(PathBuf),
+    /// Close this editor and start it on another project.
+    OpenProject(PathBuf),
     Exit,
 }
 

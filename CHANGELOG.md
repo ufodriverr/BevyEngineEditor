@@ -14,7 +14,9 @@ What changed for people who use the editor. The full history of finished work is
 - Project Settings ▸ **Fast code builds** (`fast_code_builds`): the game's own Rust code is compiled
   unoptimized for the editor, about half the build time after an edit.
 - `bevy-editor --new-game "My Game"` creates a game project with Rust code in `games/` and opens it
-  ([docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through it).
+  ([docs/FIRST_GAME.md](docs/FIRST_GAME.md) walks through it). In the editor: **File ▸ New Game Project…** and
+  **File ▸ Open Project…** (the editor restarts on the chosen project); for an LLM `editor.new_game`,
+  `editor.open_project` and `editor.projects`.
 - File ▸ Auto Recompile Game Code (on by default) turns building on save off and on.
 - The MCP tool `editor_recompile` waits for the build and the reload and answers with the result (`loaded`,
   or `failed` with rustc's errors); from a shell, `bevy-editor-mcp call recompile '{"wait": true}'`.

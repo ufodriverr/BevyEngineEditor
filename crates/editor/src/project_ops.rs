@@ -1103,6 +1103,82 @@ pub fn update_window_title(world: &mut World) {
     }
 }
 
+/// The projects this editor knows without being told a folder: the engine's
+/// sample project and the games in its `games/` folder (name, folder).
+pub fn known_projects() -> Vec<(String, PathBuf)> {
+    let root = crate::new_game::engine_root();
+    let mut dirs = vec![root.join("sample_project")];
+    if let Ok(entries) = std::fs::read_dir(root.join("games")) {
+        let mut games: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        games.sort();
+        dirs.extend(games);
+    }
+    dirs.into_iter()
+        .filter(|dir| dir.join(editor_runtime::project::PROJECT_FILE).is_file())
+        .map(|dir| (editor_runtime::project::load_project(&dir).name, editor_runtime::project::absolute(&dir)))
+        .collect()
+}
+
+/// This editor's command line for another project: the same arguments with
+/// `--project <dir>` in place of the project (or `--new-game`) it was
+/// started with.
+pub fn arguments_for_project(args: &[std::ffi::OsString], project: &Path) -> Vec<std::ffi::OsString> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for arg in args {
+        let text = arg.to_string_lossy();
+        if skip {
+            skip = false;
+        } else if text == "--project" || text == "--new-game" {
+            skip = true;
+        } else if !(text.starts_with("--project=") || text.starts_with("--new-game=")) {
+            out.push(arg.clone());
+        }
+    }
+    out.push("--project".into());
+    out.push(project.as_os_str().to_owned());
+    out
+}
+
+/// Open another project: this editor closes and the same program starts on
+/// `dir` (File > Open Project, `editor.open_project`). The scene's unsaved
+/// changes are the caller's to ask about. Returns the project's folder.
+pub fn switch_project(world: &mut World, dir: &Path) -> Result<PathBuf, String> {
+    let current = world.resource::<EditorState>().mode.project_dir().cloned().ok_or("this editor has no project of its own")?;
+    if crate::playmode::sim_state(world) != SimulationState::Editing {
+        return Err("stop Play mode before opening another project".into());
+    }
+    let dir = editor_runtime::project::absolute(dir);
+    if !dir.join(editor_runtime::project::PROJECT_FILE).is_file() {
+        return Err(format!("{} has no {} (not a project folder)", dir.display(), editor_runtime::project::PROJECT_FILE));
+    }
+    if dir == editor_runtime::project::absolute(&current) {
+        return Err(format!("{} is the project that is open", dir.display()));
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("this program's own path is unknown: {e}"))?;
+    crate::session::save_now(world);
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let mut cmd = std::process::Command::new(&exe);
+    // (It waits for this editor to let go of the API's port.)
+    cmd.args(arguments_for_project(&args, &dir))
+        .env(crate::game_build::SWITCHED_ENV, "1")
+        .env_remove(crate::game_build::RESTARTED_ENV);
+    if let Ok(cwd) = std::env::current_dir() {
+        cmd.current_dir(cwd);
+    }
+    let child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+    info!("Opening {}: restarting as {} (pid {})", dir.display(), exe.display(), child.id());
+    set_status(world, format!("Opening {}…", dir.display()));
+    crate::playmode::exit_editor(world, AppExit::Success);
+    Ok(dir)
+}
+
+/// File > New Game Project (`editor.new_game`): a new game with Rust code in
+/// the engine's `games/` folder ([`crate::new_game`]). Returns its folder.
+pub fn new_game(name: &str) -> Result<PathBuf, String> {
+    crate::new_game::create(&crate::new_game::engine_root(), name).map(|dir| editor_runtime::project::absolute(&dir))
+}
+
 #[cfg(test)]
 mod drop_tests {
     use super::*;
@@ -1113,6 +1189,19 @@ mod drop_tests {
         w.init_resource::<AppTypeRegistry>();
         w.init_resource::<editor_runtime::scene::SceneComponentRegistry>();
         w
+    }
+
+    #[test]
+    fn the_command_line_for_another_project() {
+        let args = |list: &[&str]| -> Vec<std::ffi::OsString> { list.iter().map(|a| a.into()).collect() };
+        let to = Path::new("/games/next");
+        assert_eq!(arguments_for_project(&args(&[]), to), args(&["--project", "/games/next"]));
+        assert_eq!(
+            arguments_for_project(&args(&["--project", "games/old", "--port", "15800", "--background"]), to),
+            args(&["--port", "15800", "--background", "--project", "/games/next"])
+        );
+        assert_eq!(arguments_for_project(&args(&["--new-game", "My Game", "--no-remote"]), to), args(&["--no-remote", "--project", "/games/next"]));
+        assert_eq!(arguments_for_project(&args(&["--project=games/old"]), to), args(&["--project", "/games/next"]));
     }
 
     #[test]
