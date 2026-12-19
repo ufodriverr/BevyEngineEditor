@@ -384,6 +384,14 @@ fn poll_job(world: &mut World) {
     };
     let delivered = world.resource_mut::<GameCode>().job.take().is_some_and(|j| j.delivered);
     let Err(failure) = result else { return };
+    if matches!(failure, Failure::Stale) {
+        // Whatever Auto Recompile says: the build that was asked for is of code that is gone.
+        let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+        let mut code = world.resource_mut::<GameCode>();
+        code.changed_at = Some(now - QUIET_SECONDS);
+        set_status(world, "Game code changed while it was being built: building again…");
+        return;
+    }
     let msg = failure.message();
     if delivered {
         // The library is in use already; what failed is the game's player.

@@ -396,7 +396,8 @@ pub fn m_new_game(world: &mut World, params: Option<Value>) -> Result<Value, Str
     let dir = crate::project_ops::new_game(&name)?;
     let mut out = json!({ "path": dir.display().to_string(), "restarting": false });
     if open {
-        crate::project_ops::switch_project(world, &dir)?;
+        crate::project_ops::switch_project(world, &dir)
+            .map_err(|e| format!("{} was created, but could not be opened: {e} (editor.open_project opens it)", dir.display()))?;
         out["restarting"] = json!(true);
         out["note"] = json!("The editor closes and starts again on the new game (same port): wait until editor.info answers and names it.");
     }

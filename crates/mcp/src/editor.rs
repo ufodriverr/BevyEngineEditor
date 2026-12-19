@@ -59,7 +59,7 @@ pub fn recompile_report(code: &Value, errors: Option<&Value>) -> Value {
     } else if !code["last_error"].is_null() {
         ("failed", "Nothing was loaded: the code that was loaded before keeps running. Fix the errors and recompile.")
     } else if code["pending"] == true {
-        ("pending", "Compiled. The game is playing: the new code loads when Play stops (editor_stop).")
+        ("pending", "Compiled. It loads as soon as the editor can swap it in: when Play stops (editor_stop), or a mouse drag ends.")
     } else {
         ("loaded", "The editor runs this code now.")
     };

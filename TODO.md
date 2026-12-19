@@ -371,7 +371,8 @@ making a whole game together would miss first, by how much it blocks):
 - Check it on Windows (the owner's platform) and macOS: the shared-library
   build of Bevy (PE's 65,535 export limit is the known risk), loading a
   second copy of a library next to the first, DLL search paths when the
-  editor is not started through cargo. The CI workflow has an on-demand
+  editor is not started through cargo. `python tools/reload_smoke_test.py`
+  against a running editor is the check; the code type-checks for Windows. The CI workflow has an on-demand
   Windows build for the first part. Until then the fallback is the editor
   without hot reload (docs/GAME_CODE.md).
 - An end-to-end test of a reload in CI (headless editor, edit a file of a

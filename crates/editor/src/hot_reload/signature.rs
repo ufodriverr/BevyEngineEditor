@@ -51,11 +51,20 @@
 //!   wrong reuse). What is set-up *text* (the `configure_sets` functions)
 //!   names nothing: the systems a plugin's `build` adds stay free.
 //!
+//! A function body also counts as text when it may hold a type made by a
+//! macro: it calls one of the game's own `macro_rules!` macros that can
+//! declare an item, hands an item to any macro, or uses a macro from
+//! elsewhere as a statement that is not one of the well-known ones
+//! (`println!`, `assert!`, `info!`…).
+//!
 //! What it reads: every `.rs` file under each of the game's packages
-//! (wherever the manifest points its targets), the manifests, `build.rs`
-//! and the lock file. Not covered: code pulled in from outside the
-//! package's folder (`#[path = "../x.rs"]`, `include!` of generated files);
-//! a game that does that should be rebuilt with Recompile ▸ clean.
+//! (wherever the manifest points its targets), the files those name in
+//! `include!`, `include_str!` and `include_bytes!` (data can size a type),
+//! the packages' manifests and `build.rs`, a procedural-macro package
+//! whole, the workspace's manifest, `.cargo/config.toml` and lock file.
+//! Not covered: files a build script generates or a macro reads by a path
+//! that is not written out; a game that does that should be rebuilt with
+//! Recompile Game Code From Scratch.
 //!
 //! Some games can't be loaded twice under one identity at all: a plugin
 //! that registers component hooks or required components by hand
@@ -87,25 +96,81 @@ pub struct Source {
 /// under its folder (`build.rs` counts whole), and the workspace's lock file.
 pub fn collect(packages: &[(String, PathBuf)], workspace_root: &Path) -> Vec<Source> {
     let mut out = Vec::new();
-    let mut add = |label: String, path: &Path, rust: bool| {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            out.push(Source { label, text, rust });
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    // Files that count whole, by their bytes (not every one of them is text).
+    let mut whole = |label: String, path: &Path, out: &mut Vec<Source>| {
+        if seen.insert(path.to_path_buf())
+            && let Ok(bytes) = std::fs::read(path)
+        {
+            let text = String::from_utf8(bytes).unwrap_or_else(|e| format!("{} bytes, hash {:x}", e.as_bytes().len(), hash_of(e.as_bytes())));
+            out.push(Source { label, text, rust: false });
         }
     };
     for (name, manifest) in packages {
         let Some(dir) = manifest.parent() else { continue };
-        add(format!("{name}/Cargo.toml"), manifest, false);
+        whole(format!("{name}/Cargo.toml"), manifest, &mut out);
+        // A procedural macro writes code: all of it counts.
+        let proc_macro = std::fs::read_to_string(manifest).is_ok_and(|text| is_proc_macro(&text));
         let mut files = Vec::new();
         rust_files(dir, &mut files);
         files.sort();
         for file in files {
             let rel = file.strip_prefix(dir).unwrap_or(&file).to_string_lossy().replace('\\', "/");
             // A build script decides what is compiled: any change to it counts.
-            let rust = rel != "build.rs";
-            add(format!("{name}/{rel}"), &file, rust);
+            if proc_macro || rel == "build.rs" {
+                whole(format!("{name}/{rel}"), &file, &mut out);
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            // What the file pulls in by name: data that can size a type
+            // (`include_bytes!`), code from outside the package's folder.
+            for included in included_files(&text) {
+                let path = editor_runtime::project::absolute(&file.parent().unwrap_or(dir).join(&included));
+                if path.extension().is_none_or(|e| e != "rs") || !path.starts_with(editor_runtime::project::absolute(dir)) {
+                    whole(format!("{name}/{rel} includes {included}"), &path, &mut out);
+                }
+            }
+            out.push(Source { label: format!("{name}/{rel}"), text, rust: true });
         }
     }
-    add("Cargo.lock".into(), &workspace_root.join("Cargo.lock"), false);
+    // The workspace's own settings: features of shared dependencies,
+    // profiles, flags.
+    whole("workspace Cargo.toml".into(), &workspace_root.join("Cargo.toml"), &mut out);
+    whole("workspace .cargo/config.toml".into(), &workspace_root.join(".cargo").join("config.toml"), &mut out);
+    whole("Cargo.lock".into(), &workspace_root.join("Cargo.lock"), &mut out);
+    out
+}
+
+fn hash_of(bytes: &[u8]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// `proc-macro = true` in a manifest's `[lib]`.
+fn is_proc_macro(manifest: &str) -> bool {
+    manifest.lines().any(|line| {
+        let line: String = line.split('#').next().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).collect();
+        line == "proc-macro=true" || line == "proc_macro=true"
+    })
+}
+
+/// The paths a source names in `include!("…")`, `include_str!("…")` and
+/// `include_bytes!("…")` (literal paths, as written).
+fn included_files(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in ["include_bytes!", "include_str!", "include!"] {
+        let mut rest = text;
+        while let Some(at) = rest.find(name) {
+            rest = &rest[at + name.len()..];
+            let Some(args) = rest.trim_start().strip_prefix(['(', '[', '{']) else { continue };
+            if let Some(path) = args.trim_start().strip_prefix('"').and_then(|p| p.split('"').next())
+                && !path.is_empty()
+            {
+                out.push(path.to_string());
+            }
+        }
+    }
     out
 }
 
@@ -221,6 +286,11 @@ fn reduce(files: &[syn::File], kept: &Kept, view: View, removed: &mut Removed) -
 struct Kept {
     fns: HashSet<String>,
     consts: HashSet<String>,
+    /// The game's own `macro_rules!` macros that can declare an item: a
+    /// function that calls one may hold a type ([`CallsItemMacro`]).
+    item_macros: HashSet<String>,
+    /// The game's other macros.
+    plain_macros: HashSet<String>,
 }
 
 /// Names of what a reduction took out.
@@ -235,6 +305,9 @@ struct Removed {
 /// the way (they can size a type).
 fn pinned_names(files: &[syn::File], depth: usize) -> Kept {
     let mut kept = Kept::default();
+    for file in files {
+        game_macros(&file.items, &mut kept);
+    }
     let mut round = 0;
     loop {
         let mut removed = Removed::default();
@@ -242,7 +315,13 @@ fn pinned_names(files: &[syn::File], depth: usize) -> Kept {
         for file in reduce(files, &kept, View::Pointers, &mut removed) {
             uses.visit_file(&file);
         }
-        let consts: Vec<String> = removed.consts.into_iter().filter(|name| uses.0.contains(name)).collect();
+        // A constant can size a type declared anywhere that is hashed: also
+        // in the bodies that count as text.
+        let mut shown = Uses::default();
+        for file in reduce(files, &kept, View::Identity, &mut Removed::default()) {
+            shown.visit_file(&file);
+        }
+        let consts: Vec<String> = removed.consts.into_iter().filter(|name| uses.0.contains(name) || shown.0.contains(name)).collect();
         let fns: Vec<String> =
             if round < depth { removed.fns.into_iter().filter(|name| uses.0.contains(name)).collect() } else { Vec::new() };
         if consts.is_empty() && fns.is_empty() {
@@ -251,6 +330,76 @@ fn pinned_names(files: &[syn::File], depth: usize) -> Kept {
         kept.consts.extend(consts);
         kept.fns.extend(fns);
         round += 1;
+    }
+}
+
+/// Words that start an item which can hold or size a type.
+const ITEM_WORDS: [&str; 10] = ["struct", "enum", "union", "type", "impl", "trait", "static", "const", "mod", "macro_rules"];
+
+fn has_item_word(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(ident) => ITEM_WORDS.iter().any(|word| ident == word),
+        TokenTree::Group(group) => has_item_word(group.stream()),
+        _ => false,
+    })
+}
+
+/// Sort the `macro_rules!` macros defined in `items` into those that can
+/// declare an item and the others.
+fn game_macros(items: &[syn::Item], kept: &mut Kept) {
+    for item in items {
+        match item {
+            syn::Item::Macro(m) if m.mac.path.is_ident("macro_rules") => {
+                if let Some(name) = &m.ident {
+                    let set = if has_item_word(m.mac.tokens.clone()) { &mut kept.item_macros } else { &mut kept.plain_macros };
+                    set.insert(name.to_string());
+                }
+            }
+            syn::Item::Mod(m) => {
+                if let Some((_, items)) = &m.content {
+                    game_macros(items, kept);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a block calls a macro that may declare an item in it (a type in
+/// a function is still a type):
+///
+/// - one of the game's macros that can ([`Kept::item_macros`]);
+/// - any macro that is handed an item (`make! { struct Tag(u8); }`);
+/// - a macro from elsewhere used as a statement that is not one of the
+///   well-known ones (`println!`, `assert!`, `info!`…).
+struct CallsItemMacro<'a> {
+    kept: &'a Kept,
+    found: bool,
+}
+
+/// Statement macros that declare nothing.
+const STATEMENT_MACROS: [&str; 41] = [
+    "println", "eprintln", "print", "eprint", "dbg", "write", "writeln", "format", "panic", "todo", "unimplemented",
+    "unreachable", "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "info",
+    "warn", "error", "debug", "trace", "info_once", "warn_once", "error_once", "debug_once", "trace_once", "once",
+    "vec", "matches", "log", "children", "related", "bail", "ensure", "anyhow", "json", "compile_error", "info_span",
+    "debug_span",
+];
+
+impl<'ast> Visit<'ast> for CallsItemMacro<'_> {
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let name = mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        if self.kept.item_macros.contains(&name) || has_item_word(mac.tokens.clone()) {
+            self.found = true;
+        }
+    }
+
+    fn visit_stmt_macro(&mut self, stmt: &'ast syn::StmtMacro) {
+        let name = stmt.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        if !STATEMENT_MACROS.contains(&name.as_str()) && !self.kept.plain_macros.contains(&name) {
+            self.found = true;
+        }
+        syn::visit::visit_stmt_macro(self, stmt);
     }
 }
 
@@ -321,6 +470,11 @@ impl<'ast> Visit<'ast> for Uses {
         self.tokens(mac.tokens.clone());
     }
 
+    // `use tuning::W as WIDTH;`: what is used under the new name is `W`.
+    fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+        self.0.insert(rename.ident.to_string());
+    }
+
     fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
         if !attribute.path().is_ident("doc") {
             self.tokens(attribute.meta.to_token_stream());
@@ -387,7 +541,9 @@ fn body_kind(sig: &syn::Signature, block: &syn::Block, kept: &Kept) -> Body {
     }
     let mut items = DeclaresItems(false);
     items.visit_block(block);
-    if items.0 { Body::Text } else { Body::Plain }
+    let mut macros = CallsItemMacro { kept, found: false };
+    macros.visit_block(block);
+    if items.0 || macros.found { Body::Text } else { Body::Plain }
 }
 
 /// Whether a block declares items of its own (`use` aside).
@@ -582,6 +738,43 @@ mod tests {
     }
 
     #[test]
+    fn layouts_decided_in_roundabout_ways() {
+        let with = |extra: &str| format!("{GAME}\n{extra}");
+        // A float constant that sizes a type declared inside a function.
+        let local = |w: &str| with(&format!("const W: f32 = {w};\nfn spawn(mut c: Commands) {{ struct Grid([u8; W as usize]); c.spawn(Grid([0; W as usize])); }}"));
+        assert_ne!(id(&local("4.0")), id(&local("8.0")));
+        // The same constant under another name.
+        let renamed = |w: &str| with(&format!("mod tuning {{ pub const W: f32 = {w}; }}\nuse tuning::W as WIDTH;\nstruct Grid([u8; WIDTH as usize]);"));
+        assert_ne!(id(&renamed("4.0")), id(&renamed("8.0")));
+        // A type made by one of the game's macros inside a function.
+        let made = |ty: &str| {
+            with(&format!(
+                "macro_rules! tag {{ ($n:ident, $t:ty) => {{ #[derive(Component)] struct $n($t); }} }}\nfn spawn(mut c: Commands) {{ tag!(Tag, {ty}); c.spawn(Tag(1)); }}"
+            ))
+        };
+        assert_ne!(id(&made("u8")), id(&made("u32")));
+        // An item handed to a macro, and an unknown macro as a statement.
+        let handed = |ty: &str| with(&format!("fn spawn() {{ let _ = keep!({{ struct Tag({ty}); Tag(1) }}); }}"));
+        assert_ne!(id(&handed("u8")), id(&handed("u32")));
+        let unknown = |n: &str| with(&format!("fn spawn() {{ other_crate::declare!({n}); }}"));
+        assert_ne!(id(&unknown("1")), id(&unknown("2")));
+        // The game's macros that declare nothing, and the well-known ones,
+        // leave a body free.
+        let plain = |n: &str| with(&format!("macro_rules! twice {{ ($e:expr) => {{ $e * 2.0 }} }}\nfn f() -> f32 {{ info!(\"{n}\"); twice!({n}); twice!({n}) }}"));
+        assert_eq!(id(&plain("1.0")), id(&plain("2.0")));
+    }
+
+    #[test]
+    fn what_a_source_pulls_in() {
+        assert_eq!(
+            included_files("const A: &[u8] = include_bytes!(\"map.bin\");\ninclude!( \"../gen/types.rs\" );\nlet s = include_str!(concat!(env!(\"OUT_DIR\"), \"/x\"));"),
+            ["map.bin", "../gen/types.rs"]
+        );
+        assert!(is_proc_macro("[lib]\nproc-macro = true"));
+        assert!(!is_proc_macro("[lib]\n# proc-macro = true\ncrate-type = [\"rlib\"]"));
+    }
+
+    #[test]
     fn games_that_cannot_be_loaded_twice_under_one_identity() {
         let rust = |text: &str| [Source { label: "g/src/lib.rs".into(), text: text.into(), rust: true }];
         assert!(reusable(&rust(GAME)));
@@ -596,7 +789,9 @@ mod tests {
         for (file, text) in [
             ("Cargo.toml", "[package]"),
             ("build.rs", "fn main() {}"),
-            ("src/lib.rs", "mod a;"),
+            ("src/lib.rs", "mod a;\nconst MAP: &[u8] = include_bytes!(\"../data/map.bin\");"),
+            ("data/map.bin", "0123"),
+            (".cargo/config.toml", "[build]"),
             ("src/a.rs", ""),
             ("code/other.rs", ""),
             ("target/debug/gen.rs", ""),
@@ -614,8 +809,21 @@ mod tests {
         let labels: Vec<(&str, bool)> = sources.iter().map(|s| (s.label.as_str(), s.rust)).collect();
         assert_eq!(
             labels,
-            [("g/Cargo.toml", false), ("g/build.rs", false), ("g/code/other.rs", true), ("g/src/a.rs", true), ("g/src/lib.rs", true), ("Cargo.lock", false)]
+            [
+                ("g/Cargo.toml", false),
+                ("g/build.rs", false),
+                ("g/code/other.rs", true),
+                ("g/src/a.rs", true),
+                ("g/src/lib.rs includes ../data/map.bin", false),
+                ("g/src/lib.rs", true),
+                ("workspace .cargo/config.toml", false),
+                ("Cargo.lock", false),
+            ]
         );
+        // The included data counts: another size of it is another identity.
+        let before = identity(&sources, false, 0).unwrap();
+        std::fs::write(dir.join("data/map.bin"), "01234567").unwrap();
+        assert_ne!(before, identity(&collect(&[("g".into(), dir.join("Cargo.toml"))], &dir), false, 0).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

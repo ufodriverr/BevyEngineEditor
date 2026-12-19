@@ -177,12 +177,15 @@ loaded code misbehaves in a way a fresh start would cure).
   restarts even when the new code no longer asks for them.
 - `static` variables of the game start fresh with every reload (each library
   has its own).
-- `app.is_plugin_added::<P>()` answers for Bevy's own plugins and
-  `EguiPlugin` as it would in the built game (the editor has them; adding
-  one again is the same "plugin was already added" error). For another
-  crate's plugin that the editor happens to have, the answer while loading
-  into the running editor is "no": a game should add only plugins that are
-  its own to add.
+- `app.is_plugin_added::<P>()` answers for Bevy's default plugins as it does
+  in the built game (the editor has them; adding one again is the same
+  "plugin was already added" error). For any other plugin the editor
+  happens to have (egui, the frame-time diagnostics, physics) the answer
+  while loading into the running editor is "no", and a game that adds its
+  own gets a second copy next to the editor's.
+- A change to a type saved while the build is running is noticed when the
+  build ends ("Game code changed while it was being built"): that library
+  is not loaded and the build starts again.
 - **`cargo build` in a terminal** compiles the game's crates without their
   identity, into the same files. The editor notices and builds them again
   (one full build). To check that the code compiles without that, use

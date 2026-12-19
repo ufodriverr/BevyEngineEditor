@@ -236,6 +236,21 @@ tests (`cargo test --workspace`) and the API smoke test
   included. A game's plugins see the editor's Bevy plugins as added
   (`generation::EnginePlugins`), so `init_state` no longer warns and a
   guarded `add_plugins` does not add a second copy.
+- A second independent review of the reload, all of it fixed: a type edit
+  saved while its build runs could be compiled under the identity of the
+  old types (the sources are read again when the library is there; a
+  library of other code is refused and the build starts over, checked live);
+  layouts decided out of the hash's sight now count (a file named in
+  `include_bytes!`, a procedural-macro package, a float constant sizing a
+  type inside a function or under a `use … as` name, a type made by a
+  macro inside a function, the workspace's manifest and cargo config); the
+  stand-in plugins are only those the game's player has too; the first
+  state is entered before `PreStartup`, as Bevy does; a game's schedule in
+  the fixed time step's order leaves with it; Open Project from Prefab
+  Mode no longer just quits.
+- The whole workspace type-checks for a Windows target from Linux
+  (`cargo check --workspace --target x86_64-pc-windows-gnu`): the
+  Windows-only code compiles. Running it there is still to do.
 - File ▸ New Game Project… and File ▸ Open Project… (`editor.new_game`,
   `editor.open_project`, `editor.projects`): the editor asks about unsaved
   changes, then starts itself again on the chosen project (same window
